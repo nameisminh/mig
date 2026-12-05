@@ -10,7 +10,27 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.6.0 · Mới nhất
+## Phiên bản 0.7.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Ở chế độ taskbar, thông báo giãn sang ngang ngay trong taskbar và tự tránh các icon. Chuyển chế độ giờ có animation.
+
+- **Cải thiện · Thông báo giãn sang ngang trong taskbar**
+  Âm lượng, đổi tai nghe, sạc, tin nhắn… không bay lên nữa. Chúng giãn sang hai bên ngay trong taskbar, cao bằng viên thuốc, tin nhắn gọn trong một dòng, kèm vạch đếm ngược mảnh ở đáy.
+
+- **Mới · Thông báo tự tránh icon taskbar**
+  Khi thông báo rộng ra sắp đè lên nút Start, ô tìm kiếm, icon app hay khay hệ thống, island tự trượt sang khoảng trống bên cạnh, xong thì trượt về chỗ cũ.
+
+- **Mới · Animation khi chuyển chế độ**
+  Island co lại thành một chấm, trượt ra khỏi mép màn hình hiện tại rồi bật ra ở mép bên kia và nở lại thành viên thuốc.
+
+- **Cải thiện · Nút chuyển ghi đúng nơi sẽ đến**
+  Ở mép trên, nút trong tab Điều khiển nhanh ghi "Taskbar"; ở taskbar, nó ghi "Dynamic". Icon là một màn hình nhỏ vẽ sẵn chế độ đích.
+
+---
+
+## Phiên bản 0.6.0
 
 **5 tháng 12, 2026**
 

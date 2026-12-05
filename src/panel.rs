@@ -313,7 +313,8 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối").into(), cx.dark, [94, 92, 230]),
         (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp").into(), false, WHITE),
         (Hit::Record, IC_RECORD, "R", tr("Record", "Quay").into(), false, WHITE),
-        (Hit::Dock, IC_TASKBAR, "T", tr("Taskbar", "Taskbar").into(), cx.taskbar, WHITE),
+        // names the mode it switches to
+        (Hit::Dock, IC_TASKBAR, "T", if cx.taskbar { "Dynamic" } else { "Taskbar" }.into(), false, WHITE),
     ];
     let size = 56.0;
     let col_w = w / 4.0;
@@ -332,7 +333,11 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
             _ => fg,
         };
         let dim = if *hit == Hit::MicMute && mic_muted.is_none() { 0.4 } else { 1.0 };
-        ic(c, *code, fb, bx + size / 2.0, by + size / 2.0, 20.0, fg, a * dim);
+        if *hit == Hit::Dock {
+            dock_icon(c, bx + size / 2.0, by + size / 2.0, !cx.taskbar, a);
+        } else {
+            ic(c, *code, fb, bx + size / 2.0, by + size / 2.0, 20.0, fg, a * dim);
+        }
         let label = c.fit(label, 11.0, col_w - 4.0);
         c.text(&label, bx + size / 2.0, by + size + 14.0, 11.0, 0.5, 0.5, WHITE, a * 0.65);
         hits.add(bx, by, size, size, *hit);
@@ -548,4 +553,19 @@ pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, (x, y, w, h): (f32, f32, f
     c.text(label, x + 42.0, cy, 12.0, 0.0, 0.5, WHITE, a * 0.6);
     let t = format!("{}:{:02}", secs / 60, secs % 60);
     c.text(&t, x + w - 18.0, cy, 13.0, 1.0, 0.5, col, a);
+}
+
+/// A small screen showing the mode the Dock button switches to: a bar along the bottom
+/// (taskbar) or a pill at the top edge (Dynamic Island).
+fn dock_icon(c: &mut Canvas, cx: f32, cy: f32, to_taskbar: bool, a: f32) {
+    let (w, h) = (26.0, 18.0);
+    let (x, y) = (cx - w / 2.0, cy - h / 2.0 - 2.0);
+    c.rrect(x, y, w, h, 3.5, WHITE, a * 0.3);
+    c.rrect(cx - 4.0, y + h + 1.5, 8.0, 2.0, 1.0, WHITE, a * 0.6);
+    if to_taskbar {
+        c.rrect(x, y + h - 4.5, w, 4.5, 2.0, WHITE, a);
+        c.rrect(cx - 4.0, y + h - 3.5, 8.0, 2.5, 1.25, BLACK, a);
+    } else {
+        c.rrect(cx - 6.0, y + 2.0, 12.0, 4.0, 2.0, WHITE, a);
+    }
 }

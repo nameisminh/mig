@@ -20,6 +20,7 @@ mod reg;
 mod remote;
 mod shelf;
 mod sys;
+mod taskbar;
 mod tray;
 mod weather;
 
@@ -217,6 +218,12 @@ struct App {
     moving: Option<(i32, f32, bool)>, // dragging the island: start cursor x (screen), start offset, moved yet
     taskbar: bool, // taskbar mode: the island lives in the taskbar and opens upward
     lift: Spring,  // taskbar mode: how far the island has risen off the taskbar
+    drop: Spring,  // mode switch: how far the island has slid out through its screen edge
+    switch: Option<bool>, // mode switch in progress: Some(taskbar?) until it has slid out
+    nudge: Spring, // taskbar mode: sideways shift (logical px) that keeps a wide activity off the taskbar buttons
+    nudge_px: i32, // the shift applied to the window, physical px
+    home: (i32, i32), // window position place() picked, before the shift
+    mon_rect: RECT,
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
     fs_checked: Instant,
@@ -245,10 +252,15 @@ impl App {
         if self.taskbar {
             // the pill sits centered in the taskbar; activities and the panel lift off it
             // and float above the taskbar
-            ((WIN_W - w) / 2.0, self.pill_bottom() - self.lift.pos - h, w, h)
+            ((WIN_W - w) / 2.0, self.pill_bottom() - self.lift.pos - h + self.drop.pos, w, h)
         } else {
-            ((WIN_W - w) / 2.0, TOP, w, h)
+            ((WIN_W - w) / 2.0, TOP - self.drop.pos, w, h)
         }
+    }
+
+    /// Mode switch: how far the island must slide to leave the screen through its edge.
+    fn hide_dist(&self) -> f32 {
+        if self.taskbar { WIN_H - self.pill_bottom() + PILL_H + 2.0 } else { TOP + PILL_H + 2.0 }
     }
 
     fn contains(&self, p: (f32, f32), pad: f32) -> bool {
@@ -455,6 +467,9 @@ impl App {
     fn show(&mut self, act: Act) {
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
+        if self.taskbar {
+            taskbar::refresh(self.mon_rect); // pinned apps come and go
+        }
     }
 
     fn on_event(&mut self, e: Event) {
@@ -594,17 +609,28 @@ impl App {
     }
 
     /// Switch between the island at the top edge and the island inside the taskbar.
+    /// Starts the switch animation: the island shrinks to a dot and slides out through its
+    /// edge; `finish_switch` then moves it to the other edge, where it slides back in.
     fn set_taskbar(&mut self, on: bool) {
-        if on == self.taskbar {
+        if on == self.taskbar || self.switch.is_some() {
             return;
         }
+        self.switch = Some(on);
+        self.open = false;
+        self.act = None;
+        self.slider = None;
+    }
+
+    fn finish_switch(&mut self, on: bool) {
         self.save_offset();
         self.taskbar = on;
         reg::set_bool("Taskbar", on);
         self.offset_x = self.load_offset();
-        self.open = false;
-        self.act = None;
+        self.lift.snap(0.0);
         self.place();
+        self.switch = None;
+        // start just outside the new edge and spring back in
+        self.drop.snap(self.hide_dist());
     }
 
     /// Taskbars win the z-order when clicked; put the island back on top of it.
@@ -651,7 +677,12 @@ impl App {
             self.offset_x = self.offset_x.clamp(-max_off, max_off);
             let x = r.left + (r.right - r.left - pw) / 2 + (self.offset_x * scale).round() as i32;
             let y = if self.taskbar { r.bottom - ph } else { r.top };
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE);
+            self.home = (x, y);
+            self.mon_rect = r;
+            if self.taskbar {
+                taskbar::refresh(r);
+            }
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x + self.nudge_px, y, pw, ph, SWP_NOACTIVATE);
             self.last_key.clear(); // force a redraw
         }
     }
@@ -798,11 +829,16 @@ impl App {
             _ => {}
         }
         let dots = info.mic as u8 + info.cam as u8;
-        let (target_view, target) = if self.open {
+        let (target_view, target) = if self.switch.is_some() {
+            // switching edges: shrink to a dot on the way out
+            (View::Pill, (PILL_H, PILL_H))
+        } else if self.open {
             (View::Square, SQUARE)
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
-            (View::Act(a.kind()), a.size())
+            // taskbar mode: activities stretch sideways inside the taskbar, pill-high
+            let (w, h) = a.size();
+            (View::Act(a.kind()), if self.taskbar { (w, PILL_H) } else { (w, h) })
         } else if self.mic_since.is_some() {
             (View::Call, (PILL_CALL_W + DOT_W * info.cam as u8 as f32, PILL_H))
         } else {
@@ -810,8 +846,19 @@ impl App {
             (View::Pill, (base + DOT_W * dots as f32, PILL_H))
         };
 
-        // taskbar mode: anything bigger than the pill floats above the taskbar
-        let lift_to = if self.taskbar && matches!(target_view, View::Square | View::Act(_)) { self.float_lift() } else { 0.0 };
+        // taskbar mode: the open panel floats above the taskbar
+        let lift_to = if self.taskbar && target_view == View::Square { self.float_lift() } else { 0.0 };
+        let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
+        // taskbar mode: a wide activity slides along the taskbar into free space
+        let nudge_to = match target_view {
+            View::Act(_) if self.taskbar && self.moving.is_none() => {
+                let s = self.canvas.scale;
+                let c = self.home.0 + self.canvas.pm.width() as i32 / 2;
+                let half = ((target.0 / 2.0 + 6.0) * s) as i32;
+                taskbar::clear_center(c, half, self.mon_rect).map_or(0.0, |nc| (nc - c) as f32 / s)
+            }
+            _ => 0.0,
+        };
 
         // Fixed small sub-steps: identical motion no matter how uneven the frame times are.
         const SUB: f32 = 1.0 / 480.0;
@@ -821,13 +868,39 @@ impl App {
             self.w.step(target.0, s);
             self.h.step(target.1, s);
             self.lift.step(lift_to, s);
+            self.nudge.step(nudge_to, s);
+            // wait for the dot to shrink a little before it starts sliding out
+            if self.switch.is_none() || self.w.pos < target.0 + 40.0 {
+                self.drop.step(drop_to, s);
+            }
             left -= s;
         }
-        let settled = self.w.settled(target.0) && self.h.settled(target.1) && self.lift.settled(lift_to);
+        if let Some(on) = self.switch {
+            if self.drop.pos >= drop_to - 1.0 {
+                self.finish_switch(on);
+            }
+        }
+        let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
+        let settled = self.w.settled(target.0)
+            && self.h.settled(target.1)
+            && self.lift.settled(lift_to)
+            && self.drop.settled(drop_to)
+            && self.nudge.settled(nudge_to)
+            && self.switch.is_none();
         if settled {
             self.w.snap(target.0);
             self.h.snap(target.1);
             self.lift.snap(lift_to);
+            self.drop.snap(drop_to);
+            self.nudge.snap(nudge_to);
+        }
+        let px = (self.nudge.pos * self.canvas.scale).round() as i32;
+        if px != self.nudge_px {
+            self.nudge_px = px;
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, None, self.home.0 + px, self.home.1, 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
 
         // Content: old content fades out fast, the new one fades in once the shape is close.
@@ -852,10 +925,11 @@ impl App {
         let live = matches!(self.view, View::Square | View::Call);
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
-            "{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            "{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
             self.w.pos,
             self.h.pos,
             self.lift.pos,
+            self.drop.pos,
             self.view,
             self.content_a,
             info.clock,
@@ -913,16 +987,16 @@ impl App {
                 }
                 c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
-                // an activity card counts down to when it goes away, like a toast
-                if let (View::Act(_), Some((act, until))) = (view, &self.act) {
-                    let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
-                    let frac = (left / act.duration().as_secs_f32()).clamp(0.0, 1.0);
-                    let (bx, bw, by) = (x + r, w - 2.0 * r, y + h - 6.0);
-                    c.rrect(bx, by, bw, 2.0, 1.0, WHITE, 0.10 * k * a);
-                    c.rrect(bx, by, bw * frac, 2.0, 1.0, WHITE, 0.45 * k * a);
-                }
             } else {
                 c.rrect(x, y, w, h, pill_r, BLACK, 1.0);
+                // taskbar mode: an activity counts down to when it goes away, like a toast
+                if let (true, View::Act(_), Some((act, until))) = (self.taskbar, view, &self.act) {
+                    let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                    let frac = (left / act.duration().as_secs_f32()).clamp(0.0, 1.0);
+                    let (bx, bw, by) = (x + pill_r, w - 2.0 * pill_r, y + h - 3.5);
+                    c.rrect(bx, by, bw, 1.5, 0.75, WHITE, 0.10 * a);
+                    c.rrect(bx, by, bw * frac, 1.5, 0.75, WHITE, 0.40 * a);
+                }
             }
         }
         if a > 0.01 {
@@ -1121,6 +1195,20 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             let label = c.fit(label, 13.0, w - 54.0 - sw - 30.0);
             c.text(&label, x + 54.0, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
+        }
+        Act::Notif { app, title, body } if h < 50.0 => {
+            // one line (taskbar mode): app badge, title, then as much of the body as fits
+            let ax = x + 22.0;
+            c.circle(ax, cy, 11.0, app_color(app), a);
+            let initial: String = app.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
+            c.text(&initial, ax, cy, 12.0, 0.5, 0.5, WHITE, a);
+            let tx = x + 42.0;
+            let room = x + w - 18.0 - tx;
+            let title = c.fit(if title.is_empty() { app } else { title }, 13.0, room * 0.55);
+            c.text(&title, tx, cy, 13.0, 0.0, 0.5, WHITE, a);
+            let bx = tx + c.text_width(&title, 13.0) + 8.0;
+            let body = c.fit(body, 12.0, x + w - 18.0 - bx);
+            c.text(&body, bx, cy, 12.0, 0.0, 0.5, WHITE, a * 0.6);
         }
         Act::Notif { app, title, body } => {
             let (ax, acy) = (x + 34.0, cy);
@@ -1512,6 +1600,7 @@ fn main() -> windows::core::Result<()> {
         let (info, cmd) = sys::spawn();
         audio::spawn();
         bt::spawn();
+        taskbar::spawn();
         let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
         notify::spawn(notif_on.clone());
         spawn_demo();
@@ -1563,6 +1652,12 @@ fn main() -> windows::core::Result<()> {
             },
             taskbar: reg::get_bool("Taskbar", false),
             lift: Spring::new(0.0),
+            drop: Spring::new(0.0),
+            switch: None,
+            nudge: Spring::new(0.0),
+            nudge_px: 0,
+            home: (0, 0),
+            mon_rect: RECT::default(),
             tb_h: 48.0,
             moving: None,
             shown: false,

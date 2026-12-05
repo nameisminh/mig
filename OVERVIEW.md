@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.6.0
+# Tổng quan — Rust Dynamic Island v0.7.0
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn). Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -20,7 +20,7 @@ Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên 
 
 Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu lại.
 
-**Chế độ taskbar:** island nằm trong khoảng trống của taskbar ở đáy màn hình. Hoạt động và bảng mở bay lên (lò xo `lift`) thành thẻ nổi cách taskbar 10 px, góc bo 22, viền mảnh, bóng đổ; thẻ hoạt động có vạch đếm ngược. Bật/tắt bằng nút Taskbar ở tab Điều khiển nhanh hoặc menu khay; lưu ở registry (`Taskbar`). Lần đầu, island đứng ở khoảng 1/4 bề ngang từ trái (chỗ trống bên trái các icon). Island tự đưa mình lên trên taskbar mỗi khi taskbar được bấm.
+**Chế độ taskbar:** island nằm trong khoảng trống của taskbar ở đáy màn hình. Hoạt động giãn sang ngang ngay trong taskbar, cao bằng viên thuốc, thông báo gọn một dòng, có vạch đếm ngược mảnh ở đáy. Nếu hoạt động rộng ra sẽ đè lên nút của taskbar, cửa sổ island trượt ngang (lò xo `nudge`) vào khoảng trống gần nhất; vị trí các nút (Start, tìm kiếm, app, khay, đồng hồ) đọc bằng UI Automation trên một luồng nền (`taskbar.rs`), quét lại mỗi khi có hoạt động mới. Bảng mở bay lên (lò xo `lift`) thành thẻ nổi cách taskbar 10 px, góc bo 22, viền mảnh, bóng đổ. Bật/tắt bằng nút ở tab Điều khiển nhanh (ghi "Taskbar" khi đang ở mép trên, "Dynamic" khi đang ở taskbar) hoặc menu khay; lưu ở registry (`Taskbar`). Khi chuyển, island co thành chấm, trượt ra khỏi mép hiện tại (lò xo `drop`) rồi bật vào từ mép kia. Lần đầu, island đứng ở khoảng 1/4 bề ngang từ trái (chỗ trống bên trái các icon). Island tự đưa mình lên trên taskbar mỗi khi taskbar được bấm.
 
 **Kéo sang ngang:** nhấn giữ island đang thu gọn rồi kéo trái/phải. Mỗi chế độ lưu vị trí riêng ở registry (`IslandX`, `TaskbarX`); kéo gần giữa thì tự hít vào chính giữa.
 
@@ -45,7 +45,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Chế độ tối/sáng của Windows.
    - Chụp màn hình: lưu PNG vào `Pictures\Screenshots` và copy vào clipboard.
    - Quay màn hình: mở trình quay của Snipping Tool (Win + Shift + R).
-   - Taskbar: chuyển island giữa mép trên và taskbar.
+   - Taskbar / Dynamic: chuyển island giữa mép trên và taskbar (nút ghi chế độ sẽ chuyển sang).
 4. **📋 Clipboard**
    - 7 đoạn chữ copy gần nhất. Bấm một dòng để copy lại.
    - Chỉ giữ trong RAM.
@@ -143,6 +143,7 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 | `src/input.rs` | Giả lập chuột / phím (SendInput) |
 | `src/bt.rs` | Pin thiết bị Bluetooth |
 | `src/monitors.rs` | Chọn màn hình cho island |
+| `src/taskbar.rs` | Vị trí các nút trên taskbar (UI Automation) |
 | `src/tray.rs` | Icon khay + menu |
 | `src/reg.rs` | Registry: cài đặt, khởi động cùng Windows, mic/camera |
 | `src/events.rs` | Sự kiện giữa các luồng, log debug |
@@ -168,6 +169,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.7.0**: thông báo ở taskbar giãn ngang và tránh nút taskbar, animation chuyển chế độ, nút Taskbar/Dynamic.
 - **v0.6.0**: chế độ taskbar: thông báo và bảng mở thành thẻ nổi phía trên taskbar, có đếm ngược.
 - **v0.5.0**: chế độ taskbar, chuyển qua lại với mép trên.
 - **v0.4.0**: pin thiết bị Bluetooth, chọn màn hình, bỏ thanh thông số CPU/GPU/RAM.
