@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.10.1 · Mới nhất
+## Phiên bản 0.10.2 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Sửa lỗi viên thuốc cứ to ra nhỏ lại khi rê chuột.
+
+- **Sửa lỗi · Viên thuốc tự phóng to thu nhỏ liên tục**
+  Để chuột ở đầu viên thuốc nhạc (chỗ ảnh bìa), viên thuốc thu hẹp lại để hiện nút nhạc, chuột rơi ra ngoài, viên thuốc lại giãn ra, cứ thế lặp mãi. Giờ khi hiện nút nhạc, viên thuốc giữ nguyên bề rộng (chỉ có thể rộng thêm), ảnh bìa vẫn ở bên trái, và nút chỉ ẩn khi chuột đã ra hẳn khỏi island.
+
+---
+
+## Phiên bản 0.10.1
 
 **5 tháng 12, 2026**
 

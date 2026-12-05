@@ -1117,7 +1117,9 @@ impl App {
         }
         // resting the cursor on the island with media around brings up its buttons
         let calm = !self.open && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
-        if self.pill_hover && calm && info.media.is_some() {
+        // once up, the buttons stay until the cursor is clearly off the island (no flicker at its edge)
+        let over = if self.hover_since.is_some() { !self.open && self.cursor_over(8.0) } else { self.pill_hover };
+        if over && calm && info.media.is_some() {
             self.hover_since.get_or_insert_with(Instant::now);
         } else {
             self.hover_since = None;
@@ -1148,15 +1150,16 @@ impl App {
         } else {
             // paused music counts as idle: the eyes come back, the bars only show while playing
             let playing = info.media.as_ref().is_some_and(|m| m.playing);
-            let base = if self.ctrl_on {
-                PILL_CTRL_W
-            } else if playing && self.tb_line.is_some() {
+            // the wide taskbar music pill keeps its width when the buttons come up, so it never
+            // shrinks out from under the cursor (which would drop the hover and grow it back, in a loop)
+            let base = if self.taskbar && playing {
                 PILL_TB_MUSIC_W
             } else if playing {
                 PILL_MUSIC_W
             } else {
                 PILL_IDLE_W
             };
+            let base = if self.ctrl_on { base.max(PILL_CTRL_W) } else { base };
             (View::Pill, (base + DOT_W * dots as f32, PILL_H))
         };
 
@@ -1637,6 +1640,12 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
     if o.ctrl {
         // hover: media buttons right on the island
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
+        // the wide taskbar pill keeps its cover on the left, so nothing jumps under the cursor
+        if right - x > 250.0 {
+            if let Some(px) = info.media.as_ref().and_then(|m| m.cover.as_ref()) {
+                c.image(px, sys::COVER_PX, x + 9.0, cy - 12.0, 24.0, 24.0, 6.0, a);
+            }
+        }
         let mid = (x + right) / 2.0;
         for (cmd, bx) in [(MediaCmd::Prev, mid - 42.0), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + 42.0)] {
             if o.hover == Some(Hit::Media(cmd)) {

@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.10.1
+# Tổng quan — Rust Dynamic Island v0.10.2
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -12,7 +12,7 @@ Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch 
 
 | Trạng thái | Khi nào | Hiện gì |
 |---|---|---|
-| **Viên thuốc** | Bình thường | Đồng hồ (hoặc thời gian Pomodoro còn lại); khi có nhạc thì thêm sóng nhạc; rê chuột 350 ms khi có nhạc thì hiện nút ⏮ ⏯ ⏭; chấm cam (mic) / xanh (camera) khi có app đang dùng |
+| **Viên thuốc** | Bình thường | Đồng hồ (hoặc thời gian Pomodoro còn lại); khi có nhạc thì thêm sóng nhạc; rê chuột 350 ms khi có nhạc thì hiện nút ⏮ ⏯ ⏭ (viên thuốc chỉ rộng ra, không bao giờ hẹp lại, và nút giữ tới khi chuột ra xa quá 8 px); chấm cam (mic) / xanh (camera) khi có app đang dùng |
 | **Cuộc gọi** | Có app đang dùng mic | Nút mic (bấm để tắt/bật mic) + thời gian đã gọi |
 | **Hoạt động** | Vài giây sau một sự kiện | Âm lượng, đổi loa/tai nghe, cắm/rút USB, cắm/rút sạc, Caps Lock, đổi bàn phím, thông báo Windows, V/E của MingKey, ảnh chụp màn hình, điện thoại kết nối, pin Bluetooth yếu |
 | **Bảng 7 tab** | Bấm vào island (hoặc kéo island ra khỏi mép hơn 16 px) | Xem mục 2 |
@@ -184,6 +184,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.10.2**: sửa lỗi viên thuốc tự phóng to thu nhỏ liên tục khi để chuột ở đầu viên thuốc.
 - **v0.10.1**: tuỳ chọn cho island hiện trong ảnh chụp / video quay, emoji và biểu tượng trong chữ không còn thành ô vuông.
 - **v0.10.0**: tuỳ chỉnh mắt + chớp mượt, mắt có tâm trạng, Hỏi nhanh, Pomodoro, ảnh bìa album, lời bài hát trên taskbar, cuộn chuột chỉnh âm lượng / chuyển bài, nút nhạc khi rê chuột, kéo để mở, hỗ trợ taskbar sáng.
 - **v0.9.0**: notch dính mép trên, đôi mắt lúc nghỉ (chớp, nhìn theo chuột, cười), nhạc tạm dừng thì về lúc nghỉ.
