@@ -226,6 +226,7 @@ struct App {
     mon_rect: RECT,
     tb_color: Option<Rgb>, // taskbar mode: the (dark) taskbar color the island blends into
     tb_sampled: Instant,
+    pill_hover: bool, // taskbar mode: cursor on the closed island (taskbar-button highlight)
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
     fs_checked: Instant,
@@ -832,6 +833,7 @@ impl App {
         }
         self.set_shown(!self.user_hidden && !self.fs_hidden && self.shot_at.is_none());
         self.update_peek();
+        self.pill_hover = self.taskbar && !self.open && self.cursor_over(0.0);
         self.set_click_through(self.peek);
         if !self.shown {
             self.open = false;
@@ -952,7 +954,8 @@ impl App {
         let live = matches!(self.view, View::Square | View::Call);
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
-            "{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            self.pill_hover,
             self.w.pos,
             self.h.pos,
             self.lift.pos,
@@ -1011,17 +1014,29 @@ impl App {
                 // island reads as part of the taskbar and the panel grows out of it as one surface
                 let jy = WIN_H - self.tb_h; // the taskbar's top edge
                 let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
-                c.rrect(x, y, w, h, r, col, 1.0);
-                if k > 0.0 {
-                    let mid = y + h / 2.0;
-                    if mid < WIN_H {
-                        c.rect(x, mid, w, WIN_H - mid, col, 1.0);
+                if k > 0.0 && y < jy - r {
+                    // the panel: a little lighter at the top, fading into the exact taskbar
+                    // color where it meets the taskbar, with a rim and shadow that fade the same way
+                    let f = 14.0 * k;
+                    let lit = |v: u8, t: f32| (v as f32 + (255.0 - v as f32) * t) as u8;
+                    let top = [lit(col[0], 0.07), lit(col[1], 0.07), lit(col[2], 0.07)];
+                    for i in 1..=4 {
+                        let g = i as f32 * 2.0;
+                        let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy, jy, r + g, 0.0, true);
+                        c.fill_vgrad(p, y, BLACK, 0.07 * k, jy, BLACK, 0.0);
                     }
-                    // concave corners where the panel meets the taskbar
-                    if y < jy - r {
-                        let f = 12.0 * k;
-                        fillet(c, x, jy, f, -1.0, col);
-                        fillet(c, x + w, jy, f, 1.0, col);
+                    let body = draw::standing_path(x, y, w, jy, WIN_H, r, f, true);
+                    c.fill_vgrad(body, y, top, 1.0, jy, col, 1.0);
+                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, WIN_H, r, f, false);
+                    c.stroke_vgrad(rim, 1.0, y, WHITE, 0.16 * k, jy - f, WHITE, 0.0);
+                } else {
+                    c.rrect(x, y, w, h, r, col, 1.0);
+                    if k > 0.0 {
+                        let mid = y + h / 2.0;
+                        c.rect(x, mid, w, (WIN_H - mid).max(0.0), col, 1.0);
+                    } else if view == View::Pill && self.pill_hover {
+                        // like a taskbar button under the cursor
+                        c.rrect(x, y + 3.0, w, h - 6.0, (h - 6.0) / 2.0, WHITE, 0.07);
                     }
                 }
             } else if k > 0.0 {
@@ -1165,20 +1180,6 @@ impl App {
 
 
 
-/// A concave corner of size `f` at (ex, jy): fills the outside of a quarter circle so a shape
-/// standing on a surface curves into it. `dir` -1 for the left side, 1 for the right.
-fn fillet(c: &mut Canvas, ex: f32, jy: f32, f: f32, dir: f32, col: Rgb) {
-    if f < 0.5 {
-        return;
-    }
-    let (cx, cy) = (ex + dir * f, jy - f);
-    let mut pts = vec![(ex, jy)];
-    for i in 0..=12 {
-        let t = i as f32 / 12.0 * std::f32::consts::FRAC_PI_2;
-        pts.push((cx - dir * f * t.cos(), cy + f * t.sin()));
-    }
-    c.poly(&pts, col, 1.0);
-}
 
 /// Taskbar mode: the taskbar's color, read from the screen beside and under the island
 /// (the island itself is excluded from capture, so the readback shows what is behind it).
@@ -1748,6 +1749,7 @@ fn main() -> windows::core::Result<()> {
             mon_rect: RECT::default(),
             tb_color: None,
             tb_sampled: Instant::now() - Duration::from_secs(10),
+            pill_hover: false,
             tb_h: 48.0,
             moving: None,
             shown: false,

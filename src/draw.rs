@@ -2,7 +2,7 @@
 //! (DPI-independent); everything is scaled to physical pixels internally.
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
-use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Transform};
+use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, Point, SpreadMode, Stroke, Transform};
 
 pub type Rgb = [u8; 3];
 pub const WHITE: Rgb = [255, 255, 255];
@@ -46,6 +46,37 @@ impl Canvas {
         paint.anti_alias = true;
         let t = Transform::from_scale(self.scale, self.scale);
         self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
+    }
+
+    /// Paint whose color runs from (c0, a0) at y0 to (c1, a1) at y1, flat beyond.
+    fn vgrad(y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) -> Option<Paint<'static>> {
+        let col = |c: Rgb, a: f32| Color::from_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
+        let shader = LinearGradient::new(
+            Point::from_xy(0.0, y0),
+            Point::from_xy(0.0, y1.max(y0 + 0.5)),
+            vec![GradientStop::new(0.0, col(c0, a0)), GradientStop::new(1.0, col(c1, a1))],
+            SpreadMode::Pad,
+            Transform::identity(),
+        )?;
+        let mut paint = Paint::default();
+        paint.shader = shader;
+        paint.anti_alias = true;
+        Some(paint)
+    }
+
+    /// Fill `path` with a vertical gradient (see `vgrad`).
+    pub fn fill_vgrad(&mut self, path: Option<Path>, y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) {
+        let (Some(path), Some(paint)) = (path, Self::vgrad(y0, c0, a0, y1, c1, a1)) else { return };
+        let t = Transform::from_scale(self.scale, self.scale);
+        self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
+    }
+
+    /// Stroke `path` with a vertical gradient (see `vgrad`).
+    pub fn stroke_vgrad(&mut self, path: Option<Path>, width: f32, y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) {
+        let (Some(path), Some(paint)) = (path, Self::vgrad(y0, c0, a0, y1, c1, a1)) else { return };
+        let t = Transform::from_scale(self.scale, self.scale);
+        let stroke = Stroke { width, ..Default::default() };
+        self.pm.stroke_path(&path, &paint, &stroke, t, None);
     }
 
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgb, a: f32) {
@@ -225,4 +256,29 @@ pub fn tray_icon_bgra(size: u32) -> Vec<u8> {
             [c.blue(), c.green(), c.red(), c.alpha()]
         })
         .collect()
+}
+
+/// A panel standing on a surface at `jy`: rounded top corners `r`, concave corners `f` where
+/// its sides meet the surface, then the surface strip down to `bottom`. With `closed` false,
+/// only the outline from one foot over the top to the other (for a rim).
+pub fn standing_path(x: f32, y: f32, w: f32, jy: f32, bottom: f32, r: f32, f: f32, closed: bool) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    if closed {
+        pb.move_to(x - f, bottom);
+        pb.line_to(x - f, jy);
+        pb.quad_to(x, jy, x, jy - f);
+    } else {
+        pb.move_to(x, jy - f);
+    }
+    pb.line_to(x, y + r);
+    pb.quad_to(x, y, x + r, y);
+    pb.line_to(x + w - r, y);
+    pb.quad_to(x + w, y, x + w, y + r);
+    pb.line_to(x + w, jy - f);
+    if closed {
+        pb.quad_to(x + w, jy, x + w + f, jy);
+        pb.line_to(x + w + f, bottom);
+        pb.close();
+    }
+    pb.finish()
 }

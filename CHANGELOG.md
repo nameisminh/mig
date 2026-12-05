@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.8.0 · Mới nhất
+## Phiên bản 0.8.1 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Bảng mở ở chế độ taskbar đẹp hơn, tan dần vào taskbar thay vì là một khối phẳng.
+
+- **Cải thiện · Bảng mở tan dần vào taskbar**
+  Bảng sáng nhẹ ở trên rồi nhạt dần đúng về màu taskbar ở chỗ nối, nên không còn đường ranh. Viền mảnh và bóng mờ cũng nhạt dần theo, bảng tách khỏi cửa sổ phía sau mà vẫn liền với taskbar.
+
+- **Mới · Sáng lên khi rê chuột**
+  Rê chuột lên island ở taskbar thì nó sáng nhẹ giống nút trên taskbar, để biết là bấm được.
+
+---
+
+## Phiên bản 0.8.0
 
 **5 tháng 12, 2026**
 
