@@ -1,6 +1,6 @@
 # mig
 
-> Bản **v0.13.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.13.1**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 **mig** là một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi ở nút bánh răng ⚙ trong island, hoặc menu khay → Ngôn ngữ).
 
@@ -47,7 +47,7 @@ Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài kh
 - **Lời bài hát:** gửi tên bài, ca sĩ, độ dài bài tới [lrclib.net](https://lrclib.net).
 - **Đổi tiền (tab Hỏi):** gửi mã tiền tệ gốc (ví dụ USD) tới [open.er-api.com](https://open.er-api.com) để lấy tỷ giá, giữ lại 6 giờ. Số tiền không gửi đi.
 - **Tìm kiếm (tab Hỏi):** câu hỏi không trả lời được tại chỗ được mở bằng Google trong trình duyệt, chỉ khi bạn bấm Enter.
-- **Thời tiết:** vị trí theo cấp thành phố lấy từ địa chỉ IP qua [ip-api.com](https://ip-api.com), rồi lấy thời tiết từ [open-meteo.com](https://open-meteo.com).
+- **Thời tiết:** vị trí lấy từ dịch vụ định vị của Windows (nếu bạn bật Settings → Privacy & security → Location); toạ độ được gửi tới [open-meteo.com](https://open-meteo.com) để lấy thời tiết và tới [OpenStreetMap Nominatim](https://nominatim.openstreetmap.org) để biết tên phường / quận. Tắt định vị thì island đoán thành phố theo địa chỉ IP qua [ip-api.com](https://ip-api.com).
 - **Remote điện thoại:** chỉ chạy trong mạng nội bộ, không qua máy chủ nào.
 - **Kiểm tra bản mới:** hỏi [api.github.com](https://api.github.com) bản phát hành mới nhất của mig, lúc mở app và mỗi 12 giờ. Không gửi gì về bạn.
 
@@ -95,7 +95,7 @@ cargo build --release
 | `src/panel.rs` | Bảng 8 tab, viên thuốc cuộc gọi |
 | `src/i18n.rs` | Chữ tiếng Anh / tiếng Việt |
 | `src/lyrics.rs` | Lời bài hát (LRCLIB) |
-| `src/weather.rs` | Thời tiết (Open-Meteo) |
+| `src/weather.rs` | Thời tiết (Open-Meteo), vị trí từ định vị Windows |
 | `src/net.rs` | HTTP GET qua WinHTTP |
 | `src/clip.rs` | Clipboard |
 | `src/shelf.rs` | Kệ file: kéo thả vào / ra |

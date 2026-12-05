@@ -1,4 +1,4 @@
-# Tổng quan — mig v0.13.0
+# Tổng quan — mig v0.13.1
 
 **mig**: Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust (trước v0.12.1 tên là "Rust Dynamic Island"). Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -45,7 +45,8 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Bài đang phát kèm ảnh bìa album (đọc qua `BitmapDecoder`, cắt vuông 96 px, thử lại vài lần nếu app đặt ảnh muộn), lời bài hát chạy theo nhạc, thanh tiến độ.
    - Nút ⏮ ⏯ ⏭. Chạy với mọi app phát nhạc có báo cho Windows: Spotify, trình duyệt, YouTube Music…
 2. **☀️ Thời tiết + lịch**
-   - Nhiệt độ, tình trạng trời, thành phố, cao/thấp trong ngày.
+   - Nhiệt độ, tình trạng trời, nơi bạn ở, cao/thấp trong ngày.
+   - Vị trí: `Geolocator` của Windows (chấp nhận bản định vị cũ tối đa 10 phút, chờ tối đa 15 giây), tên phường / quận từ Nominatim (bỏ tiền tố "Phường", "Quận"…; chỉ hỏi lại khi máy dời quá ~1 km). Định vị tắt hoặc không có kết quả thì dùng ip-api.com.
    - Lịch tháng, tuần bắt đầu từ thứ hai, đánh dấu hôm nay.
 3. **🎚️ Điều khiển nhanh**
    - Âm lượng: kéo thanh trượt, bấm icon loa để tắt tiếng.
@@ -113,7 +114,7 @@ Cài đặt lưu ở `HKCU\Software\RustDynamicIsland` (giữ tên khoá cũ đ�
 | Lời bài hát | Tên bài, ca sĩ, độ dài bài | lrclib.net |
 | Đổi tiền (Hỏi nhanh) | Mã tiền tệ gốc, không gửi số tiền; tỷ giá giữ 6 giờ | open.er-api.com |
 | Tìm kiếm (Hỏi nhanh) | Câu hỏi bạn gõ, chỉ khi bấm Enter và không trả lời được tại chỗ | Google, mở trong trình duyệt |
-| Thời tiết | Địa chỉ IP (để biết thành phố), toạ độ thành phố | ip-api.com, open-meteo.com |
+| Thời tiết | Toạ độ từ định vị Windows (làm tròn 4 chữ số); khi tắt định vị: địa chỉ IP, toạ độ thành phố | open-meteo.com, nominatim.openstreetmap.org (tên phường / quận); ip-api.com khi tắt định vị |
 | Remote điện thoại | Không gửi ra Internet | Chỉ trong mạng nội bộ |
 | Kiểm tra bản mới | Không gửi gì về bạn; lúc mở app và mỗi 12 giờ | api.github.com |
 
@@ -166,7 +167,7 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 | `src/audio.rs` | Âm lượng, loa, mic |
 | `src/notify.rs` | Thông báo Windows |
 | `src/lyrics.rs` | Lời bài hát LRCLIB |
-| `src/weather.rs` | Thời tiết Open-Meteo |
+| `src/weather.rs` | Thời tiết Open-Meteo, định vị Windows + Nominatim |
 | `src/net.rs` | HTTP GET qua WinHTTP |
 | `src/clip.rs` | Đọc / ghi clipboard |
 | `src/shelf.rs` | Kệ file (kéo thả vào / ra) |
@@ -206,6 +207,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.13.1**: thời tiết theo định vị của Windows (tới phường, xã), IP chỉ còn là dự phòng.
 - **v0.13.0**: báo thức đánh răng 23:00, nhắc nghỉ mắt, việc cần làm, tua bài, báo bản mới, icon mig và file `mig.exe`, nhẹ hơn.
 - **v0.12.1**: đổi tên app thành mig; bỏ chữ "notch" và "Dynamic" khỏi giao diện.
 - **v0.12.0**: chỉnh kích thước 100–150 % (mặc định 115 %), lời bài hát co giãn theo từng dòng, thanh âm lượng ở trang nhạc, rê chuột để chuyển trang, nút Xoá hết ở kệ file, notch gọn khi nghỉ.

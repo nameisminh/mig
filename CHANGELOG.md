@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.13.0 · Mới nhất
+## Phiên bản 0.13.1 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Thời tiết giờ đúng chỗ bạn đang ở.
+
+- **Cải thiện · Thời tiết theo vị trí của máy**
+  Island lấy vị trí từ dịch vụ định vị của Windows (Wi-Fi, GPS), chính xác tới phường, xã thay vì chỉ đoán thành phố theo địa chỉ IP. Tên nơi bạn ở hiện ở tab Thời tiết, ví dụ "Phù Liễn". Nếu bạn tắt định vị trong Windows, island quay về đoán theo IP như trước.
+
+---
+
+## Phiên bản 0.13.0
 
 **5 tháng 12, 2026**
 

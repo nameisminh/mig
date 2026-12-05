@@ -1,5 +1,6 @@
-//! Current weather from Open-Meteo (free, no key). Location comes from the public IP
-//! (ip-api.com, city level), so no location permission is needed.
+//! Current weather from Open-Meteo (free, no key). Location: the Windows location service
+//! (Wi-Fi / GPS, street level) when it is on and desktop apps may use it, named with
+//! OpenStreetMap's Nominatim; otherwise the public IP (ip-api.com, city level).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,15 +19,38 @@ pub struct Weather {
 
 pub type Shared = Arc<Mutex<Option<Weather>>>;
 
+type Place = (f64, f64, String);
+
 pub fn spawn() -> Shared {
     let shared: Shared = Arc::new(Mutex::new(None));
     let s = shared.clone();
     std::thread::spawn(move || {
-        let mut loc: Option<(f64, f64, String)> = None;
+        let mut ip_loc: Option<Place> = None;
+        // the last named device position: no new name lookup while the machine stays put
+        let mut named: Option<Place> = None;
         let mut n = 0u32;
         loop {
-            if loc.is_none() || n % 12 == 0 {
-                loc = locate().or(loc);
+            let loc = match device_position() {
+                Some((lat, lon)) => {
+                    let near = named.as_ref().is_some_and(|(a, b, _)| (a - lat).abs() < 0.01 && (b - lon).abs() < 0.01);
+                    if !near {
+                        let name = place_name(lat, lon)
+                            .or_else(|| ip_loc.as_ref().map(|p| p.2.clone()))
+                            .unwrap_or_default();
+                        named = Some((lat, lon, name));
+                    }
+                    let name = named.as_ref().map(|p| p.2.clone()).unwrap_or_default();
+                    Some((lat, lon, name))
+                }
+                None => {
+                    if ip_loc.is_none() || n % 12 == 0 {
+                        ip_loc = locate_ip().or(ip_loc.take());
+                    }
+                    ip_loc.clone()
+                }
+            };
+            if let Some((lat, lon, name)) = &loc {
+                crate::events::log(&format!("weather place: {name} ({lat:.2}, {lon:.2})"));
             }
             let ok = match &loc {
                 Some((lat, lon, city)) => match fetch(*lat, *lon, city) {
@@ -45,7 +69,52 @@ pub fn spawn() -> Shared {
     shared
 }
 
-fn locate() -> Option<(f64, f64, String)> {
+/// Where the machine is, from the Windows location service. None when location is off
+/// (Settings → Privacy & security → Location) or no fix comes within 15 s.
+fn device_position() -> Option<(f64, f64)> {
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator, PositionAccuracy};
+    use windows::Foundation::TimeSpan;
+    let access = Geolocator::RequestAccessAsync().ok()?.join().ok()?;
+    crate::events::log(&format!("location access: {}", access.0));
+    if access != GeolocationAccessStatus::Allowed {
+        return None;
+    }
+    let g = Geolocator::new().ok()?;
+    let _ = g.SetDesiredAccuracy(PositionAccuracy::Default);
+    // a fix up to 10 minutes old is fine; give up after 15 s (TimeSpan counts 100 ns)
+    let age = TimeSpan { duration: 10 * 60 * 10_000_000 };
+    let timeout = TimeSpan { duration: 15 * 10_000_000 };
+    let pos = g.GetGeopositionAsyncWithAgeAndTimeout(age, timeout).ok()?.join().ok()?;
+    let p = pos.Coordinate().ok()?.Point().ok()?.Position().ok()?;
+    Some((p.Latitude, p.Longitude))
+}
+
+/// The district or town at a position ("Kiến An"), from OpenStreetMap.
+fn place_name(lat: f64, lon: f64) -> Option<String> {
+    let lang = if crate::i18n::is_vi() { "vi" } else { "en" };
+    let url = format!(
+        "https://nominatim.openstreetmap.org/reverse?lat={lat:.4}&lon={lon:.4}&format=jsonv2&zoom=12&accept-language={lang}"
+    );
+    let (status, body) = net::get(&url)?;
+    if status != 200 {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let addr = v.get("address")?;
+    let name = ["city_district", "suburb", "town", "village", "county", "city", "state"]
+        .iter()
+        .find_map(|k| addr.get(*k).and_then(|x| x.as_str()))?;
+    Some(short_name(name).to_string())
+}
+
+/// "Phường Kiến An" → "Kiến An", "Thành phố Hải Phòng" → "Hải Phòng".
+fn short_name(name: &str) -> &str {
+    const PREFIXES: [&str; 9] =
+        ["Thành phố ", "Thị xã ", "Thị trấn ", "Phường ", "Quận ", "Huyện ", "Xã ", "Tỉnh ", "City of "];
+    PREFIXES.iter().find_map(|p| name.strip_prefix(p)).filter(|s| !s.is_empty()).unwrap_or(name)
+}
+
+fn locate_ip() -> Option<Place> {
     let (status, body) = net::get("http://ip-api.com/json/?fields=status,lat,lon,city")?;
     if status != 200 {
         return None;
@@ -79,4 +148,16 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
         lo: first("temperature_2m_min")? as f32,
         city: city.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names() {
+        assert_eq!(short_name("Phường Kiến An"), "Kiến An");
+        assert_eq!(short_name("Thành phố Hải Phòng"), "Hải Phòng");
+        assert_eq!(short_name("Hanoi"), "Hanoi");
+    }
 }
