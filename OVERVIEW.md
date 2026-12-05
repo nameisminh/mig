@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.11.0
+# Tổng quan — Rust Dynamic Island v0.12.0
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -24,6 +24,10 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 
 **Kéo sang ngang:** nhấn giữ island đang thu gọn rồi kéo trái/phải. Mỗi chế độ lưu vị trí riêng ở registry (`IslandX`, `TaskbarX`); kéo gần giữa thì tự hít vào chính giữa.
 
+**Rê để chuyển trang:** trong bảng mở, để chuột yên trên một icon tab khoảng 0,26 giây là chuyển sang trang đó.
+
+**Lời bài hát trong viên thuốc:** khi đang phát và có lời đồng bộ, viên thuốc hiện ảnh bìa + dòng lời hiện tại, bề rộng = độ dài dòng + 92 px, trong khoảng 200–360 px, lò xo co giãn theo từng dòng. Ở taskbar, không có lời thì hiện tên bài — ca sĩ; ở mép trên thì về đồng hồ + sóng nhạc.
+
 **Cuộn chuột:** cuộn trên island đang thu gọn để chỉnh âm lượng (2 % mỗi nấc). Giữ Shift khi cuộn để chuyển bài (một bài mỗi nấc đầy, cộng dồn cho touchpad).
 
 **Ẩn khỏi ảnh chụp:** mặc định island dùng `WDA_EXCLUDEFROMCAPTURE` nên không lọt vào ảnh chụp, video quay hay chia sẻ màn hình. Menu khay → "Hiện trong ảnh chụp và quay màn hình" chuyển sang `WDA_NONE` (registry `ShowInCapture`); khi đó island ngừng đọc màu taskbar lúc bảng đang mở, vì ảnh đọc được sẽ chứa chính bảng.
@@ -37,6 +41,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 1. **🏠 Chính**
    - Giờ, ngày, % pin (laptop).
    - Pin thiết bị Bluetooth (tai nghe, chuột, bàn phím): máy yếu nhất hiện cạnh ngày, kèm "+N" nếu còn máy khác. Dưới 20 % thì chữ đỏ và island nhắc một lần.
+   - Thanh âm lượng cạnh nút ⏮ ⏯ ⏭ (bấm icon loa để tắt tiếng).
    - Bài đang phát kèm ảnh bìa album (đọc qua `BitmapDecoder`, cắt vuông 96 px, thử lại vài lần nếu app đặt ảnh muộn), lời bài hát chạy theo nhạc, thanh tiến độ.
    - Nút ⏮ ⏯ ⏭. Chạy với mọi app phát nhạc có báo cho Windows: Spotify, trình duyệt, YouTube Music…
 2. **☀️ Thời tiết + lịch**
@@ -57,7 +62,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
 5. **📁 Kệ file**
    - Thả file vào island để để tạm, rồi kéo ra Explorer, Discord, trình duyệt…
-   - Chỉ lưu đường dẫn, tối đa 8 file. Di chuột lên file để hiện nút ✕ xoá.
+   - Chỉ lưu đường dẫn, tối đa 8 file. Di chuột lên file để hiện nút ✕ xoá, nút "Xoá hết" để dọn cả kệ.
 6. **📱 Điện thoại**
    - Bật lên rồi quét QR bằng camera điện thoại. Điện thoại phải chung Wi-Fi với máy tính.
    - Trang web trên điện thoại có:
@@ -72,6 +77,8 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Trả lời tại chỗ: giờ, ngày; phép tính (+ - * / ^ %, ngoặc, "của", "x", "÷", dấu phẩy thập phân hoặc phân cách hàng nghìn); đổi tiền (USD, VND, EUR, JPY, KRW, CNY, GBP, THB, SGD, AUD, TWD, hậu tố k / tr).
    - Câu khác: mở tìm kiếm Google trong trình duyệt.
 8. **⚙️ Cài đặt** (nút bánh răng cuối thanh tab)
+   - Kích thước: 100 / 115 / 130 / 150 % (mặc định 115 %, registry `UiScale`). Nhân thẳng vào tỉ lệ DPI của canvas nên mọi thứ (chữ, bảng, viên thuốc) to lên, đổi là áp dụng ngay. Ở chế độ taskbar, tỉ lệ bị giới hạn để viên thuốc vẫn nằm gọn trong taskbar (taskbar 48 px thì tối đa khoảng 123 %).
+   - Notch gọn khi nghỉ (registry `Minimal`): lúc nghỉ viên thuốc chỉ rộng 72 px với đôi mắt, không có đồng hồ.
    - Ngôn ngữ: English / Tiếng Việt.
    - Vị trí: mép trên / taskbar (có animation chuyển như nút ở tab Điều khiển nhanh).
    - Công tắc: hiện thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình.
@@ -190,6 +197,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.12.0**: chỉnh kích thước 100–150 % (mặc định 115 %), lời bài hát co giãn theo từng dòng, thanh âm lượng ở trang nhạc, rê chuột để chuyển trang, nút Xoá hết ở kệ file, notch gọn khi nghỉ.
 - **v0.11.0**: nút bánh răng mở trang Cài đặt ngay trong island (ngôn ngữ, vị trí, thông báo, khởi động cùng Windows, hiện khi quay màn hình, kiểu và màu mắt).
 - **v0.10.2**: sửa lỗi viên thuốc tự phóng to thu nhỏ liên tục khi để chuột ở đầu viên thuốc.
 - **v0.10.1**: tuỳ chọn cho island hiện trong ảnh chụp / video quay, emoji và biểu tượng trong chữ không còn thành ô vuông.

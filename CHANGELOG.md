@@ -10,7 +10,33 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.11.0 · Mới nhất
+## Phiên bản 0.12.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Island to hơn, chữ dễ đọc hơn, và chỉnh được kích thước theo ý bạn.
+
+- **Mới · Chỉnh kích thước**
+  Trang Cài đặt có mục Kích thước: 100 %, 115 %, 130 %, 150 %. Mặc định giờ là 115 % nên chữ và các nút to hơn trước. Đổi là thấy ngay, không cần khởi động lại. Ở chế độ taskbar, island tự giới hạn để vẫn nằm gọn trong taskbar.
+
+- **Mới · Lời bài hát co giãn theo từng dòng**
+  Khi đang phát nhạc có lời, viên thuốc hiện dòng lời đang hát và dài ra hay ngắn lại vừa đúng từng dòng, cả ở mép trên lẫn taskbar.
+
+- **Mới · Âm lượng ngay trong trang nhạc**
+  Tab Chính có thanh âm lượng cạnh nút ⏮ ⏯ ⏭. Kéo để chỉnh, bấm icon loa để tắt tiếng.
+
+- **Mới · Rê chuột để chuyển trang**
+  Trong bảng mở, để chuột lên một icon tab chốc lát là chuyển sang trang đó, không cần bấm.
+
+- **Mới · Xoá hết kệ file**
+  Kệ file có nút "Xoá hết" để dọn mọi file một lần.
+
+- **Mới · Notch gọn khi nghỉ**
+  Bật trong Cài đặt: lúc không phát nhạc, island thu nhỏ chỉ còn đôi mắt, không hiện đồng hồ.
+
+---
+
+## Phiên bản 0.11.0
 
 **5 tháng 12, 2026**
 

@@ -18,6 +18,8 @@ pub const T_PHONE: u8 = 5;
 pub const T_ASK: u8 = 6;
 /// the gear at the end of the tab bar
 pub const T_SETTINGS: u8 = 7;
+/// size setting choices, percent
+pub const SIZES: [u32; 4] = [100, 115, 130, 150];
 
 const PAD: f32 = 22.0;
 const TOP_BAR: f32 = 60.0;
@@ -61,6 +63,8 @@ pub enum Hit {
     ClipClear,
     Shelf(u32),
     ShelfDel(u32),
+    /// empty the shelf
+    ShelfClear,
     Phone,
     CallMute,
     /// the Ask box: click to type
@@ -85,6 +89,9 @@ pub enum Setting {
     Capture,
     EyeStyle(usize),
     EyeColor(usize),
+    /// index into SIZES
+    Size(usize),
+    Minimal,
 }
 
 impl Hit {
@@ -139,6 +146,8 @@ pub struct Ctx<'a> {
     pub taskbar: bool,
     /// settings page: notifications on, start with Windows, shown in captures
     pub settings: (bool, bool, bool),
+    /// settings page: size in percent, minimal notch
+    pub ui: (u32, bool),
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
@@ -248,8 +257,18 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
         c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.5);
     }
     let cy = y + 222.0;
-    let mid = x + w / 2.0;
-    for (cmd, bx) in [(MediaCmd::Prev, mid - 76.0), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + 76.0)] {
+    // volume right in the music page: speaker to mute, slider to set
+    let muted = cx.audio.muted;
+    let (vx, vw) = (x + w - 104.0, 76.0);
+    slider(c, cx, vx, cy, vw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
+    let sx = x + w - 12.0;
+    if cx.hover == Some(Hit::VolumeMute) {
+        c.circle(sx, cy, 15.0, WHITE, a * 0.12);
+    }
+    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", sx, cy, 15.0, if muted { RED } else { WHITE }, a * 0.85);
+    hits.add(sx - 16.0, cy - 16.0, 32.0, 32.0, Hit::VolumeMute);
+    let mid = x + (w - 112.0) / 2.0;
+    for (cmd, bx) in [(MediaCmd::Prev, mid - 58.0), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + 58.0)] {
         if cx.hover == Some(Hit::Media(cmd)) {
             c.circle(bx, cy, 22.0, WHITE, a * 0.15);
         }
@@ -496,7 +515,16 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         }
     }
     let s = tr("Drag a file out to use it · phone can download", "Kéo file ra để dùng · điện thoại tải được");
-    c.text(s, x + w / 2.0, y + h - 10.0, 11.0, 0.5, 0.5, WHITE, a * 0.4);
+    let s = c.fit(s, 11.0, w - 84.0);
+    c.text(&s, x, y + h - 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+    // clear the whole shelf in one tap
+    let label = tr("Clear all", "Xoá hết");
+    let bw = c.text_width(label, 11.0) + 20.0;
+    let (bx, by) = (x + w - bw, y + h - 21.0);
+    let hov = cx.hover == Some(Hit::ShelfClear);
+    c.rrect(bx, by, bw, 22.0, 11.0, RED, a * if hov { 0.36 } else { 0.22 });
+    c.text(label, bx + bw / 2.0, by + 11.0, 11.0, 0.5, 0.5, [255, 140, 130], a);
+    hits.add(bx, by, bw, 22.0, Hit::ShelfClear);
 }
 
 fn ext_color(name: &str) -> Rgb {
@@ -672,13 +700,20 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
 fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let vi = i18n::is_vi();
     let (notif, autostart, capture) = cx.settings;
-    let row_h = 34.0;
+    let row_h = 28.0;
     let right = x + w;
     let mut ry = y + 2.0;
     let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
 
     label(c, tr("Language", "Ngôn ngữ"), ry);
     segments(c, cx, right, ry + row_h / 2.0, 62.0, &[("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))], Setting::Lang(vi), a, hits);
+    ry += row_h;
+
+    label(c, tr("Size", "Kích thước"), ry);
+    let sizes: Vec<(String, Setting)> = SIZES.iter().enumerate().map(|(i, p)| (format!("{p}%"), Setting::Size(i))).collect();
+    let sizes: Vec<(&str, Setting)> = sizes.iter().map(|(t, s)| (t.as_str(), *s)).collect();
+    let chosen = SIZES.iter().position(|p| *p == cx.ui.0).unwrap_or(1);
+    segments(c, cx, right, ry + row_h / 2.0, 48.0, &sizes, Setting::Size(chosen), a, hits);
     ry += row_h;
 
     label(c, tr("Position", "Vị trí"), ry);
@@ -690,6 +725,7 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
         (tr("Show notifications", "Hiện thông báo"), notif, Setting::Notif),
         (tr("Start with Windows", "Khởi động cùng Windows"), autostart, Setting::Autostart),
         (tr("Show in screen recordings", "Hiện khi chụp / quay màn hình"), capture, Setting::Capture),
+        (tr("Minimal notch when idle", "Notch gọn khi nghỉ (chỉ có mắt)"), cx.ui.1, Setting::Minimal),
     ] {
         label(c, text, ry);
         switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);

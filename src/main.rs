@@ -72,7 +72,10 @@ const PILL_IDLE_W: f32 = 120.0;
 const PILL_MUSIC_W: f32 = 190.0;
 const PILL_CALL_W: f32 = 210.0;
 const PILL_CTRL_W: f32 = 170.0; // hover: media buttons
-const PILL_TB_MUSIC_W: f32 = 300.0; // taskbar mode while playing: cover + lyric line
+const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
+// a lyric line in the pill: as wide as the line, within these
+const PILL_LINE_MIN: f32 = 200.0;
+const PILL_LINE_MAX: f32 = 360.0;
 const FOCUS: Duration = Duration::from_secs(25 * 60);
 const BREAK: Duration = Duration::from_secs(5 * 60);
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
@@ -235,6 +238,10 @@ struct App {
     tb_color: Option<Rgb>, // taskbar mode: the taskbar color the island blends into
     tb_light: bool,        // ... and it is a light one: dark content, floating panel card
     tb_sampled: Instant,
+    ui_scale: f32, // size setting: 1.0 .. 1.5 on top of the display scale
+    minimal: bool, // minimal notch: only the eyes while idle
+    line_w: Option<f32>, // pill width that fits the current lyric line
+    tab_hover: Option<(u8, Instant)>, // cursor resting on a tab icon since: switches to it
     capture: bool, // shown in screenshots, recordings and screen sharing (off: excluded)
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
@@ -539,6 +546,11 @@ impl App {
             }
             Hit::Dock => self.set_taskbar(!self.taskbar),
             Hit::Set(s) => self.apply_setting(s),
+            Hit::ShelfClear => {
+                for it in shelf::items() {
+                    shelf::remove(it.id);
+                }
+            }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
             Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
@@ -804,7 +816,12 @@ impl App {
             let _ = GetMonitorInfoW(mon, &mut mi);
             let (mut dx, mut dy) = (96u32, 96u32);
             let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            let scale = dx as f32 / 96.0;
+            let dpi = dx as f32 / 96.0;
+            // the size setting scales everything; in the taskbar the pill must still fit inside it
+            let tb_log = (mi.rcMonitor.bottom - mi.rcWork.bottom) as f32 / dpi;
+            let tb_log = if tb_log >= 24.0 { tb_log } else { 48.0 };
+            let ui = if self.taskbar { self.ui_scale.min(((tb_log - 6.0) / PILL_H).max(1.0)) } else { self.ui_scale };
+            let scale = dpi * ui;
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.canvas.resize(WIN_W, WIN_H, scale);
                 if let Some((bmp, bits)) = make_dib(self.dib_dc, &self.canvas) {
@@ -1127,13 +1144,41 @@ impl App {
         }
         self.ctrl_on = self.hover_since.is_some_and(|t| t.elapsed() > Duration::from_millis(350));
         let playing_now = info.media.as_ref().is_some_and(|m| m.playing);
-        self.tb_line = if self.taskbar && playing_now && !self.ctrl_on {
+        // the current lyric line rides in the pill (taskbar: the title when there is none)
+        self.tb_line = if playing_now && !self.ctrl_on {
             let lyric = self.lyric_lines(&info).map(|l| l.0).filter(|l| l != "\u{266a}");
             let m = info.media.as_ref().unwrap();
-            Some(lyric.unwrap_or_else(|| if m.artist.is_empty() { m.title.clone() } else { format!("{} \u{2014} {}", m.title, m.artist) }))
+            if self.taskbar {
+                Some(lyric.unwrap_or_else(|| if m.artist.is_empty() { m.title.clone() } else { format!("{} \u{2014} {}", m.title, m.artist) }))
+            } else {
+                lyric
+            }
         } else {
             None
         };
+        // the pill fits each line; with the buttons up it keeps the width it had
+        if let Some(l) = &self.tb_line {
+            self.line_w = Some((42.0 + self.canvas.text_width(l, 13.0) + 50.0).clamp(PILL_LINE_MIN, PILL_LINE_MAX));
+        } else if !self.ctrl_on || !playing_now {
+            self.line_w = None;
+        }
+        // resting on a tab icon switches to that page
+        if self.open {
+            match self.hovered() {
+                Some(Hit::Tab(t)) if t != self.tab => match self.tab_hover {
+                    Some((h, since)) if h == t => {
+                        if since.elapsed() > Duration::from_millis(260) {
+                            self.tab = t;
+                            self.slider = None;
+                            self.tab_hover = None;
+                            self.dirty = true;
+                        }
+                    }
+                    _ => self.tab_hover = Some((t, Instant::now())),
+                },
+                _ => self.tab_hover = None,
+            }
+        }
         self.step_timer();
         let dots = info.mic as u8 + info.cam as u8;
         let (target_view, target) = if self.switch.is_some() {
@@ -1153,10 +1198,10 @@ impl App {
             let playing = info.media.as_ref().is_some_and(|m| m.playing);
             // the wide taskbar music pill keeps its width when the buttons come up, so it never
             // shrinks out from under the cursor (which would drop the hover and grow it back, in a loop)
-            let base = if self.taskbar && playing {
-                PILL_TB_MUSIC_W
-            } else if playing {
-                PILL_MUSIC_W
+            let base = if playing {
+                self.line_w.unwrap_or(PILL_MUSIC_W)
+            } else if self.minimal && self.timer.is_none() && !eyes::off() {
+                PILL_MIN_W
             } else {
                 PILL_IDLE_W
             };
@@ -1396,7 +1441,7 @@ impl App {
                     let playing = info.media.as_ref().is_some_and(|m| m.playing);
                     let eyes = (!playing && !eyes::off()).then(|| self.eyes());
                     let timer = self.timer_left();
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), timer };
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), timer, minimal: self.minimal };
                     draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
                 }
                 View::Call | View::Square => {
@@ -1417,6 +1462,7 @@ impl App {
                         } else {
                             (false, false, false)
                         },
+                        ui: ((self.ui_scale * 100.0).round() as u32, self.minimal),
                         timer: self.timer_left(),
                         ask: (&self.ask_text, &self.ask_answer, self.ask_focus),
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
@@ -1514,6 +1560,16 @@ impl App {
             Setting::EyeColor(i) => {
                 eyes::set_color(i);
                 self.last_key.clear();
+            }
+            Setting::Size(i) => {
+                let pct = panel::SIZES[i];
+                self.ui_scale = pct as f32 / 100.0;
+                reg::set_dword(reg::SETTINGS, "UiScale", pct);
+                self.place();
+            }
+            Setting::Minimal => {
+                self.minimal = !self.minimal;
+                reg::set_bool("Minimal", self.minimal);
             }
         }
         self.dirty = true;
@@ -1643,6 +1699,8 @@ struct PillOpts<'a> {
     line: Option<&'a str>,
     /// Pomodoro: seconds left and whether it is a focus (not a break) round
     timer: Option<(u64, bool)>,
+    /// minimal notch: the idle eyes alone, no clock
+    minimal: bool,
 }
 
 const TIMER_FOCUS: Rgb = [255, 159, 10];
@@ -1706,6 +1764,7 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
         }
         None => match o.eyes {
             // idle: the eyes on the left, the clock beside them
+            Some(e) if o.minimal && o.timer.is_none() => eyes::draw(c, e, (x + right) / 2.0, cy, a),
             Some(e) => {
                 eyes::draw(c, e, x + 30.0, cy, a);
                 c.text(&clock, (x + 48.0 + right - 8.0) / 2.0, cy, 14.0, 0.5, 0.5, clock_col, a);
@@ -2235,6 +2294,10 @@ fn main() -> windows::core::Result<()> {
             tb_light: false,
             tb_sampled: Instant::now() - Duration::from_secs(10),
             capture: reg::get_bool("ShowInCapture", false),
+            ui_scale: reg::get_dword(reg::SETTINGS, "UiScale").unwrap_or(115).clamp(100, 150) as f32 / 100.0,
+            minimal: reg::get_bool("Minimal", false),
+            line_w: None,
+            tab_hover: None,
             pill_hover: false,
             tb_row: Vec::new(),
             tb_row_x0: 0,
