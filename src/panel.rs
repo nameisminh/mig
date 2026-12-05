@@ -36,6 +36,7 @@ const IC_MUTE: char = '\u{E74F}';
 const IC_X: char = '\u{E711}';
 const IC_TRASH: char = '\u{E74D}';
 const IC_HEADSET: char = '\u{E7F6}';
+const IC_TASKBAR: char = '\u{E7C4}'; // Task View
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -56,6 +57,8 @@ pub enum Hit {
     ShelfDel(u32),
     Phone,
     CallMute,
+    /// switch between the top edge and the taskbar
+    Dock,
 }
 
 impl Hit {
@@ -102,6 +105,8 @@ pub struct Ctx<'a> {
     pub bright: Option<f32>,
     /// Which slider (Hit::Volume / Hit::Bright) is shown on the controls tab.
     pub slider: Option<Hit>,
+    /// island lives in the taskbar (opens upward) instead of the top edge
+    pub taskbar: bool,
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
@@ -294,7 +299,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     let bright_label = cx.bright.map(pct).unwrap_or_else(|| tr("Brightness", "Độ sáng").into());
 
     // a grid of round buttons, 4 per row; free cells are room for more controls
-    let btns: [(Hit, char, &str, String, bool, Rgb); 6] = [
+    let btns: [(Hit, char, &str, String, bool, Rgb); 7] = [
         (Hit::VolumeBtn, if muted { IC_MUTE } else { IC_VOL }, "V", vol_label, cx.slider == Some(Hit::Volume), WHITE),
         (Hit::BrightBtn, IC_SUN, "B", bright_label, cx.slider == Some(Hit::Bright), WHITE),
         (
@@ -308,6 +313,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối").into(), cx.dark, [94, 92, 230]),
         (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp").into(), false, WHITE),
         (Hit::Record, IC_RECORD, "R", tr("Record", "Quay").into(), false, WHITE),
+        (Hit::Dock, IC_TASKBAR, "T", tr("Taskbar", "Taskbar").into(), cx.taskbar, WHITE),
     ];
     let size = 56.0;
     let col_w = w / 4.0;

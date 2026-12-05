@@ -1,6 +1,6 @@
 # Rust Dynamic Island
 
-> Bản **v0.4.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.5.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
@@ -23,6 +23,7 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
   - ⇪ Bật / tắt Caps Lock, đổi ngôn ngữ bàn phím
   - 🔔 Thông báo mới của Windows (Discord, Messenger, Mail…). Tắt được trong menu khay.
   - V/E của bộ gõ [MingKey](https://github.com/nameisminh/mingkey) (khi MingKey gửi tín hiệu `MingKey.Mode`)
+- **Chế độ taskbar:** đặt island vào khoảng trống của taskbar ở đáy màn hình, bảng mở lên trên. Chuyển qua lại với mép trên bằng nút **Taskbar** trong tab Điều khiển nhanh hoặc menu khay → "Đặt island trong taskbar". Mỗi chế độ nhớ vị trí riêng.
 - **Kéo island sang ngang:** nhấn giữ viên thuốc rồi kéo sang trái/phải để nó không che tab trình duyệt. Vị trí được nhớ; kéo lại gần giữa thì nó tự hít vào chính giữa.
 - **Không lọt vào ảnh chụp / quay / chia sẻ màn hình:** island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên).
 - **Bấm xuyên qua island:** giữ **Ctrl** khi chuột đang ở trên island thì nó mờ đi và cho bấm xuyên qua, tiện để đóng tab trình duyệt hay bấm thứ nằm phía sau. Đưa chuột ra chỗ khác thì island hiện lại.
@@ -31,7 +32,7 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
 - **Chọn màn hình:** dùng nhiều màn hình thì chọn island nằm trên màn hình nào trong menu khay → Màn hình. Độ sáng và tự ẩn toàn màn hình theo đúng màn hình đó.
 - **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại.
 - **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn.
-- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
+- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Đặt island trong taskbar, Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
 - Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
 
 ## Quyền riêng tư

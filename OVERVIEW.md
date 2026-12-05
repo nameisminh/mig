@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.4.0
+# Tổng quan — Rust Dynamic Island v0.5.0
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn). Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -20,7 +20,9 @@ Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên 
 
 Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu lại.
 
-**Kéo sang ngang:** nhấn giữ island đang thu gọn rồi kéo trái/phải. Vị trí lưu ở registry (`IslandX`); kéo gần giữa thì tự hít vào chính giữa.
+**Chế độ taskbar:** island nằm trong khoảng trống của taskbar ở đáy màn hình và mở lên trên. Bật/tắt bằng nút Taskbar ở tab Điều khiển nhanh hoặc menu khay; lưu ở registry (`Taskbar`). Lần đầu, island đứng ở khoảng 1/4 bề ngang từ trái (chỗ trống bên trái các icon). Island tự đưa mình lên trên taskbar mỗi khi taskbar được bấm.
+
+**Kéo sang ngang:** nhấn giữ island đang thu gọn rồi kéo trái/phải. Mỗi chế độ lưu vị trí riêng ở registry (`IslandX`, `TaskbarX`); kéo gần giữa thì tự hít vào chính giữa.
 
 **Ẩn khỏi ảnh chụp:** island dùng `WDA_EXCLUDEFROMCAPTURE` nên không lọt vào ảnh chụp, video quay hay chia sẻ màn hình.
 
@@ -43,6 +45,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Chế độ tối/sáng của Windows.
    - Chụp màn hình: lưu PNG vào `Pictures\Screenshots` và copy vào clipboard.
    - Quay màn hình: mở trình quay của Snipping Tool (Win + Shift + R).
+   - Taskbar: chuyển island giữa mép trên và taskbar.
 4. **📋 Clipboard**
    - 7 đoạn chữ copy gần nhất. Bấm một dòng để copy lại.
    - Chỉ giữ trong RAM.
@@ -66,6 +69,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 - **Bấm phải:** mở menu gồm
   - Ẩn island
   - Hiện thông báo
+  - Đặt island trong taskbar
   - Màn hình (chỉ hiện khi có nhiều màn hình): chọn island nằm trên màn hình nào
   - Khởi động cùng Windows
   - Ngôn ngữ (English / Tiếng Việt)
@@ -164,6 +168,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.5.0**: chế độ taskbar, chuyển qua lại với mép trên.
 - **v0.4.0**: pin thiết bị Bluetooth, chọn màn hình, bỏ thanh thông số CPU/GPU/RAM.
 - **v0.3.0**: tự ẩn khi chơi game, nhận cả game dạng cửa sổ; thanh CPU/GPU thành tuỳ chọn.
 - **v0.2.0**: kéo island sang ngang, giữ Ctrl để bấm xuyên qua, ẩn khỏi ảnh chụp, tab Điều khiển nhanh dạng lưới nút, sửa lỗi độ sáng.

@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.4.0 · Mới nhất
+## Phiên bản 0.5.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Island giờ có thể nằm gọn trong taskbar và mở lên trên, chuyển qua lại với mép trên chỉ bằng một nút.
+
+- **Mới · Chế độ taskbar**
+  Island nằm trong khoảng trống của taskbar ở đáy màn hình, bấm vào thì bảng mở lên trên. Mọi thứ vẫn như cũ: nhạc, hoạt động, kéo sang ngang, giữ Ctrl để bấm xuyên qua.
+
+- **Mới · Chuyển giữa mép trên và taskbar**
+  Bấm nút Taskbar trong tab Điều khiển nhanh, hoặc chọn "Đặt island trong taskbar" trong menu khay. Mỗi chế độ nhớ vị trí riêng của nó.
+
+---
+
+## Phiên bản 0.4.0
 
 **5 tháng 12, 2026**
 

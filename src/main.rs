@@ -212,6 +212,8 @@ struct App {
     peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
     offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
     moving: Option<(i32, f32, bool)>, // dragging the island: start cursor x (screen), start offset, moved yet
+    taskbar: bool, // taskbar mode: the island lives in the taskbar and opens upward
+    tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
     fs_checked: Instant,
     notif_on: Arc<AtomicBool>,
@@ -236,7 +238,13 @@ impl App {
     /// Current island rect (logical): x, y, w, h.
     fn shape(&self) -> (f32, f32, f32, f32) {
         let (w, h) = (self.w.pos.max(20.0), self.h.pos.max(20.0));
-        ((WIN_W - w) / 2.0, TOP, w, h)
+        if self.taskbar {
+            // sits centered in the taskbar and grows upward from there
+            let bottom = (WIN_H - self.tb_h / 2.0 + PILL_H / 2.0).min(WIN_H - 2.0);
+            ((WIN_W - w) / 2.0, bottom - h, w, h)
+        } else {
+            ((WIN_W - w) / 2.0, TOP, w, h)
+        }
     }
 
     fn contains(&self, p: (f32, f32), pad: f32) -> bool {
@@ -328,7 +336,7 @@ impl App {
                 let _ = ReleaseCapture();
             }
             if moved {
-                reg::set_dword(reg::SETTINGS, "IslandX", self.offset_x.round() as i32 as u32);
+                self.save_offset();
                 return; // a drag, not a click: don't open
             }
         }
@@ -368,6 +376,7 @@ impl App {
                 self.tab = t;
                 self.slider = None;
             }
+            Hit::Dock => self.set_taskbar(!self.taskbar),
             Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
             Hit::BrightBtn => self.toggle_slider(Hit::Bright),
             Hit::Media(c) => {
@@ -551,7 +560,45 @@ impl App {
         });
     }
 
-    /// Put the window at the top of the chosen monitor (primary by default), at that monitor's DPI.
+    /// Registry value holding the sideways position of the current mode.
+    fn offset_key(&self) -> &'static str {
+        if self.taskbar { "TaskbarX" } else { "IslandX" }
+    }
+
+    fn save_offset(&self) {
+        reg::set_dword(reg::SETTINGS, self.offset_key(), self.offset_x.round() as i32 as u32);
+    }
+
+    /// Saved sideways position for the current mode; NaN = not set yet (place() picks a default).
+    fn load_offset(&self) -> f32 {
+        reg::get_dword(reg::SETTINGS, self.offset_key()).map(|v| v as i32 as f32).unwrap_or(f32::NAN)
+    }
+
+    /// Switch between the island at the top edge and the island inside the taskbar.
+    fn set_taskbar(&mut self, on: bool) {
+        if on == self.taskbar {
+            return;
+        }
+        self.save_offset();
+        self.taskbar = on;
+        reg::set_bool("Taskbar", on);
+        self.offset_x = self.load_offset();
+        self.open = false;
+        self.act = None;
+        self.place();
+    }
+
+    /// Taskbars win the z-order when clicked; put the island back on top of it.
+    fn raise_over_taskbar(&self) {
+        if self.taskbar && self.shown {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    /// Put the window on the chosen monitor (primary by default), at that monitor's DPI:
+    /// along the top edge, or over the taskbar at the bottom in taskbar mode.
     fn place(&mut self) {
         unsafe {
             let mon = monitors::pick();
@@ -572,11 +619,20 @@ impl App {
             }
             let (pw, ph) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
             let r = mi.rcMonitor;
+            let mon_w = (r.right - r.left) as f32 / scale;
+            // taskbar height = what the work area leaves at the bottom (48 when it auto-hides)
+            let tb = (r.bottom - mi.rcWork.bottom) as f32 / scale;
+            self.tb_h = if tb >= 24.0 { tb } else { 48.0 };
+            if self.offset_x.is_nan() {
+                // first time in taskbar mode: the empty stretch left of the centered icons
+                self.offset_x = if self.taskbar { -mon_w / 4.0 } else { 0.0 };
+            }
             // keep the open square on the monitor wherever the island was dragged
-            let max_off = (((r.right - r.left) as f32 / scale - SQUARE.0) / 2.0 - 8.0).max(0.0);
+            let max_off = ((mon_w - SQUARE.0) / 2.0 - 8.0).max(0.0);
             self.offset_x = self.offset_x.clamp(-max_off, max_off);
             let x = r.left + (r.right - r.left - pw) / 2 + (self.offset_x * scale).round() as i32;
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, r.top, pw, ph, SWP_NOACTIVATE);
+            let y = if self.taskbar { r.bottom - ph } else { r.top };
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE);
             self.last_key.clear(); // force a redraw
         }
     }
@@ -587,6 +643,7 @@ impl App {
             return;
         }
         self.fs_checked = Instant::now();
+        self.raise_over_taskbar();
         if self.games_at.elapsed() > Duration::from_secs(60) {
             self.games = reg::game_exes();
             self.games_at = Instant::now();
@@ -835,6 +892,7 @@ impl App {
                         volume: self.vol_drag.unwrap_or(audio.level),
                         bright: controls::brightness(),
                         slider: self.slider,
+                        taskbar: self.taskbar,
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
@@ -901,7 +959,10 @@ impl App {
     fn tray_menu(&mut self) {
         let notif = self.notif_on.load(Ordering::Relaxed);
         let mons = monitors::list();
-        let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(), monitors: monitors::menu_items(&mons) };
+        let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(),
+            taskbar: self.taskbar,
+            monitors: monitors::menu_items(&mons),
+        };
         match tray::menu(self.hwnd, &st) {
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
             tray::CMD_NOTIF => {
@@ -915,6 +976,7 @@ impl App {
                 self.last_key.clear();
             }
             tray::CMD_AUTOSTART => reg::set_autostart(!reg::autostart()),
+            tray::CMD_TASKBAR => self.set_taskbar(!self.taskbar),
             tray::CMD_QUIT => unsafe {
                 let _ = DestroyWindow(self.hwnd);
             },
@@ -1304,7 +1366,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_CAPTURECHANGED => with_app(|a| {
             // our own ReleaseCapture in on_up comes here too, after `moving` was taken
             if a.moving.take().is_some_and(|m| m.2) {
-                reg::set_dword(reg::SETTINGS, "IslandX", a.offset_x.round() as i32 as u32);
+                a.save_offset();
             }
             a.dragging = None;
             a.vol_drag = None;
@@ -1447,7 +1509,12 @@ fn main() -> windows::core::Result<()> {
             games_at: Instant::now() - Duration::from_secs(3600),
             click_through: false,
             peek: false,
-            offset_x: reg::get_dword(reg::SETTINGS, "IslandX").map(|v| v as i32 as f32).unwrap_or(0.0),
+            offset_x: {
+                let key = if reg::get_bool("Taskbar", false) { "TaskbarX" } else { "IslandX" };
+                reg::get_dword(reg::SETTINGS, key).map(|v| v as i32 as f32).unwrap_or(f32::NAN)
+            },
+            taskbar: reg::get_bool("Taskbar", false),
+            tb_h: 48.0,
             moving: None,
             shown: false,
             fs_checked: Instant::now() - Duration::from_secs(1),
