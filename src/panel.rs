@@ -8,7 +8,7 @@ use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
-pub const TABS: u8 = 8;
+pub const TABS: u8 = 9;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -16,8 +16,10 @@ pub const T_CLIP: u8 = 3;
 pub const T_SHELF: u8 = 4;
 pub const T_PHONE: u8 = 5;
 pub const T_ASK: u8 = 6;
+/// alarm, break reminder and to-do list
+pub const T_TODO: u8 = 7;
 /// the gear at the end of the tab bar
-pub const T_SETTINGS: u8 = 7;
+pub const T_SETTINGS: u8 = 8;
 /// size setting choices, percent
 pub const SIZES: [u32; 4] = [100, 115, 130, 150];
 
@@ -51,6 +53,8 @@ pub enum Hit {
     Tab(u8),
     Media(MediaCmd),
     Volume,
+    /// the progress bar on the home tab: drag or click to jump
+    Seek,
     VolumeMute,
     VolumeBtn,
     Bright,
@@ -75,6 +79,16 @@ pub enum Hit {
     Dock,
     /// a control on the settings page
     Set(Setting),
+    /// reminders tab: the alarm switch, its time - / +, a break interval, the to-do box,
+    /// ticking / deleting a to-do
+    AlarmToggle,
+    AlarmStep(bool),
+    Break(u32),
+    TodoField,
+    TodoToggle(usize),
+    TodoDel(usize),
+    /// settings: download the newer release
+    Update,
 }
 
 /// What a control on the settings page changes.
@@ -96,7 +110,7 @@ pub enum Setting {
 
 impl Hit {
     pub fn is_slider(self) -> bool {
-        matches!(self, Hit::Volume | Hit::Bright)
+        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek)
     }
 }
 
@@ -138,6 +152,8 @@ pub struct Ctx<'a> {
     pub bright: Option<f32>,
     /// Which slider (Hit::Volume / Hit::Bright) is shown on the controls tab.
     pub slider: Option<Hit>,
+    /// dragging the progress bar: where it will jump to (0..1)
+    pub seek: Option<f32>,
     /// island lives in the taskbar (opens upward) instead of the top edge
     /// Pomodoro: seconds left, focus round
     pub timer: Option<(u64, bool)>,
@@ -148,6 +164,13 @@ pub struct Ctx<'a> {
     pub settings: (bool, bool, bool),
     /// settings page: size in percent, minimal notch
     pub ui: (u32, bool),
+    /// settings page: a newer release of mig, if any
+    pub update: Option<String>,
+    /// reminders: the alarm (on, minutes), break interval, to-dos, the to-do being typed + focus
+    pub alarm: (bool, u32),
+    pub break_every: u32,
+    pub todos: &'a [crate::remind::Todo],
+    pub todo: (&'a str, bool),
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
@@ -167,7 +190,7 @@ fn ic(c: &mut Canvas, code: char, fallback: &str, x: f32, y: f32, px: f32, col: 
 
 pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     // tab bar
-    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_GEAR, "*")];
+    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (crate::remind::IC_TODO, "T"), (IC_GEAR, "*")];
     let (bx, bw) = (x + PAD, w - 2.0 * PAD);
     let tw = bw / TABS as f32;
     let ty = y + 16.0;
@@ -190,6 +213,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_PHONE => phone_tab(c, cx, area, a, hits),
         T_ASK => ask_tab(c, cx, area, a, hits),
         T_SETTINGS => settings_tab(c, cx, area, a, hits),
+        T_TODO => todo_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
 }
@@ -248,11 +272,19 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
         c.text(&next, x, y + 139.0, 12.0, 0.0, 0.0, WHITE, a * 0.4);
     }
     if m.duration > 0.0 {
-        let pos = m.position_now();
+        // while dragging, show where it will jump to
+        let pos = cx.seek.map_or(m.position_now(), |v| v as f64 * m.duration);
         let frac = (pos / m.duration).clamp(0.0, 1.0) as f32;
         let by = y + 166.0;
-        c.rrect(x, by, w, 5.0, 2.5, WHITE, a * 0.2);
-        c.rrect(x, by, (w * frac).max(5.0), 5.0, 2.5, WHITE, a * 0.9);
+        let active = cx.seek.is_some() || cx.hover == Some(Hit::Seek);
+        let th = if active { 7.0 } else { 5.0 };
+        let ty = by + 2.5 - th / 2.0;
+        c.rrect(x, ty, w, th, th / 2.0, WHITE, a * 0.2);
+        c.rrect(x, ty, (w * frac).max(th), th, th / 2.0, WHITE, a * 0.9);
+        if active {
+            c.circle(x + w * frac, by + 2.5, 6.5, WHITE, a);
+        }
+        hits.add(x - 6.0, by - 10.0, w + 12.0, 25.0, Hit::Seek);
         c.text(&crate::mmss(pos), x, by + 10.0, 11.0, 0.0, 0.0, WHITE, a * 0.5);
         c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.5);
     }
@@ -700,7 +732,7 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
 fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let vi = i18n::is_vi();
     let (notif, autostart, capture) = cx.settings;
-    let row_h = 28.0;
+    let row_h = 25.0;
     let right = x + w;
     let mut ry = y + 2.0;
     let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
@@ -738,6 +770,24 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
     segments(c, cx, right, ry + row_h / 2.0, 60.0, &styles, Setting::EyeStyle(crate::eyes::style()), a, hits);
     ry += row_h;
 
+    label(c, tr("Version", "Phiên bản"), ry);
+    let mid_v = ry + row_h / 2.0;
+    match &cx.update {
+        Some(v) => {
+            let t = format!("{} v{v}", tr("Get", "Tải bản"));
+            let bw = c.text_width(&t, 11.0) + 22.0;
+            let hov = cx.hover == Some(Hit::Update);
+            c.rrect(right - bw, mid_v - 11.0, bw, 22.0, 11.0, GREEN, a * if hov { 1.0 } else { 0.85 });
+            c.text(&t, right - bw / 2.0, mid_v, 11.0, 0.5, 0.5, BLACK, a);
+            hits.add(right - bw, mid_v - 13.0, bw, 26.0, Hit::Update);
+        }
+        None => {
+            let t = format!("v{}", env!("CARGO_PKG_VERSION"));
+            c.text(&t, right, mid_v, 11.5, 1.0, 0.5, WHITE, a * 0.55);
+        }
+    }
+    ry += row_h;
+
     label(c, tr("Eye color", "Màu mắt"), ry);
     let mid = ry + row_h / 2.0;
     let n = crate::eyes::COLORS.len();
@@ -757,7 +807,7 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
 
 /// A row of choices ending at `right`, each `seg_w` wide; `chosen` is filled.
 fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &[(&str, Setting)], chosen: Setting, a: f32, hits: &mut Hits) {
-    let h = 24.0;
+    let h = 22.0;
     let total = seg_w * items.len() as f32;
     let x0 = right - total;
     c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.08);
@@ -790,4 +840,138 @@ fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting
     let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
     c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
     hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, Hit::Set(set));
+}
+
+// ---------------------------------------------------------------- reminders
+
+fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let right = x + w;
+    // the alarm: icon, label, time with - / +, switch
+    let mid = y + 14.0;
+    let (on, at) = cx.alarm;
+    let col = if on { crate::TIMER_FOCUS } else { WHITE };
+    ic(c, crate::remind::IC_ALARM, "A", x + 9.0, mid, 15.0, col, a * if on { 1.0 } else { 0.5 });
+    c.text(tr("Alarm", "Báo thức"), x + 26.0, mid - 7.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    c.text(crate::remind::alarm_label(), x + 26.0, mid + 8.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    toggle(c, cx, right, mid, on, Hit::AlarmToggle, a, hits);
+    let tx = right - 38.0 - 14.0 - 22.0 - 52.0 - 22.0;
+    for (up, bx) in [(false, tx + 11.0), (true, tx + 22.0 + 52.0 + 11.0)] {
+        let hov = cx.hover == Some(Hit::AlarmStep(up));
+        c.circle(bx, mid, 11.0, WHITE, a * if hov { 0.24 } else { 0.12 });
+        // minus / plus drawn as bars
+        c.rrect(bx - 5.0, mid - 1.0, 10.0, 2.0, 1.0, WHITE, a);
+        if up {
+            c.rrect(bx - 1.0, mid - 5.0, 2.0, 10.0, 1.0, WHITE, a);
+        }
+        hits.add(bx - 13.0, mid - 13.0, 26.0, 26.0, Hit::AlarmStep(up));
+    }
+    c.text(&crate::remind::hhmm(at), tx + 22.0 + 26.0, mid, 17.0, 0.5, 0.5, if on { WHITE } else { [150, 150, 150] }, a);
+
+    // the break reminder
+    let mid = y + 48.0;
+    ic(c, crate::remind::IC_EYE, "E", x + 9.0, mid, 15.0, WHITE, a * 0.8);
+    c.text(tr("Break reminder", "Nhắc nghỉ mắt"), x + 26.0, mid, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let seg_w = 38.0;
+    let n = crate::remind::BREAKS.len() as f32;
+    let x0 = right - seg_w * n;
+    c.rrect(x0, mid - 11.0, seg_w * n, 22.0, 11.0, WHITE, a * 0.08);
+    for (i, m) in crate::remind::BREAKS.iter().enumerate() {
+        let sx = x0 + seg_w * i as f32;
+        let chosen = cx.break_every == *m;
+        let t = if *m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m}'") };
+        if chosen {
+            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92);
+        } else if cx.hover == Some(Hit::Break(*m)) {
+            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.14);
+        }
+        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if chosen { BLACK } else { WHITE }, a * if chosen { 1.0 } else { 0.75 });
+        hits.add(sx, mid - 13.0, seg_w, 26.0, Hit::Break(*m));
+    }
+    c.rrect(x, y + 66.0, w, 1.0, 0.5, WHITE, a * 0.1);
+
+    // the to-do box
+    let (text, focus) = cx.todo;
+    let (fh, fy) = (32.0, y + 76.0);
+    let hov = cx.hover == Some(Hit::TodoField);
+    c.rrect(x, fy, w, fh, fh / 2.0, WHITE, a * if focus { 0.16 } else if hov { 0.12 } else { 0.08 });
+    let tx = x + 16.0;
+    if text.is_empty() && !focus {
+        c.text(tr("Add a to-do, then Enter", "Thêm việc cần làm rồi Enter"), tx, fy + fh / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.45);
+    } else {
+        let room = w - 32.0;
+        let mut shown: &str = text;
+        while c.text_width(shown, 13.0) > room {
+            let mut ch = shown.char_indices();
+            ch.next();
+            shown = ch.next().map_or("", |(i, _)| &shown[i..]);
+        }
+        c.text(shown, tx, fy + fh / 2.0, 13.0, 0.0, 0.5, WHITE, a);
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if focus && blink {
+            let cxp = tx + c.text_width(shown, 13.0) + 2.0;
+            c.rrect(cxp, fy + 9.0, 1.6, fh - 18.0, 0.8, WHITE, a * 0.9);
+        }
+    }
+    hits.add(x, fy, w, fh, Hit::TodoField);
+
+    // the list: undone first, as many as fit
+    let row = 25.0;
+    let top = fy + fh + 6.0;
+    let fit_n = ((y + h - top) / row).floor().max(0.0) as usize;
+    let mut order: Vec<usize> = (0..cx.todos.len()).collect();
+    order.sort_by_key(|&i| cx.todos[i].done);
+    let more = order.len().saturating_sub(fit_n);
+    let shown_n = if more > 0 { fit_n.saturating_sub(1) } else { order.len() };
+    for (k, &i) in order.iter().take(shown_n).enumerate() {
+        let t = &cx.todos[i];
+        let ry = top + k as f32 * row;
+        let mid = ry + row / 2.0;
+        let hov = matches!(cx.hover, Some(Hit::TodoToggle(j)) | Some(Hit::TodoDel(j)) if j == i);
+        if hov {
+            c.rrect(x - 4.0, ry + 1.0, w + 8.0, row - 2.0, 8.0, WHITE, a * 0.06);
+        }
+        // the tick circle
+        if t.done {
+            c.circle(x + 9.0, mid, 7.5, GREEN, a);
+            c.rrect(x + 5.0, mid - 1.0, 8.0, 2.0, 1.0, BLACK, a);
+        } else {
+            c.circle(x + 9.0, mid, 7.5, WHITE, a * 0.55);
+            c.circle(x + 9.0, mid, 6.0, BLACK, a);
+        }
+        let label = c.fit(&t.text, 12.5, w - 52.0);
+        let alpha = if t.done { 0.4 } else { 0.9 };
+        c.text(&label, x + 24.0, mid, 12.5, 0.0, 0.5, WHITE, a * alpha);
+        if t.done {
+            let lw = c.text_width(&label, 12.5);
+            c.rrect(x + 24.0, mid - 0.5, lw, 1.2, 0.6, WHITE, a * 0.45);
+        }
+        hits.add(x - 4.0, ry, w - 24.0, row, Hit::TodoToggle(i));
+        if hov {
+            c.circle(right - 10.0, mid, 9.0, [60, 60, 64], a);
+            ic(c, IC_X, "x", right - 10.0, mid, 8.0, WHITE, a);
+        }
+        hits.add(right - 22.0, ry, 26.0, row, Hit::TodoDel(i));
+    }
+    if more > 0 {
+        let ry = top + shown_n as f32 * row + row / 2.0;
+        let t = format!("+{} {}", order.len() - shown_n, tr("more", "việc nữa"));
+        c.text(&t, x + 24.0, ry, 11.5, 0.0, 0.5, WHITE, a * 0.45);
+    } else if cx.todos.is_empty() {
+        c.text(tr("Nothing to do. Nice!", "Chưa có việc gì. Tuyệt!"), x + w / 2.0, top + 30.0, 12.0, 0.5, 0.5, WHITE, a * 0.35);
+    }
+}
+
+/// An on / off switch ending at `right` for any hit.
+fn toggle(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32, hits: &mut Hits) {
+    let (w, h) = (38.0, 22.0);
+    let x0 = right - w;
+    let hov = cx.hover == Some(hit);
+    if on {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a);
+    } else {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * if hov { 0.28 } else { 0.18 });
+    }
+    let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
+    c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
+    hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, hit);
 }

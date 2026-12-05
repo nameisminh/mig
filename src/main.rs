@@ -19,11 +19,13 @@ mod net;
 mod notify;
 mod panel;
 mod reg;
+mod remind;
 mod remote;
 mod shelf;
 mod sys;
 mod taskbar;
 mod tray;
+mod update;
 mod weather;
 
 use std::cell::RefCell;
@@ -123,6 +125,8 @@ enum Act {
     Key { badge: String, label: String, state: String, on: bool },
     Notif { app: String, title: String, body: String },
     Info { icon: char, label: String, state: String, on: bool },
+    /// the daily alarm, ringing until clicked
+    Alarm { label: String, time: String },
 }
 
 impl Act {
@@ -134,12 +138,14 @@ impl Act {
             Act::Key { .. } => (250.0, 40.0),
             Act::Notif { .. } => (370.0, 76.0),
             Act::Info { .. } => (290.0, 40.0),
+            Act::Alarm { .. } => (330.0, 44.0),
         }
     }
     fn duration(&self) -> Duration {
         Duration::from_millis(match self {
             Act::Volume { .. } => 1600,
             Act::Notif { .. } => 4500,
+            Act::Alarm { .. } => remind::RING_SECS * 1000,
             _ => 2200,
         })
     }
@@ -151,6 +157,7 @@ impl Act {
             Act::Key { .. } => 3,
             Act::Notif { .. } => 4,
             Act::Info { .. } => 5,
+            Act::Alarm { .. } => 6,
         }
     }
 }
@@ -210,6 +217,7 @@ struct App {
     press: Option<(Hit, (f32, f32))>, // what the left button went down on
     dragging: Option<Hit>,            // slider being dragged
     vol_drag: Option<f32>,
+    seek_drag: Option<f32>, // dragging the progress bar: where it will jump to (0..1)
     slider: Option<Hit>, // slider shown on the controls tab
     dirty: bool,
     last_render: Instant,
@@ -242,6 +250,13 @@ struct App {
     minimal: bool, // minimal notch: only the eyes while idle
     line_w: Option<f32>, // pill width that fits the current lyric line
     tab_hover: Option<(u8, Instant)>, // cursor resting on a tab icon since: switches to it
+    alarm: (bool, u32), // daily alarm: on, minutes after midnight
+    alarm_fired: (u16, u16, u16), // the day it last rang
+    ringing: bool, // the alarm sound is playing
+    break_every: u32, // break reminder: minutes of use between them (0 = off)
+    break_since: Instant, // last break (or reminder)
+    todos: Vec<remind::Todo>,
+    todo_text: String, // the to-do being typed
     capture: bool, // shown in screenshots, recordings and screen sharing (off: excluded)
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
@@ -310,6 +325,11 @@ impl App {
     }
 
     fn on_down(&mut self) {
+        // a press can arrive without a move first (touch, pen, a jump of the pointer): take the
+        // position from the cursor itself so it hits what is under it
+        if let Some(p) = self.local_cursor() {
+            self.mouse = Some(p);
+        }
         let Some(m) = self.mouse else { return };
         let Some(r) = self.hits.at(m) else {
             self.press = None;
@@ -344,6 +364,7 @@ impl App {
                 audio::send(audio::Cmd::SetVolume(v));
             }
             Hit::Bright => controls::set_brightness(v),
+            Hit::Seek => self.seek_drag = Some(v),
             _ => {}
         }
         self.dirty = true;
@@ -384,24 +405,28 @@ impl App {
         }
         match ch {
             0x08 => {
-                self.ask_text.pop();
+                self.field().pop();
             }
-            0x0D => self.ask_submit(),
+            0x0D => {
+                if self.tab == panel::T_TODO { self.todo_submit() } else { self.ask_submit() }
+            }
             0x1B => {
-                self.ask_text.clear();
+                self.field().clear();
                 self.ask_answer.clear();
                 self.ask_blur();
             }
             0x16 => {
                 // Ctrl+V
                 if let Some(s) = clip::read_text(self.hwnd) {
-                    self.ask_text.push_str(s.lines().next().unwrap_or_default());
+                    let line = s.lines().next().unwrap_or_default().to_string();
+                    self.field().push_str(&line);
                 }
             }
             c if c >= 0x20 => {
                 if let Some(c) = char::from_u32(c) {
-                    if self.ask_text.chars().count() < 200 {
-                        self.ask_text.push(c);
+                    let f = self.field();
+                    if f.chars().count() < 200 {
+                        f.push(c);
                     }
                 }
             }
@@ -501,9 +526,16 @@ impl App {
                 return; // a drag, not a click: don't open
             }
         }
-        if self.dragging.take().is_some() {
+        if let Some(d) = self.dragging.take() {
             unsafe {
                 let _ = ReleaseCapture();
+            }
+            // the progress bar jumps when let go
+            if let (Hit::Seek, Some(v)) = (d, self.seek_drag.take()) {
+                let dur = self.info.lock().unwrap().media.as_ref().map_or(0.0, |m| m.duration);
+                if dur > 0.0 {
+                    let _ = self.cmd.send(MediaCmd::Seek(v as f64 * dur));
+                }
             }
             self.vol_drag = None;
             self.press = None;
@@ -514,6 +546,11 @@ impl App {
         self.dirty = true;
         if !self.open {
             if !self.contains(m, 0.0) {
+                return;
+            }
+            // a click on the ringing alarm stops it
+            if matches!(self.act, Some((Act::Alarm { .. }, _))) {
+                self.stop_alarm();
                 return;
             }
             // the media buttons that come up when the cursor rests on the island
@@ -553,6 +590,42 @@ impl App {
             }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
+            Hit::TodoField => self.ask_focus_on(),
+            Hit::TodoToggle(i) => {
+                if let Some(t) = self.todos.get_mut(i) {
+                    t.done = !t.done;
+                    if t.done {
+                        self.happy_until = Instant::now() + Duration::from_millis(2500);
+                    }
+                    remind::save_todos(&self.todos);
+                }
+            }
+            Hit::TodoDel(i) => {
+                if i < self.todos.len() {
+                    self.todos.remove(i);
+                    remind::save_todos(&self.todos);
+                }
+            }
+            Hit::AlarmToggle => {
+                self.alarm.0 = !self.alarm.0;
+                remind::save_alarm(self.alarm.0, self.alarm.1);
+            }
+            Hit::AlarmStep(up) => {
+                let s = remind::ALARM_STEP;
+                self.alarm.1 = if up { (self.alarm.1 + s) % 1440 } else { (self.alarm.1 + 1440 - s) % 1440 };
+                self.alarm_fired = (0, 0, 0);
+                remind::save_alarm(self.alarm.0, self.alarm.1);
+            }
+            Hit::Break(m) => {
+                self.break_every = m;
+                self.break_since = Instant::now();
+                remind::save_break_every(m);
+            }
+            Hit::Update => {
+                if let Some((_, url)) = update::available() {
+                    controls::open_url(&url);
+                }
+            }
             Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
             Hit::BrightBtn => self.toggle_slider(Hit::Bright),
             Hit::Media(c) => {
@@ -601,7 +674,7 @@ impl App {
                     self.open = false;
                 }
             }
-            Hit::Volume | Hit::Bright => {}
+            Hit::Volume | Hit::Bright | Hit::Seek => {}
         }
     }
 
@@ -624,7 +697,64 @@ impl App {
         let _ = dropped;
     }
 
+    /// The daily alarm, the break reminder and the update notice.
+    fn step_reminders(&mut self, info: &SysInfo) {
+        let (y, m, d, _) = info.ymd;
+        let hm = |r: std::ops::Range<usize>| info.clock.get(r).and_then(|s| s.parse::<u32>().ok());
+        let now_min = hm(0..2).zip(hm(3..5)).map(|(h, m)| h * 60 + m);
+        if self.alarm.0 && y > 0 && now_min == Some(self.alarm.1) && self.alarm_fired != (y, m, d) {
+            self.alarm_fired = (y, m, d);
+            self.open = false;
+            self.show(Act::Alarm { label: remind::alarm_label().into(), time: remind::hhmm(self.alarm.1) });
+            remind::ring(true);
+            self.ringing = true;
+        }
+        if self.ringing && !matches!(self.act, Some((Act::Alarm { .. }, _))) {
+            self.stop_alarm();
+        }
+        if self.break_every > 0 {
+            if sys::idle_secs() > 300 {
+                // away from the computer counts as a break
+                self.break_since = Instant::now();
+            } else if self.break_since.elapsed() >= Duration::from_secs(self.break_every as u64 * 60) {
+                self.break_since = Instant::now();
+                if self.act.is_none() && !self.open {
+                    self.show(Act::Info { icon: remind::IC_EYE, label: remind::break_label().into(), state: remind::break_state().into(), on: true });
+                }
+            }
+        }
+        if let Some(v) = update::take_announcement() {
+            self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(), state: format!("v{v}"), on: true });
+        }
+    }
+
+    fn stop_alarm(&mut self) {
+        remind::ring(false);
+        self.ringing = false;
+        if matches!(self.act, Some((Act::Alarm { .. }, _))) {
+            self.act = None;
+        }
+        self.dirty = true;
+    }
+
+    fn field(&mut self) -> &mut String {
+        if self.tab == panel::T_TODO { &mut self.todo_text } else { &mut self.ask_text }
+    }
+
+    fn todo_submit(&mut self) {
+        let t = self.todo_text.trim().to_string();
+        if !t.is_empty() && self.todos.len() < remind::MAX_TODOS {
+            self.todos.push(remind::Todo { text: t, done: false });
+            remind::save_todos(&self.todos);
+        }
+        self.todo_text.clear();
+    }
+
     fn show(&mut self, act: Act) {
+        // a ringing alarm stays until it is dismissed
+        if matches!(self.act, Some((Act::Alarm { .. }, _))) && !matches!(act, Act::Alarm { .. }) {
+            return;
+        }
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
         // the idle eyes smile for a moment once the activity is done
@@ -1022,6 +1152,14 @@ impl App {
         }
     }
 
+    /// The global cursor in this window's logical coordinates.
+    fn local_cursor(&self) -> Option<(f32, f32)> {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut r).ok()? };
+        let s = self.canvas.scale;
+        sys::cursor_pos().map(|(x, y)| ((x - r.left) as f32 / s, (y - r.top) as f32 / s))
+    }
+
     /// Is the global cursor over the island (with `pad` logical px around it)?
     fn cursor_over(&self, pad: f32) -> bool {
         let mut r = RECT::default();
@@ -1112,7 +1250,7 @@ impl App {
             self.act = None;
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
-        if self.ask_focus && (!self.open || self.tab != panel::T_ASK) {
+        if self.ask_focus && (!self.open || (self.tab != panel::T_ASK && self.tab != panel::T_TODO)) {
             self.ask_blur();
         }
         if let Some(r) = ask::take_result() {
@@ -1180,6 +1318,7 @@ impl App {
             }
         }
         self.step_timer();
+        self.step_reminders(&info);
         let dots = info.mic as u8 + info.cam as u8;
         let (target_view, target) = if self.switch.is_some() {
             // switching edges: shrink to a dot on the way out
@@ -1456,6 +1595,7 @@ impl App {
                         volume: self.vol_drag.unwrap_or(audio.level),
                         bright: controls::brightness(),
                         slider: self.slider,
+                        seek: self.seek_drag,
                         taskbar: self.taskbar,
                         settings: if self.tab == panel::T_SETTINGS {
                             (self.notif_on.load(Ordering::Relaxed), reg::autostart(), self.capture)
@@ -1465,6 +1605,11 @@ impl App {
                         ui: ((self.ui_scale * 100.0).round() as u32, self.minimal),
                         timer: self.timer_left(),
                         ask: (&self.ask_text, &self.ask_answer, self.ask_focus),
+                        alarm: self.alarm,
+                        break_every: self.break_every,
+                        todos: &self.todos,
+                        todo: (&self.todo_text, self.ask_focus),
+                        update: if self.tab == panel::T_SETTINGS { update::available().map(|u| u.0) } else { None },
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
@@ -1703,7 +1848,7 @@ struct PillOpts<'a> {
     minimal: bool,
 }
 
-const TIMER_FOCUS: Rgb = [255, 159, 10];
+pub const TIMER_FOCUS: Rgb = [255, 159, 10];
 
 fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32), a: f32, t: f32, o: &PillOpts, hits: &mut Hits) {
     let cy = y + h / 2.0;
@@ -1813,6 +1958,17 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.text(badge, x + 16.0 + bw / 2.0, cy, 13.0, 0.5, 0.5, if *on { BLACK } else { WHITE }, a);
             c.text(label, x + 24.0 + bw, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
+        }
+        Act::Alarm { label, time } => {
+            c.circle(x + 28.0, cy, 15.0, TIMER_FOCUS, a * 0.25);
+            if !c.icon(remind::IC_ALARM, x + 28.0, cy, 16.0, TIMER_FOCUS, a) {
+                c.circle(x + 28.0, cy, 5.0, TIMER_FOCUS, a);
+            }
+            let hint = remind::stop_hint();
+            let hw = c.text_width(hint, 12.0);
+            let head = c.fit(&format!("{time}   {label}"), 14.0, w - 56.0 - hw - 30.0);
+            c.text(&head, x + 54.0, cy, 14.0, 0.0, 0.5, WHITE, a);
+            c.text(hint, right, cy, 12.0, 1.0, 0.5, WHITE, a * 0.6);
         }
         Act::Info { icon, label, state, on } => {
             if !c.icon(*icon, x + 28.0, cy, 17.0, WHITE, a) {
@@ -1938,6 +2094,7 @@ fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32, k:
             c.poly(&[p(8.0, -8.0), p(8.0, 8.0), p(-4.0, 0.0)], WHITE, a);
             c.rrect(x - 7.0 * k, y - 8.0 * k, 3.0 * k, 16.0 * k, k, WHITE, a);
         }
+        MediaCmd::Seek(_) => {}
     }
 }
 
@@ -2182,6 +2339,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 }
 
 fn main() -> windows::core::Result<()> {
+    // `mig.exe --write-icon assets\mig.ico`: export the app icon (used to build the exe's icon)
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--write-icon") {
+        if let Some(path) = args.get(i + 1) {
+            let _ = std::fs::write(path, draw::app_icon_ico());
+        }
+        return Ok(());
+    }
     unsafe {
         // one island at a time
         let _mutex = CreateMutexW(None, true, w!("Local\\RustDynamicIsland.SingleInstance"))?;
@@ -2234,6 +2399,7 @@ fn main() -> windows::core::Result<()> {
         eyes::load();
         reg::migrate_autostart();
         taskbar::spawn();
+        update::spawn();
         let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
         notify::spawn(notif_on.clone());
         spawn_demo();
@@ -2264,6 +2430,7 @@ fn main() -> windows::core::Result<()> {
             press: None,
             dragging: None,
             vol_drag: None,
+            seek_drag: None,
             slider: None,
             dirty: true,
             last_render: Instant::now(),
@@ -2299,6 +2466,13 @@ fn main() -> windows::core::Result<()> {
             minimal: reg::get_bool("Minimal", false),
             line_w: None,
             tab_hover: None,
+            alarm: remind::alarm(),
+            alarm_fired: (0, 0, 0),
+            ringing: false,
+            break_every: remind::break_every(),
+            break_since: Instant::now(),
+            todos: remind::todos(),
+            todo_text: String::new(),
             pill_hover: false,
             tb_row: Vec::new(),
             tb_row_x0: 0,

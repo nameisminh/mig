@@ -62,6 +62,8 @@ pub enum MediaCmd {
     Toggle,
     Next,
     Prev,
+    /// jump to this many seconds into the track
+    Seek(f64),
 }
 
 pub fn spawn() -> (Shared, Sender<MediaCmd>) {
@@ -119,6 +121,10 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
         MediaCmd::Toggle => s.TryTogglePlayPauseAsync()?,
         MediaCmd::Next => s.TrySkipNextAsync()?,
         MediaCmd::Prev => s.TrySkipPreviousAsync()?,
+        MediaCmd::Seek(secs) => {
+            let start = s.GetTimelineProperties()?.StartTime()?.duration;
+            s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?
+        }
     };
     op.join()?;
     Ok(())

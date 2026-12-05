@@ -6,7 +6,7 @@ use windows::core::{PCWSTR, w};
 /// Returns (status code, body) or None on network failure.
 pub fn get(url: &str) -> Option<(u32, String)> {
     unsafe {
-        let session = WinHttpOpen(w!("RustDynamicIsland/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        let session = WinHttpOpen(w!("mig"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if session.is_null() {
             return None;
         }

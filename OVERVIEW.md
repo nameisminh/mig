@@ -1,4 +1,4 @@
-# Tổng quan — mig v0.12.1
+# Tổng quan — mig v0.13.0
 
 **mig**: Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust (trước v0.12.1 tên là "Rust Dynamic Island"). Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -15,7 +15,7 @@
 | **Viên thuốc** | Bình thường | Đồng hồ (hoặc thời gian Pomodoro còn lại); khi có nhạc thì thêm sóng nhạc; rê chuột 350 ms khi có nhạc thì hiện nút ⏮ ⏯ ⏭ (viên thuốc chỉ rộng ra, không bao giờ hẹp lại, và nút giữ tới khi chuột ra xa quá 8 px); chấm cam (mic) / xanh (camera) khi có app đang dùng |
 | **Cuộc gọi** | Có app đang dùng mic | Nút mic (bấm để tắt/bật mic) + thời gian đã gọi |
 | **Hoạt động** | Vài giây sau một sự kiện | Âm lượng, đổi loa/tai nghe, cắm/rút USB, cắm/rút sạc, Caps Lock, đổi bàn phím, thông báo Windows, V/E của MingKey, ảnh chụp màn hình, điện thoại kết nối, pin Bluetooth yếu |
-| **Bảng 7 tab** | Bấm vào island (hoặc kéo island ra khỏi mép hơn 16 px) | Xem mục 2 |
+| **Bảng 8 tab** | Bấm vào island (hoặc kéo island ra khỏi mép hơn 16 px) | Xem mục 2 |
 | **Ẩn** | Đang chơi game (toàn màn hình, hoặc game dạng cửa sổ có trong danh sách game của Windows / thư viện Steam), app toàn màn hình khác (phim…), hoặc tự ẩn từ khay | — |
 
 Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu lại.
@@ -36,7 +36,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 
 **Bấm xuyên qua:** giữ Ctrl khi chuột ở trên island (lúc đang thu gọn), island mờ đi và mọi cú bấm đi xuyên xuống cửa sổ phía sau (tab trình duyệt, nút đóng…). Đưa chuột ra khỏi island thì nó hiện lại bình thường.
 
-## 2. Bảng 7 tab
+## 2. Bảng 8 tab
 
 1. **🏠 Chính**
    - Giờ, ngày, % pin (laptop).
@@ -76,13 +76,18 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Bấm vào ô rồi gõ, Enter để hỏi, Esc để thôi. Lúc gõ island tạm nhận bàn phím (bỏ `WS_EX_NOACTIVATE`).
    - Trả lời tại chỗ: giờ, ngày; phép tính (+ - * / ^ %, ngoặc, "của", "x", "÷", dấu phẩy thập phân hoặc phân cách hàng nghìn); đổi tiền (USD, VND, EUR, JPY, KRW, CNY, GBP, THB, SGD, AUD, TWD, hậu tố k / tr).
    - Câu khác: mở tìm kiếm Google trong trình duyệt.
-8. **⚙️ Cài đặt** (nút bánh răng cuối thanh tab)
+8. **✅ Nhắc việc** (`remind.rs`)
+   - Báo thức hằng ngày: mặc định bật lúc 23:00 với nhãn "Đánh răng" (registry `AlarmOn`, `AlarmTime` tính bằng phút sau nửa đêm). Nút − / + đổi 5 phút một lần. Đúng phút đó island hiện hoạt động Báo thức và phát `%WINDIR%\Media\Alarm01.wav` lặp lại (`PlaySoundW`); bấm island để tắt, tự dừng sau 60 giây. Mỗi ngày chỉ kêu một lần.
+   - Nhắc nghỉ mắt: Tắt / 30 / 45 / 60 phút (`BreakEvery`). Đếm thời gian dùng máy liền; rời máy quá 5 phút (`idle_secs`) thì đếm lại.
+   - Việc cần làm: tối đa 30 việc, lưu ở `Todos` (mỗi dòng "1\t" hoặc "0\t" rồi chữ). Việc chưa xong đứng trước.
+9. **⚙️ Cài đặt** (nút bánh răng cuối thanh tab)
    - Kích thước: 100 / 115 / 130 / 150 % (mặc định 115 %, registry `UiScale`). Nhân thẳng vào tỉ lệ DPI của canvas nên mọi thứ (chữ, bảng, viên thuốc) to lên, đổi là áp dụng ngay. Ở chế độ taskbar, tỉ lệ bị giới hạn để viên thuốc vẫn nằm gọn trong taskbar (taskbar 48 px thì tối đa khoảng 123 %).
    - Notch gọn khi nghỉ (registry `Minimal`): lúc nghỉ viên thuốc chỉ rộng 72 px với đôi mắt, không có đồng hồ.
    - Ngôn ngữ: English / Tiếng Việt.
    - Vị trí: mép trên / taskbar (có animation chuyển như nút ở tab Điều khiển nhanh).
    - Công tắc: hiện thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình.
    - Kiểu mắt (viên nhộng, tròn, vuông, tắt) và 5 màu mắt.
+   - Phiên bản: số bản đang chạy, hoặc nút xanh "Tải bản vX" khi `update.rs` thấy bản mới.
    - Trang này và menu khay cùng gọi `apply_setting`, nên đổi ở đâu cũng giống nhau. Chọn màn hình vẫn ở menu khay.
 
 ## 3. Menu khay hệ thống
@@ -110,6 +115,7 @@ Cài đặt lưu ở `HKCU\Software\RustDynamicIsland` (giữ tên khoá cũ đ�
 | Tìm kiếm (Hỏi nhanh) | Câu hỏi bạn gõ, chỉ khi bấm Enter và không trả lời được tại chỗ | Google, mở trong trình duyệt |
 | Thời tiết | Địa chỉ IP (để biết thành phố), toạ độ thành phố | ip-api.com, open-meteo.com |
 | Remote điện thoại | Không gửi ra Internet | Chỉ trong mạng nội bộ |
+| Kiểm tra bản mới | Không gửi gì về bạn; lúc mở app và mỗi 12 giờ | api.github.com |
 
 Về remote điện thoại:
 - Server mặc định tắt. Mỗi lần bật tạo một mã khoá ngẫu nhiên mới; thiếu mã thì bị từ chối (lỗi 403).
@@ -153,7 +159,7 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 | File | Nội dung |
 |---|---|
 | `src/main.rs` | Cửa sổ, vòng lặp, trạng thái, chuột, animation |
-| `src/panel.rs` | Vẽ bảng 7 tab, trang Cài đặt, Hỏi nhanh, viên thuốc cuộc gọi |
+| `src/panel.rs` | Vẽ bảng 8 tab, trang Cài đặt, Hỏi nhanh, Nhắc việc, viên thuốc cuộc gọi |
 | `src/draw.rs` | Canvas: hình, chữ, icon |
 | `src/i18n.rs` | Chữ EN / VI, ngày tháng |
 | `src/sys.rs` | Giờ, pin, nhạc, mic/camera |
@@ -172,6 +178,9 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 | `src/taskbar.rs` | Vị trí các nút trên taskbar (UI Automation) |
 | `src/eyes.rs` | Đôi mắt: kiểu, màu, đường cong chớp, tâm trạng |
 | `src/ask.rs` | Hỏi nhanh: phép tính, đổi tiền, tìm kiếm web |
+| `src/remind.rs` | Báo thức, nhắc nghỉ mắt, việc cần làm |
+| `src/update.rs` | Kiểm tra bản mới (GitHub releases) |
+| `build.rs` | Gắn `assets/mig.ico` vào exe bằng rc.exe |
 | `src/tray.rs` | Icon khay + menu |
 | `src/reg.rs` | Registry: cài đặt, khởi động cùng Windows, mic/camera |
 | `src/events.rs` | Sự kiện giữa các luồng, log debug |
@@ -197,6 +206,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.13.0**: báo thức đánh răng 23:00, nhắc nghỉ mắt, việc cần làm, tua bài, báo bản mới, icon mig và file `mig.exe`, nhẹ hơn.
 - **v0.12.1**: đổi tên app thành mig; bỏ chữ "notch" và "Dynamic" khỏi giao diện.
 - **v0.12.0**: chỉnh kích thước 100–150 % (mặc định 115 %), lời bài hát co giãn theo từng dòng, thanh âm lượng ở trang nhạc, rê chuột để chuyển trang, nút Xoá hết ở kệ file, notch gọn khi nghỉ.
 - **v0.11.0**: nút bánh răng mở trang Cài đặt ngay trong island (ngôn ngữ, vị trí, thông báo, khởi động cùng Windows, hiện khi quay màn hình, kiểu và màu mắt).

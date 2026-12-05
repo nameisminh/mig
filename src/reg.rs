@@ -36,6 +36,38 @@ pub fn get_dword(key: &str, name: &str) -> Option<u32> {
     if r.is_ok() { Some(v) } else { None }
 }
 
+/// Read a string value under the app's settings key.
+pub fn get_string(name: &str) -> Option<String> {
+    let key = HSTRING::from(SETTINGS);
+    let name = HSTRING::from(name);
+    unsafe {
+        let mut size = 0u32;
+        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut size)).ok().ok()?;
+        let mut buf = vec![0u16; size as usize / 2 + 1];
+        let mut size = (buf.len() * 2) as u32;
+        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size))
+            .ok()
+            .ok()?;
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..n]))
+    }
+}
+
+/// Write a string value under the app's settings key.
+pub fn set_string(name: &str, value: &str) {
+    let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(SETTINGS),
+            &HSTRING::from(name),
+            REG_SZ.0,
+            Some(wide.as_ptr() as *const _),
+            (wide.len() * 2) as u32,
+        );
+    }
+}
+
 pub fn set_bool(name: &str, value: bool) {
     set_dword(SETTINGS, name, value as u32);
 }
@@ -70,9 +102,38 @@ pub fn autostart() -> bool {
     }
 }
 
-/// The app used to be called "Dynamic Island": move its start-with-Windows entry to the new
-/// name, keeping the command it had.
+/// The app used to be called "Dynamic Island" (rust-dynamic-island.exe): move its
+/// start-with-Windows entry to the new name, and point it at mig.exe once that is what runs.
 pub fn migrate_autostart() {
+    move_old_run_value();
+    // the entry still names the old exe while this is mig.exe: follow the rename
+    let mut buf = [0u16; MAX_PATH as usize * 2];
+    let mut size = (buf.len() * 2) as u32;
+    let cur = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(RUN),
+            &HSTRING::from(RUN_NAME),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+    };
+    if cur.is_err() {
+        return;
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let value = String::from_utf16_lossy(&buf[..n]).to_lowercase();
+    let exe = std::env::current_exe().map(|p| p.display().to_string().to_lowercase()).unwrap_or_default();
+    // only when mig.exe sits where the old exe was (a dev build elsewhere must not take over)
+    let same_dir = exe.strip_suffix("mig.exe").is_some_and(|dir| value.contains(&format!("{dir}rust-dynamic-island.exe")));
+    if same_dir {
+        set_autostart(true);
+    }
+}
+
+fn move_old_run_value() {
     unsafe {
         let mut buf = [0u16; MAX_PATH as usize * 2];
         let mut size = (buf.len() * 2) as u32;

@@ -13,9 +13,14 @@ pub struct Canvas {
     pub scale: f32,
     font: FontVec,
     icons: Option<FontVec>,
-    /// for characters the main font lacks (symbols, emoji): Segoe UI Symbol, Segoe UI Emoji
-    fallback: Vec<FontVec>,
+    /// for characters the main font lacks (symbols, emoji), loaded on first use
+    fallback: [std::cell::OnceCell<Option<FontVec>>; 2],
+    /// measured text widths: (text, px bits) -> width
+    widths: std::cell::RefCell<std::collections::HashMap<(String, u32), f32>>,
 }
+
+/// Segoe UI Symbol, then Segoe UI Emoji.
+const FALLBACK: [&str; 2] = ["seguisym.ttf", "seguiemj.ttf"];
 
 impl Canvas {
     pub fn new(w: f32, h: f32, scale: f32) -> Self {
@@ -28,12 +33,7 @@ impl Canvas {
             .or_else(|_| std::fs::read("C:/Windows/Fonts/segmdl2.ttf"))
             .ok()
             .and_then(|b| FontVec::try_from_vec(b).ok());
-        let fallback = ["seguisym.ttf", "seguiemj.ttf"]
-            .iter()
-            .filter_map(|f| std::fs::read(format!("C:/Windows/Fonts/{f}")).ok())
-            .filter_map(|b| FontVec::try_from_vec(b).ok())
-            .collect();
-        Self { pm, scale, font, icons, fallback }
+        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default() }
     }
 
     /// New pixel size after a DPI / display change (keeps the loaded font).
@@ -161,24 +161,36 @@ impl Canvas {
     /// The font (0 = main, 1.. = fallback) and glyph for `ch`; None for invisible joiners
     /// and emoji variation selectors.
     fn glyph(&self, ch: char) -> Option<(usize, ab_glyph::GlyphId)> {
-        if matches!(ch, '‍' | '︀'..='️') {
+        if matches!(ch, '\u{200D}' | '\u{FE00}'..='\u{FE0F}') {
             return None;
         }
         let id = self.font.glyph_id(ch);
         if id.0 != 0 || ch.is_whitespace() {
             return Some((0, id));
         }
-        for (i, f) in self.fallback.iter().enumerate() {
-            let id = f.glyph_id(ch);
-            if id.0 != 0 {
-                return Some((i + 1, id));
+        for i in 0..FALLBACK.len() {
+            if let Some(f) = self.fallback_font(i) {
+                let id = f.glyph_id(ch);
+                if id.0 != 0 {
+                    return Some((i + 1, id));
+                }
             }
         }
         Some((0, id))
     }
 
+    /// Fallback font `i`, read from disk the first time a character needs it (Segoe UI Emoji
+    /// alone is ~10 MB, so most sessions never load it).
+    fn fallback_font(&self, i: usize) -> Option<&FontVec> {
+        self.fallback[i]
+            .get_or_init(|| {
+                std::fs::read(format!("C:/Windows/Fonts/{}", FALLBACK[i])).ok().and_then(|b| FontVec::try_from_vec(b).ok())
+            })
+            .as_ref()
+    }
+
     fn font_at(&self, i: usize) -> &FontVec {
-        if i == 0 { &self.font } else { &self.fallback[i - 1] }
+        if i == 0 { &self.font } else { self.fallback_font(i - 1).unwrap_or(&self.font) }
     }
 
     /// Glyphs of `s` laid out from pen 0 at pixel size `px`: (font, glyph, x) and the total width.
@@ -202,24 +214,35 @@ impl Canvas {
         (out, pen)
     }
 
+    /// Width of `s` at `px` (logical). Remembered: the same lines are measured every frame.
     pub fn text_width(&self, s: &str, px: f32) -> f32 {
-        self.layout(s, px).1
+        let key = (s.to_string(), px.to_bits());
+        if let Some(w) = self.widths.borrow().get(&key) {
+            return *w;
+        }
+        let w = self.layout(s, px).1;
+        let mut cache = self.widths.borrow_mut();
+        if cache.len() > 2048 {
+            cache.clear();
+        }
+        cache.insert(key, w);
+        w
     }
 
-    /// Shorten `s` with "…" so it fits in `max_w`.
+    /// Shorten `s` with "…" so it fits in `max_w` (binary search on the length).
     pub fn fit(&self, s: &str, px: f32, max_w: f32) -> String {
         if self.text_width(s, px) <= max_w {
             return s.to_string();
         }
-        let mut out: String = s.to_string();
-        while !out.is_empty() {
-            out.pop();
-            let cand = format!("{}…", out.trim_end());
-            if self.text_width(&cand, px) <= max_w {
-                return cand;
-            }
+        let cut: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+        let cand = |n: usize| format!("{}…", s[..cut.get(n).copied().unwrap_or(s.len())].trim_end());
+        // the longest prefix (in chars) that still fits with the ellipsis
+        let (mut lo, mut hi) = (0usize, cut.len());
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if self.text_width(&cand(mid), px) <= max_w { lo = mid } else { hi = mid - 1 }
         }
-        "…".into()
+        cand(lo)
     }
 
     /// Draw text. `ha`: 0 = left, 0.5 = center, 1 = right of `x`.
@@ -235,14 +258,14 @@ impl Canvas {
         let baseline = y * scale - line_h * va + sf.ascent();
         let (laid, width) = self.layout(s, ppx);
         let x0 = x * scale - width * ha;
-        for fi in 0..=self.fallback.len() {
+        for fi in 0..=FALLBACK.len() {
             let glyphs: Vec<_> = laid
                 .iter()
                 .filter(|g| g.0 == fi)
                 .map(|&(_, id, gx)| id.with_scale_and_position(ppx, point(x0 + gx, baseline)))
                 .collect();
             if !glyphs.is_empty() {
-                let font = if fi == 0 { &self.font } else { &self.fallback[fi - 1] };
+                let font = if fi == 0 { &self.font } else { self.fallback[fi - 1].get().and_then(|f| f.as_ref()).unwrap_or(&self.font) };
                 blit(&mut self.pm, font, glyphs, c, a);
             }
         }
@@ -326,22 +349,81 @@ pub fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 
 /// Tray icon: a black pill with a white rim (visible on light and dark taskbars).
 /// Returns straight-alpha BGRA rows, top-down.
-pub fn tray_icon_bgra(size: u32) -> Vec<u8> {
+/// The mig icon at `size` px: a dark indigo tile holding a black island with two glowing eyes.
+/// One drawing for the tray icon, the exe icon and the installer.
+pub fn app_icon(size: u32) -> Pixmap {
     let s = size as f32;
     let mut pm = Pixmap::new(size, size).expect("icon");
-    let (w, h) = (s * 0.94, s * 0.5);
-    let (x, y) = ((s - w) / 2.0, (s - h) / 2.0);
     let mut paint = Paint::default();
     paint.anti_alias = true;
-    paint.set_color_rgba8(255, 255, 255, 255);
+    // the tile, lighter at the top
+    let tile = s * 0.04;
+    if let Some(p) = rrect_path(tile, tile, s - 2.0 * tile, s - 2.0 * tile, s * 0.24) {
+        paint.shader = LinearGradient::new(
+            Point::from_xy(0.0, 0.0),
+            Point::from_xy(0.0, s),
+            vec![
+                GradientStop::new(0.0, Color::from_rgba8(58, 66, 112, 255)),
+                GradientStop::new(1.0, Color::from_rgba8(16, 18, 34, 255)),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        )
+        .unwrap_or(tiny_skia::Shader::SolidColor(Color::from_rgba8(30, 34, 60, 255)));
+        pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+    paint.shader = tiny_skia::Shader::SolidColor(Color::BLACK);
+    // the island
+    let (w, h) = (s * 0.74, s * 0.36);
+    let (x, y) = ((s - w) / 2.0, (s - h) / 2.0);
     if let Some(p) = rrect_path(x, y, w, h, h / 2.0) {
         pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
     }
-    let b = (s / 14.0).max(1.0);
-    paint.set_color_rgba8(0, 0, 0, 255);
-    if let Some(p) = rrect_path(x + b, y + b, w - 2.0 * b, h - 2.0 * b, (h - 2.0 * b) / 2.0) {
-        pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+    // the eyes: a soft glow, then the capsules
+    let (ew, eh) = ((s * 0.085).max(1.6), (s * 0.17).max(3.0));
+    for side in [-1.0f32, 1.0] {
+        let cx = s / 2.0 + side * s * 0.12;
+        if size >= 32 {
+            paint.set_color_rgba8(150, 200, 255, 70);
+            let mut pb = PathBuilder::new();
+            pb.push_circle(cx, s / 2.0, eh * 0.75);
+            if let Some(p) = pb.finish() {
+                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+        paint.set_color_rgba8(214, 234, 255, 255);
+        if let Some(p) = rrect_path(cx - ew / 2.0, s / 2.0 - eh / 2.0, ew, eh, ew / 2.0) {
+            pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+        }
     }
+    pm
+}
+
+/// The icon as a Windows .ico file (PNG images, 16 to 256 px).
+pub fn app_icon_ico() -> Vec<u8> {
+    let sizes = [16u32, 20, 24, 32, 40, 48, 64, 128, 256];
+    let pngs: Vec<Vec<u8>> = sizes.iter().map(|&s| app_icon(s).encode_png().unwrap_or_default()).collect();
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0, 0, 1, 0]);
+    out.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * sizes.len() as u32;
+    for (s, png) in sizes.iter().zip(&pngs) {
+        let d = if *s >= 256 { 0 } else { *s as u8 };
+        out.extend_from_slice(&[d, d, 0, 0]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset += png.len() as u32;
+    }
+    for png in &pngs {
+        out.extend_from_slice(png);
+    }
+    out
+}
+
+pub fn tray_icon_bgra(size: u32) -> Vec<u8> {
+    let pm = app_icon(size);
     pm.pixels()
         .iter()
         .flat_map(|px| {

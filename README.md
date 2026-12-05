@@ -1,6 +1,6 @@
 # mig
 
-> Bản **v0.12.1**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.13.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 **mig** là một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi ở nút bánh răng ⚙ trong island, hoặc menu khay → Ngôn ngữ).
 
@@ -8,8 +8,8 @@
 
 - **Thu gọn:** ở mép trên, island là một notch đen dính liền mép màn hình (hai góc trên cong lõm vào mép). Lúc nghỉ hiện đôi mắt phát sáng (chớp mắt, liếc theo chuột, cười "^ ^" sau mỗi thông báo) cạnh đồng hồ; khi đang phát nhạc thì hiện dòng lời bài hát (viên thuốc co giãn theo độ dài từng dòng), không có lời thì hiện đồng hồ và sóng nhạc. Đổi kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu trong menu khay → Mắt. Mắt nhắm ngủ khi bạn rời máy hoặc khuya, lim dim khi pin yếu, sáng xanh khi đang sạc.
 - **Trên viên thuốc:** rê chuột khi có nhạc thì hiện nút ⏮ ⏯ ⏭; cuộn chuột để chỉnh âm lượng, giữ Shift khi cuộn để chuyển bài; kéo island ra khỏi mép để mở bảng.
-- **Bấm vào:** nở thành bảng có 7 tab và nút bánh răng ⚙ ở cuối thanh tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
-  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát kèm ảnh bìa album, thanh âm lượng cạnh nút nhạc, **lời bài hát chạy theo nhạc**, thanh tiến độ, nút ⏮ ⏯ ⏭.
+- **Bấm vào:** nở thành bảng có 8 tab và nút bánh răng ⚙ ở cuối thanh tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
+  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát kèm ảnh bìa album, thanh âm lượng cạnh nút nhạc, **lời bài hát chạy theo nhạc**, thanh tiến độ (kéo hoặc bấm để tua bài), nút ⏮ ⏯ ⏭.
   - ☀️ **Thời tiết + lịch:** nhiệt độ, trời, cao/thấp trong ngày, lịch tháng (tuần bắt đầu từ thứ hai).
   - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình (mở trình quay của Snipping Tool), hẹn giờ Pomodoro (25 phút tập trung, 5 phút nghỉ, viên thuốc đếm ngược).
   - 📋 **Lịch sử clipboard:** 7 đoạn chữ copy gần nhất, bấm để copy lại. Chỉ giữ trong RAM, tắt app là mất; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
@@ -17,6 +17,8 @@
   - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, và **tải được các file trên kệ**. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
   - ⚙️ **Cài đặt:** kích thước island và chữ (100 / 115 / 130 / 150 %, mặc định 115 %), đổi ngôn ngữ (English / Tiếng Việt), vị trí (mép trên / taskbar), bật tắt thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình, notch gọn khi nghỉ (chỉ còn đôi mắt), kiểu mắt và màu mắt, ngay trong island không cần mở menu khay. Rê chuột lên một icon tab là chuyển sang trang đó.
   - 🔍 **Hỏi nhanh:** gõ rồi Enter. Trả lời ngay giờ, ngày, phép tính ("(3+4)^2 * 15%", "15% của 200") và đổi tiền ("100 usd", "50k vnd sang yên"); câu khác thì mở tìm kiếm Google trong trình duyệt.
+  - ✅ **Nhắc việc:** báo thức hằng ngày, **bật sẵn lúc 23:00 "Đánh răng"** (đổ chuông, bấm island để tắt; chỉnh giờ bằng − / +, mỗi lần 5 phút), nhắc nghỉ mắt sau 30 / 45 / 60 phút dùng máy liền (tắt sẵn), và danh sách việc cần làm (gõ rồi Enter, bấm để đánh dấu xong, × để xoá; lưu lại khi tắt máy).
+- **Báo bản mới:** island tự kiểm tra bản mới trên GitHub và báo một lần; trang Cài đặt hiện nút "Tải bản vX".
 - **Đang gọi (mic đang được dùng):** island hiện nút mic, bấm để tắt/bật mic, kèm đồng hồ đếm thời gian.
 - **Tự giãn ra khi có hoạt động:**
   - 🔊 Chỉnh âm lượng (hoặc tắt tiếng)
@@ -47,6 +49,7 @@ Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài kh
 - **Tìm kiếm (tab Hỏi):** câu hỏi không trả lời được tại chỗ được mở bằng Google trong trình duyệt, chỉ khi bạn bấm Enter.
 - **Thời tiết:** vị trí theo cấp thành phố lấy từ địa chỉ IP qua [ip-api.com](https://ip-api.com), rồi lấy thời tiết từ [open-meteo.com](https://open-meteo.com).
 - **Remote điện thoại:** chỉ chạy trong mạng nội bộ, không qua máy chủ nào.
+- **Kiểm tra bản mới:** hỏi [api.github.com](https://api.github.com) bản phát hành mới nhất của mig, lúc mở app và mỗi 12 giờ. Không gửi gì về bạn.
 
 ## Cài đặt
 
@@ -68,7 +71,7 @@ Cần [Rust](https://rustup.rs) và, nếu muốn build bộ cài, [Inno Setup 6
 ```powershell
 cargo build --release
 # chạy thử
-.\target\release\rust-dynamic-island.exe
+.\target\release\mig.exe
 # build bộ cài -> installer\Output\mig-Setup.exe
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\setup.iss
 ```
@@ -89,7 +92,7 @@ cargo build --release
 | `src/tray.rs` | Icon khay và menu |
 | `src/reg.rs` | Cài đặt, khởi động cùng Windows, đọc trạng thái micro/camera |
 | `src/events.rs` | Sự kiện từ các luồng nền sang giao diện |
-| `src/panel.rs` | Bảng 7 tab, viên thuốc cuộc gọi |
+| `src/panel.rs` | Bảng 8 tab, viên thuốc cuộc gọi |
 | `src/i18n.rs` | Chữ tiếng Anh / tiếng Việt |
 | `src/lyrics.rs` | Lời bài hát (LRCLIB) |
 | `src/weather.rs` | Thời tiết (Open-Meteo) |
@@ -104,6 +107,10 @@ cargo build --release
 | `src/taskbar.rs` | Vị trí các nút trên taskbar (UI Automation) |
 | `src/eyes.rs` | Đôi mắt: kiểu, màu, cú chớp, tâm trạng |
 | `src/ask.rs` | Hỏi nhanh: phép tính, đổi tiền, tìm kiếm |
+| `src/remind.rs` | Báo thức, nhắc nghỉ mắt, danh sách việc |
+| `src/update.rs` | Kiểm tra bản mới trên GitHub |
+| `build.rs` | Gắn icon `assets/mig.ico` vào file exe |
+| `assets/mig.ico` | Icon của app (vẽ bằng `mig.exe --write-icon`) |
 | `installer/setup.iss` | Script bộ cài Inno Setup |
 
 ## Góp ý / báo lỗi

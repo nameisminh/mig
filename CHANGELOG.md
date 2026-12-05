@@ -10,7 +10,36 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.12.1 · Mới nhất
+## Phiên bản 0.13.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Island giờ nhắc bạn việc cần làm: báo thức đánh răng lúc 23:00, nhắc nghỉ mắt và danh sách việc ngay trong island.
+
+- **Mới · Báo thức đánh răng lúc 23:00**
+  Bật sẵn: đúng 23:00 mỗi ngày island hiện "Đánh răng" và đổ chuông. Bấm vào island để tắt, không bấm thì chuông tự dừng sau 1 phút. Đổi giờ bằng nút − / + (mỗi lần 5 phút) hoặc tắt hẳn ở tab Nhắc việc mới.
+
+- **Mới · Nhắc nghỉ mắt**
+  Chọn 30, 45 hoặc 60 phút: dùng máy liền chừng đó thời gian thì island nhắc nghỉ mắt, uống nước. Rời máy quá 5 phút thì tính lại từ đầu. Tắt sẵn.
+
+- **Mới · Danh sách việc cần làm**
+  Tab Nhắc việc có ô gõ việc rồi Enter. Bấm vào một việc để đánh dấu xong (đôi mắt cười), bấm × để xoá. Danh sách được giữ lại khi tắt máy.
+
+- **Mới · Tua bài hát**
+  Kéo hoặc bấm vào thanh tiến độ ở tab Chính để tua tới đoạn bạn muốn. Thanh dày lên và hiện nút tròn khi rê chuột.
+
+- **Mới · Báo khi có bản mới**
+  Island tự kiểm tra bản mới trên GitHub (lúc mở và mỗi 12 giờ). Có bản mới thì island báo một lần, và trang Cài đặt có nút "Tải bản vX" mở trang tải về.
+
+- **Mới · Icon riêng cho mig**
+  App, icon khay và bộ cài có icon mới: island đen với đôi mắt xanh trên nền chàm. File chạy giờ tên là `mig.exe`. Bộ cài tự xoá file cũ và chuyển mục khởi động cùng Windows sang file mới.
+
+- **Cải thiện · Nhẹ và mượt hơn**
+  Đo độ rộng chữ được nhớ lại thay vì tính lại mỗi khung hình, font emoji và ký hiệu chỉ nạp khi cần, nên tốn ít CPU và RAM hơn khi mở bảng.
+
+---
+
+## Phiên bản 0.12.1
 
 **5 tháng 12, 2026**
 

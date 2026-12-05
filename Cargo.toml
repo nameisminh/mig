@@ -1,7 +1,11 @@
 [package]
 name = "rust-dynamic-island"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2024"
+
+[[bin]]
+name = "mig"
+path = "src/main.rs"
 
 [dependencies]
 ab_glyph = "0.2.32"

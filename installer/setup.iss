@@ -3,8 +3,8 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.12.1"
-#define AppExe "rust-dynamic-island.exe"
+#define AppVersion "0.13.0"
+#define AppExe "mig.exe"
 
 [Setup]
 AppId={{8C2F6E5A-3B1D-4E7A-9C44-2A6D1F0B7E31}
@@ -51,10 +51,13 @@ Root: HKCU; Subkey: "Software\RustDynamicIsland"; Flags: uninsdeletekey dontcrea
 ; Older versions used a Startup-folder shortcut; remove it so the app does not start twice.
 [InstallDelete]
 Type: files; Name: "{userstartup}\{#AppName}.lnk"
+; Before v0.13 the exe was called rust-dynamic-island.exe.
+Type: files; Name: "{app}\rust-dynamic-island.exe"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
+Filename: "taskkill"; Parameters: "/F /IM rust-dynamic-island.exe"; Flags: runhidden; RunOnceId: "KillOldApp"
 Filename: "reg"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ""{#AppName}"" /f"; Flags: runhidden; RunOnceId: "DelRun"
