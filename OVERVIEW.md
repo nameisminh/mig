@@ -1,4 +1,4 @@
-# Tổng quan — mig v0.13.1
+# Tổng quan — mig v0.14.0
 
 **mig**: Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust (trước v0.12.1 tên là "Rust Dynamic Island"). Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -58,8 +58,10 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Pomodoro: 25 phút tập trung rồi 5 phút nghỉ, viên thuốc đếm ngược, island báo khi hết mỗi phiên. Bấm lần nữa để dừng.
    - Taskbar / Dynamic: chuyển island giữa mép trên và taskbar (nút ghi chế độ sẽ chuyển sang).
 4. **📋 Clipboard**
-   - 7 đoạn chữ copy gần nhất. Bấm một dòng để copy lại.
-   - Chỉ giữ trong RAM.
+   - 7 mục gần nhất (`clip::MAX_ITEMS`), chữ hoặc ảnh. Ảnh đọc từ `CF_DIB`, giữ tối đa 2 ảnh chưa ghim trong RAM, hình nhỏ 48 px cắt vuông giữa. Vạch màu: chữ xanh dương, ảnh xanh lá, ghim hồng.
+   - Bấm một dòng để copy lại. Nhấn giữ: sau 0,18 giây dòng đầy dần, tới 0,65 giây thì copy, thu island và gửi Ctrl+V vào app đang ở trước.
+   - Ghim: tối đa 5, luôn nằm trên cùng, không bị "Xoá hết". Chữ đã ghim lưu ở registry `ClipPins` (ngăn cách bằng U+001E); ảnh ghim chỉ giữ tới khi tắt app.
+   - Mục chưa ghim chỉ nằm trong RAM.
    - Bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
 5. **📁 Kệ file**
    - Thả file vào island để để tạm, rồi kéo ra Explorer, Discord, trình duyệt…
@@ -85,7 +87,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Kích thước: 100 / 115 / 130 / 150 % (mặc định 115 %, registry `UiScale`). Nhân thẳng vào tỉ lệ DPI của canvas nên mọi thứ (chữ, bảng, viên thuốc) to lên, đổi là áp dụng ngay. Ở chế độ taskbar, tỉ lệ bị giới hạn để viên thuốc vẫn nằm gọn trong taskbar (taskbar 48 px thì tối đa khoảng 123 %).
    - Notch gọn khi nghỉ (registry `Minimal`): lúc nghỉ viên thuốc chỉ rộng 72 px với đôi mắt, không có đồng hồ.
    - Ngôn ngữ: English / Tiếng Việt.
-   - Vị trí: mép trên / taskbar (có animation chuyển như nút ở tab Điều khiển nhanh).
+   - Vị trí: mép trên / taskbar (có animation chuyển như nút ở tab Điều khiển nhanh). Trái / Giữa / Phải đặt độ lệch bằng −¼, 0, +¼ bề ngang màn hình, island trượt tới bằng lò xo `nudge`. "Khoá vị trí" (`DragLock`) chặn kéo ngang, vẫn kéo xuống để mở được.
    - Công tắc: hiện thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình.
    - Kiểu mắt (viên nhộng, tròn, vuông, tắt) và 5 màu mắt.
    - Phiên bản: số bản đang chạy, hoặc nút xanh "Tải bản vX" khi `update.rs` thấy bản mới.
@@ -123,7 +125,7 @@ Về remote điện thoại:
 - Tắt app hoặc bấm "Tắt" là server dừng.
 - Lần đầu bật, Windows Firewall sẽ hỏi: chỉ cho phép mạng **Private**.
 
-Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự tải file về điện thoại.
+Chữ đã ghim trong clipboard được lưu ở registry của máy (HKCU). Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự tải file về điện thoại.
 
 ## 5. Giới hạn đã biết
 
@@ -207,6 +209,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.14.0**: clipboard có ảnh, ghim, nhấn giữ để dán; vị trí trái / giữa / phải và khoá vị trí; bảng mở liền taskbar; animation đổi tab; khung hình nhanh ~2,5 lần (bỏ gradient phủ cả bảng, cache glyph).
 - **v0.13.1**: thời tiết theo định vị của Windows (tới phường, xã), IP chỉ còn là dự phòng.
 - **v0.13.0**: báo thức đánh răng 23:00, nhắc nghỉ mắt, việc cần làm, tua bài, báo bản mới, icon mig và file `mig.exe`, nhẹ hơn.
 - **v0.12.1**: đổi tên app thành mig; bỏ chữ "notch" và "Dynamic" khỏi giao diện.

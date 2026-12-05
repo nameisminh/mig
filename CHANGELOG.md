@@ -10,7 +10,36 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.13.1 · Mới nhất
+## Phiên bản 0.14.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Mượt hơn hẳn, bảng mở liền với taskbar, clipboard giữ được ảnh và mục ghim.
+
+- **Mới · Ghim trong clipboard**
+  Rê chuột lên một mục rồi bấm icon ghim: mục đó nằm trên cùng, không bị "Xoá hết", và vẫn còn sau khi tắt máy (tối đa 5 mục).
+
+- **Mới · Nhấn giữ để dán ngay**
+  Nhấn giữ một mục trong clipboard: dòng đó đầy dần, buông tay ra là chữ hoặc ảnh được dán thẳng vào app bạn đang dùng.
+
+- **Mới · Clipboard giữ cả ảnh**
+  Ảnh chụp màn hình và ảnh bạn copy hiện kèm hình nhỏ và kích thước, bấm để copy lại. Mỗi loại có vạch màu riêng: chữ xanh dương, ảnh xanh lá, mục ghim hồng.
+
+- **Mới · Chọn vị trí trái, giữa, phải**
+  Trang Cài đặt có nút Trái / Giữa / Phải cạnh Mép trên / Taskbar. Island trượt mượt tới chỗ mới.
+
+- **Mới · Khoá vị trí**
+  Bật "Khoá vị trí" để island không bị kéo lệch khi bấm vội. Kéo xuống để mở vẫn dùng được.
+
+- **Cải thiện · Bảng mở liền với taskbar**
+  Ở chế độ taskbar, bảng mở phủ qua vạch sáng trên đầu taskbar nên bảng và taskbar thành một khối, không còn đường ngang ngăn giữa.
+
+- **Cải thiện · Animation mượt hơn**
+  Đổi tab thì vệt sáng trượt sang tab mới và trang mới lướt vào từ phía đó. Mỗi khung hình khi mở bảng nhanh gấp khoảng 2,5 lần, nên trên màn hình tần số quét cao (144–180 Hz) gần như không còn khung hình bị trễ.
+
+---
+
+## Phiên bản 0.13.1
 
 **5 tháng 12, 2026**
 

@@ -17,6 +17,8 @@ pub struct Canvas {
     fallback: [std::cell::OnceCell<Option<FontVec>>; 2],
     /// measured text widths: (text, px bits) -> width
     widths: std::cell::RefCell<std::collections::HashMap<(String, u32), f32>>,
+    /// rasterized glyphs, so a line of text costs a copy instead of a rasterization
+    glyphs: GlyphCache,
 }
 
 /// Segoe UI Symbol, then Segoe UI Emoji.
@@ -33,7 +35,7 @@ impl Canvas {
             .or_else(|_| std::fs::read("C:/Windows/Fonts/segmdl2.ttf"))
             .ok()
             .and_then(|b| FontVec::try_from_vec(b).ok());
-        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default() }
+        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default(), glyphs: Default::default() }
     }
 
     /// New pixel size after a DPI / display change (keeps the loaded font).
@@ -126,10 +128,38 @@ impl Canvas {
         self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
     }
 
-    /// A rectangle filled with a vertical gradient.
-    pub fn rect_vgrad(&mut self, x: f32, y: f32, w: f32, h: f32, c0: Rgb, a0: f32, c1: Rgb, a1: f32) {
-        let p = tiny_skia::Rect::from_xywh(x, y, w, h).map(PathBuilder::from_rect);
-        self.fill_vgrad(p, y, c0, a0, y + h, c1, a1);
+    /// Taskbar mode: the panel's last px fade column by column into the taskbar color right
+    /// below them, then cover the taskbar's top edge (its light hairline) down to `jy + seam`.
+    /// `cols`: (x, fade height above `jy`, color), each `cw` wide. Plain pixel writes: one
+    /// gradient fill per column costs far more.
+    pub fn taskbar_band(&mut self, cols: &[(f32, f32, Rgb)], cw: f32, jy: f32, seam: f32) {
+        let s = self.scale;
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        let data = self.pm.data_mut();
+        let jy_px = jy * s;
+        let bottom = ((jy + seam) * s).ceil() as i32;
+        for &(x, fade, c) in cols {
+            let (x0, x1) = (((x * s).floor() as i32).max(0), (((x + cw) * s).ceil() as i32).min(pw));
+            let top = (jy - fade) * s;
+            for py in (top.floor() as i32).max(0)..bottom.min(ph) {
+                let yc = py as f32 + 0.5;
+                // alpha: 0 at the top of the fade, 1 at the taskbar's edge and below
+                let k = if yc >= jy_px || fade <= 0.0 { 1.0 } else { ((yc - top) / (jy_px - top)).clamp(0.0, 1.0) };
+                let k = (k * 255.0 + 0.5) as u32;
+                if k == 0 {
+                    continue;
+                }
+                let inv = 255 - k;
+                for px in x0..x1 {
+                    let i = ((py * pw + px) * 4) as usize;
+                    let d = &mut data[i..i + 4];
+                    d[0] = ((c[0] as u32 * k + d[0] as u32 * inv) / 255) as u8;
+                    d[1] = ((c[1] as u32 * k + d[1] as u32 * inv) / 255) as u8;
+                    d[2] = ((c[2] as u32 * k + d[2] as u32 * inv) / 255) as u8;
+                    d[3] = ((255 * k + d[3] as u32 * inv) / 255) as u8;
+                }
+            }
+        }
     }
 
     /// Stroke `path` with a vertical gradient (see `vgrad`).
@@ -266,7 +296,7 @@ impl Canvas {
                 .collect();
             if !glyphs.is_empty() {
                 let font = if fi == 0 { &self.font } else { self.fallback[fi - 1].get().and_then(|f| f.as_ref()).unwrap_or(&self.font) };
-                blit(&mut self.pm, font, glyphs, c, a);
+                blit(&mut self.pm, &self.glyphs, fi as u8, font, glyphs, c, a);
             }
         }
     }
@@ -291,7 +321,7 @@ impl Canvas {
         let b = og.px_bounds();
         let dy = cy * self.scale - (b.min.y + b.max.y) / 2.0;
         let g = id.with_scale_and_position(ppx, point(x, dy));
-        blit(&mut self.pm, font, vec![g], c, a);
+        blit(&mut self.pm, &self.glyphs, ICON_FONT, font, vec![g], c, a);
         true
     }
 
@@ -302,29 +332,91 @@ impl Canvas {
     }
 }
 
-fn blit(pm: &mut Pixmap, font: &FontVec, glyphs: Vec<ab_glyph::Glyph>, c: Rgb, a: f32) {
-    let (w, h) = (pm.width() as i32, pm.height() as i32);
-    let data = pm.data_mut();
-    for g in glyphs {
-        let Some(og) = font.outline_glyph(g) else { continue };
-        let b = og.px_bounds();
-        og.draw(|gx, gy, cov| {
-            let px = b.min.x as i32 + gx as i32;
-            let py = b.min.y as i32 + gy as i32;
-            if px < 0 || py < 0 || px >= w || py >= h {
-                return;
-            }
-            let k = cov.min(1.0) * a;
-            let i = ((py * w + px) * 4) as usize;
-            // premultiplied "source over"
-            for ch in 0..3 {
-                data[i + ch] = (c[ch] as f32 * k + data[i + ch] as f32 * (1.0 - k)) as u8;
-            }
-            data[i + 3] = (255.0 * k + data[i + 3] as f32 * (1.0 - k)) as u8;
-        });
-    }
+/// Cache key for the icon font (text fonts use their index 0..).
+const ICON_FONT: u8 = 255;
+/// Glyph positions are rounded to 1/4 px, so each glyph has at most 16 rasterized variants.
+const SUBPX: f32 = 4.0;
+
+/// (font, glyph, pixel size bits, x quarter, y quarter)
+type GlyphKey = (u8, u16, u32, u8, u8);
+type GlyphCache = std::cell::RefCell<std::collections::HashMap<GlyphKey, Option<Coverage>>>;
+
+/// A rasterized glyph: 8-bit coverage, placed at (ox, oy) from its whole-pixel origin.
+struct Coverage {
+    ox: i32,
+    oy: i32,
+    w: usize,
+    h: usize,
+    data: Vec<u8>,
 }
 
+fn rasterize(font: &FontVec, g: ab_glyph::Glyph) -> Option<Coverage> {
+    let og = font.outline_glyph(g)?;
+    let b = og.px_bounds();
+    let (w, h) = (b.width() as usize, b.height() as usize);
+    let mut data = vec![0u8; w * h];
+    og.draw(|x, y, cov| {
+        if let Some(d) = data.get_mut(y as usize * w + x as usize) {
+            *d = (cov.min(1.0) * 255.0 + 0.5) as u8;
+        }
+    });
+    Some(Coverage { ox: b.min.x as i32, oy: b.min.y as i32, w, h, data })
+}
+
+fn blit(pm: &mut Pixmap, cache: &GlyphCache, fkey: u8, font: &FontVec, glyphs: Vec<ab_glyph::Glyph>, c: Rgb, a: f32) {
+    let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+    let data = pm.data_mut();
+    let a255 = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    let mut cache = cache.borrow_mut();
+    if cache.len() > 8192 {
+        cache.clear();
+    }
+    for g in glyphs {
+        let (x, y) = (g.position.x, g.position.y);
+        let (mut ix, mut iy) = (x.floor(), y.floor());
+        let mut qx = ((x - ix) * SUBPX).round();
+        let mut qy = ((y - iy) * SUBPX).round();
+        if qx >= SUBPX {
+            ix += 1.0;
+            qx = 0.0;
+        }
+        if qy >= SUBPX {
+            iy += 1.0;
+            qy = 0.0;
+        }
+        let key = (fkey, g.id.0, g.scale.x.to_bits(), qx as u8, qy as u8);
+        let cov = cache.entry(key).or_insert_with(|| {
+            rasterize(font, g.id.with_scale_and_position(g.scale, point(qx / SUBPX, qy / SUBPX)))
+        });
+        let Some(cov) = cov else { continue };
+        let (bx, by) = (ix as i32 + cov.ox, iy as i32 + cov.oy);
+        for gy in 0..cov.h {
+            let py = by + gy as i32;
+            if py < 0 || py >= ph {
+                continue;
+            }
+            let row = &cov.data[gy * cov.w..(gy + 1) * cov.w];
+            for (gx, &cv) in row.iter().enumerate() {
+                if cv == 0 {
+                    continue;
+                }
+                let px = bx + gx as i32;
+                if px < 0 || px >= pw {
+                    continue;
+                }
+                // premultiplied "source over", in integers
+                let k = cv as u32 * a255 / 255;
+                let inv = 255 - k;
+                let i = ((py * pw + px) * 4) as usize;
+                let d = &mut data[i..i + 4];
+                d[0] = ((c[0] as u32 * k + d[0] as u32 * inv) / 255) as u8;
+                d[1] = ((c[1] as u32 * k + d[1] as u32 * inv) / 255) as u8;
+                d[2] = ((c[2] as u32 * k + d[2] as u32 * inv) / 255) as u8;
+                d[3] = ((255 * k + d[3] as u32 * inv) / 255) as u8;
+            }
+        }
+    }
+}
 pub fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     if w <= 0.0 || h <= 0.0 {
         return None;

@@ -74,6 +74,14 @@ const PILL_IDLE_W: f32 = 120.0;
 const PILL_MUSIC_W: f32 = 190.0;
 const PILL_CALL_W: f32 = 210.0;
 const PILL_CTRL_W: f32 = 170.0; // hover: media buttons
+/// hold a clip this long (s) before the fill shows, and until it pastes
+const HOLD_DELAY: f32 = 0.18;
+const HOLD_PASTE: f32 = 0.65;
+/// taskbar mode: how far the open panel reaches over the taskbar's top edge, covering its
+/// light hairline so the two read as one piece
+const TB_SEAM: f32 = 2.0;
+/// seconds a tab change takes (highlight slide + page ease-in)
+const TAB_ANIM: f32 = 0.26;
 const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 // a lyric line in the pill: as wide as the line, within these
 const PILL_LINE_MIN: f32 = 200.0;
@@ -85,7 +93,6 @@ const SQUARE: (f32, f32) = (340.0, 330.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
 
-const MAX_CLIPS: usize = 7;
 
 const GREEN: Rgb = [120, 220, 140];
 const CARD_BG: Rgb = [22, 22, 26]; // taskbar mode: floating cards, a touch lighter than the black pill
@@ -248,6 +255,7 @@ struct App {
     tb_sampled: Instant,
     ui_scale: f32, // size setting: 1.0 .. 1.5 on top of the display scale
     minimal: bool, // minimal notch: only the eyes while idle
+    drag_lock: bool, // the island can't be dragged sideways (pull-down to open still works)
     line_w: Option<f32>, // pill width that fits the current lyric line
     tab_hover: Option<(u8, Instant)>, // cursor resting on a tab icon since: switches to it
     alarm: (bool, u32), // daily alarm: on, minutes after midnight
@@ -287,7 +295,12 @@ struct App {
     lyrics_tx: Sender<lyrics::Request>,
     lyrics_key: String,
     weather: weather::Shared,
-    clips: Vec<String>,
+    clips: Vec<clip::Item>,
+    press_at: Instant, // when the left button went down (hold a clip to paste it)
+    // tab change animation: the tab shown last frame, the one it came from, when it changed
+    tab_shown: u8,
+    tab_from: u8,
+    tab_at: Instant,
     mic_since: Option<Instant>,
     shot_at: Option<Instant>,
     dark: bool,
@@ -343,6 +356,7 @@ impl App {
             return;
         };
         self.press = Some((r.hit, m));
+        self.press_at = Instant::now();
         if r.hit.is_slider() {
             self.dragging = Some(r.hit);
             unsafe {
@@ -489,7 +503,7 @@ impl App {
                 self.pulled = true;
                 return;
             }
-            if moved || dx.abs() > 6.0 {
+            if !self.drag_lock && (moved || dx.abs() > 6.0) {
                 // snap back to the middle when close to it
                 let off = off0 + dx;
                 self.offset_x = if off.abs() < 16.0 { 0.0 } else { off };
@@ -646,9 +660,9 @@ impl App {
                 self.open = false;
                 controls::start_recording();
             }
+            Hit::ClipPin(i) => self.toggle_pin(i),
             Hit::Clip(i) => {
-                if let Some(s) = self.clips.get(i).cloned() {
-                    clip::write_text(self.hwnd, &s);
+                if self.copy_clip(i) {
                     self.show(Act::Info {
                         icon: '\u{E8C8}',
                         label: tr("Copied", "Đã copy").into(),
@@ -658,7 +672,7 @@ impl App {
                     self.open = false;
                 }
             }
-            Hit::ClipClear => self.clips.clear(),
+            Hit::ClipClear => self.clips.retain(|c| c.pinned),
             Hit::Shelf(_) => {}
             Hit::ShelfDel(id) => shelf::remove(id),
             Hit::Phone => {
@@ -678,17 +692,102 @@ impl App {
         }
     }
 
+    /// Something new on the clipboard: text, or else an image, goes to the top of the history.
     fn on_clipboard(&mut self) {
-        let Some(text) = clip::read_text(self.hwnd) else { return };
-        if text.trim().is_empty() || text.len() > 200_000 {
+        let item = match clip::read_text(self.hwnd) {
+            Some(text) => {
+                if text.trim().is_empty() || text.len() > 200_000 {
+                    return;
+                }
+                clip::Item::text(text)
+            }
+            None => match clip::read_image(self.hwnd) {
+                Some(img) => clip::Item { text: String::new(), image: Some(std::sync::Arc::new(img)), pinned: false },
+                None => return,
+            },
+        };
+        // a pinned copy stays where it is
+        if self.clips.iter().any(|c| c.pinned && c.same(&item)) {
             return;
         }
-        self.clips.retain(|c| *c != text);
-        self.clips.insert(0, text);
-        self.clips.truncate(MAX_CLIPS);
+        self.clips.retain(|c| !c.same(&item));
+        let pins = self.clips.iter().filter(|c| c.pinned).count();
+        self.clips.insert(pins, item);
+        // keep at most 2 images in memory: a screenshot is tens of MB
+        let mut images = 0;
+        self.clips.retain(|c| {
+            if c.image.is_some() && !c.pinned {
+                images += 1;
+                images <= 2
+            } else {
+                true
+            }
+        });
+        self.clips.truncate(clip::MAX_ITEMS.max(pins));
         self.dirty = true;
     }
 
+    /// Put history item `i` back on the clipboard.
+    fn copy_clip(&mut self, i: usize) -> bool {
+        let Some(item) = self.clips.get(i) else { return false };
+        match &item.image {
+            Some(img) => clip::write_dib(self.hwnd, &img.dib),
+            None => clip::write_text(self.hwnd, &item.text),
+        }
+    }
+
+    /// Pin or unpin history item `i`; pins stay on top and are saved (text only).
+    fn toggle_pin(&mut self, i: usize) {
+        let pins = self.clips.iter().filter(|c| c.pinned).count();
+        let Some(item) = self.clips.get_mut(i) else { return };
+        if !item.pinned && pins >= clip::MAX_PINS {
+            return;
+        }
+        item.pinned = !item.pinned;
+        self.clips.sort_by_key(|c| !c.pinned); // stable: order kept within each group
+        clip::save_pins(&self.clips);
+    }
+
+    /// 0..1 through the last tab change (1 = done).
+    fn tab_progress(&self) -> f32 {
+        (self.tab_at.elapsed().as_secs_f32() / TAB_ANIM).min(1.0)
+    }
+
+    /// How far a press on a clip has gone toward "hold to paste" (0..1).
+    fn clip_hold(&self) -> Option<(usize, f32)> {
+        match self.press {
+            Some((Hit::Clip(i), _)) if self.hovered() == Some(Hit::Clip(i)) => {
+                let t = self.press_at.elapsed().as_secs_f32();
+                (t > HOLD_DELAY).then(|| (i, ((t - HOLD_DELAY) / (HOLD_PASTE - HOLD_DELAY)).min(1.0)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Held long enough on a clip: copy it and paste it into the app in front.
+    fn step_hold(&mut self) {
+        let Some((i, k)) = self.clip_hold() else { return };
+        self.dirty = true; // the fill grows every frame
+        if k < 1.0 {
+            return;
+        }
+        self.press = None; // the release is not a click any more
+        self.ask_blur();
+        if self.copy_clip(i) {
+            self.open = false;
+            std::thread::spawn(|| {
+                // let the clipboard settle and the button come up first
+                std::thread::sleep(Duration::from_millis(120));
+                input::combo(&[0x11, 0x56]); // Ctrl+V
+            });
+            self.show(Act::Info {
+                icon: '\u{E77F}',
+                label: tr("Pasted", "Đã dán").into(),
+                state: String::new(),
+                on: true,
+            });
+        }
+    }
     fn on_shelf(&mut self, dropped: bool) {
         self.open = true;
         self.tab = panel::T_SHELF;
@@ -889,6 +988,30 @@ impl App {
     }
 
     /// Registry value holding the sideways position of the current mode.
+    /// The preset sideways positions (left, center, right of the monitor), logical px.
+    fn align_offsets(&self) -> [f32; 3] {
+        let q = (self.mon_rect.right - self.mon_rect.left) as f32 / self.canvas.scale / 4.0;
+        [-q, 0.0, q]
+    }
+
+    /// Which preset the island sits at, if any (it may have been dragged elsewhere).
+    fn align_index(&self) -> Option<usize> {
+        self.align_offsets().iter().position(|o| (o - self.offset_x).abs() < 2.0)
+    }
+
+    /// Move to a preset position, gliding there on the nudge spring.
+    fn align_to(&mut self, i: usize) {
+        let Some(&to) = self.align_offsets().get(i) else { return };
+        let from = self.offset_x;
+        self.offset_x = to;
+        self.save_offset();
+        self.place();
+        // place() may clamp: glide by the distance actually moved
+        let moved = self.offset_x - from;
+        self.nudge.snap(self.nudge.pos - moved);
+        self.nudge_px = i32::MIN;
+    }
+
     fn offset_key(&self) -> &'static str {
         if self.taskbar { "TaskbarX" } else { "IslandX" }
     }
@@ -1239,6 +1362,7 @@ impl App {
         }
         self.set_shown(!self.user_hidden && !self.fs_hidden && self.shot_at.is_none());
         self.update_peek();
+        self.step_hold();
         self.pill_hover = !self.open && self.cursor_over(0.0);
         self.set_click_through(self.peek);
         if !self.shown {
@@ -1415,7 +1539,17 @@ impl App {
             self.content_a = (self.content_a + dt * 7.0).min(1.0);
         }
         let fading = self.view != target_view || self.content_a < 1.0;
-        let animating = !settled || fading;
+        // a tab change: the highlight slides over and the new page eases in
+        if self.tab != self.tab_shown {
+            self.tab_from = if self.open && self.view == View::Square { self.tab_shown } else { self.tab };
+            self.tab_shown = self.tab;
+            self.tab_at = Instant::now();
+        }
+        let tab_moving = self.tab_progress() < 1.0;
+        if tab_moving {
+            self.dirty = true;
+        }
+        let animating = !settled || fading || tab_moving;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
@@ -1497,7 +1631,7 @@ impl App {
                 let u = if bx < x { bx - (x - f) } else if bx >= x + w { x + w + f - bx - 2.0 } else { f };
                 let u = u.clamp(0.0, f);
                 let hgt = if u >= f { 10.0 } else { (f - (f * f - (f - u) * (f - u)).max(0.0).sqrt()).min(10.0) };
-                if let (true, Some(cl)) = (hgt > 0.5, self.tb_at(bx + 1.0)) {
+                if let Some(cl) = self.tb_at(bx + 1.0) {
                     band.push((bx, hgt, cl));
                 }
                 bx += 2.0;
@@ -1521,20 +1655,22 @@ impl App {
                     let f = 14.0 * k;
                     let lit = |v: u8, t: f32| (v as f32 + (255.0 - v as f32) * t) as u8;
                     let top = [lit(col[0], 0.07), lit(col[1], 0.07), lit(col[2], 0.07)];
-                    for i in 1..=4 {
-                        let g = i as f32 * 2.0;
-                        let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy, jy, r + g, 0.0, true);
-                        c.fill_vgrad(p, y, BLACK, 0.07 * k, jy, BLACK, 0.0);
+                    // solid fills only: a gradient shader over the whole panel costs ~1 ms each
+                    for i in 1..=3 {
+                        let g = i as f32 * 2.5;
+                        let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
+                        c.fill(p, BLACK, 0.06 * k);
                     }
-                    let body = draw::standing_path(x, y, w, jy, jy, r, f, true);
-                    c.fill_vgrad(body, y, top, 1.0, jy, col, 1.0);
+                    let body = draw::standing_path(x, y, w, jy, jy + TB_SEAM, r, f, true);
+                    c.fill(body, col, 1.0);
+                    // a slightly lighter top, fading out over its first 90 px
+                    let lit_h = (jy - y).min(90.0);
+                    c.fill_vgrad(draw::rrect_path(x, y, w, lit_h, r), y, top, 1.0, y + lit_h, col, 1.0);
                     // the last few px take the color of the taskbar right below, column by column
-                    for &(bx, bh, bc) in &band {
-                        c.rect_vgrad(bx, jy - bh, 2.0, bh, bc, 0.0, bc, 1.0);
-                    }
+                    c.taskbar_band(&band, 2.0, jy, TB_SEAM);
                     let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, jy, r, f, false);
                     c.stroke_vgrad(rim, 1.0, y, WHITE, 0.16 * k, jy - f, WHITE, 0.0);
-                    c.rect(x - f, jy, w + 2.0 * f, WIN_H - jy, BLACK, CLEAR);
+                    c.rect(x - f, jy + TB_SEAM, w + 2.0 * f, WIN_H - jy - TB_SEAM, BLACK, CLEAR);
                 } else if k > 0.0 {
                     c.rrect(x, y, w, h, r, col, 1.0);
                     let mid = y + h / 2.0;
@@ -1613,6 +1749,9 @@ impl App {
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
+                        hold: self.clip_hold(),
+                        tab_anim: (self.tab_from, self.tab_progress()),
+                        place: (self.align_index(), self.drag_lock),
                         shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
                         phone: remote::info(),
                         clients: remote::clients(),
@@ -1716,6 +1855,11 @@ impl App {
                 self.minimal = !self.minimal;
                 reg::set_bool("Minimal", self.minimal);
             }
+            Setting::DragLock => {
+                self.drag_lock = !self.drag_lock;
+                reg::set_bool("DragLock", self.drag_lock);
+            }
+            Setting::Align(i) => self.align_to(i),
         }
         self.dirty = true;
     }
@@ -2464,6 +2608,7 @@ fn main() -> windows::core::Result<()> {
             capture: reg::get_bool("ShowInCapture", false),
             ui_scale: reg::get_dword(reg::SETTINGS, "UiScale").unwrap_or(115).clamp(100, 150) as f32 / 100.0,
             minimal: reg::get_bool("Minimal", false),
+            drag_lock: reg::get_bool("DragLock", false),
             line_w: None,
             tab_hover: None,
             alarm: remind::alarm(),
@@ -2502,7 +2647,11 @@ fn main() -> windows::core::Result<()> {
             lyrics_tx,
             lyrics_key: String::new(),
             weather,
-            clips: Vec::new(),
+            clips: clip::load_pins(),
+            press_at: Instant::now(),
+            tab_shown: 0,
+            tab_from: 0,
+            tab_at: Instant::now(),
             mic_since: None,
             shot_at: None,
             dark: controls::dark_mode(),

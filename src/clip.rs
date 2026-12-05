@@ -1,11 +1,14 @@
-//! Clipboard: read/write text (for the history) and put a screenshot on it.
+//! Clipboard: the history (text and images, pins kept in the registry), reading and
+//! writing text and images.
+
+use std::sync::Arc;
 
 use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
 use windows::core::w;
 
@@ -19,15 +22,152 @@ fn open(hwnd: HWND) -> bool {
     false
 }
 
+/// One entry of the clipboard history: text, or an image (then `text` is empty).
+#[derive(Clone)]
+pub struct Item {
+    pub text: String,
+    pub image: Option<Arc<Image>>,
+    pub pinned: bool,
+}
+
+/// A copied image: the clipboard bytes to put back, and a small square preview.
+pub struct Image {
+    pub dib: Vec<u8>,
+    /// THUMB x THUMB premultiplied RGBA, center crop
+    pub thumb: Vec<u8>,
+    pub w: u32,
+    pub h: u32,
+    pub hash: u64,
+}
+
+pub const THUMB: u32 = 48;
+/// history length, pins included
+pub const MAX_ITEMS: usize = 7;
+pub const MAX_PINS: usize = 5;
+/// images bigger than this are not kept (a 4K screenshot is ~33 MB)
+const MAX_DIB: usize = 64 << 20;
+/// pinned texts in the registry, joined by this separator
+const PINS_KEY: &str = "ClipPins";
+const SEP: char = '\u{1E}';
+
+impl Item {
+    pub fn text(text: String) -> Self {
+        Item { text, image: None, pinned: false }
+    }
+
+    pub fn same(&self, other: &Item) -> bool {
+        match (&self.image, &other.image) {
+            (Some(a), Some(b)) => a.hash == b.hash,
+            (None, None) => self.text == other.text,
+            _ => false,
+        }
+    }
+}
+
+/// Pinned texts saved last time (images are not saved).
+pub fn load_pins() -> Vec<Item> {
+    crate::reg::get_string(PINS_KEY)
+        .unwrap_or_default()
+        .split(SEP)
+        .filter(|s| !s.is_empty())
+        .take(MAX_PINS)
+        .map(|s| Item { text: s.to_string(), image: None, pinned: true })
+        .collect()
+}
+
+pub fn save_pins(items: &[Item]) {
+    let s: Vec<&str> = items.iter().filter(|i| i.pinned && i.image.is_none()).map(|i| i.text.as_str()).collect();
+    crate::reg::set_string(PINS_KEY, &s.join(&SEP.to_string()));
+}
+
+/// The source app (e.g. a password manager) asked clipboard monitors to ignore this.
+fn excluded() -> bool {
+    unsafe {
+        [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].into_iter().any(|name| {
+            let f = RegisterClipboardFormatW(name);
+            f != 0 && IsClipboardFormatAvailable(f).is_ok()
+        })
+    }
+}
+
+/// The image on the clipboard, if there is one and no text.
+pub fn read_image(hwnd: HWND) -> Option<Image> {
+    unsafe {
+        if excluded() || IsClipboardFormatAvailable(CF_DIB.0 as u32).is_err() || !open(hwnd) {
+            return None;
+        }
+        let dib = (|| {
+            let h = GetClipboardData(CF_DIB.0 as u32).ok()?;
+            let g = windows::Win32::Foundation::HGLOBAL(h.0);
+            let size = GlobalSize(g);
+            if size == 0 || size > MAX_DIB {
+                return None;
+            }
+            let p = GlobalLock(g) as *const u8;
+            if p.is_null() {
+                return None;
+            }
+            let v = std::slice::from_raw_parts(p, size).to_vec();
+            let _ = GlobalUnlock(g);
+            Some(v)
+        })();
+        let _ = CloseClipboard();
+        let dib = dib?;
+        let (thumb, w, h) = thumbnail(&dib, THUMB)?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&dib, &mut hasher);
+        Some(Image { hash: std::hash::Hasher::finish(&hasher), dib, thumb, w, h })
+    }
+}
+
+/// A square preview (center crop) of a 24/32-bit DIB, and the image's size.
+fn thumbnail(dib: &[u8], side: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let u32_at = |o: usize| dib.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let header = u32_at(0)? as usize;
+    let w = u32_at(4)? as i32;
+    let h = u32_at(8)? as i32;
+    let bpp = u16::from_le_bytes([*dib.get(14)?, *dib.get(15)?]) as usize;
+    let comp = u32_at(16)?;
+    let colors = u32_at(32)? as usize;
+    if w <= 0 || h == 0 || !(bpp == 24 || bpp == 32) || !(comp == 0 || comp == 3) {
+        return None;
+    }
+    let mut off = header + colors * 4;
+    if comp == 3 && header == 40 {
+        off += 12; // the three color masks follow a plain header
+    }
+    let (w, hh) = (w as usize, h.unsigned_abs() as usize);
+    let stride = (w * bpp / 8 + 3) & !3;
+    if dib.len() < off + stride * hh {
+        return None;
+    }
+    let s = w.min(hh);
+    let (x0, y0) = ((w - s) / 2, (hh - s) / 2);
+    let side = side as usize;
+    let mut out = vec![0u8; side * side * 4];
+    for ty in 0..side {
+        let sy = y0 + ty * s / side;
+        let row = if h > 0 { hh - 1 - sy } else { sy }; // h > 0: stored bottom-up
+        for tx in 0..side {
+            let p = off + row * stride + (x0 + tx * s / side) * bpp / 8;
+            let o = (ty * side + tx) * 4;
+            out[o..o + 4].copy_from_slice(&[dib[p + 2], dib[p + 1], dib[p], 255]);
+        }
+    }
+    Some((out, w as u32, hh as u32))
+}
+
+/// Put a kept image back on the clipboard.
+pub fn write_dib(hwnd: HWND, dib: &[u8]) -> bool {
+    put(hwnd, CF_DIB.0 as u32, dib)
+}
+
 /// Current clipboard text, unless the source app (e.g. a password manager) asked
 /// clipboard monitors to ignore it.
 pub fn read_text(hwnd: HWND) -> Option<String> {
     unsafe {
-        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")] {
-            let f = RegisterClipboardFormatW(name);
-            if f != 0 && IsClipboardFormatAvailable(f).is_ok() {
-                return None;
-            }
+        if excluded() {
+            return None;
         }
         if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() || !open(hwnd) {
             return None;

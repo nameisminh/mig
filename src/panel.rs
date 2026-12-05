@@ -47,6 +47,11 @@ const IC_HEADSET: char = '\u{E7F6}';
 const IC_TASKBAR: char = '\u{E7C4}'; // Task View
 const IC_TIMER: char = '\u{E916}'; // Stopwatch
 const IC_GEAR: char = '\u{E713}';
+const IC_PIN: char = '\u{E718}';
+const IC_PINNED: char = '\u{E840}';
+/// clipboard kinds: text (blue), pinned (pink); images use GREEN
+const CLIP_TEXT: Rgb = [77, 148, 255];
+const CLIP_PIN: Rgb = [255, 110, 170];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -64,6 +69,8 @@ pub enum Hit {
     Shot,
     Record,
     Clip(usize),
+    /// pin / unpin a clip
+    ClipPin(usize),
     ClipClear,
     Shelf(u32),
     ShelfDel(u32),
@@ -106,6 +113,10 @@ pub enum Setting {
     /// index into SIZES
     Size(usize),
     Minimal,
+    /// the island can't be dragged sideways
+    DragLock,
+    /// 0 = left, 1 = center, 2 = right
+    Align(usize),
 }
 
 impl Hit {
@@ -174,7 +185,13 @@ pub struct Ctx<'a> {
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
-    pub clips: &'a [String],
+    pub clips: &'a [crate::clip::Item],
+    /// a clip being held down to paste it: (index, 0..1)
+    pub hold: Option<(usize, f32)>,
+    /// the last tab change: (tab it came from, 0..1 through it)
+    pub tab_anim: (u8, f32),
+    /// the preset position the island sits at (left, center, right), and the drag lock
+    pub place: (Option<usize>, bool),
     pub shelf: Vec<shelf::Item>,
     pub phone: Option<Arc<remote::Info>>,
     pub clients: usize,
@@ -194,17 +211,30 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let (bx, bw) = (x + PAD, w - 2.0 * PAD);
     let tw = bw / TABS as f32;
     let ty = y + 16.0;
+    // a tab change: the highlight slides from the old tab, the page eases in from that side
+    let (from, k) = cx.tab_anim;
+    let e = ease_out(k);
+    let at = from as f32 + (cx.tab as f32 - from as f32) * e;
+    // the pill stretches a little toward where it is going, like it is being pulled
+    let stretch = (1.0 - (2.0 * k - 1.0).powi(2)).max(0.0) * tw * 0.35;
+    let hx = bx + tw * at + 4.0 - if cx.tab < from { stretch } else { 0.0 };
+    c.rrect(hx, ty, tw - 8.0 + stretch, 30.0, 15.0, WHITE, a * 0.16);
     for (i, (code, fb)) in icons.iter().enumerate() {
         let tx = bx + tw * i as f32;
         let sel = cx.tab == i as u8;
         let hov = cx.hover == Some(Hit::Tab(i as u8));
-        if sel || hov {
-            c.rrect(tx + 4.0, ty, tw - 8.0, 30.0, 15.0, WHITE, a * if sel { 0.16 } else { 0.08 });
+        if hov && !sel {
+            c.rrect(tx + 4.0, ty, tw - 8.0, 30.0, 15.0, WHITE, a * 0.08);
         }
-        ic(c, *code, fb, tx + tw / 2.0, ty + 15.0, 15.0, WHITE, a * if sel { 1.0 } else { 0.55 });
+        // icons brighten as the highlight reaches them
+        let near = (1.0 - (at - i as f32).abs()).clamp(0.0, 1.0);
+        ic(c, *code, fb, tx + tw / 2.0, ty + 15.0, 15.0, WHITE, a * (0.55 + 0.45 * near));
         hits.add(tx, ty - 4.0, tw, 38.0, Hit::Tab(i as u8));
     }
-    let area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
+    let dir = (cx.tab as f32 - from as f32).signum();
+    let shift = dir * (1.0 - e) * 22.0;
+    let a = a * (0.15 + 0.85 * e);
+    let area = (x + PAD + shift, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
     match cx.tab {
         T_WEATHER => weather_tab(c, cx, area, a),
         T_CONTROLS => controls_tab(c, cx, area, a, hits),
@@ -494,15 +524,58 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     hits.add(x + w - cw, y - 3.0, cw, 22.0, Hit::ClipClear);
 
     let row = 29.0;
-    for (i, s) in cx.clips.iter().enumerate().take(7) {
+    for (i, it) in cx.clips.iter().enumerate().take(crate::clip::MAX_ITEMS) {
         let ry = y + 26.0 + i as f32 * (row + 2.0);
-        let hov = cx.hover == Some(Hit::Clip(i));
+        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) if j == i);
         c.rrect(x, ry, w, row, 9.0, WHITE, a * if hov { 0.16 } else { 0.07 });
-        let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let one = c.fit(&one, 13.0, w - 24.0);
-        c.text(&one, x + 12.0, ry + row / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.9);
+        // held down: the row fills up until it pastes
+        if let Some((j, k)) = cx.hold {
+            if j == i && k > 0.0 {
+                c.rrect(x, ry, (w * ease_out(k)).max(18.0), row, 9.0, WHITE, a * 0.14);
+            }
+        }
+        // a bar in the color of the kind: text, image, pinned
+        let bar = if it.pinned { CLIP_PIN } else if it.image.is_some() { GREEN } else { CLIP_TEXT };
+        c.rrect(x + 8.0, ry + 7.0, 3.0, row - 14.0, 1.5, bar, a);
+        let mut tx = x + 18.0;
+        let label = match &it.image {
+            Some(img) => {
+                c.image(&img.thumb, crate::clip::THUMB, tx, ry + 4.0, row - 8.0, row - 8.0, 4.0, a);
+                tx += row - 2.0;
+                format!("{} · {}×{}", tr("Image", "Ảnh"), img.w, img.h)
+            }
+            None => it.text.split_whitespace().collect::<Vec<_>>().join(" "),
+        };
+        let pin_w = 26.0;
+        let tag = if it.pinned { tr(" · Pinned", " · Đã ghim") } else { "" };
+        let tag_w = if tag.is_empty() { 0.0 } else { c.text_width(tag, 12.0) };
+        let one = c.fit(&label, 13.0, x + w - pin_w - 6.0 - tx - tag_w);
+        c.text(&one, tx, ry + row / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.9);
+        if !tag.is_empty() {
+            let after = tx + c.text_width(&one, 13.0);
+            c.text(tag, after, ry + row / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+        }
         hits.add(x, ry, w, row, Hit::Clip(i));
+        // pin button: always on a pinned row, on hover otherwise
+        if it.pinned || hov {
+            let px = x + w - pin_w / 2.0 - 4.0;
+            let on = cx.hover == Some(Hit::ClipPin(i));
+            if on {
+                c.circle(px, ry + row / 2.0, 11.0, WHITE, a * 0.14);
+            }
+            let (code, col) = if it.pinned { (IC_PINNED, CLIP_PIN) } else { (IC_PIN, WHITE) };
+            ic(c, code, "^", px, ry + row / 2.0, 12.0, col, a * if it.pinned || on { 1.0 } else { 0.6 });
+            hits.add(px - pin_w / 2.0, ry, pin_w, row, Hit::ClipPin(i));
+        }
     }
+    if cx.clips.len() > 1 && cx.hold.is_none() {
+        let hint = tr("Hold to paste right away", "Nhấn giữ để dán ngay");
+        c.text(hint, x + w / 2.0, y + h - 6.0, 11.0, 0.5, 0.5, WHITE, a * 0.35);
+    }
+}
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
 // ---------------------------------------------------------------- file shelf
@@ -732,7 +805,7 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
 fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let vi = i18n::is_vi();
     let (notif, autostart, capture) = cx.settings;
-    let row_h = 25.0;
+    let row_h = 23.0;
     let right = x + w;
     let mut ry = y + 2.0;
     let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
@@ -751,6 +824,9 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
     label(c, tr("Position", "Vị trí"), ry);
     let dock = [(tr("Top edge", "Mép trên"), Setting::Dock(false)), ("Taskbar", Setting::Dock(true))];
     segments(c, cx, right, ry + row_h / 2.0, 62.0, &dock, Setting::Dock(cx.taskbar), a, hits);
+    let sides = [(tr("Left", "Trái"), Setting::Align(0)), (tr("Middle", "Giữa"), Setting::Align(1)), (tr("Right", "Phải"), Setting::Align(2))];
+    let chosen = cx.place.0.map_or(Setting::Align(9), Setting::Align);
+    segments(c, cx, right - 2.0 * 62.0 - 8.0, ry + row_h / 2.0, 40.0, &sides, chosen, a, hits);
     ry += row_h;
 
     for (text, on, set) in [
@@ -758,6 +834,7 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
         (tr("Start with Windows", "Khởi động cùng Windows"), autostart, Setting::Autostart),
         (tr("Show in screen recordings", "Hiện khi chụp / quay màn hình"), capture, Setting::Capture),
         (tr("Compact when idle", "Thu gọn khi nghỉ (chỉ có mắt)"), cx.ui.1, Setting::Minimal),
+        (tr("Lock position (no dragging)", "Khoá vị trí (không kéo được)"), cx.place.1, Setting::DragLock),
     ] {
         label(c, text, ry);
         switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);
