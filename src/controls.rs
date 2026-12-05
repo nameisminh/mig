@@ -1,0 +1,194 @@
+//! Quick controls: monitor brightness (DDC/CI), dark mode, screenshot, screen recording.
+
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use windows::Win32::Devices::Display::{
+    DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness,
+};
+use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GetDC, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
+};
+use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
+
+// ---------------------------------------------------------------- brightness
+
+/// Current brightness 0..1 of the primary monitor, None if it doesn't support DDC/CI.
+static BRIGHT: Mutex<Option<f32>> = Mutex::new(None);
+static BRIGHT_TX: OnceLock<Sender<f32>> = OnceLock::new();
+
+pub fn brightness() -> Option<f32> {
+    *BRIGHT.lock().unwrap()
+}
+
+pub fn set_brightness(v: f32) {
+    if let Some(b) = BRIGHT.lock().unwrap().as_mut() {
+        *b = v.clamp(0.0, 1.0); // show the new value right away
+    }
+    if let Some(tx) = BRIGHT_TX.get() {
+        let _ = tx.send(v.clamp(0.0, 1.0));
+    }
+}
+
+/// DDC/CI is slow (tens of ms per call), so it lives on its own thread.
+pub fn spawn_brightness() {
+    let (tx, rx) = channel::<f32>();
+    let _ = BRIGHT_TX.set(tx);
+    std::thread::spawn(move || {
+        let mut since_read = Duration::MAX;
+        loop {
+            if since_read >= Duration::from_secs(30) {
+                let v = with_monitor(|m| unsafe {
+                    let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
+                    if GetMonitorBrightness(m, &mut lo, &mut cur, &mut hi) != 0 && hi > lo {
+                        Some((cur - lo) as f32 / (hi - lo) as f32)
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
+                *BRIGHT.lock().unwrap() = v;
+                since_read = Duration::ZERO;
+            }
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(mut v) => {
+                    while let Ok(newer) = rx.try_recv() {
+                        v = newer; // only the latest slider position matters
+                    }
+                    with_monitor(|m| unsafe {
+                        let (mut lo, mut cur, mut hi) = (0u32, 0u32, 100u32);
+                        let _ = GetMonitorBrightness(m, &mut lo, &mut cur, &mut hi);
+                        let target = lo + ((hi - lo) as f32 * v).round() as u32;
+                        SetMonitorBrightness(m, target);
+                    });
+                    since_read = Duration::ZERO;
+                }
+                Err(_) => since_read += Duration::from_secs(5),
+            }
+        }
+    });
+}
+
+fn with_monitor<T>(f: impl FnOnce(windows::Win32::Foundation::HANDLE) -> T) -> Option<T> {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut n = 0u32;
+        GetNumberOfPhysicalMonitorsFromHMONITOR(mon, &mut n).ok()?;
+        if n == 0 {
+            return None;
+        }
+        let mut mons = vec![PHYSICAL_MONITOR::default(); n as usize];
+        GetPhysicalMonitorsFromHMONITOR(mon, &mut mons).ok()?;
+        let out = f(mons[0].hPhysicalMonitor);
+        let _ = DestroyPhysicalMonitors(&mons);
+        Some(out)
+    }
+}
+
+// ---------------------------------------------------------------- dark mode
+
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+pub fn dark_mode() -> bool {
+    crate::reg::get_dword(PERSONALIZE, "AppsUseLightTheme") == Some(0)
+}
+
+pub fn set_dark_mode(dark: bool) {
+    let light = (!dark) as u32;
+    crate::reg::set_dword(PERSONALIZE, "AppsUseLightTheme", light);
+    crate::reg::set_dword(PERSONALIZE, "SystemUsesLightTheme", light);
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(w!("ImmersiveColorSet").as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            200,
+            None,
+        );
+    }
+}
+
+// ---------------------------------------------------------------- screenshot / recording
+
+/// Grab all monitors as top-down BGRA. Call while the island is hidden.
+pub fn capture_screen() -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let out = match CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bmp) => {
+                let old = SelectObject(dc, bmp.into());
+                let ok = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY | CAPTUREBLT).is_ok();
+                let mut px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+                SelectObject(dc, old);
+                let _ = DeleteObject(bmp.into());
+                for p in px.chunks_exact_mut(4) {
+                    p[3] = 255;
+                }
+                ok.then_some((w as u32, h as u32, px))
+            }
+            Err(_) => None,
+        };
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        out
+    }
+}
+
+/// Save BGRA as PNG in Pictures\Screenshots. Returns the file path.
+pub fn save_png(w: u32, h: u32, bgra: &[u8]) -> Option<String> {
+    let mut pm = tiny_skia::Pixmap::new(w, h)?;
+    for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(bgra.chunks_exact(4)) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = 255;
+    }
+    let dir = unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None).ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+        s?
+    };
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let path = format!(
+        "{dir}\\Island {:04}-{:02}-{:02} {:02}-{:02}-{:02}.png",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    );
+    pm.save_png(&path).ok()?;
+    Some(path)
+}
+
+/// Snipping Tool's screen recorder (Win + Shift + R).
+pub fn start_recording() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_SHIFT};
+    crate::input::combo(&[VK_LWIN.0, VK_SHIFT.0, b'R' as u16]);
+}

@@ -12,6 +12,7 @@ pub struct Canvas {
     pub pm: Pixmap,
     pub scale: f32,
     font: FontVec,
+    icons: Option<FontVec>,
 }
 
 impl Canvas {
@@ -21,7 +22,17 @@ impl Canvas {
             .or_else(|_| std::fs::read("C:/Windows/Fonts/arial.ttf"))
             .expect("font");
         let font = FontVec::try_from_vec(bytes).expect("font parse");
-        Self { pm, scale, font }
+        let icons = std::fs::read("C:/Windows/Fonts/SegoeIcons.ttf")
+            .or_else(|_| std::fs::read("C:/Windows/Fonts/segmdl2.ttf"))
+            .ok()
+            .and_then(|b| FontVec::try_from_vec(b).ok());
+        Self { pm, scale, font, icons }
+    }
+
+    /// New pixel size after a DPI / display change (keeps the loaded font).
+    pub fn resize(&mut self, w: f32, h: f32, scale: f32) {
+        self.scale = scale;
+        self.pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
     }
 
     pub fn clear(&mut self) {
@@ -38,22 +49,7 @@ impl Canvas {
     }
 
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgb, a: f32) {
-        let r = r.min(w / 2.0).min(h / 2.0);
-        const K: f32 = 0.552_284_8; // circle bezier constant
-        let k = r * K;
-        let (x1, y1) = (x + w, y + h);
-        let mut pb = PathBuilder::new();
-        pb.move_to(x + r, y);
-        pb.line_to(x1 - r, y);
-        pb.cubic_to(x1 - r + k, y, x1, y + r - k, x1, y + r);
-        pb.line_to(x1, y1 - r);
-        pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
-        pb.line_to(x + r, y1);
-        pb.cubic_to(x + r - k, y1, x, y1 - r + k, x, y1 - r);
-        pb.line_to(x, y + r);
-        pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-        pb.close();
-        self.fill(pb.finish(), c, a);
+        self.fill(rrect_path(x, y, w, h, r), c, a);
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
@@ -114,7 +110,6 @@ impl Canvas {
         let mut pen = x * scale - self.text_width(s, px) * scale * ha;
         let baseline = y * scale - line_h * va + sf.ascent();
 
-        let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
         let mut glyphs = Vec::new();
         let mut prev = None;
         for ch in s.chars() {
@@ -126,24 +121,108 @@ impl Canvas {
             pen += sf.h_advance(id);
             prev = Some(id);
         }
-        let data = self.pm.data_mut();
-        for g in glyphs {
-            let Some(og) = self.font.outline_glyph(g) else { continue };
-            let b = og.px_bounds();
-            og.draw(|gx, gy, cov| {
-                let px = b.min.x as i32 + gx as i32;
-                let py = b.min.y as i32 + gy as i32;
-                if px < 0 || py < 0 || px >= w || py >= h {
-                    return;
-                }
-                let k = cov.min(1.0) * a;
-                let i = ((py * w + px) * 4) as usize;
-                // premultiplied "source over"
-                for ch in 0..3 {
-                    data[i + ch] = (c[ch] as f32 * k + data[i + ch] as f32 * (1.0 - k)) as u8;
-                }
-                data[i + 3] = (255.0 * k + data[i + 3] as f32 * (1.0 - k)) as u8;
-            });
+        blit(&mut self.pm, &self.font, glyphs, c, a);
+    }
+
+    /// Draw one glyph of the Segoe icon font centered on (cx, cy). Returns false if unavailable.
+    pub fn icon(&mut self, code: char, cx: f32, cy: f32, px: f32, c: Rgb, a: f32) -> bool {
+        let Some(font) = &self.icons else { return false };
+        if a <= 0.01 {
+            return true;
+        }
+        let ppx = px * self.scale;
+        let sf = font.as_scaled(PxScale::from(ppx));
+        let id = sf.glyph_id(code);
+        if id.0 == 0 {
+            return false;
+        }
+        // horizontal: center the advance box; vertical: center the ink box
+        let x = cx * self.scale - sf.h_advance(id) / 2.0;
+        let probe = id.with_scale_and_position(ppx, point(0.0, 0.0));
+        let Some(og) = font.outline_glyph(probe) else { return true };
+        // vertical: center the actual ink box (icon fonts have odd ascent metrics)
+        let b = og.px_bounds();
+        let dy = cy * self.scale - (b.min.y + b.max.y) / 2.0;
+        let g = id.with_scale_and_position(ppx, point(x, dy));
+        blit(&mut self.pm, font, vec![g], c, a);
+        true
+    }
+
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgb, a: f32) {
+        if let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+            self.fill(Some(PathBuilder::from_rect(r)), c, a);
         }
     }
+}
+
+fn blit(pm: &mut Pixmap, font: &FontVec, glyphs: Vec<ab_glyph::Glyph>, c: Rgb, a: f32) {
+    let (w, h) = (pm.width() as i32, pm.height() as i32);
+    let data = pm.data_mut();
+    for g in glyphs {
+        let Some(og) = font.outline_glyph(g) else { continue };
+        let b = og.px_bounds();
+        og.draw(|gx, gy, cov| {
+            let px = b.min.x as i32 + gx as i32;
+            let py = b.min.y as i32 + gy as i32;
+            if px < 0 || py < 0 || px >= w || py >= h {
+                return;
+            }
+            let k = cov.min(1.0) * a;
+            let i = ((py * w + px) * 4) as usize;
+            // premultiplied "source over"
+            for ch in 0..3 {
+                data[i + ch] = (c[ch] as f32 * k + data[i + ch] as f32 * (1.0 - k)) as u8;
+            }
+            data[i + 3] = (255.0 * k + data[i + 3] as f32 * (1.0 - k)) as u8;
+        });
+    }
+}
+
+pub fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    const K: f32 = 0.552_284_8; // circle bezier constant
+    let k = r * K;
+    let (x1, y1) = (x + w, y + h);
+    let mut pb = PathBuilder::new();
+    pb.move_to(x + r, y);
+    pb.line_to(x1 - r, y);
+    pb.cubic_to(x1 - r + k, y, x1, y + r - k, x1, y + r);
+    pb.line_to(x1, y1 - r);
+    pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+    pb.line_to(x + r, y1);
+    pb.cubic_to(x + r - k, y1, x, y1 - r + k, x, y1 - r);
+    pb.line_to(x, y + r);
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.close();
+    pb.finish()
+}
+
+/// Tray icon: a black pill with a white rim (visible on light and dark taskbars).
+/// Returns straight-alpha BGRA rows, top-down.
+pub fn tray_icon_bgra(size: u32) -> Vec<u8> {
+    let s = size as f32;
+    let mut pm = Pixmap::new(size, size).expect("icon");
+    let (w, h) = (s * 0.94, s * 0.5);
+    let (x, y) = ((s - w) / 2.0, (s - h) / 2.0);
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    paint.set_color_rgba8(255, 255, 255, 255);
+    if let Some(p) = rrect_path(x, y, w, h, h / 2.0) {
+        pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+    let b = (s / 14.0).max(1.0);
+    paint.set_color_rgba8(0, 0, 0, 255);
+    if let Some(p) = rrect_path(x + b, y + b, w - 2.0 * b, h - 2.0 * b, (h - 2.0 * b) / 2.0) {
+        pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+    pm.pixels()
+        .iter()
+        .flat_map(|px| {
+            let c = px.demultiply();
+            [c.blue(), c.green(), c.red(), c.alpha()]
+        })
+        .collect()
 }

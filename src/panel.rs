@@ -1,0 +1,525 @@
+//! The open island: a tab bar and six small pages, plus the call pill and the game stats strip.
+//! Every clickable thing is recorded as a hit rect while drawing, so layout lives in one place.
+
+use std::sync::Arc;
+
+use crate::draw::{BLACK, Canvas, Rgb, WHITE};
+use crate::i18n::{self, tr};
+use crate::sys::{MediaCmd, SysInfo};
+use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
+
+pub const TABS: u8 = 6;
+pub const T_HOME: u8 = 0;
+pub const T_WEATHER: u8 = 1;
+pub const T_CONTROLS: u8 = 2;
+pub const T_CLIP: u8 = 3;
+pub const T_SHELF: u8 = 4;
+pub const T_PHONE: u8 = 5;
+
+const PAD: f32 = 22.0;
+const TOP_BAR: f32 = 60.0;
+
+const IC_HOME: char = '\u{E80F}';
+const IC_SUN: char = '\u{E706}';
+const IC_MOON: char = '\u{E708}';
+const IC_CLOUD: char = '\u{E753}';
+const IC_EQ: char = '\u{E9E9}';
+const IC_PASTE: char = '\u{E77F}';
+const IC_FOLDER: char = '\u{E8B7}';
+const IC_PHONE: char = '\u{E8EA}';
+const IC_MIC: char = '\u{E720}';
+const IC_MIC_OFF: char = '\u{EC54}';
+const IC_CAMERA: char = '\u{E722}';
+const IC_RECORD: char = '\u{E7C8}';
+const IC_VOL: char = '\u{E767}';
+const IC_MUTE: char = '\u{E74F}';
+const IC_X: char = '\u{E711}';
+const IC_TRASH: char = '\u{E74D}';
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hit {
+    Tab(u8),
+    Media(MediaCmd),
+    Volume,
+    VolumeMute,
+    Bright,
+    MicMute,
+    Dark,
+    Shot,
+    Record,
+    Clip(usize),
+    ClipClear,
+    Shelf(u32),
+    ShelfDel(u32),
+    Phone,
+    CallMute,
+}
+
+impl Hit {
+    pub fn is_slider(self) -> bool {
+        matches!(self, Hit::Volume | Hit::Bright)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct HitRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub hit: Hit,
+}
+
+impl HitRect {
+    pub fn contains(&self, p: (f32, f32)) -> bool {
+        p.0 >= self.x && p.0 <= self.x + self.w && p.1 >= self.y && p.1 <= self.y + self.h
+    }
+}
+
+pub struct Hits(pub Vec<HitRect>);
+
+impl Hits {
+    fn add(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit) {
+        self.0.push(HitRect { x, y, w, h, hit });
+    }
+    /// Topmost hit under the point (later rects win).
+    pub fn at(&self, p: (f32, f32)) -> Option<HitRect> {
+        self.0.iter().rev().find(|r| r.contains(p)).copied()
+    }
+}
+
+pub struct Ctx<'a> {
+    pub info: &'a SysInfo,
+    pub tab: u8,
+    pub hover: Option<Hit>,
+    pub lyric: Option<(String, String)>,
+    pub weather: Option<weather::Weather>,
+    pub audio: audio::State,
+    pub volume: f32,
+    pub bright: Option<f32>,
+    pub dark: bool,
+    pub clips: &'a [String],
+    pub shelf: Vec<shelf::Item>,
+    pub phone: Option<Arc<remote::Info>>,
+    pub clients: usize,
+    pub scale: f32,
+}
+
+/// Icon from the Segoe icon font, or a fallback letter if the font is missing.
+fn ic(c: &mut Canvas, code: char, fallback: &str, x: f32, y: f32, px: f32, col: Rgb, a: f32) {
+    if !c.icon(code, x, y, px, col, a) {
+        c.text(fallback, x, y, px * 0.8, 0.5, 0.5, col, a);
+    }
+}
+
+pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    // tab bar
+    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M")];
+    let (bx, bw) = (x + PAD, w - 2.0 * PAD);
+    let tw = bw / TABS as f32;
+    let ty = y + 16.0;
+    for (i, (code, fb)) in icons.iter().enumerate() {
+        let tx = bx + tw * i as f32;
+        let sel = cx.tab == i as u8;
+        let hov = cx.hover == Some(Hit::Tab(i as u8));
+        if sel || hov {
+            c.rrect(tx + 4.0, ty, tw - 8.0, 30.0, 15.0, WHITE, a * if sel { 0.16 } else { 0.08 });
+        }
+        ic(c, *code, fb, tx + tw / 2.0, ty + 15.0, 15.0, WHITE, a * if sel { 1.0 } else { 0.55 });
+        hits.add(tx, ty - 4.0, tw, 38.0, Hit::Tab(i as u8));
+    }
+    let area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
+    match cx.tab {
+        T_WEATHER => weather_tab(c, cx, area, a),
+        T_CONTROLS => controls_tab(c, cx, area, a, hits),
+        T_CLIP => clip_tab(c, cx, area, a, hits),
+        T_SHELF => shelf_tab(c, cx, area, a, hits),
+        T_PHONE => phone_tab(c, cx, area, a, hits),
+        _ => home_tab(c, cx, area, a, hits),
+    }
+}
+
+// ---------------------------------------------------------------- home
+
+fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let info = cx.info;
+    c.text(&info.clock, x, y - 2.0, 32.0, 0.0, 0.0, WHITE, a);
+    let mut right = x + w;
+    if let Some(b) = info.battery {
+        let col = if b.charging { GREEN } else { WHITE };
+        let txt = format!("{}%", b.percent);
+        c.text(&txt, right, y + 8.0, 14.0, 1.0, 0.0, col, a * 0.85);
+        right -= c.text_width(&txt, 14.0) + 12.0;
+    }
+    crate::draw_dots(c, info, right - 4.0, y + 17.0, a);
+    let (yy, mm, dd, dow) = info.ymd;
+    c.text(&i18n::date_line(yy, mm, dd, dow), x, y + 40.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+
+    let Some(m) = &info.media else {
+        c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, y + 150.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
+        return;
+    };
+    let title = c.fit(&m.title, 17.0, w);
+    let artist = c.fit(&m.artist, 13.0, w);
+    c.text(&title, x, y + 68.0, 17.0, 0.0, 0.0, WHITE, a);
+    c.text(&artist, x, y + 92.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+    if let Some((cur, next)) = &cx.lyric {
+        let cur = c.fit(cur, 14.0, w);
+        let next = c.fit(next, 12.0, w);
+        c.text(&cur, x, y + 118.0, 14.0, 0.0, 0.0, GREEN, a * 0.95);
+        c.text(&next, x, y + 139.0, 12.0, 0.0, 0.0, WHITE, a * 0.4);
+    }
+    if m.duration > 0.0 {
+        let pos = m.position_now();
+        let frac = (pos / m.duration).clamp(0.0, 1.0) as f32;
+        let by = y + 166.0;
+        c.rrect(x, by, w, 5.0, 2.5, WHITE, a * 0.2);
+        c.rrect(x, by, (w * frac).max(5.0), 5.0, 2.5, WHITE, a * 0.9);
+        c.text(&crate::mmss(pos), x, by + 10.0, 11.0, 0.0, 0.0, WHITE, a * 0.5);
+        c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.5);
+    }
+    let cy = y + 222.0;
+    let mid = x + w / 2.0;
+    for (cmd, bx) in [(MediaCmd::Prev, mid - 76.0), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + 76.0)] {
+        if cx.hover == Some(Hit::Media(cmd)) {
+            c.circle(bx, cy, 22.0, WHITE, a * 0.15);
+        }
+        crate::icon(c, cmd, m.playing, bx, cy, a);
+        hits.add(bx - 24.0, cy - 24.0, 48.0, 48.0, Hit::Media(cmd));
+    }
+}
+
+// ---------------------------------------------------------------- weather + calendar
+
+fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32) {
+    match &cx.weather {
+        Some(wt) => {
+            let code = match wt.code {
+                0 | 1 if !wt.day => IC_MOON,
+                0 | 1 => IC_SUN,
+                _ => IC_CLOUD,
+            };
+            ic(c, code, "*", x + 18.0, y + 20.0, 28.0, WHITE, a);
+            c.text(&format!("{:.0}°", wt.temp), x + 44.0, y + 20.0, 30.0, 0.0, 0.5, WHITE, a);
+            c.text(i18n::weather_text(wt.code), x + w, y + 4.0, 14.0, 1.0, 0.0, WHITE, a);
+            let sub = format!("{} · {:.0}° / {:.0}°", wt.city, wt.hi, wt.lo);
+            let sub = c.fit(&sub, 12.0, w - 110.0);
+            c.text(&sub, x + w, y + 24.0, 12.0, 1.0, 0.0, WHITE, a * 0.55);
+        }
+        None => {
+            c.text(tr("Loading weather…", "Đang tải thời tiết…"), x, y + 20.0, 13.0, 0.0, 0.5, WHITE, a * 0.5);
+        }
+    }
+
+    // month grid, Monday first
+    let (yy, mm, dd, dow) = cx.info.ymd;
+    if yy == 0 {
+        return;
+    }
+    c.text(&i18n::month_title(mm, yy), x, y + 56.0, 14.0, 0.0, 0.0, WHITE, a);
+    let col = w / 7.0;
+    for (i, hd) in i18n::weekday_heads().iter().enumerate() {
+        let weekend = i >= 5;
+        c.text(hd, x + col * (i as f32 + 0.5), y + 88.0, 11.0, 0.5, 0.5, if weekend { RED } else { WHITE }, a * 0.5);
+    }
+    let first_dow = (dow as i32 - (dd as i32 - 1)).rem_euclid(7); // 0 = Sunday
+    let offset = (first_dow + 6) % 7; // column of day 1 when Monday is first
+    let days = days_in_month(yy, mm);
+    for d in 1..=days {
+        let i = offset + d as i32 - 1;
+        let (r, k) = (i / 7, i % 7);
+        let px = x + col * (k as f32 + 0.5);
+        let py = y + 110.0 + r as f32 * 23.0;
+        let today = d == dd;
+        if today {
+            c.circle(px, py, 11.0, WHITE, a);
+        }
+        let colr = if today { BLACK } else { WHITE };
+        c.text(&d.to_string(), px, py, 12.0, 0.5, 0.5, colr, a * if today { 1.0 } else { 0.85 });
+    }
+}
+
+fn days_in_month(y: u16, m: u16) -> u16 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        _ => 28,
+    }
+}
+
+// ---------------------------------------------------------------- quick controls
+
+fn slider(c: &mut Canvas, cx: &Ctx, x: f32, y: f32, w: f32, v: f32, hit: Hit, a: f32, hits: &mut Hits) {
+    let hov = cx.hover == Some(hit);
+    let th = if hov { 8.0 } else { 6.0 };
+    c.rrect(x, y - th / 2.0, w, th, th / 2.0, WHITE, a * 0.2);
+    if v > 0.0 {
+        c.rrect(x, y - th / 2.0, (w * v).max(th), th, th / 2.0, WHITE, a);
+    }
+    hits.add(x - 6.0, y - 14.0, w + 12.0, 28.0, hit);
+}
+
+fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let (sx, sw) = (x + 36.0, w - 36.0 - 44.0);
+    // volume
+    let vy = y + 18.0;
+    let muted = cx.audio.muted;
+    if cx.hover == Some(Hit::VolumeMute) {
+        c.circle(x + 12.0, vy, 16.0, WHITE, a * 0.12);
+    }
+    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", x + 12.0, vy, 16.0, if muted { RED } else { WHITE }, a);
+    hits.add(x - 6.0, vy - 16.0, 36.0, 32.0, Hit::VolumeMute);
+    slider(c, cx, sx, vy, sw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
+    let pct = if muted { tr("Muted", "Tắt").to_string() } else { format!("{}%", (cx.volume * 100.0).round() as u32) };
+    c.text(&pct, x + w, vy, 12.0, 1.0, 0.5, WHITE, a * 0.7);
+
+    // brightness
+    let by = y + 62.0;
+    ic(c, IC_SUN, "B", x + 12.0, by, 16.0, WHITE, a);
+    match cx.bright {
+        Some(b) => {
+            slider(c, cx, sx, by, sw, b, Hit::Bright, a, hits);
+            c.text(&format!("{}%", (b * 100.0).round() as u32), x + w, by, 12.0, 1.0, 0.5, WHITE, a * 0.7);
+        }
+        None => {
+            let t = tr("Monitor has no DDC/CI brightness", "Màn hình không hỗ trợ chỉnh sáng");
+            c.text(t, sx, by, 12.0, 0.0, 0.5, WHITE, a * 0.4);
+        }
+    }
+
+    // round buttons
+    let mic_muted = cx.audio.mic_muted;
+    let btns: [(Hit, char, &str, &str, bool, Rgb); 4] = [
+        (
+            Hit::MicMute,
+            if mic_muted == Some(true) { IC_MIC_OFF } else { IC_MIC },
+            "M",
+            tr("Mic", "Mic"),
+            mic_muted == Some(true),
+            RED,
+        ),
+        (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối"), cx.dark, [94, 92, 230]),
+        (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp"), false, WHITE),
+        (Hit::Record, IC_RECORD, "R", tr("Record", "Quay"), false, WHITE),
+    ];
+    let size = 60.0;
+    let gap = (w - size * 4.0) / 3.0;
+    let ty = y + 112.0;
+    for (i, (hit, code, fb, label, on, col)) in btns.iter().enumerate() {
+        let bx = x + i as f32 * (size + gap);
+        let hov = cx.hover == Some(*hit);
+        let bg = if *on { *col } else { WHITE };
+        let alpha = if *on { 0.95 } else if hov { 0.22 } else { 0.13 };
+        c.rrect(bx, ty, size, size, 18.0, bg, a * alpha);
+        let fg = if *on && *col == WHITE { BLACK } else { WHITE };
+        let fg = if *hit == Hit::Record { RED } else { fg };
+        ic(c, *code, fb, bx + size / 2.0, ty + size / 2.0, 20.0, fg, a);
+        c.text(label, bx + size / 2.0, ty + size + 14.0, 11.0, 0.5, 0.5, WHITE, a * 0.65);
+        hits.add(bx, ty, size, size, *hit);
+    }
+    if mic_muted.is_none() {
+        // no microphone: the mic button does nothing, say so quietly
+        c.text(tr("No microphone", "Không có mic"), x, ty + size + 34.0, 11.0, 0.0, 0.5, WHITE, a * 0.35);
+    }
+}
+
+// ---------------------------------------------------------------- clipboard history
+
+fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    c.text(tr("Clipboard", "Clipboard"), x, y + 2.0, 12.0, 0.0, 0.0, WHITE, a * 0.5);
+    if cx.clips.is_empty() {
+        let t = tr("Copy some text, it shows up here", "Copy chữ bất kỳ, nó sẽ hiện ở đây");
+        c.text(t, x + w / 2.0, y + h / 2.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
+        return;
+    }
+    let clear = tr("Clear", "Xoá hết");
+    let cw = c.text_width(clear, 12.0) + 26.0;
+    let hov = cx.hover == Some(Hit::ClipClear);
+    c.rrect(x + w - cw, y - 3.0, cw, 22.0, 11.0, WHITE, a * if hov { 0.2 } else { 0.1 });
+    ic(c, IC_TRASH, "", x + w - cw + 11.0, y + 8.0, 10.0, WHITE, a * 0.8);
+    c.text(clear, x + w - 8.0, y + 8.0, 12.0, 1.0, 0.5, WHITE, a * 0.8);
+    hits.add(x + w - cw, y - 3.0, cw, 22.0, Hit::ClipClear);
+
+    let row = 29.0;
+    for (i, s) in cx.clips.iter().enumerate().take(7) {
+        let ry = y + 26.0 + i as f32 * (row + 2.0);
+        let hov = cx.hover == Some(Hit::Clip(i));
+        c.rrect(x, ry, w, row, 9.0, WHITE, a * if hov { 0.16 } else { 0.07 });
+        let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let one = c.fit(&one, 13.0, w - 24.0);
+        c.text(&one, x + 12.0, ry + row / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.9);
+        hits.add(x, ry, w, row, Hit::Clip(i));
+    }
+}
+
+// ---------------------------------------------------------------- file shelf
+
+fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    if cx.shelf.is_empty() {
+        c.rrect(x, y + 4.0, w, h - 34.0, 18.0, WHITE, a * 0.06);
+        ic(c, IC_FOLDER, "", x + w / 2.0, y + h / 2.0 - 30.0, 30.0, WHITE, a * 0.5);
+        let t = tr("Drop files here", "Thả file vào đây");
+        c.text(t, x + w / 2.0, y + h / 2.0 + 6.0, 14.0, 0.5, 0.5, WHITE, a * 0.7);
+        let s = tr("Drag them out later, or open on your phone", "Kéo ra lại khi cần, hoặc tải trên điện thoại");
+        c.text(s, x + w / 2.0, y + h - 12.0, 11.0, 0.5, 0.5, WHITE, a * 0.4);
+        return;
+    }
+    let col = w / 4.0;
+    for (i, it) in cx.shelf.iter().enumerate().take(shelf::MAX) {
+        let (r, k) = (i / 4, i % 4);
+        let tx = x + col * k as f32;
+        let ty = y + 4.0 + r as f32 * 104.0;
+        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) if id == it.id);
+        if hov {
+            c.rrect(tx + 2.0, ty - 2.0, col - 4.0, 98.0, 14.0, WHITE, a * 0.08);
+        }
+        // document shape with the extension on it
+        let (dx, dw, dh) = (tx + col / 2.0 - 22.0, 44.0, 54.0);
+        c.rrect(dx, ty + 6.0, dw, dh, 8.0, ext_color(&it.name), a * 0.9);
+        let ext = std::path::Path::new(&it.name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_uppercase())
+            .unwrap_or_default();
+        let ext = c.fit(&ext, 11.0, dw - 4.0);
+        c.text(&ext, dx + dw / 2.0, ty + 6.0 + dh / 2.0, 11.0, 0.5, 0.5, WHITE, a);
+        let name = c.fit(&it.name, 11.0, col - 8.0);
+        c.text(&name, tx + col / 2.0, ty + 72.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
+        c.text(&size_text(it.size), tx + col / 2.0, ty + 87.0, 10.0, 0.5, 0.5, WHITE, a * 0.4);
+        hits.add(tx, ty - 2.0, col, 98.0, Hit::Shelf(it.id));
+        if hov {
+            let (qx, qy) = (dx + dw, ty + 6.0);
+            c.circle(qx, qy, 9.0, [60, 60, 64], a);
+            ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
+            hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(it.id));
+        }
+    }
+    let s = tr("Drag a file out to use it · phone can download", "Kéo file ra để dùng · điện thoại tải được");
+    c.text(s, x + w / 2.0, y + h - 10.0, 11.0, 0.5, 0.5, WHITE, a * 0.4);
+}
+
+fn ext_color(name: &str) -> Rgb {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" => [255, 149, 0],
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => [175, 82, 222],
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" => [255, 55, 95],
+        "pdf" => [255, 69, 58],
+        "doc" | "docx" | "txt" | "md" => [0, 122, 255],
+        "xls" | "xlsx" | "csv" => [52, 199, 89],
+        "zip" | "rar" | "7z" => [142, 142, 147],
+        _ => [72, 72, 78],
+    }
+}
+
+pub fn size_text(b: u64) -> String {
+    let b = b as f64;
+    if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.1} MB", b / 1e6)
+    } else {
+        format!("{} KB", (b / 1e3).round().max(1.0))
+    }
+}
+
+// ---------------------------------------------------------------- phone remote
+
+fn button(c: &mut Canvas, cx: &Ctx, label: &str, x: f32, y: f32, w: f32, h: f32, hit: Hit, primary: bool, a: f32, hits: &mut Hits) {
+    let hov = cx.hover == Some(hit);
+    let (bg, al, fg) = if primary { (WHITE, if hov { 0.85 } else { 1.0 }, BLACK) } else { (WHITE, if hov { 0.22 } else { 0.13 }, WHITE) };
+    c.rrect(x, y, w, h, h / 2.0, bg, a * al);
+    c.text(label, x + w / 2.0, y + h / 2.0, 13.0, 0.5, 0.5, fg, a);
+    hits.add(x, y, w, h, hit);
+}
+
+fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let Some(info) = &cx.phone else {
+        ic(c, IC_PHONE, "", x + w / 2.0, y + 34.0, 32.0, WHITE, a * 0.9);
+        c.text(tr("Phone as a remote", "Điện thoại làm remote"), x + w / 2.0, y + 78.0, 16.0, 0.5, 0.5, WHITE, a);
+        let lines = [
+            tr("Touchpad, keyboard and media keys,", "Bàn di chuột, gõ phím, nút nhạc,"),
+            tr("plus download files from the shelf.", "và tải file trên kệ sang điện thoại."),
+            tr("Phone must be on the same Wi-Fi.", "Điện thoại phải chung mạng Wi-Fi."),
+        ];
+        for (i, l) in lines.iter().enumerate() {
+            c.text(l, x + w / 2.0, y + 108.0 + i as f32 * 19.0, 12.0, 0.5, 0.5, WHITE, a * 0.55);
+        }
+        button(c, cx, tr("Turn on", "Bật"), x + w / 2.0 - 70.0, y + h - 52.0, 140.0, 38.0, Hit::Phone, true, a, hits);
+        return;
+    };
+    // QR on a white card; snap module size to whole device pixels so it stays crisp
+    let card = 162.0;
+    c.rrect(x, y + 2.0, card, card, 14.0, WHITE, a);
+    if info.qr_size > 0 {
+        let n = info.qr_size as f32;
+        let m = ((card - 20.0) * cx.scale / n).floor().max(1.0) / cx.scale;
+        let off = (card - m * n) / 2.0;
+        for (i, dark) in info.qr.iter().enumerate() {
+            if *dark {
+                let (qx, qy) = ((i % info.qr_size) as f32, (i / info.qr_size) as f32);
+                c.rect(x + off + qx * m, y + 2.0 + off + qy * m, m, m, BLACK, a);
+            }
+        }
+    }
+    let tx = x + card + 16.0;
+    let tw = w - card - 16.0;
+    c.text(tr("Scan with", "Quét bằng"), tx, y + 10.0, 13.0, 0.0, 0.0, WHITE, a);
+    c.text(tr("the phone camera", "camera điện thoại"), tx, y + 28.0, 13.0, 0.0, 0.0, WHITE, a);
+    c.text(tr("Same Wi-Fi only", "Chung mạng Wi-Fi"), tx, y + 54.0, 11.0, 0.0, 0.0, WHITE, a * 0.5);
+    let (dot, txt) = if cx.clients > 0 {
+        (GREEN, tr("Phone connected", "Đã kết nối"))
+    } else {
+        (MIC_ORANGE, tr("Waiting…", "Đang chờ…"))
+    };
+    c.circle(tx + 4.0, y + 90.0, 4.0, dot, a);
+    let txt = c.fit(txt, 12.0, tw - 14.0);
+    c.text(&txt, tx + 14.0, y + 90.0, 12.0, 0.0, 0.5, WHITE, a * 0.85);
+    let host = info.url.split("/?").next().unwrap_or("").trim_start_matches("http://").to_string();
+    let host = c.fit(&host, 10.0, tw);
+    c.text(&host, tx, y + 112.0, 10.0, 0.0, 0.0, WHITE, a * 0.4);
+    let _ = CAM_GREEN;
+    button(c, cx, tr("Turn off", "Tắt"), tx, y + card - 36.0, tw, 34.0, Hit::Phone, false, a, hits);
+    let note = tr("Shelf files show up on the phone", "File trên kệ sẽ hiện trên điện thoại");
+    let note = c.fit(note, 11.0, w);
+    c.text(&note, x, y + h - 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+}
+
+// ---------------------------------------------------------------- call pill + stats strip
+
+/// Collapsed island while the microphone is in use: mic button (mute) + call timer.
+pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let cy = y + h / 2.0;
+    let muted = cx.audio.mic_muted == Some(true);
+    let (mx, col) = (x + 22.0, if muted { RED } else { MIC_ORANGE });
+    if cx.hover == Some(Hit::CallMute) {
+        c.circle(mx, cy, 13.0, WHITE, a * 0.15);
+    }
+    ic(c, if muted { IC_MIC_OFF } else { IC_MIC }, "M", mx, cy, 13.0, col, a);
+    hits.add(x, y, 44.0, h, Hit::CallMute);
+    let label = if muted { tr("Muted", "Đã tắt mic") } else { tr("Mic on", "Mic đang bật") };
+    c.text(label, x + 42.0, cy, 12.0, 0.0, 0.5, WHITE, a * 0.6);
+    let t = format!("{}:{:02}", secs / 60, secs % 60);
+    c.text(&t, x + w - 18.0, cy, 13.0, 1.0, 0.5, col, a);
+}
+
+/// Slim click-through strip shown over full-screen games.
+pub fn draw_strip(c: &mut Canvas, s: Option<crate::stats::Stats>, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
+    let cy = y + h / 2.0;
+    let Some(s) = s else {
+        c.text("…", x + w / 2.0, cy, 11.0, 0.5, 0.5, WHITE, a * 0.6);
+        return;
+    };
+    let mut parts: Vec<(&str, f32)> = vec![("CPU", s.cpu)];
+    if let Some(g) = s.gpu {
+        parts.push(("GPU", g));
+    }
+    parts.push(("RAM", s.ram));
+    let seg = (w - 20.0) / parts.len() as f32;
+    for (i, (name, v)) in parts.iter().enumerate() {
+        let sx = x + 10.0 + seg * i as f32 + seg / 2.0;
+        let col = if *v > 0.9 { RED } else if *v > 0.7 { MIC_ORANGE } else { GREEN };
+        c.text(name, sx - 3.0, cy, 10.0, 1.0, 0.5, WHITE, a * 0.55);
+        c.text(&format!("{}%", (v * 100.0).round() as u32), sx + 1.0, cy, 11.0, 0.0, 0.5, col, a);
+    }
+}

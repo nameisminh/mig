@@ -3,7 +3,7 @@
 ; Output: installer\Output\DynamicIsland-Setup.exe
 
 #define AppName "Dynamic Island"
-#define AppVersion "0.1.0-alpha.1"
+#define AppVersion "0.1.0"
 #define AppExe "rust-dynamic-island.exe"
 
 [Setup]
@@ -40,10 +40,19 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: startup
+
+; "Start with Windows" uses the Run key, which the tray menu can toggle.
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\RustDynamicIsland"; Flags: uninsdeletekey dontcreatekey
+
+; Older versions used a Startup-folder shortcut; remove it so the app does not start twice.
+[InstallDelete]
+Type: files; Name: "{userstartup}\{#AppName}.lnk"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
+Filename: "reg"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ""{#AppName}"" /f"; Flags: runhidden; RunOnceId: "DelRun"

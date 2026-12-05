@@ -1,17 +1,40 @@
-# Rust Dynamic Island (alpha)
+# Rust Dynamic Island
 
-> ⚠️ **Bản alpha để test.** Có thể còn lỗi, giao diện và tính năng sẽ còn thay đổi.
+> Bản **v0.1.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md).
 
-Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~18 MB RAM, ~0% CPU khi nghỉ).
+Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
 ## Tính năng
 
-- **Thu gọn:** viên thuốc màu đen hiện đồng hồ. Khi đang phát nhạc thì có thêm thanh sóng nhạc.
-- **Bấm vào:** nở ra thành hình vuông bo góc, có giờ, thứ/ngày, % pin (nếu là laptop), tên bài, ca sĩ và các nút ⏮ ⏯ ⏭.
-- **Bấm lần nữa** hoặc bấm ra ngoài: thu lại.
-- Nhận nhạc từ mọi app hỗ trợ điều khiển media của Windows: Spotify, YouTube trên trình duyệt, VLC…
-- Animation lò xo chạy theo tần số quét của màn hình.
-- Phần ngoài island trong suốt và click xuyên qua được.
+- **Thu gọn:** viên thuốc màu đen hiện đồng hồ, thêm thanh sóng nhạc khi đang phát nhạc.
+- **Bấm vào:** nở thành bảng có 6 tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
+  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát, **lời bài hát chạy theo nhạc**, thanh tiến độ, nút ⏮ ⏯ ⏭.
+  - ☀️ **Thời tiết + lịch:** nhiệt độ, trời, cao/thấp trong ngày, lịch tháng (tuần bắt đầu từ thứ hai).
+  - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình (mở trình quay của Snipping Tool).
+  - 📋 **Lịch sử clipboard:** 7 đoạn chữ copy gần nhất, bấm để copy lại. Chỉ giữ trong RAM, tắt app là mất; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
+  - 📁 **Kệ file:** kéo file thả vào island để để tạm, sau đó kéo ra chỗ khác (Explorer, Discord, trình duyệt…). Chỉ lưu đường dẫn, không copy file.
+  - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, và **tải được các file trên kệ**. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
+- **Đang gọi (mic đang được dùng):** island hiện nút mic, bấm để tắt/bật mic, kèm đồng hồ đếm thời gian.
+- **Tự giãn ra khi có hoạt động:**
+  - 🔊 Chỉnh âm lượng (hoặc tắt tiếng)
+  - 🎧 Đổi thiết bị phát âm thanh, ví dụ khi tai nghe Bluetooth kết nối
+  - 💾 Cắm / rút USB
+  - ⚡ Cắm / rút sạc (laptop)
+  - ⇪ Bật / tắt Caps Lock, đổi ngôn ngữ bàn phím
+  - 🔔 Thông báo mới của Windows (Discord, Messenger, Mail…). Tắt được trong menu khay.
+  - V/E của bộ gõ [MingKey](https://github.com/nameisminh/mingkey) (khi MingKey gửi tín hiệu `MingKey.Mode`)
+- **Chấm báo micro (cam) / camera (xanh)** khi có app đang dùng, giống iPhone.
+- **Khi có app toàn màn hình:** island tự ẩn. Riêng khi chơi game, nó thu thành một thanh nhỏ hiện **% CPU, GPU, RAM** (click xuyên qua được, không cản chuột). Không hiện khi xem phim bằng trình duyệt/VLC. Tắt trong menu khay. Không đo được FPS thật vì việc đó cần quyền admin.
+- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Thanh thông số khi chơi game, Khởi động cùng Windows, Ngôn ngữ, Thoát.
+- Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
+
+## Quyền riêng tư
+
+Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài khoản hay theo dõi gì:
+
+- **Lời bài hát:** gửi tên bài, ca sĩ, độ dài bài tới [lrclib.net](https://lrclib.net).
+- **Thời tiết:** vị trí theo cấp thành phố lấy từ địa chỉ IP qua [ip-api.com](https://ip-api.com), rồi lấy thời tiết từ [open-meteo.com](https://open-meteo.com).
+- **Remote điện thoại:** chỉ chạy trong mạng nội bộ, không qua máy chủ nào.
 
 ## Cài đặt
 
@@ -48,7 +71,23 @@ cargo build --release
 |---|---|
 | `src/main.rs` | Cửa sổ, vòng lặp khung hình, animation, layout |
 | `src/draw.rs` | Canvas: hình, chữ |
-| `src/sys.rs` | Giờ, pin, nhạc, chuột |
+| `src/sys.rs` | Giờ, pin, nhạc, micro/camera |
+| `src/audio.rs` | Âm lượng, thiết bị âm thanh |
+| `src/notify.rs` | Thông báo Windows |
+| `src/tray.rs` | Icon khay và menu |
+| `src/reg.rs` | Cài đặt, khởi động cùng Windows, đọc trạng thái micro/camera |
+| `src/events.rs` | Sự kiện từ các luồng nền sang giao diện |
+| `src/panel.rs` | Bảng 6 tab, viên thuốc cuộc gọi, thanh thông số game |
+| `src/i18n.rs` | Chữ tiếng Anh / tiếng Việt |
+| `src/lyrics.rs` | Lời bài hát (LRCLIB) |
+| `src/weather.rs` | Thời tiết (Open-Meteo) |
+| `src/net.rs` | HTTP GET qua WinHTTP |
+| `src/clip.rs` | Clipboard |
+| `src/shelf.rs` | Kệ file: kéo thả vào / ra |
+| `src/controls.rs` | Độ sáng, chế độ tối, chụp / quay màn hình |
+| `src/remote.rs` | Web server cho điện thoại (trang, WebSocket, tải file) |
+| `src/input.rs` | Giả lập chuột / phím (SendInput) |
+| `src/stats.rs` | % CPU, GPU, RAM |
 | `installer/setup.iss` | Script bộ cài Inno Setup |
 
 ## Góp ý / báo lỗi

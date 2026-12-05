@@ -1,0 +1,166 @@
+//! Polls the default output device: master volume / mute changes and device switches
+//! (e.g. Bluetooth headphones connecting). Polling at 20 Hz is cheap and avoids COM callbacks.
+//! Also applies volume / mute / microphone-mute commands from the panel.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use crate::events::{Event, emit};
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{
+    IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
+};
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ};
+
+#[derive(Clone, Copy, Default)]
+pub struct State {
+    pub level: f32,
+    pub muted: bool,
+    /// None = no microphone
+    pub mic_muted: Option<bool>,
+}
+
+pub enum Cmd {
+    SetVolume(f32),
+    ToggleMute,
+    ToggleMicMute,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { level: 0.0, muted: false, mic_muted: None });
+static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
+
+pub fn state() -> State {
+    *STATE.lock().unwrap()
+}
+
+pub fn send(c: Cmd) {
+    if let Some(tx) = TX.get() {
+        let _ = tx.send(c);
+    }
+}
+
+pub fn spawn() {
+    let (tx, rx) = channel();
+    let _ = TX.set(tx);
+    std::thread::spawn(move || unsafe {
+        if let Err(e) = run(rx) {
+            crate::events::log(&format!("audio: {e:?}"));
+        }
+    });
+}
+
+unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let mut dev_id = String::new();
+        let mut vol: Option<IAudioEndpointVolume> = None;
+        let mut mic: Option<IAudioEndpointVolume> = None;
+        let mut last: Option<(f32, bool)> = None;
+        let mut first = true;
+        let mut n: u32 = 0;
+        loop {
+            if n % 20 == 0 {
+                // about once a second: did the default output device change?
+                match en.GetDefaultAudioEndpoint(eRender, eConsole) {
+                    Ok(d) => {
+                        let id = device_id(&d).unwrap_or_default();
+                        if id != dev_id {
+                            vol = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok();
+                            if !first {
+                                if let Some(name) = device_name(&d) {
+                                    emit(Event::AudioDevice(name));
+                                }
+                            }
+                            dev_id = id;
+                            last = None;
+                        }
+                    }
+                    Err(e) => {
+                        crate::events::log(&format!("audio: default endpoint: {e:?}"));
+                        vol = None;
+                        dev_id.clear();
+                    }
+                }
+                mic = en
+                    .GetDefaultAudioEndpoint(eCapture, eCommunications)
+                    .ok()
+                    .and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok());
+                first = false;
+            }
+
+            // commands from the panel; changes we make ourselves don't pop up the volume activity
+            while let Ok(cmd) = rx.try_recv() {
+                match cmd {
+                    Cmd::SetVolume(l) => {
+                        if let Some(v) = &vol {
+                            let l = l.clamp(0.0, 1.0);
+                            let _ = v.SetMasterVolumeLevelScalar(l, std::ptr::null());
+                            if l > 0.0 && v.GetMute().is_ok_and(|m| m.as_bool()) {
+                                let _ = v.SetMute(false, std::ptr::null());
+                            }
+                            last = None;
+                        }
+                    }
+                    Cmd::ToggleMute => {
+                        if let Some(v) = &vol {
+                            let m = v.GetMute().map(|m| m.as_bool()).unwrap_or(false);
+                            let _ = v.SetMute(!m, std::ptr::null());
+                            last = None;
+                        }
+                    }
+                    Cmd::ToggleMicMute => {
+                        if let Some(m) = &mic {
+                            let cur = m.GetMute().map(|m| m.as_bool()).unwrap_or(false);
+                            let _ = m.SetMute(!cur, std::ptr::null());
+                        }
+                    }
+                }
+            }
+
+            let mut st = State::default();
+            if let Some(v) = &vol {
+                let (lv, mt) = (v.GetMasterVolumeLevelScalar(), v.GetMute());
+                if let (Ok(level), Ok(muted)) = (lv, mt) {
+                    let cur = (level, muted.as_bool());
+                    if let Some(prev) = last {
+                        if (prev.0 - cur.0).abs() > 0.004 || prev.1 != cur.1 {
+                            emit(Event::Volume { level: cur.0, muted: cur.1 });
+                        }
+                    }
+                    last = Some(cur);
+                    st.level = cur.0;
+                    st.muted = cur.1;
+                }
+            }
+            st.mic_muted = mic.as_ref().and_then(|m| m.GetMute().ok()).map(|m| m.as_bool());
+            *STATE.lock().unwrap() = st;
+
+            n = n.wrapping_add(1);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+unsafe fn device_id(d: &IMMDevice) -> Option<String> {
+    unsafe {
+        let p = d.GetId().ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}
+
+unsafe fn device_name(d: &IMMDevice) -> Option<String> {
+    unsafe {
+        let store = d.OpenPropertyStore(STGM_READ).ok()?;
+        let v = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
+        let p = PropVariantToStringAlloc(&v).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}

@@ -3,48 +3,150 @@
 //! Dynamic Island for Windows. Raw Win32 layered window + CPU rendering (tiny-skia),
 //! so it needs no GPU driver and stays very light on RAM.
 
+mod audio;
+mod clip;
+mod controls;
 mod draw;
+mod events;
+mod i18n;
+mod input;
+mod lyrics;
+mod net;
+mod notify;
+mod panel;
+mod reg;
+mod remote;
+mod shelf;
+mod stats;
 mod sys;
+mod tray;
+mod weather;
 
 use std::cell::RefCell;
-use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use draw::{BLACK, Canvas, Rgb, WHITE};
+use events::Event;
+use i18n::tr;
+use panel::{Hit, Hits};
 use sys::{MediaCmd, SysInfo};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, GetDC, HDC, ReleaseDC, SelectObject,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTOPRIMARY,
+    MONITORINFO, MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+use windows::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, GetKeyboardLayout, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CAPITAL,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 // Window canvas (logical px) big enough for the largest state.
-const WIN_W: f32 = 320.0;
-const WIN_H: f32 = 270.0;
+const WIN_W: f32 = 390.0;
+const WIN_H: f32 = 350.0;
 const TOP: f32 = 8.0;
 
-const PILL_IDLE: (f32, f32) = (120.0, 34.0);
-const PILL_MUSIC: (f32, f32) = (190.0, 34.0);
-const SQUARE: (f32, f32) = (250.0, 250.0);
-const SQUARE_RADIUS: f32 = 42.0;
+const PILL_H: f32 = 34.0;
+const PILL_IDLE_W: f32 = 120.0;
+const PILL_MUSIC_W: f32 = 190.0;
+const PILL_CALL_W: f32 = 210.0;
+const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
+const STRIP: (f32, f32) = (230.0, 24.0);
+const SQUARE: (f32, f32) = (340.0, 330.0);
+const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
+const MAX_CLIPS: usize = 7;
+
 const GREEN: Rgb = [120, 220, 140];
+const MIC_ORANGE: Rgb = [255, 159, 10];
+const CAM_GREEN: Rgb = [48, 209, 88];
+const RED: Rgb = [255, 69, 58];
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_DEVICECHANGE: u32 = 0x0219;
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+const DBT_DEVICEARRIVAL: usize = 0x8000;
+const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
+const DBT_DEVTYP_VOLUME: u32 = 2;
+
+#[repr(C)]
+struct DevBroadcastVolume {
+    size: u32,
+    devicetype: u32,
+    reserved: u32,
+    unitmask: u32,
+    flags: u16,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Motion {
     Still,
     Bars,
     Shape,
+}
+
+/// A short-lived "activity" the island expands to show.
+#[derive(Clone, Debug, PartialEq)]
+enum Act {
+    Volume { level: f32, muted: bool },
+    Device { usb: bool, name: String, state: String, on: bool },
+    Power { charging: bool, percent: u8 },
+    Key { badge: String, label: String, state: String, on: bool },
+    Notif { app: String, title: String, body: String },
+    Info { icon: char, label: String, state: String, on: bool },
+}
+
+impl Act {
+    fn size(&self) -> (f32, f32) {
+        match self {
+            Act::Volume { .. } => (300.0, 40.0),
+            Act::Device { .. } => (330.0, 40.0),
+            Act::Power { .. } => (260.0, 40.0),
+            Act::Key { .. } => (250.0, 40.0),
+            Act::Notif { .. } => (370.0, 76.0),
+            Act::Info { .. } => (290.0, 40.0),
+        }
+    }
+    fn duration(&self) -> Duration {
+        Duration::from_millis(match self {
+            Act::Volume { .. } => 1600,
+            Act::Notif { .. } => 4500,
+            _ => 2200,
+        })
+    }
+    fn kind(&self) -> u8 {
+        match self {
+            Act::Volume { .. } => 0,
+            Act::Device { .. } => 1,
+            Act::Power { .. } => 2,
+            Act::Key { .. } => 3,
+            Act::Notif { .. } => 4,
+            Act::Info { .. } => 5,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum View {
+    Pill,
+    Call,
+    Strip,
+    Square,
+    Act(u8),
 }
 
 struct Spring {
@@ -75,17 +177,51 @@ struct App {
     hwnd: HWND,
     info: sys::Shared,
     cmd: Sender<MediaCmd>,
+    events: Receiver<Event>,
     canvas: Canvas,
     dib_dc: HDC,
+    dib_bmp: HBITMAP,
     dib_bits: *mut u8,
     w: Spring,
     h: Spring,
+    view: View,
+    content_a: f32,
     last: Instant,
     start: Instant,
     open: bool,
+    tab: u8,
     was_down: bool,
     mouse: Option<(f32, f32)>, // logical, inside our window
+    hits: Hits,
+    press: Option<(Hit, (f32, f32))>, // what the left button went down on
+    dragging: Option<Hit>,            // slider being dragged
+    vol_drag: Option<f32>,
+    dirty: bool,
+    last_render: Instant,
     last_key: String,
+    act: Option<(Act, Instant)>, // activity + when it ends
+    act_draw: Option<Act>,       // last activity, kept for drawing while it fades out
+    caps: Option<bool>,
+    lang: Option<u16>,
+    user_hidden: bool,
+    fs_hidden: bool,
+    fs_game: bool, // the full-screen app is not a browser / video player
+    stats_on: bool,
+    click_through: bool,
+    shown: bool,
+    fs_checked: Instant,
+    notif_on: Arc<AtomicBool>,
+    msg_mingkey: u32,
+    msg_taskbar: u32,
+    // features
+    lyrics: lyrics::Shared,
+    lyrics_tx: Sender<lyrics::Request>,
+    lyrics_key: String,
+    weather: weather::Shared,
+    clips: Vec<String>,
+    mic_since: Option<Instant>,
+    shot_at: Option<Instant>,
+    dark: bool,
 }
 
 thread_local! {
@@ -104,55 +240,402 @@ impl App {
         p.0 >= x - pad && p.0 <= x + w + pad && p.1 >= y - pad && p.1 <= y + h + pad
     }
 
-    /// Media buttons (cmd, center) inside the open square.
-    fn buttons(&self, playing: bool) -> [(MediaCmd, f32, f32, bool); 3] {
-        let (x, y, w, h) = self.shape();
-        let cx = x + w / 2.0;
-        let cy = y + h - 24.0 - 16.0;
-        [
-            (MediaCmd::Prev, cx - 62.0, cy, false),
-            (MediaCmd::Toggle, cx, cy, playing),
-            (MediaCmd::Next, cx + 62.0, cy, false),
-        ]
+    fn hovered(&self) -> Option<Hit> {
+        self.hits.at(self.mouse?).map(|r| r.hit)
     }
 
-    fn hovered_button(&self, info: &SysInfo) -> Option<usize> {
-        let m = self.mouse?;
-        let playing = info.media.as_ref()?.playing;
-        if !self.open {
-            return None;
-        }
-        self.buttons(playing)
-            .iter()
-            .position(|&(_, bx, by, _)| (m.0 - bx).powi(2) + (m.1 - by).powi(2) <= 20.0f32.powi(2))
-    }
-
-    fn click(&mut self) {
+    fn on_down(&mut self) {
         let Some(m) = self.mouse else { return };
-        let info = self.info.lock().unwrap().clone();
+        let Some(r) = self.hits.at(m) else {
+            self.press = None;
+            return;
+        };
+        self.press = Some((r.hit, m));
+        if r.hit.is_slider() {
+            self.dragging = Some(r.hit);
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.slide(m);
+        }
+        self.dirty = true;
+    }
+
+    /// Slider value from the pointer position.
+    fn slide(&mut self, m: (f32, f32)) {
+        let Some(hit) = self.dragging else { return };
+        let Some(r) = self.hits.0.iter().find(|r| r.hit == hit).copied() else { return };
+        let v = ((m.0 - (r.x + 6.0)) / (r.w - 12.0)).clamp(0.0, 1.0);
+        match hit {
+            Hit::Volume => {
+                self.vol_drag = Some(v);
+                audio::send(audio::Cmd::SetVolume(v));
+            }
+            Hit::Bright => controls::set_brightness(v),
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    fn on_move(&mut self, m: (f32, f32)) {
+        self.mouse = Some(m);
+        self.dirty = true;
+        if self.dragging.is_some() {
+            self.slide(m);
+            return;
+        }
+        // pressing on a shelf file and moving starts dragging it out of the island
+        if let Some((Hit::Shelf(id), p)) = self.press {
+            if (m.0 - p.0).abs() + (m.1 - p.1).abs() > 6.0 && sys::left_down() {
+                self.press = None;
+                if let Some(item) = shelf::get(id) {
+                    shelf::drag_out(&item.path);
+                }
+            }
+        }
+    }
+
+    fn on_up(&mut self) {
+        if self.dragging.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            self.vol_drag = None;
+            self.press = None;
+            return;
+        }
+        let pressed = self.press.take().map(|p| p.0);
+        let Some(m) = self.mouse else { return };
+        self.dirty = true;
         if !self.open {
-            if self.contains(m, 0.0) {
-                self.open = true;
+            if !self.contains(m, 0.0) {
+                return;
+            }
+            if self.view == View::Call && self.hovered() == Some(Hit::CallMute) {
+                audio::send(audio::Cmd::ToggleMicMute);
+                return;
+            }
+            self.open = true;
+            self.act = None;
+            return;
+        }
+        let hit = self.hovered();
+        if hit.is_none() || hit != pressed {
+            if hit.is_none() && pressed.is_none() {
+                // click on empty space of the open island folds it back into the pill
+                self.open = false;
             }
             return;
         }
-        if let (Some(i), Some(media)) = (self.hovered_button(&info), &info.media) {
-            let _ = self.cmd.send(self.buttons(media.playing)[i].0);
-        } else {
-            // click anywhere else on the open square folds it back into the pill
-            self.open = false;
+        match hit.unwrap() {
+            Hit::Tab(t) => self.tab = t,
+            Hit::Media(c) => {
+                let _ = self.cmd.send(c);
+            }
+            Hit::VolumeMute => audio::send(audio::Cmd::ToggleMute),
+            Hit::MicMute | Hit::CallMute => audio::send(audio::Cmd::ToggleMicMute),
+            Hit::Dark => {
+                self.dark = !self.dark;
+                let dark = self.dark;
+                std::thread::spawn(move || controls::set_dark_mode(dark));
+            }
+            Hit::Shot => {
+                self.open = false;
+                self.shot_at = Some(Instant::now() + Duration::from_millis(350));
+            }
+            Hit::Record => {
+                self.open = false;
+                controls::start_recording();
+            }
+            Hit::Clip(i) => {
+                if let Some(s) = self.clips.get(i).cloned() {
+                    clip::write_text(self.hwnd, &s);
+                    self.show(Act::Info {
+                        icon: '\u{E8C8}',
+                        label: tr("Copied", "Đã copy").into(),
+                        state: tr("Ready to paste", "Sẵn sàng dán").into(),
+                        on: true,
+                    });
+                    self.open = false;
+                }
+            }
+            Hit::ClipClear => self.clips.clear(),
+            Hit::Shelf(_) => {}
+            Hit::ShelfDel(id) => shelf::remove(id),
+            Hit::Phone => {
+                if remote::info().is_some() {
+                    remote::stop();
+                } else if !remote::start() {
+                    self.show(Act::Info {
+                        icon: '\u{E8EA}',
+                        label: tr("Phone remote", "Remote điện thoại").into(),
+                        state: tr("No network", "Không có mạng").into(),
+                        on: false,
+                    });
+                    self.open = false;
+                }
+            }
+            Hit::Volume | Hit::Bright => {}
         }
     }
 
-    /// Advance + redraw. Returns true while something is moving (=> run at display refresh rate).
+    fn on_clipboard(&mut self) {
+        let Some(text) = clip::read_text(self.hwnd) else { return };
+        if text.trim().is_empty() || text.len() > 200_000 {
+            return;
+        }
+        self.clips.retain(|c| *c != text);
+        self.clips.insert(0, text);
+        self.clips.truncate(MAX_CLIPS);
+        self.dirty = true;
+    }
+
+    fn on_shelf(&mut self, dropped: bool) {
+        self.open = true;
+        self.tab = panel::T_SHELF;
+        self.act = None;
+        self.dirty = true;
+        let _ = dropped;
+    }
+
+    fn show(&mut self, act: Act) {
+        let until = Instant::now() + act.duration();
+        self.act = Some((act, until));
+    }
+
+    fn on_event(&mut self, e: Event) {
+        self.dirty = true;
+        match e {
+            // the open panel has its own volume slider
+            Event::Volume { .. } if self.open => {}
+            Event::Volume { level, muted } => self.show(Act::Volume { level, muted }),
+            Event::AudioDevice(name) => self.show(Act::Device {
+                usb: false,
+                name,
+                state: tr("Audio output", "Đầu ra âm thanh").into(),
+                on: true,
+            }),
+            Event::Power { charging, percent } => self.show(Act::Power { charging, percent }),
+            Event::Notification { app, title, body } => self.show(Act::Notif { app, title, body }),
+            Event::Phone(on) => {
+                if !self.open {
+                    self.show(Act::Info {
+                        icon: '\u{E8EA}',
+                        label: tr("Phone remote", "Remote điện thoại").into(),
+                        state: if on { tr("Connected", "Đã kết nối") } else { tr("Disconnected", "Đã ngắt") }.into(),
+                        on,
+                    });
+                }
+            }
+            Event::Screenshot(ok) => self.show(Act::Info {
+                icon: '\u{E722}',
+                label: tr("Screenshot", "Ảnh chụp màn hình").into(),
+                state: if ok { tr("Saved + copied", "Đã lưu + copy") } else { tr("Failed", "Lỗi") }.into(),
+                on: ok,
+            }),
+        }
+    }
+
+    /// Caps Lock and keyboard-language changes (cheap enough to poll every tick).
+    fn poll_keys(&mut self) {
+        let caps = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
+        if self.caps.is_some_and(|c| c != caps) {
+            self.show(Act::Key {
+                badge: if caps { "A".into() } else { "a".into() },
+                label: "Caps Lock".into(),
+                state: if caps { tr("On", "Bật") } else { tr("Off", "Tắt") }.into(),
+                on: caps,
+            });
+        }
+        self.caps = Some(caps);
+
+        let lang = unsafe {
+            let fg = GetForegroundWindow();
+            let tid = GetWindowThreadProcessId(fg, None);
+            (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
+        };
+        if lang != 0 && self.lang != Some(lang) {
+            if self.lang.is_some() {
+                let (badge, label) = lang_name(lang);
+                self.show(Act::Key { badge, label, state: tr("Keyboard", "Bàn phím").into(), on: true });
+            }
+            self.lang = Some(lang);
+        }
+    }
+
+    fn on_mingkey(&mut self, vietnamese: bool) {
+        self.show(Act::Key {
+            badge: if vietnamese { "V".into() } else { "E".into() },
+            label: "MingKey".into(),
+            state: if vietnamese { "Tiếng Việt".into() } else { "English".into() },
+            on: vietnamese,
+        });
+    }
+
+    fn on_device_change(&mut self, wp: WPARAM, lp: LPARAM) {
+        let arrived = wp.0 == DBT_DEVICEARRIVAL;
+        if !(arrived || wp.0 == DBT_DEVICEREMOVECOMPLETE) || lp.0 == 0 {
+            return;
+        }
+        let v = unsafe { &*(lp.0 as *const DevBroadcastVolume) };
+        if v.devicetype != DBT_DEVTYP_VOLUME {
+            return;
+        }
+        let Some(bit) = (0..26).find(|b| v.unitmask & (1 << b) != 0) else { return };
+        let letter = (b'A' + bit as u8) as char;
+        let mut name = format!("{} {letter}:", tr("Drive", "Ổ"));
+        if arrived {
+            let mut label = [0u16; 64];
+            let root = HSTRING::from(format!("{letter}:\\"));
+            if unsafe { GetVolumeInformationW(&root, Some(&mut label), None, None, None, None) }.is_ok() {
+                let l = String::from_utf16_lossy(&label);
+                let l = l.trim_end_matches('\0');
+                if !l.is_empty() {
+                    name = format!("{l} ({letter}:)");
+                }
+            }
+        }
+        self.show(Act::Device {
+            usb: true,
+            name,
+            state: if arrived { tr("Plugged in", "Đã cắm") } else { tr("Removed", "Đã rút") }.into(),
+            on: arrived,
+        });
+    }
+
+    /// Put the window at the top-center of the primary monitor, at that monitor's DPI.
+    fn place(&mut self) {
+        unsafe {
+            let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(mon, &mut mi);
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            let scale = dx as f32 / 96.0;
+            if (scale - self.canvas.scale).abs() > 0.001 {
+                self.canvas.resize(WIN_W, WIN_H, scale);
+                if let Some((bmp, bits)) = make_dib(self.dib_dc, &self.canvas) {
+                    let old = self.dib_bmp;
+                    SelectObject(self.dib_dc, bmp.into());
+                    let _ = DeleteObject(old.into());
+                    self.dib_bmp = bmp;
+                    self.dib_bits = bits;
+                }
+            }
+            let (pw, ph) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
+            let r = mi.rcMonitor;
+            let x = r.left + (r.right - r.left - pw) / 2;
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, r.top, pw, ph, SWP_NOACTIVATE);
+            self.last_key.clear(); // force a redraw
+        }
+    }
+
+    /// Hide while a full-screen app (game, video) is in front on the primary monitor.
+    fn check_fullscreen(&mut self) {
+        if self.fs_checked.elapsed() < Duration::from_millis(400) {
+            return;
+        }
+        self.fs_checked = Instant::now();
+        self.fs_hidden = unsafe { foreground_is_fullscreen(self.hwnd) };
+        self.fs_game = self.fs_hidden && !foreground_is_video_app();
+        stats::set_active(self.fs_game && self.stats_on && !self.user_hidden);
+    }
+
+    fn set_shown(&mut self, show: bool) {
+        if show != self.shown {
+            self.shown = show;
+            unsafe {
+                let _ = ShowWindow(self.hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
+            self.last_key.clear();
+        }
+    }
+
+    /// Over games the strip must never take clicks: make the whole window click-through.
+    fn set_click_through(&mut self, on: bool) {
+        if on != self.click_through {
+            self.click_through = on;
+            unsafe {
+                let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                let t = WS_EX_TRANSPARENT.0 as isize;
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if on { ex | t } else { ex & !t });
+            }
+        }
+    }
+
+    /// Screenshot: the island hides itself first, then grabs every monitor.
+    fn take_shot(&mut self) {
+        let Some((w, h, px)) = controls::capture_screen() else {
+            events::emit(Event::Screenshot(false));
+            return;
+        };
+        let copied = clip::write_image(self.hwnd, w, h, &px);
+        std::thread::spawn(move || {
+            let saved = controls::save_png(w, h, &px).is_some();
+            events::emit(Event::Screenshot(saved || copied));
+        });
+    }
+
+    /// Ask for lyrics when the track changes; returns (current line, next line).
+    fn lyric_lines(&mut self, info: &SysInfo) -> Option<(String, String)> {
+        let m = info.media.as_ref()?;
+        let key = format!("{}\u{1}{}", m.title, m.artist);
+        if key != self.lyrics_key {
+            self.lyrics_key = key.clone();
+            let _ = self.lyrics_tx.send(lyrics::Request {
+                key: key.clone(),
+                title: m.title.clone(),
+                artist: m.artist.clone(),
+                duration: m.duration,
+            });
+        }
+        let guard = self.lyrics.lock().unwrap();
+        let l = guard.as_ref().filter(|l| l.key == key)?;
+        let pos = m.position_now();
+        match lyrics::line_at(&l.lines, pos) {
+            Some(i) => {
+                let cur = l.lines[i].1.clone();
+                let next = l.lines.get(i + 1).map(|x| x.1.clone()).unwrap_or_default();
+                Some((if cur.is_empty() { "♪".into() } else { cur }, next))
+            }
+            None => Some(("♪".into(), l.lines.first().map(|x| x.1.clone()).unwrap_or_default())),
+        }
+        .filter(|_| !l.lines.is_empty())
+    }
+
+    /// Advance + redraw. Tells the frame loop how fast it needs to run.
     fn tick(&mut self) -> Motion {
         let dt = self.last.elapsed().as_secs_f32().min(0.05);
         self.last = Instant::now();
-        let info = self.info.lock().unwrap().clone();
+
+        while let Ok(e) = self.events.try_recv() {
+            self.on_event(e);
+        }
+        self.poll_keys();
+        self.check_fullscreen();
+        let strip = self.fs_game && self.stats_on;
+        if self.shot_at.is_some_and(|t| Instant::now() >= t) {
+            self.shot_at = None;
+            self.take_shot();
+        }
+        self.set_shown(!self.user_hidden && (!self.fs_hidden || strip) && self.shot_at.is_none());
+        self.set_click_through(strip);
+        if !self.shown {
+            self.open = false;
+            self.act = None;
+            return Motion::Still;
+        }
+        if strip {
+            self.open = false;
+            self.act = None;
+        }
+        if self.act.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+            self.act = None;
+        }
 
         // Click outside the open square closes it (polled globally: those clicks never reach us).
         let down = sys::left_down();
-        if down && !self.was_down && self.open {
+        if down && !self.was_down && self.open && self.dragging.is_none() {
             let mut r = RECT::default();
             unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
             let s = self.canvas.scale;
@@ -165,13 +648,27 @@ impl App {
         }
         self.was_down = down;
 
-        let target = if self.open {
-            SQUARE
-        } else if info.media.is_some() {
-            PILL_MUSIC
+        let info = self.info.lock().unwrap().clone();
+        match (info.mic, self.mic_since) {
+            (true, None) => self.mic_since = Some(Instant::now()),
+            (false, Some(_)) => self.mic_since = None,
+            _ => {}
+        }
+        let dots = info.mic as u8 + info.cam as u8;
+        let (target_view, target) = if strip {
+            (View::Strip, STRIP)
+        } else if self.open {
+            (View::Square, SQUARE)
+        } else if let Some((a, _)) = &self.act {
+            self.act_draw = Some(a.clone());
+            (View::Act(a.kind()), a.size())
+        } else if self.mic_since.is_some() {
+            (View::Call, (PILL_CALL_W + DOT_W * info.cam as u8 as f32, PILL_H))
         } else {
-            PILL_IDLE
+            let base = if info.media.is_some() { PILL_MUSIC_W } else { PILL_IDLE_W };
+            (View::Pill, (base + DOT_W * dots as f32, PILL_H))
         };
+
         // Fixed small sub-steps: identical motion no matter how uneven the frame times are.
         const SUB: f32 = 1.0 / 480.0;
         let mut left = dt;
@@ -181,29 +678,53 @@ impl App {
             self.h.step(target.1, s);
             left -= s;
         }
-        let animating = !(self.w.settled(target.0) && self.h.settled(target.1));
-        if !animating {
+        let settled = self.w.settled(target.0) && self.h.settled(target.1);
+        if settled {
             self.w.snap(target.0);
             self.h.snap(target.1);
         }
-        let playing = info.media.as_ref().is_some_and(|m| m.playing);
-        let bars_moving = playing && !self.open;
 
-        // Only redraw when something visible changed.
+        // Content: old content fades out fast, the new one fades in once the shape is close.
+        if self.view != target_view {
+            self.content_a = (self.content_a - dt * 12.0).max(0.0);
+            if self.content_a == 0.0 {
+                self.view = target_view;
+            }
+        } else if (self.w.pos - target.0).abs() < 28.0 && (self.h.pos - target.1).abs() < 28.0 {
+            self.content_a = (self.content_a + dt * 7.0).min(1.0);
+        }
+        let fading = self.view != target_view || self.content_a < 1.0;
+        let animating = !settled || fading;
+
+        let playing = info.media.as_ref().is_some_and(|m| m.playing);
+        let bars_moving = playing && self.view == View::Pill;
+
+        // Only redraw when something visible changed. The open panel and the small live views
+        // (call timer, stats) also refresh a few times a second for clocks / lyrics / levels.
+        let live = matches!(self.view, View::Square | View::Call | View::Strip);
+        let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
-            "{:.2}|{:.2}|{}|{}|{:?}|{:?}|{:?}",
+            "{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
             self.w.pos,
             self.h.pos,
+            self.view,
+            self.content_a,
             info.clock,
-            info.date,
             info.media.as_ref().map(|m| (&m.title, &m.artist, m.playing)),
             info.battery.map(|b| (b.percent, b.charging)),
-            self.hovered_button(&info),
+            self.hovered(),
+            self.act_draw,
+            info.mic,
+            info.cam,
+            i18n::is_vi(),
         );
-        if key != self.last_key || bars_moving {
+        if key != self.last_key || bars_moving || self.dirty || periodic {
             self.render(&info);
             self.present();
+            snap(&self.canvas);
             self.last_key = key;
+            self.dirty = false;
+            self.last_render = Instant::now();
         }
 
         if animating {
@@ -217,65 +738,63 @@ impl App {
 
     fn render(&mut self, info: &SysInfo) {
         let (x, y, w, h) = self.shape();
-        // Content follows the shape: pill text fades out early, square content fades in
-        // only once the square is mostly open (and fades out first when closing).
-        let p = ((h - PILL_IDLE.1) / (SQUARE.1 - PILL_IDLE.1)).clamp(0.0, 1.0);
-        let a = smoothstep(0.55, 0.95, p);
-        let pa = 1.0 - smoothstep(0.0, 0.2, p);
-        let slide = (1.0 - a) * 8.0; // square content drifts up into place
-        let hover = self.hovered_button(info);
+        let a = smoothstep(0.0, 1.0, self.content_a);
+        let slide = (1.0 - a) * 6.0;
         let t = self.start.elapsed().as_secs_f32();
-        let c = &mut self.canvas;
-        c.clear();
-        c.rrect(x, y, w, h, (h / 2.0).min(SQUARE_RADIUS), BLACK, 1.0);
-
-        // ---- pill content ----
-        if pa > 0.01 {
-            let cy = y + h / 2.0;
-            match &info.media {
-                Some(m) => {
-                    c.text(&info.clock, x + 20.0, cy, 14.0, 0.0, 0.5, WHITE, pa);
-                    for k in 0..4 {
-                        let amp = if m.playing { (t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5 } else { 0.0 };
-                        let bh = 4.0 + 10.0 * amp;
-                        let bx = x + w - 38.0 + k as f32 * 5.5;
-                        c.rrect(bx, cy - bh / 2.0, 3.0, bh, 1.5, GREEN, pa);
-                    }
-                }
-                None => c.text(&info.clock, x + w / 2.0, cy, 14.0, 0.5, 0.5, WHITE, pa),
-            }
+        let view = self.view;
+        let act = self.act_draw.clone();
+        let hover = self.hovered();
+        let lyric = if view == View::Square && self.tab == panel::T_HOME { self.lyric_lines(info) } else { None };
+        if view == View::Pill {
+            // keep the lyrics request flowing even while collapsed
+            let _ = self.lyric_lines(info);
         }
-
-        // ---- square content ----
+        let mut hits = Hits(Vec::new());
+        {
+            let c = &mut self.canvas;
+            c.clear();
+            c.rrect(x, y, w, h, (h / 2.0).min(SQUARE_RADIUS), BLACK, 1.0);
+        }
         if a > 0.01 {
-            let (ix, iy, iw) = (x + 24.0, y + 24.0 + slide, w - 48.0);
-            c.text(&info.clock, ix, iy, 30.0, 0.0, 0.0, WHITE, a);
-            if let Some(b) = info.battery {
-                let col = if b.charging { GREEN } else { WHITE };
-                c.text(&format!("{}%", b.percent), ix + iw, iy + 8.0, 14.0, 1.0, 0.0, col, a * 0.85);
-            }
-            c.text(&info.date, ix, iy + 42.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
-
-            match &info.media {
-                Some(m) => {
-                    let title = c.fit(&m.title, 16.0, iw);
-                    let artist = c.fit(&m.artist, 13.0, iw);
-                    c.text(&title, ix, iy + 84.0, 16.0, 0.0, 0.0, WHITE, a);
-                    c.text(&artist, ix, iy + 106.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
-                    let btns = self.buttons(m.playing);
-                    let c = &mut self.canvas;
-                    for (i, &(cmd, bx, by, playing)) in btns.iter().enumerate() {
-                        if hover == Some(i) {
-                            c.circle(bx, by, 20.0, WHITE, a * 0.15);
-                        }
-                        icon(c, cmd, playing, bx, by, a);
+            match view {
+                View::Pill => draw_pill(&mut self.canvas, info, (x, y, w, h), a, t),
+                View::Strip => panel::draw_strip(&mut self.canvas, stats::get(), (x, y, w, h), a),
+                View::Call | View::Square => {
+                    let audio = audio::state();
+                    let ctx = panel::Ctx {
+                        info,
+                        tab: self.tab,
+                        hover,
+                        lyric,
+                        weather: if self.tab == panel::T_WEATHER { self.weather.lock().unwrap().clone() } else { None },
+                        audio,
+                        volume: self.vol_drag.unwrap_or(audio.level),
+                        bright: controls::brightness(),
+                        dark: self.dark,
+                        clips: &self.clips,
+                        shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
+                        phone: remote::info(),
+                        clients: remote::clients(),
+                        scale: self.canvas.scale,
+                    };
+                    if view == View::Call {
+                        let secs = self.mic_since.map(|s| s.elapsed().as_secs()).unwrap_or(0);
+                        let w2 = w - DOT_W * info.cam as u8 as f32;
+                        panel::draw_call(&mut self.canvas, &ctx, secs, (x, y, w2, h), a, &mut hits);
+                        draw_dots(&mut self.canvas, &SysInfo { mic: false, ..info.clone() }, x + w - 16.0, y + h / 2.0, a);
+                    } else {
+                        panel::draw(&mut self.canvas, &ctx, (x, y + slide, w, h), a, &mut hits);
                     }
                 }
-                None => {
-                    c.text("Không có nhạc đang phát", x + w / 2.0, y + h - 34.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
+                View::Act(_) => {
+                    if let Some(act) = &act {
+                        draw_act(&mut self.canvas, act, (x, y + slide * 0.5, w, h), a);
+                    }
                 }
             }
         }
+        // hit rects only count once the content is (almost) in place
+        self.hits = if a > 0.6 { hits } else { Hits(Vec::new()) };
     }
 
     /// Copy the RGBA (premultiplied) canvas into the DIB as BGRA and push it to the layered window.
@@ -312,6 +831,292 @@ impl App {
             ReleaseDC(None, screen);
         }
     }
+
+    fn tray_menu(&mut self) {
+        let notif = self.notif_on.load(Ordering::Relaxed);
+        let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(), stats: self.stats_on };
+        match tray::menu(self.hwnd, &st) {
+            tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
+            tray::CMD_NOTIF => {
+                self.notif_on.store(!notif, Ordering::Relaxed);
+                reg::set_bool("ShowNotifications", !notif);
+            }
+            tray::CMD_STATS => {
+                self.stats_on = !self.stats_on;
+                reg::set_bool("GameStats", self.stats_on);
+            }
+            cmd @ (tray::CMD_LANG_EN | tray::CMD_LANG_VI) => {
+                let vi = cmd == tray::CMD_LANG_VI;
+                i18n::set_vi(vi);
+                reg::set_dword(reg::SETTINGS, "Language", vi as u32);
+                self.last_key.clear();
+            }
+            tray::CMD_AUTOSTART => reg::set_autostart(!reg::autostart()),
+            tray::CMD_QUIT => unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            },
+            _ => {}
+        }
+        self.dirty = true;
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+
+
+fn draw_dots(c: &mut Canvas, info: &SysInfo, right: f32, cy: f32, a: f32) {
+    let mut x = right;
+    for (on, col) in [(info.cam, CAM_GREEN), (info.mic, MIC_ORANGE)] {
+        if on {
+            c.circle(x, cy, 3.5, col, a);
+            x -= 12.0;
+        }
+    }
+}
+
+fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32), a: f32, t: f32) {
+    let cy = y + h / 2.0;
+    let dots = (info.mic as u8 + info.cam as u8) as f32;
+    draw_dots(c, info, x + w - 16.0, cy, a);
+    let right = x + w - dots * DOT_W; // content area ends here
+    match &info.media {
+        Some(m) => {
+            c.text(&info.clock, x + 20.0, cy, 14.0, 0.0, 0.5, WHITE, a);
+            for k in 0..4 {
+                let amp = if m.playing { (t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5 } else { 0.0 };
+                let bh = 4.0 + 10.0 * amp;
+                let bx = right - 38.0 + k as f32 * 5.5;
+                c.rrect(bx, cy - bh / 2.0, 3.0, bh, 1.5, GREEN, a);
+            }
+        }
+        None => c.text(&info.clock, (x + right) / 2.0, cy, 14.0, 0.5, 0.5, WHITE, a),
+    }
+}
+
+fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
+    let cy = y + h / 2.0;
+    let right = x + w - 20.0;
+    match act {
+        Act::Volume { level, muted } => {
+            speaker(c, x + 26.0, cy, *muted, a);
+            let (bx, bw) = (x + 50.0, w - 50.0 - 62.0);
+            c.rrect(bx, cy - 3.0, bw, 6.0, 3.0, WHITE, a * 0.2);
+            let fill = if *muted { 0.0 } else { *level };
+            if fill > 0.0 {
+                c.rrect(bx, cy - 3.0, (bw * fill).max(6.0), 6.0, 3.0, WHITE, a);
+            }
+            let txt = if *muted { tr("Muted", "Tắt").to_string() } else { format!("{}", (level * 100.0).round() as u32) };
+            c.text(&txt, right, cy, 13.0, 1.0, 0.5, WHITE, a * 0.8);
+        }
+        Act::Device { usb, name, state, on } => {
+            if *usb {
+                usb_icon(c, x + 26.0, cy, a);
+            } else {
+                headphones(c, x + 26.0, cy, a);
+            }
+            let sw = c.text_width(state, 12.0);
+            let name = c.fit(name, 13.0, w - 48.0 - sw - 34.0);
+            c.text(&name, x + 48.0, cy, 13.0, 0.0, 0.5, WHITE, a);
+            c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
+        }
+        Act::Power { charging, percent } => {
+            battery(c, x + 30.0, cy, *percent as f32 / 100.0, *charging, a);
+            let label = if *charging { tr("Charging", "Đang sạc") } else { tr("Unplugged", "Đã rút sạc") };
+            c.text(label, x + 54.0, cy, 13.0, 0.0, 0.5, WHITE, a);
+            let col = if *charging { GREEN } else { WHITE };
+            c.text(&format!("{percent}%"), right, cy, 14.0, 1.0, 0.5, col, a);
+        }
+        Act::Key { badge, label, state, on } => {
+            let bw = c.text_width(badge, 13.0).max(12.0) + 12.0;
+            c.rrect(x + 16.0, cy - 11.0, bw, 22.0, 6.0, if *on { GREEN } else { WHITE }, a * if *on { 0.9 } else { 0.2 });
+            c.text(badge, x + 16.0 + bw / 2.0, cy, 13.0, 0.5, 0.5, if *on { BLACK } else { WHITE }, a);
+            c.text(label, x + 24.0 + bw, cy, 13.0, 0.0, 0.5, WHITE, a);
+            c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
+        }
+        Act::Info { icon, label, state, on } => {
+            if !c.icon(*icon, x + 28.0, cy, 17.0, WHITE, a) {
+                c.circle(x + 28.0, cy, 5.0, WHITE, a);
+            }
+            let sw = c.text_width(state, 12.0);
+            let label = c.fit(label, 13.0, w - 54.0 - sw - 30.0);
+            c.text(&label, x + 54.0, cy, 13.0, 0.0, 0.5, WHITE, a);
+            c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
+        }
+        Act::Notif { app, title, body } => {
+            let (ax, acy) = (x + 34.0, cy);
+            c.circle(ax, acy, 18.0, app_color(app), a);
+            let initial: String = app.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
+            c.text(&initial, ax, acy, 17.0, 0.5, 0.5, WHITE, a);
+            let tx = x + 62.0;
+            let tw = x + w - 22.0 - tx;
+            let app_txt = c.fit(app, 11.0, tw);
+            let title = c.fit(title, 14.0, tw);
+            let body = c.fit(body, 12.0, tw);
+            c.text(&app_txt, tx, y + 13.0, 11.0, 0.0, 0.0, WHITE, a * 0.5);
+            c.text(&title, tx, y + 28.0, 14.0, 0.0, 0.0, WHITE, a);
+            c.text(&body, tx, y + 48.0, 12.0, 0.0, 0.0, WHITE, a * 0.7);
+        }
+    }
+}
+
+fn app_color(app: &str) -> Rgb {
+    const PALETTE: [Rgb; 6] = [[88, 101, 242], [0, 132, 255], [52, 199, 89], [255, 149, 0], [255, 55, 95], [175, 82, 222]];
+    let h = app.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    PALETTE[h as usize % PALETTE.len()]
+}
+
+fn speaker(c: &mut Canvas, x: f32, y: f32, muted: bool, a: f32) {
+    c.rrect(x - 9.0, y - 4.0, 5.0, 8.0, 1.0, WHITE, a);
+    c.poly(&[(x - 5.0, y - 4.0), (x + 2.0, y - 9.0), (x + 2.0, y + 9.0), (x - 5.0, y + 4.0)], WHITE, a);
+    if muted {
+        c.poly(&[(x + 4.0, y - 9.0), (x + 6.5, y - 9.0), (x - 6.0, y + 9.5), (x - 8.5, y + 9.5)], RED, a);
+    } else {
+        c.rrect(x + 5.0, y - 3.0, 2.0, 6.0, 1.0, WHITE, a * 0.8);
+        c.rrect(x + 9.0, y - 6.0, 2.0, 12.0, 1.0, WHITE, a * 0.6);
+    }
+}
+
+fn headphones(c: &mut Canvas, x: f32, y: f32, a: f32) {
+    let (cy, ro, ri) = (y + 1.0, 9.5, 7.5);
+    let mut pts = Vec::new();
+    for i in 0..=12 {
+        let th = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+        pts.push((x + ro * th.cos(), cy + ro * th.sin()));
+    }
+    for i in (0..=12).rev() {
+        let th = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+        pts.push((x + ri * th.cos(), cy + ri * th.sin()));
+    }
+    c.poly(&pts, WHITE, a);
+    c.rrect(x - 10.0, cy - 1.0, 5.0, 9.0, 2.0, WHITE, a);
+    c.rrect(x + 5.0, cy - 1.0, 5.0, 9.0, 2.0, WHITE, a);
+}
+
+fn usb_icon(c: &mut Canvas, x: f32, y: f32, a: f32) {
+    c.rrect(x - 4.5, y - 10.0, 9.0, 7.0, 1.0, WHITE, a * 0.7);
+    c.rrect(x - 7.0, y - 3.0, 14.0, 13.0, 3.0, WHITE, a);
+}
+
+fn battery(c: &mut Canvas, x: f32, y: f32, frac: f32, charging: bool, a: f32) {
+    c.rrect(x - 14.0, y - 7.0, 26.0, 14.0, 4.0, WHITE, a * 0.35);
+    c.rrect(x + 13.0, y - 2.5, 2.0, 5.0, 1.0, WHITE, a * 0.35);
+    let col = if charging { GREEN } else { WHITE };
+    c.rrect(x - 12.0, y - 5.0, (22.0 * frac.clamp(0.0, 1.0)).max(3.0), 10.0, 2.5, col, a);
+}
+
+fn mmss(s: f64) -> String {
+    let s = s.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+fn lang_name(lang: u16) -> (String, String) {
+    match lang & 0x3ff {
+        0x2a => ("VI".into(), "Tiếng Việt".into()),
+        0x09 => ("EN".into(), "English".into()),
+        0x11 => ("JA".into(), "日本語".into()),
+        0x12 => ("KO".into(), "한국어".into()),
+        0x04 => ("ZH".into(), "中文".into()),
+        0x0c => ("FR".into(), "Français".into()),
+        0x07 => ("DE".into(), "Deutsch".into()),
+        _ => (format!("{lang:04X}"), tr("Keyboard", "Bàn phím").into()),
+    }
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32) {
+    match cmd {
+        MediaCmd::Toggle if playing => {
+            c.rrect(x - 7.0, y - 9.0, 5.0, 18.0, 1.5, WHITE, a);
+            c.rrect(x + 2.0, y - 9.0, 5.0, 18.0, 1.5, WHITE, a);
+        }
+        MediaCmd::Toggle => c.poly(&[(x - 6.0, y - 10.0), (x - 6.0, y + 10.0), (x + 10.0, y)], WHITE, a),
+        MediaCmd::Next => {
+            c.poly(&[(x - 8.0, y - 8.0), (x - 8.0, y + 8.0), (x + 4.0, y)], WHITE, a);
+            c.rrect(x + 4.0, y - 8.0, 3.0, 16.0, 1.0, WHITE, a);
+        }
+        MediaCmd::Prev => {
+            c.poly(&[(x + 8.0, y - 8.0), (x + 8.0, y + 8.0), (x - 4.0, y)], WHITE, a);
+            c.rrect(x - 7.0, y - 8.0, 3.0, 16.0, 1.0, WHITE, a);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- win32 plumbing
+
+/// Browsers and video players go full screen for films: no stats strip over those.
+fn foreground_is_video_app() -> bool {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut buf = [0u16; 520];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        if !ok {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
+        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
+        matches!(
+            exe,
+            "msedge.exe" | "chrome.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe"
+                | "vlc.exe" | "mpc-hc64.exe" | "mpc-be64.exe" | "potplayermini64.exe" | "mpv.exe" | "wmplayer.exe"
+                | "microsoft.media.player.exe" | "video.ui.exe" | "applicationframehost.exe" | "netflix.exe"
+        )
+    }
+}
+
+/// Is the foreground window a full-screen app on the primary monitor (not the desktop)?
+unsafe fn foreground_is_fullscreen(own: HWND) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg == own || fg == GetShellWindow() || fg == GetDesktopWindow() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != primary {
+            return false;
+        }
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(primary, &mut mi);
+        let mut r = RECT::default();
+        if GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+unsafe fn make_dib(dc: HDC, canvas: &Canvas) -> Option<(HBITMAP, *mut u8)> {
+    let (pw, ph) = (canvas.pm.width() as i32, canvas.pm.height() as i32);
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: pw,
+            biHeight: -ph,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let bmp = unsafe { CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    Some((bmp, bits as *mut u8))
 }
 
 /// Debug: with env ISLAND_FRAMELOG=<file>, append the frame intervals (ms) of each animation.
@@ -342,27 +1147,48 @@ fn frame_log(moving: bool) {
     });
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// Debug: with env ISLAND_SNAP=<file.png>, save what the island shows (at most twice a second).
+fn snap(c: &Canvas) {
+    thread_local! {
+        static LAST: RefCell<(Option<String>, Option<Instant>)> = RefCell::new((std::env::var("ISLAND_SNAP").ok(), None));
+    }
+    LAST.with(|l| {
+        let (path, last) = &mut *l.borrow_mut();
+        let Some(path) = path else { return };
+        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+            return;
+        }
+        *last = Some(Instant::now());
+        let _ = c.pm.save_png(&*path);
+    });
 }
 
-fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32) {
-    match cmd {
-        MediaCmd::Toggle if playing => {
-            c.rrect(x - 7.0, y - 9.0, 5.0, 18.0, 1.5, WHITE, a);
-            c.rrect(x + 2.0, y - 9.0, 5.0, 18.0, 1.5, WHITE, a);
-        }
-        MediaCmd::Toggle => c.poly(&[(x - 6.0, y - 10.0), (x - 6.0, y + 10.0), (x + 10.0, y)], WHITE, a),
-        MediaCmd::Next => {
-            c.poly(&[(x - 8.0, y - 8.0), (x - 8.0, y + 8.0), (x + 4.0, y)], WHITE, a);
-            c.rrect(x + 4.0, y - 8.0, 3.0, 16.0, 1.0, WHITE, a);
-        }
-        MediaCmd::Prev => {
-            c.poly(&[(x + 8.0, y - 8.0), (x + 8.0, y + 8.0), (x - 4.0, y)], WHITE, a);
-            c.rrect(x - 7.0, y - 8.0, 3.0, 16.0, 1.0, WHITE, a);
-        }
+/// Debug: with env ISLAND_DEMO=1, cycle through every activity (for testing / screenshots).
+fn spawn_demo() {
+    if std::env::var("ISLAND_DEMO").is_err() {
+        return;
     }
+    std::thread::spawn(|| {
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        wait(1500);
+        loop {
+            for l in [0.3f32, 0.45, 0.6] {
+                events::emit(Event::Volume { level: l, muted: false });
+                wait(250);
+            }
+            wait(2000);
+            events::emit(Event::AudioDevice("Headphones (AirPods Pro)".into()));
+            wait(2800);
+            events::emit(Event::Power { charging: true, percent: 76 });
+            wait(2800);
+            events::emit(Event::Notification {
+                app: "Discord".into(),
+                title: "minh".into(),
+                body: "ê tối nay leo rank không? 5 người rồi đó".into(),
+            });
+            wait(5200);
+        }
+    });
 }
 
 fn with_app(f: impl FnOnce(&mut App)) {
@@ -389,24 +1215,77 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 };
                 unsafe { TrackMouseEvent(&mut tme).ok() };
             }
-            a.mouse = Some((x, y));
+            a.on_move((x, y));
         }),
-        WM_MOUSELEAVE => with_app(|a| a.mouse = None),
-        WM_LBUTTONUP => with_app(|a| a.click()),
+        WM_MOUSELEAVE => with_app(|a| {
+            if a.dragging.is_none() {
+                a.mouse = None;
+                a.dirty = true;
+            }
+        }),
+        WM_LBUTTONDOWN => with_app(|a| a.on_down()),
+        WM_LBUTTONUP => with_app(|a| a.on_up()),
+        WM_CAPTURECHANGED => with_app(|a| {
+            a.dragging = None;
+            a.vol_drag = None;
+        }),
+        WM_CLIPBOARDUPDATE => with_app(|a| a.on_clipboard()),
+        shelf::WM_SHELF => with_app(|a| a.on_shelf(wp.0 == 2)),
         WM_SETCURSOR => {
             unsafe { SetCursor(LoadCursorW(None, IDC_HAND).ok()) };
             return LRESULT(1);
         }
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
-        _ => {}
+        tray::WM_TRAY => {
+            let m = (lp.0 & 0xffff) as u32;
+            if m == WM_RBUTTONUP {
+                with_app(|a| a.tray_menu());
+            } else if m == WM_LBUTTONUP {
+                with_app(|a| a.user_hidden = !a.user_hidden);
+            }
+            return LRESULT(0);
+        }
+        WM_DEVICECHANGE => {
+            with_app(|a| a.on_device_change(wp, lp));
+            return LRESULT(1);
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => with_app(|a| a.place()),
+        WM_DESTROY => {
+            tray::remove(hwnd);
+            unsafe { PostQuitMessage(0) };
+        }
+        _ => {
+            let mut handled = false;
+            with_app(|a| {
+                if msg == a.msg_mingkey && msg != 0 {
+                    a.on_mingkey(wp.0 != 0);
+                    handled = true;
+                } else if msg == a.msg_taskbar && msg != 0 {
+                    tray::add(hwnd); // Explorer restarted: put the tray icon back
+                    handled = true;
+                }
+            });
+            if handled {
+                return LRESULT(0);
+            }
+        }
     }
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
 fn main() -> windows::core::Result<()> {
     unsafe {
+        // one island at a time
+        let _mutex = CreateMutexW(None, true, w!("Local\\RustDynamicIsland.SingleInstance"))?;
+        if windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+
+        i18n::set_vi(match reg::get_dword(reg::SETTINGS, "Language") {
+            Some(v) => v == 1,
+            None => i18n::system_is_vi(),
+        });
+        let _ = OleInitialize(None);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let scale = GetDpiForSystem() as f32 / 96.0;
         let hinst = GetModuleHandleW(None)?;
         let class = w!("RustDynamicIsland");
         let wc = WNDCLASSW {
@@ -417,61 +1296,94 @@ fn main() -> windows::core::Result<()> {
         };
         RegisterClassW(&wc);
 
-        let canvas = Canvas::new(WIN_W, WIN_H, scale);
-        let (pw, ph) = (canvas.pm.width() as i32, canvas.pm.height() as i32);
-        let sx = (GetSystemMetrics(SM_CXSCREEN) - pw) / 2;
+        let canvas = Canvas::new(WIN_W, WIN_H, 1.0);
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
             w!("Dynamic Island"),
             WS_POPUP,
-            sx,
             0,
-            pw,
-            ph,
+            0,
+            1,
+            1,
             None,
             None,
             Some(hinst.into()),
             None,
         )?;
-
-        // Persistent 32-bit top-down DIB the canvas is copied into each frame.
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: pw,
-                biHeight: -ph,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
         let dib_dc = CreateCompatibleDC(None);
-        let mut bits = std::ptr::null_mut();
-        let dib = CreateDIBSection(Some(dib_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
-        SelectObject(dib_dc, dib.into());
+        let (dib_bmp, dib_bits) = make_dib(dib_dc, &canvas).ok_or_else(windows::core::Error::from_thread)?;
+        SelectObject(dib_dc, dib_bmp.into());
 
+        let events_rx = events::init();
+        events::set_wake_window(hwnd);
         let (info, cmd) = sys::spawn();
+        audio::spawn();
+        let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
+        notify::spawn(notif_on.clone());
+        spawn_demo();
+        let (lyrics, lyrics_tx) = lyrics::spawn();
+        let weather = weather::spawn();
+        controls::spawn_brightness();
+        stats::spawn();
+
         let app = App {
             hwnd,
             info,
             cmd,
+            events: events_rx,
             canvas,
             dib_dc,
-            dib_bits: bits as *mut u8,
-            w: Spring::new(PILL_IDLE.0),
-            h: Spring::new(PILL_IDLE.1),
+            dib_bmp,
+            dib_bits,
+            w: Spring::new(PILL_IDLE_W),
+            h: Spring::new(PILL_H),
+            view: View::Pill,
+            content_a: 1.0,
             last: Instant::now(),
             start: Instant::now(),
             open: false,
+            tab: panel::T_HOME,
             was_down: false,
             mouse: None,
+            hits: Hits(Vec::new()),
+            press: None,
+            dragging: None,
+            vol_drag: None,
+            dirty: true,
+            last_render: Instant::now(),
             last_key: String::new(),
+            act: None,
+            act_draw: None,
+            caps: None,
+            lang: None,
+            user_hidden: false,
+            fs_hidden: false,
+            fs_game: false,
+            stats_on: reg::get_bool("GameStats", true),
+            click_through: false,
+            shown: false,
+            fs_checked: Instant::now() - Duration::from_secs(1),
+            notif_on,
+            msg_mingkey: RegisterWindowMessageW(w!("MingKey.Mode")),
+            msg_taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
+            lyrics,
+            lyrics_tx,
+            lyrics_key: String::new(),
+            weather,
+            clips: Vec::new(),
+            mic_since: None,
+            shot_at: None,
+            dark: controls::dark_mode(),
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        with_app(|a| {
+            a.canvas.scale = 0.0; // force place() to size everything for the real DPI
+            a.place();
+        });
+        tray::add(hwnd);
+        shelf::register(hwnd);
+        let _ = AddClipboardFormatListener(hwnd);
 
         // Frame loop: while moving, render once per display refresh (DwmFlush waits for vsync);
         // when still, sleep until input arrives or 60 ms pass (for clock / outside-click polling).
@@ -491,7 +1403,7 @@ fn main() -> windows::core::Result<()> {
                 // island resizing: one frame per display refresh
                 Motion::Shape => {
                     if DwmFlush().is_err() {
-                        std::thread::sleep(std::time::Duration::from_millis(8));
+                        std::thread::sleep(Duration::from_millis(8));
                     }
                 }
                 // only the music bars move: 30 fps is plenty, wake early on input

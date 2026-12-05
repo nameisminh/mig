@@ -1,0 +1,118 @@
+//! Notification-area (tray) icon with a right-click menu.
+
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
+};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::HSTRING;
+
+pub const WM_TRAY: u32 = WM_APP + 2;
+
+pub const CMD_TOGGLE: usize = 1;
+pub const CMD_NOTIF: usize = 2;
+pub const CMD_AUTOSTART: usize = 3;
+pub const CMD_QUIT: usize = 4;
+pub const CMD_LANG_EN: usize = 5;
+pub const CMD_LANG_VI: usize = 6;
+pub const CMD_STATS: usize = 7;
+
+pub struct MenuState {
+    pub hidden: bool,
+    pub notif: bool,
+    pub autostart: bool,
+    pub stats: bool,
+}
+
+fn data(hwnd: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        ..Default::default()
+    }
+}
+
+pub fn add(hwnd: HWND) {
+    let mut nid = data(hwnd);
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAY;
+    nid.hIcon = make_icon().unwrap_or_default();
+    let tip: Vec<u16> = "Dynamic Island".encode_utf16().collect();
+    nid.szTip[..tip.len()].copy_from_slice(&tip);
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    }
+}
+
+pub fn remove(hwnd: HWND) {
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_DELETE, &data(hwnd));
+    }
+}
+
+/// Show the menu at the cursor; returns the chosen command (0 = none).
+pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
+    use crate::i18n::{is_vi, tr};
+    let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
+    let item = |m: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str| unsafe {
+        let _ = AppendMenuW(m, flags, id, &HSTRING::from(text));
+    };
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return 0 };
+        item(m, MF_STRING, CMD_TOGGLE, if s.hidden { tr("Show island", "Hiện island") } else { tr("Hide island", "Ẩn island") });
+        item(m, MF_STRING | check(s.notif), CMD_NOTIF, tr("Show notifications", "Hiện thông báo"));
+        item(m, MF_STRING | check(s.stats), CMD_STATS, tr("Stats bar while gaming", "Thanh thông số khi chơi game"));
+        item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
+        if let Ok(lang) = CreatePopupMenu() {
+            item(lang, MF_STRING | check(!is_vi()), CMD_LANG_EN, "English");
+            item(lang, MF_STRING | check(is_vi()), CMD_LANG_VI, "Tiếng Việt");
+            let _ = AppendMenuW(m, MF_POPUP, lang.0 as usize, &HSTRING::from(tr("Language", "Ngôn ngữ")));
+        }
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        item(m, MF_STRING, CMD_QUIT, tr("Quit", "Thoát"));
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, None, hwnd, None);
+        let _ = DestroyMenu(m);
+        cmd.0 as usize
+    }
+}
+
+fn make_icon() -> Option<HICON> {
+    unsafe {
+        let size = GetSystemMetrics(SM_CXSMICON).max(16);
+        let px = crate::draw::tray_icon_bgra(size as u32);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let color = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
+        let mask = CreateBitmap(size, size, 1, 1, None);
+        let info = ICONINFO {
+            fIcon: true.into(),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        };
+        let icon = CreateIconIndirect(&info).ok();
+        let _ = DeleteObject(color.into());
+        let _ = DeleteObject(mask.into());
+        icon
+    }
+}
