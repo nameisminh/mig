@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.5.0 · Mới nhất
+## Phiên bản 0.6.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Ở chế độ taskbar, thông báo giờ bay lên thành thẻ nổi phía trên taskbar, có đếm ngược.
+
+- **Cải thiện · Thông báo dạng thẻ nổi**
+  Ở chế độ taskbar, âm lượng, đổi tai nghe, thông báo tin nhắn… không còn phình ra đè lên taskbar. Chúng bật lên thành một thẻ nổi phía trên taskbar với góc bo, viền mảnh và bóng đổ nhẹ, rồi hạ về lại viên thuốc.
+
+- **Mới · Vạch đếm ngược trên thẻ**
+  Thẻ thông báo có một vạch mảnh ở đáy chạy dần về 0, cho biết khi nào thẻ tự tắt.
+
+- **Cải thiện · Bảng mở nổi trên taskbar**
+  Bấm vào island ở chế độ taskbar thì bảng 6 tab cũng nổi lên phía trên taskbar, không che các icon nữa.
+
+---
+
+## Phiên bản 0.5.0
 
 **5 tháng 12, 2026**
 

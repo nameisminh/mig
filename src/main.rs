@@ -58,7 +58,9 @@ use windows::core::{HSTRING, w};
 
 // Window canvas (logical px) big enough for the largest state.
 const WIN_W: f32 = 390.0;
-const WIN_H: f32 = 350.0;
+const WIN_H: f32 = 400.0; // room for the open square floating above the taskbar
+const FLOAT_GAP: f32 = 10.0; // taskbar mode: space between a floating card and the taskbar
+const CARD_RADIUS: f32 = 22.0; // taskbar mode: corners of floating cards
 const TOP: f32 = 8.0;
 
 const PILL_H: f32 = 34.0;
@@ -72,6 +74,7 @@ const IDLE_MS: u32 = 60;
 const MAX_CLIPS: usize = 7;
 
 const GREEN: Rgb = [120, 220, 140];
+const CARD_BG: Rgb = [22, 22, 26]; // taskbar mode: floating cards, a touch lighter than the black pill
 const MIC_ORANGE: Rgb = [255, 159, 10];
 const CAM_GREEN: Rgb = [48, 209, 88];
 const RED: Rgb = [255, 69, 58];
@@ -213,6 +216,7 @@ struct App {
     offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
     moving: Option<(i32, f32, bool)>, // dragging the island: start cursor x (screen), start offset, moved yet
     taskbar: bool, // taskbar mode: the island lives in the taskbar and opens upward
+    lift: Spring,  // taskbar mode: how far the island has risen off the taskbar
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
     fs_checked: Instant,
@@ -239,9 +243,9 @@ impl App {
     fn shape(&self) -> (f32, f32, f32, f32) {
         let (w, h) = (self.w.pos.max(20.0), self.h.pos.max(20.0));
         if self.taskbar {
-            // sits centered in the taskbar and grows upward from there
-            let bottom = (WIN_H - self.tb_h / 2.0 + PILL_H / 2.0).min(WIN_H - 2.0);
-            ((WIN_W - w) / 2.0, bottom - h, w, h)
+            // the pill sits centered in the taskbar; activities and the panel lift off it
+            // and float above the taskbar
+            ((WIN_W - w) / 2.0, self.pill_bottom() - self.lift.pos - h, w, h)
         } else {
             ((WIN_W - w) / 2.0, TOP, w, h)
         }
@@ -560,6 +564,21 @@ impl App {
         });
     }
 
+    /// Taskbar mode: bottom edge of the collapsed pill (centered in the taskbar).
+    fn pill_bottom(&self) -> f32 {
+        (WIN_H - self.tb_h / 2.0 + PILL_H / 2.0).min(WIN_H - 2.0)
+    }
+
+    /// Taskbar mode: how far a floating card is raised above the pill's place.
+    fn float_lift(&self) -> f32 {
+        self.pill_bottom() - (WIN_H - self.tb_h - FLOAT_GAP)
+    }
+
+    /// 0 = collapsed pill in the taskbar, 1 = card floating above it.
+    fn floating(&self) -> f32 {
+        if self.taskbar { (self.lift.pos / self.float_lift()).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
     /// Registry value holding the sideways position of the current mode.
     fn offset_key(&self) -> &'static str {
         if self.taskbar { "TaskbarX" } else { "IslandX" }
@@ -791,6 +810,9 @@ impl App {
             (View::Pill, (base + DOT_W * dots as f32, PILL_H))
         };
 
+        // taskbar mode: anything bigger than the pill floats above the taskbar
+        let lift_to = if self.taskbar && matches!(target_view, View::Square | View::Act(_)) { self.float_lift() } else { 0.0 };
+
         // Fixed small sub-steps: identical motion no matter how uneven the frame times are.
         const SUB: f32 = 1.0 / 480.0;
         let mut left = dt;
@@ -798,12 +820,14 @@ impl App {
             let s = left.min(SUB);
             self.w.step(target.0, s);
             self.h.step(target.1, s);
+            self.lift.step(lift_to, s);
             left -= s;
         }
-        let settled = self.w.settled(target.0) && self.h.settled(target.1);
+        let settled = self.w.settled(target.0) && self.h.settled(target.1) && self.lift.settled(lift_to);
         if settled {
             self.w.snap(target.0);
             self.h.snap(target.1);
+            self.lift.snap(lift_to);
         }
 
         // Content: old content fades out fast, the new one fades in once the shape is close.
@@ -819,16 +843,19 @@ impl App {
         let animating = !settled || fading;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
-        let bars_moving = playing && self.view == View::Pill;
+        // taskbar mode: activity cards show a running countdown bar
+        let bars_moving = (playing && self.view == View::Pill)
+            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some());
 
         // Only redraw when something visible changed. The open panel and the small live views
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
         let live = matches!(self.view, View::Square | View::Call);
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
-            "{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            "{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
             self.w.pos,
             self.h.pos,
+            self.lift.pos,
             self.view,
             self.content_a,
             info.clock,
@@ -872,10 +899,31 @@ impl App {
             let _ = self.lyric_lines(info);
         }
         let mut hits = Hits(Vec::new());
+        let k = self.floating();
         {
             let c = &mut self.canvas;
             c.clear();
-            c.rrect(x, y, w, h, (h / 2.0).min(SQUARE_RADIUS), BLACK, 1.0);
+            let pill_r = (h / 2.0).min(SQUARE_RADIUS);
+            if k > 0.0 {
+                // taskbar mode: a card lifted off the taskbar, with a soft shadow and a hairline rim
+                let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
+                for i in 1..=5 {
+                    let g = i as f32 * 2.0;
+                    c.rrect(x - g, y - g + 3.0, w + 2.0 * g, h + 2.0 * g, r + g, BLACK, 0.06 * k);
+                }
+                c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
+                c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
+                // an activity card counts down to when it goes away, like a toast
+                if let (View::Act(_), Some((act, until))) = (view, &self.act) {
+                    let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                    let frac = (left / act.duration().as_secs_f32()).clamp(0.0, 1.0);
+                    let (bx, bw, by) = (x + r, w - 2.0 * r, y + h - 6.0);
+                    c.rrect(bx, by, bw, 2.0, 1.0, WHITE, 0.10 * k * a);
+                    c.rrect(bx, by, bw * frac, 2.0, 1.0, WHITE, 0.45 * k * a);
+                }
+            } else {
+                c.rrect(x, y, w, h, pill_r, BLACK, 1.0);
+            }
         }
         if a > 0.01 {
             match view {
@@ -1514,6 +1562,7 @@ fn main() -> windows::core::Result<()> {
                 reg::get_dword(reg::SETTINGS, key).map(|v| v as i32 as f32).unwrap_or(f32::NAN)
             },
             taskbar: reg::get_bool("Taskbar", false),
+            lift: Spring::new(0.0),
             tb_h: 48.0,
             moving: None,
             shown: false,
