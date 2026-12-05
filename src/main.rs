@@ -62,7 +62,7 @@ const WIN_W: f32 = 390.0;
 const WIN_H: f32 = 400.0; // room for the open square floating above the taskbar
 const FLOAT_GAP: f32 = 10.0; // taskbar mode: space between a floating card and the taskbar
 const CARD_RADIUS: f32 = 22.0; // taskbar mode: corners of floating cards
-const TOP: f32 = 8.0;
+const TOP: f32 = 0.0; // top edge mode: the island hangs from the screen edge as a notch
 
 const PILL_H: f32 = 34.0;
 const PILL_IDLE_W: f32 = 120.0;
@@ -72,6 +72,7 @@ const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
 const SQUARE: (f32, f32) = (340.0, 330.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
+const BLINK: Duration = Duration::from_millis(170);
 const MAX_CLIPS: usize = 7;
 
 const GREEN: Rgb = [120, 220, 140];
@@ -228,6 +229,9 @@ struct App {
     tb_sampled: Instant,
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
+    eye_look: (f32, f32), // idle eyes: where they look, eased toward the cursor
+    blink_at: Instant,    // next blink
+    happy_until: Instant, // smiling eyes after an activity
     pill_hover: bool, // taskbar mode: cursor on the closed island (taskbar-button highlight)
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
@@ -472,6 +476,8 @@ impl App {
     fn show(&mut self, act: Act) {
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
+        // the idle eyes smile for a moment once the activity is done
+        self.happy_until = until + Duration::from_millis(1500);
         if self.taskbar {
             taskbar::refresh(self.mon_rect); // pinned apps come and go
         }
@@ -717,6 +723,44 @@ impl App {
         }
     }
 
+    /// The idle eyes as they should be drawn now.
+    fn eyes(&self) -> Eyes {
+        let now = Instant::now();
+        let blink = if now >= self.blink_at {
+            let p = (now - self.blink_at).as_secs_f32() / BLINK.as_secs_f32();
+            if p < 1.0 { 1.0 - (2.0 * p - 1.0).abs() } else { 0.0 }
+        } else {
+            0.0
+        };
+        Eyes { look: self.eye_look, blink, happy: now < self.happy_until }
+    }
+
+    /// Eyes: ease toward the cursor, blink now and then. True while they are moving.
+    fn step_eyes(&mut self, dt: f32) -> bool {
+        let now = Instant::now();
+        let (x, y, _, h) = self.shape();
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
+        let s = self.canvas.scale;
+        let target = sys::cursor_pos().map_or((0.0, 0.0), |(cx, cy)| {
+            let dx = (cx - r.left) as f32 / s - (x + 30.0);
+            let dy = (cy - r.top) as f32 / s - (y + h / 2.0);
+            ((dx / 250.0).clamp(-1.0, 1.0), (dy / 150.0).clamp(-1.0, 1.0))
+        });
+        let k = (dt * 12.0).min(1.0);
+        let old = self.eye_look;
+        self.eye_look.0 += (target.0 - old.0) * k;
+        self.eye_look.1 += (target.1 - old.1) * k;
+        let moving = (self.eye_look.0 - target.0).abs() > 0.02 || (self.eye_look.1 - target.1).abs() > 0.02;
+        if now >= self.blink_at + BLINK {
+            // next blink in 2.5..6.5 s; now and then a quick double blink
+            let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+            let gap = if n % 5 == 0 { 250 } else { 2500 + n % 4000 };
+            self.blink_at = now + Duration::from_millis(gap as u64);
+        }
+        moving || (now >= self.blink_at && now < self.blink_at + BLINK)
+    }
+
     /// Taskbar mode: read the taskbar just below its top edge across the whole monitor; keep the
     /// row (for the panel's edge, column by column) and its median under the island.
     fn sample_taskbar_color(&mut self) {
@@ -883,7 +927,9 @@ impl App {
         } else if self.mic_since.is_some() {
             (View::Call, (PILL_CALL_W + DOT_W * info.cam as u8 as f32, PILL_H))
         } else {
-            let base = if info.media.is_some() { PILL_MUSIC_W } else { PILL_IDLE_W };
+            // paused music counts as idle: the eyes come back, the bars only show while playing
+            let playing = info.media.as_ref().is_some_and(|m| m.playing);
+            let base = if playing { PILL_MUSIC_W } else { PILL_IDLE_W };
             (View::Pill, (base + DOT_W * dots as f32, PILL_H))
         };
 
@@ -957,16 +1003,27 @@ impl App {
         let animating = !settled || fading;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
+        // idle eyes: follow the cursor and blink (30 fps while they move)
+        let eyes_on = self.view == View::Pill && !playing;
+        let eyes_moving = eyes_on && self.step_eyes(dt);
+        let eyes_key = if eyes_on {
+            let e = self.eyes();
+            format!("{:.2},{:.2},{:.2},{}", e.look.0, e.look.1, e.blink, e.happy)
+        } else {
+            String::new()
+        };
         // taskbar mode: activity cards show a running countdown bar
         let bars_moving = (playing && self.view == View::Pill)
-            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some());
+            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some())
+            || eyes_moving;
 
         // Only redraw when something visible changed. The open panel and the small live views
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
         let live = matches!(self.view, View::Square | View::Call);
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
-            "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            "{}|{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            eyes_key,
             self.pill_hover,
             self.w.pos,
             self.h.pos,
@@ -1085,6 +1142,11 @@ impl App {
                 }
                 c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
+            } else if !self.taskbar {
+                // top edge: a notch hanging from the screen edge, its sides curving into it;
+                // the bottom corners grow rounder as it opens
+                let r = (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0));
+                c.fill(draw::hanging_path(x, y, w, y + h, r, 10.0), BLACK, 1.0);
             } else {
                 c.rrect(x, y, w, h, pill_r, BLACK, 1.0);
             }
@@ -1099,7 +1161,10 @@ impl App {
         }
         if a > 0.01 {
             match view {
-                View::Pill => draw_pill(&mut self.canvas, info, (x, y, w, h), a, t),
+                View::Pill => {
+                    let eyes = self.eyes();
+                    draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, eyes)
+                }
                 View::Call | View::Square => {
                     let audio = audio::state();
                     let ctx = panel::Ctx {
@@ -1278,12 +1343,39 @@ fn draw_dots(c: &mut Canvas, info: &SysInfo, right: f32, cy: f32, a: f32) {
     }
 }
 
-fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32), a: f32, t: f32) {
+/// The idle island's eyes: where they look (-1..1 each way), how shut they are (0 open, 1
+/// shut) and whether they are smiling (^ ^) after something happened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Eyes {
+    look: (f32, f32),
+    blink: f32,
+    happy: bool,
+}
+
+const EYE_COL: Rgb = [210, 232, 255];
+
+fn draw_eyes(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32) {
+    for side in [-1.0f32, 1.0] {
+        let ex = cx + side * 6.5 + e.look.0 * 2.5;
+        let ey = cy + e.look.1 * 2.0;
+        c.circle(ex, ey, 5.5, EYE_COL, a * 0.12); // soft glow
+        if e.happy {
+            // ^ : a chevron, two strokes meeting at the top
+            let pts = [(ex - 4.0, ey + 2.0), (ex, ey - 2.5), (ex + 4.0, ey + 2.0), (ex + 4.0, ey + 4.2), (ex, ey - 0.2), (ex - 4.0, ey + 4.2)];
+            c.poly(&pts, EYE_COL, a);
+        } else {
+            let eh = (10.0 * (1.0 - e.blink)).max(1.6);
+            c.rrect(ex - 2.6, ey - eh / 2.0, 5.2, eh, 2.6_f32.min(eh / 2.0), EYE_COL, a);
+        }
+    }
+}
+
+fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32), a: f32, t: f32, eyes: Eyes) {
     let cy = y + h / 2.0;
     let dots = (info.mic as u8 + info.cam as u8) as f32;
     draw_dots(c, info, x + w - 16.0, cy, a);
     let right = x + w - dots * DOT_W; // content area ends here
-    match &info.media {
+    match info.media.as_ref().filter(|m| m.playing) {
         Some(m) => {
             c.text(&info.clock, x + 20.0, cy, 14.0, 0.0, 0.5, WHITE, a);
             for k in 0..4 {
@@ -1293,7 +1385,11 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
                 c.rrect(bx, cy - bh / 2.0, 3.0, bh, 1.5, GREEN, a);
             }
         }
-        None => c.text(&info.clock, (x + right) / 2.0, cy, 14.0, 0.5, 0.5, WHITE, a),
+        None => {
+            // idle: the eyes on the left, the clock beside them
+            draw_eyes(c, eyes, x + 30.0, cy, a);
+            c.text(&info.clock, (x + 48.0 + right - 8.0) / 2.0, cy, 14.0, 0.5, 0.5, WHITE, a);
+        }
     }
 }
 
@@ -1813,6 +1909,9 @@ fn main() -> windows::core::Result<()> {
             pill_hover: false,
             tb_row: Vec::new(),
             tb_row_x0: 0,
+            eye_look: (0.0, 0.0),
+            blink_at: Instant::now() + Duration::from_secs(3),
+            happy_until: Instant::now(),
             tb_h: 48.0,
             moving: None,
             shown: false,

@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.8.2 · Mới nhất
+## Phiên bản 0.9.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Island ở mép trên giờ là một chiếc notch dính liền mép màn hình, và có đôi mắt biết chớp, biết nhìn theo chuột.
+
+- **Mới · Dạng notch ở mép trên**
+  Island không còn lơ lửng cách mép trên nữa mà dính liền vào mép màn hình, hai góc trên cong lõm vào mép như notch của laptop. Thông báo và bảng mở nở ra từ chính notch đó, góc dưới bo tròn dần khi mở.
+
+- **Mới · Đôi mắt lúc nghỉ**
+  Khi không phát nhạc, island hiện đôi mắt phát sáng cạnh đồng hồ. Mắt thỉnh thoảng chớp, liếc theo con trỏ chuột, và cười "^ ^" một lúc sau mỗi thông báo hay hoạt động.
+
+- **Cải thiện · Nhạc tạm dừng thì island về lúc nghỉ**
+  Sóng nhạc chỉ hiện khi đang phát. Tạm dừng nhạc thì island thu về cỡ nhỏ với đôi mắt và đồng hồ.
+
+---
+
+## Phiên bản 0.8.2
 
 **5 tháng 12, 2026**
 

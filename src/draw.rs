@@ -39,7 +39,7 @@ impl Canvas {
         self.pm.fill(Color::TRANSPARENT);
     }
 
-    fn fill(&mut self, path: Option<Path>, c: Rgb, a: f32) {
+    pub fn fill(&mut self, path: Option<Path>, c: Rgb, a: f32) {
         let Some(path) = path else { return };
         let mut paint = Paint::default();
         paint.set_color_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
@@ -286,5 +286,22 @@ pub fn standing_path(x: f32, y: f32, w: f32, jy: f32, bottom: f32, r: f32, f: f3
         pb.line_to(x + w + f, bottom);
         pb.close();
     }
+    pb.finish()
+}
+
+/// A notch hanging from the screen's top edge at `top`: concave corners `f` where its sides
+/// meet the edge, rounded bottom corners `r`.
+pub fn hanging_path(x: f32, top: f32, w: f32, bottom: f32, r: f32, f: f32) -> Option<Path> {
+    let r = r.min((bottom - top) / 2.0).max(0.0);
+    let mut pb = PathBuilder::new();
+    pb.move_to(x - f, top);
+    pb.quad_to(x, top, x, top + f);
+    pb.line_to(x, bottom - r);
+    pb.quad_to(x, bottom, x + r, bottom);
+    pb.line_to(x + w - r, bottom);
+    pb.quad_to(x + w, bottom, x + w, bottom - r);
+    pb.line_to(x + w, top + f);
+    pb.quad_to(x + w, top, x + w + f, top);
+    pb.close();
     pb.finish()
 }

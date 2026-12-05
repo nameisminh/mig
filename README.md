@@ -1,12 +1,12 @@
 # Rust Dynamic Island
 
-> Bản **v0.8.2**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.9.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
 ## Tính năng
 
-- **Thu gọn:** viên thuốc màu đen hiện đồng hồ, thêm thanh sóng nhạc khi đang phát nhạc.
+- **Thu gọn:** ở mép trên, island là một notch đen dính liền mép màn hình (hai góc trên cong lõm vào mép). Lúc nghỉ hiện đôi mắt phát sáng (chớp mắt, liếc theo chuột, cười "^ ^" sau mỗi thông báo) cạnh đồng hồ; khi đang phát nhạc thì hiện đồng hồ và sóng nhạc.
 - **Bấm vào:** nở thành bảng có 6 tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
   - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát, **lời bài hát chạy theo nhạc**, thanh tiến độ, nút ⏮ ⏯ ⏭.
   - ☀️ **Thời tiết + lịch:** nhiệt độ, trời, cao/thấp trong ngày, lịch tháng (tuần bắt đầu từ thứ hai).

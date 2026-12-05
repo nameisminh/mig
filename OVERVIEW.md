@@ -1,6 +1,6 @@
-# Tổng quan — Rust Dynamic Island v0.8.2
+# Tổng quan — Rust Dynamic Island v0.9.0
 
-Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn). Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
+Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động; khi mắt đang chuyển động vòng lặp chạy 30 khung/giây, còn lại đứng yên. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
 - **Nhẹ:** khoảng 40 MB RAM, gần như 0% CPU khi nghỉ. Không dùng GPU, không dùng thư viện giao diện.
 - **Hai ngôn ngữ:** English và Tiếng Việt. Mặc định theo ngôn ngữ Windows, đổi trong menu khay → Ngôn ngữ.
@@ -169,6 +169,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.9.0**: notch dính mép trên, đôi mắt lúc nghỉ (chớp, nhìn theo chuột, cười), nhạc tạm dừng thì về lúc nghỉ.
 - **v0.8.2**: island trong suốt trên taskbar, mép bảng mở lấy màu taskbar theo từng cột.
 - **v0.8.1**: bảng mở tan dần vào taskbar (gradient, viền, bóng), sáng lên khi rê chuột.
 - **v0.8.0**: hoà vào taskbar: dùng màu taskbar, bảng mở liền với taskbar.
