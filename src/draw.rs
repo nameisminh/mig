@@ -13,6 +13,8 @@ pub struct Canvas {
     pub scale: f32,
     font: FontVec,
     icons: Option<FontVec>,
+    /// for characters the main font lacks (symbols, emoji): Segoe UI Symbol, Segoe UI Emoji
+    fallback: Vec<FontVec>,
 }
 
 impl Canvas {
@@ -26,7 +28,12 @@ impl Canvas {
             .or_else(|_| std::fs::read("C:/Windows/Fonts/segmdl2.ttf"))
             .ok()
             .and_then(|b| FontVec::try_from_vec(b).ok());
-        Self { pm, scale, font, icons }
+        let fallback = ["seguisym.ttf", "seguiemj.ttf"]
+            .iter()
+            .filter_map(|f| std::fs::read(format!("C:/Windows/Fonts/{f}")).ok())
+            .filter_map(|b| FontVec::try_from_vec(b).ok())
+            .collect();
+        Self { pm, scale, font, icons, fallback }
     }
 
     /// New pixel size after a DPI / display change (keeps the loaded font).
@@ -151,19 +158,52 @@ impl Canvas {
         self.fill(pb.finish(), c, a);
     }
 
-    pub fn text_width(&self, s: &str, px: f32) -> f32 {
-        let sf = self.font.as_scaled(PxScale::from(px));
-        let mut w = 0.0;
-        let mut prev = None;
-        for ch in s.chars() {
-            let id = sf.glyph_id(ch);
-            if let Some(p) = prev {
-                w += sf.kern(p, id);
-            }
-            w += sf.h_advance(id);
-            prev = Some(id);
+    /// The font (0 = main, 1.. = fallback) and glyph for `ch`; None for invisible joiners
+    /// and emoji variation selectors.
+    fn glyph(&self, ch: char) -> Option<(usize, ab_glyph::GlyphId)> {
+        if matches!(ch, '‍' | '︀'..='️') {
+            return None;
         }
-        w
+        let id = self.font.glyph_id(ch);
+        if id.0 != 0 || ch.is_whitespace() {
+            return Some((0, id));
+        }
+        for (i, f) in self.fallback.iter().enumerate() {
+            let id = f.glyph_id(ch);
+            if id.0 != 0 {
+                return Some((i + 1, id));
+            }
+        }
+        Some((0, id))
+    }
+
+    fn font_at(&self, i: usize) -> &FontVec {
+        if i == 0 { &self.font } else { &self.fallback[i - 1] }
+    }
+
+    /// Glyphs of `s` laid out from pen 0 at pixel size `px`: (font, glyph, x) and the total width.
+    fn layout(&self, s: &str, px: f32) -> (Vec<(usize, ab_glyph::GlyphId, f32)>, f32) {
+        let scale = PxScale::from(px);
+        let mut out = Vec::new();
+        let mut pen = 0.0;
+        let mut prev: Option<(usize, ab_glyph::GlyphId)> = None;
+        for ch in s.chars() {
+            let Some((fi, id)) = self.glyph(ch) else { continue };
+            let sf = self.font_at(fi).as_scaled(scale);
+            if let Some((pf, p)) = prev {
+                if pf == fi {
+                    pen += sf.kern(p, id);
+                }
+            }
+            out.push((fi, id, pen));
+            pen += sf.h_advance(id);
+            prev = Some((fi, id));
+        }
+        (out, pen)
+    }
+
+    pub fn text_width(&self, s: &str, px: f32) -> f32 {
+        self.layout(s, px).1
     }
 
     /// Shorten `s` with "…" so it fits in `max_w`.
@@ -192,21 +232,20 @@ impl Canvas {
         let ppx = px * scale;
         let sf = self.font.as_scaled(PxScale::from(ppx));
         let line_h = sf.ascent() - sf.descent();
-        let mut pen = x * scale - self.text_width(s, px) * scale * ha;
         let baseline = y * scale - line_h * va + sf.ascent();
-
-        let mut glyphs = Vec::new();
-        let mut prev = None;
-        for ch in s.chars() {
-            let id = sf.glyph_id(ch);
-            if let Some(p) = prev {
-                pen += sf.kern(p, id);
+        let (laid, width) = self.layout(s, ppx);
+        let x0 = x * scale - width * ha;
+        for fi in 0..=self.fallback.len() {
+            let glyphs: Vec<_> = laid
+                .iter()
+                .filter(|g| g.0 == fi)
+                .map(|&(_, id, gx)| id.with_scale_and_position(ppx, point(x0 + gx, baseline)))
+                .collect();
+            if !glyphs.is_empty() {
+                let font = if fi == 0 { &self.font } else { &self.fallback[fi - 1] };
+                blit(&mut self.pm, font, glyphs, c, a);
             }
-            glyphs.push(id.with_scale_and_position(ppx, point(pen, baseline)));
-            pen += sf.h_advance(id);
-            prev = Some(id);
         }
-        blit(&mut self.pm, &self.font, glyphs, c, a);
     }
 
     /// Draw one glyph of the Segoe icon font centered on (cx, cy). Returns false if unavailable.

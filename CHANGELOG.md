@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.10.0 · Mới nhất
+## Phiên bản 0.10.1 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Quay màn hình giờ quay được cả island, và emoji trong tên bài hát hiện đúng.
+
+- **Mới · Hiện island trong ảnh chụp và video quay**
+  Mặc định island vẫn được giấu khỏi ảnh chụp, video quay và chia sẻ màn hình. Muốn quay lại island để khoe hay báo lỗi thì bật menu khay → "Hiện trong ảnh chụp và quay màn hình".
+
+- **Sửa lỗi · Emoji thành ô vuông**
+  Emoji và biểu tượng trong tên bài hát, thông báo (ví dụ 👋, ♪) trước hiện thành ô vuông. Giờ island lấy chúng từ font biểu tượng và emoji của Windows.
+
+---
+
+## Phiên bản 0.10.0
 
 **5 tháng 12, 2026**
 

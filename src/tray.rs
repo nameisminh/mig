@@ -19,6 +19,7 @@ pub const CMD_QUIT: usize = 4;
 pub const CMD_LANG_EN: usize = 5;
 pub const CMD_LANG_VI: usize = 6;
 pub const CMD_TASKBAR: usize = 8;
+pub const CMD_CAPTURE: usize = 9;
 /// "Display" submenu: CMD_MON + index into MenuState::monitors.
 pub const CMD_MON: usize = 100;
 pub const CMD_EYE_STYLE: usize = 200; // + style index
@@ -29,6 +30,8 @@ pub struct MenuState {
     pub notif: bool,
     pub autostart: bool,
     pub taskbar: bool,
+    /// the island shows in screenshots and recordings
+    pub capture: bool,
     /// (label, chosen) per monitor
     pub monitors: Vec<(String, bool)>,
     pub eye_style: usize,
@@ -74,6 +77,7 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         item(m, MF_STRING, CMD_TOGGLE, if s.hidden { tr("Show island", "Hiện island") } else { tr("Hide island", "Ẩn island") });
         item(m, MF_STRING | check(s.notif), CMD_NOTIF, tr("Show notifications", "Hiện thông báo"));
         item(m, MF_STRING | check(s.taskbar), CMD_TASKBAR, tr("Put island in the taskbar", "Đặt island trong taskbar"));
+        item(m, MF_STRING | check(s.capture), CMD_CAPTURE, tr("Show in screenshots and recordings", "Hiện trong ảnh chụp và quay màn hình"));
         item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
         if s.monitors.len() > 1 {
             if let Ok(mons) = CreatePopupMenu() {

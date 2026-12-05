@@ -235,6 +235,7 @@ struct App {
     tb_color: Option<Rgb>, // taskbar mode: the taskbar color the island blends into
     tb_light: bool,        // ... and it is a light one: dark content, floating panel card
     tb_sampled: Instant,
+    capture: bool, // shown in screenshots, recordings and screen sharing (off: excluded)
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
     eye_look: (f32, f32), // idle eyes: where they look, eased toward the cursor
@@ -854,7 +855,8 @@ impl App {
         // full screen and not a browser / video player, or a known game even in a window
         self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || (!exe.is_empty() && is_known_game(&exe, &self.games));
         self.fs_hidden |= self.fs_game;
-        if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) {
+        // while the island shows in captures the open panel would read itself: wait until it closes
+        if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) && !(self.capture && self.open) {
             self.tb_sampled = Instant::now();
             self.sample_taskbar_color();
         }
@@ -1480,6 +1482,7 @@ impl App {
         let mons = monitors::list();
         let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(),
             taskbar: self.taskbar,
+            capture: self.capture,
             monitors: monitors::menu_items(&mons),
             eye_style: eyes::style(),
             eye_color: eyes::color(),
@@ -1498,6 +1501,11 @@ impl App {
             }
             tray::CMD_AUTOSTART => reg::set_autostart(!reg::autostart()),
             tray::CMD_TASKBAR => self.set_taskbar(!self.taskbar),
+            tray::CMD_CAPTURE => {
+                self.capture = !self.capture;
+                reg::set_bool("ShowInCapture", self.capture);
+                set_capture(self.hwnd, self.capture);
+            }
             cmd if (tray::CMD_EYE_STYLE..tray::CMD_EYE_STYLE + eyes::STYLES).contains(&cmd) => {
                 eyes::set_style(cmd - tray::CMD_EYE_STYLE);
                 self.last_key.clear();
@@ -1526,6 +1534,13 @@ impl App {
 
 
 
+
+/// Show the island in screenshots, recordings and screen sharing, or keep it out (Windows 10 2004+).
+fn set_capture(hwnd: HWND, show: bool) {
+    unsafe {
+        let _ = SetWindowDisplayAffinity(hwnd, if show { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE });
+    }
+}
 
 /// Taskbar mode: one row of screen pixels (physical) starting at (x0, y), `w` wide. The island is
 /// excluded from capture, so this shows the taskbar behind it.
@@ -2111,7 +2126,7 @@ fn main() -> windows::core::Result<()> {
             None,
         )?;
         // keep the island out of screenshots, recordings and screen sharing (Windows 10 2004+)
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        set_capture(hwnd, reg::get_bool("ShowInCapture", false));
         let dib_dc = CreateCompatibleDC(None);
         let (dib_bmp, dib_bits) = make_dib(dib_dc, &canvas).ok_or_else(windows::core::Error::from_thread)?;
         SelectObject(dib_dc, dib_bmp.into());
@@ -2183,6 +2198,7 @@ fn main() -> windows::core::Result<()> {
             tb_color: None,
             tb_light: false,
             tb_sampled: Instant::now() - Duration::from_secs(10),
+            capture: reg::get_bool("ShowInCapture", false),
             pill_hover: false,
             tb_row: Vec::new(),
             tb_row_x0: 0,

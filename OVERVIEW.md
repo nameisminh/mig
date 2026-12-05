@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.10.0
+# Tổng quan — Rust Dynamic Island v0.10.1
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -26,7 +26,9 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 
 **Cuộn chuột:** cuộn trên island đang thu gọn để chỉnh âm lượng (2 % mỗi nấc). Giữ Shift khi cuộn để chuyển bài (một bài mỗi nấc đầy, cộng dồn cho touchpad).
 
-**Ẩn khỏi ảnh chụp:** island dùng `WDA_EXCLUDEFROMCAPTURE` nên không lọt vào ảnh chụp, video quay hay chia sẻ màn hình.
+**Ẩn khỏi ảnh chụp:** mặc định island dùng `WDA_EXCLUDEFROMCAPTURE` nên không lọt vào ảnh chụp, video quay hay chia sẻ màn hình. Menu khay → "Hiện trong ảnh chụp và quay màn hình" chuyển sang `WDA_NONE` (registry `ShowInCapture`); khi đó island ngừng đọc màu taskbar lúc bảng đang mở, vì ảnh đọc được sẽ chứa chính bảng.
+
+**Chữ:** Segoe UI, ký tự không có trong Segoe UI (biểu tượng, emoji trong tên bài hay thông báo) lấy từ Segoe UI Symbol rồi Segoe UI Emoji (vẽ một màu); bỏ qua ký tự nối ZWJ và bộ chọn biến thể emoji.
 
 **Bấm xuyên qua:** giữ Ctrl khi chuột ở trên island (lúc đang thu gọn), island mờ đi và mọi cú bấm đi xuyên xuống cửa sổ phía sau (tab trình duyệt, nút đóng…). Đưa chuột ra khỏi island thì nó hiện lại bình thường.
 
@@ -77,6 +79,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
   - Ẩn island
   - Hiện thông báo
   - Đặt island trong taskbar
+  - Hiện trong ảnh chụp và quay màn hình
   - Mắt: kiểu (viên nhộng, tròn, vuông, tắt) và màu
   - Màn hình (chỉ hiện khi có nhiều màn hình): chọn island nằm trên màn hình nào
   - Khởi động cùng Windows
@@ -181,6 +184,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.10.1**: tuỳ chọn cho island hiện trong ảnh chụp / video quay, emoji và biểu tượng trong chữ không còn thành ô vuông.
 - **v0.10.0**: tuỳ chỉnh mắt + chớp mượt, mắt có tâm trạng, Hỏi nhanh, Pomodoro, ảnh bìa album, lời bài hát trên taskbar, cuộn chuột chỉnh âm lượng / chuyển bài, nút nhạc khi rê chuột, kéo để mở, hỗ trợ taskbar sáng.
 - **v0.9.0**: notch dính mép trên, đôi mắt lúc nghỉ (chớp, nhìn theo chuột, cười), nhạc tạm dừng thì về lúc nghỉ.
 - **v0.8.2**: island trong suốt trên taskbar, mép bảng mở lấy màu taskbar theo từng cột.
