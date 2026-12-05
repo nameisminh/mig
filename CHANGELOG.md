@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.2.0 · Mới nhất
+## Phiên bản 0.3.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Island tự ẩn khi bạn chơi game, kể cả game chạy dạng cửa sổ.
+
+- **Mới · Tự ẩn khi chơi game**
+  Khi bạn đang chơi game, island ẩn hẳn để không che màn hình và không hiện thông báo giữa trận. Alt+Tab ra ngoài là island hiện lại.
+
+- **Mới · Nhận ra game chạy dạng cửa sổ**
+  Island biết bạn đang chơi game cả khi game không toàn màn hình, dựa vào danh sách game Windows Game Bar đã ghi nhận và thư viện Steam.
+
+- **Cải thiện · Thanh CPU/GPU thành tuỳ chọn**
+  Thanh % CPU, GPU, RAM khi chơi game giờ tắt sẵn. Muốn xem thì bật "Hiện thanh CPU/GPU khi chơi game" trong menu khay.
+
+---
+
+## Phiên bản 0.2.0
 
 **5 tháng 12, 2026**
 

@@ -206,7 +206,9 @@ struct App {
     lang: Option<u16>,
     user_hidden: bool,
     fs_hidden: bool,
-    fs_game: bool, // the full-screen app is not a browser / video player
+    fs_game: bool, // a game is in front (full screen, or a known game in a window)
+    games: Vec<String>, // exe paths Windows lists as games, refreshed every minute
+    games_at: Instant,
     stats_on: bool,
     click_through: bool,
     peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
@@ -580,8 +582,15 @@ impl App {
             return;
         }
         self.fs_checked = Instant::now();
+        if self.games_at.elapsed() > Duration::from_secs(60) {
+            self.games = reg::game_exes();
+            self.games_at = Instant::now();
+        }
         self.fs_hidden = unsafe { foreground_is_fullscreen(self.hwnd) };
-        self.fs_game = self.fs_hidden && !foreground_is_video_app();
+        let exe = foreground_exe().unwrap_or_default();
+        // full screen and not a browser / video player, or a known game even in a window
+        self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || (!exe.is_empty() && is_known_game(&exe, &self.games));
+        self.fs_hidden |= self.fs_game;
         stats::set_active(self.fs_game && self.stats_on && !self.user_hidden);
     }
 
@@ -1109,28 +1118,34 @@ fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32) {
 // ---------------------------------------------------------------- win32 plumbing
 
 /// Browsers and video players go full screen for films: no stats strip over those.
-fn foreground_is_video_app() -> bool {
+/// Lowercased exe path of the foreground window's process.
+fn foreground_exe() -> Option<String> {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 520];
         let mut n = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
         let _ = windows::Win32::Foundation::CloseHandle(h);
-        if !ok {
-            return false;
-        }
-        let path = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
-        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
-        matches!(
-            exe,
-            "msedge.exe" | "chrome.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe"
-                | "vlc.exe" | "mpc-hc64.exe" | "mpc-be64.exe" | "potplayermini64.exe" | "mpv.exe" | "wmplayer.exe"
-                | "microsoft.media.player.exe" | "video.ui.exe" | "applicationframehost.exe" | "netflix.exe"
-        )
+        ok.then(|| String::from_utf16_lossy(&buf[..n as usize]).to_lowercase())
     }
+}
+
+fn is_video_app(path: &str) -> bool {
+    let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
+    matches!(
+        exe,
+        "msedge.exe" | "chrome.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe"
+            | "vlc.exe" | "mpc-hc64.exe" | "mpc-be64.exe" | "potplayermini64.exe" | "mpv.exe" | "wmplayer.exe"
+            | "microsoft.media.player.exe" | "video.ui.exe" | "applicationframehost.exe" | "netflix.exe"
+    )
+}
+
+/// A game even when it runs in a window: Windows lists it as a game, or it lives in a Steam library.
+fn is_known_game(path: &str, games: &[String]) -> bool {
+    games.iter().any(|g| g == path) || path.contains(r"\steamapps\common\")
 }
 
 /// Is the foreground window a full-screen app on the primary monitor (not the desktop)?
@@ -1428,7 +1443,10 @@ fn main() -> windows::core::Result<()> {
             user_hidden: false,
             fs_hidden: false,
             fs_game: false,
-            stats_on: reg::get_bool("GameStats", true),
+            games: Vec::new(),
+            games_at: Instant::now() - Duration::from_secs(3600),
+            // in games the island hides by default; the stats strip is opt-in from the tray
+            stats_on: reg::get_bool("GameStats", false),
             click_through: false,
             peek: false,
             offset_x: reg::get_dword(reg::SETTINGS, "IslandX").map(|v| v as i32 as f32).unwrap_or(0.0),

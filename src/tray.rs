@@ -65,7 +65,7 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         let Ok(m) = CreatePopupMenu() else { return 0 };
         item(m, MF_STRING, CMD_TOGGLE, if s.hidden { tr("Show island", "Hiện island") } else { tr("Hide island", "Ẩn island") });
         item(m, MF_STRING | check(s.notif), CMD_NOTIF, tr("Show notifications", "Hiện thông báo"));
-        item(m, MF_STRING | check(s.stats), CMD_STATS, tr("Stats bar while gaming", "Thanh thông số khi chơi game"));
+        item(m, MF_STRING | check(s.stats), CMD_STATS, tr("Show CPU/GPU bar in games", "Hiện thanh CPU/GPU khi chơi game"));
         item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
         if let Ok(lang) = CreatePopupMenu() {
             item(lang, MF_STRING | check(!is_vi()), CMD_LANG_EN, "English");

@@ -1,6 +1,6 @@
 # Rust Dynamic Island
 
-> Bản **v0.2.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.3.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
@@ -27,8 +27,9 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
 - **Không lọt vào ảnh chụp / quay / chia sẻ màn hình:** island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên).
 - **Bấm xuyên qua island:** giữ **Ctrl** khi chuột đang ở trên island thì nó mờ đi và cho bấm xuyên qua, tiện để đóng tab trình duyệt hay bấm thứ nằm phía sau. Đưa chuột ra chỗ khác thì island hiện lại.
 - **Chấm báo micro (cam) / camera (xanh)** khi có app đang dùng, giống iPhone.
-- **Khi có app toàn màn hình:** island tự ẩn. Riêng khi chơi game, nó thu thành một thanh nhỏ hiện **% CPU, GPU, RAM** (click xuyên qua được, không cản chuột). Không hiện khi xem phim bằng trình duyệt/VLC. Tắt trong menu khay. Không đo được FPS thật vì việc đó cần quyền admin.
-- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Thanh thông số khi chơi game, Khởi động cùng Windows, Ngôn ngữ, Thoát.
+- **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại. Muốn xem **% CPU, GPU, RAM** khi chơi thì bật "Hiện thanh CPU/GPU khi chơi game" trong menu khay (thanh này click xuyên qua được). Không đo được FPS thật vì việc đó cần quyền admin.
+- **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn.
+- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Hiện thanh CPU/GPU khi chơi game, Khởi động cùng Windows, Ngôn ngữ, Thoát.
 - Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
 
 ## Quyền riêng tư

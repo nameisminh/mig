@@ -89,6 +89,50 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+/// Games Windows knows about (the list Game Bar / Game Mode use): lowercased exe paths.
+pub fn game_exes() -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(r"System\GameConfigStore\Children"), Some(0), KEY_READ, &mut key)
+            .is_err()
+        {
+            return out;
+        }
+        let mut i = 0;
+        loop {
+            let mut name = [0u16; 512];
+            let mut len = name.len() as u32;
+            if RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                break;
+            }
+            i += 1;
+            let sub = String::from_utf16_lossy(&name[..len as usize]);
+            let mut buf = [0u16; 1024];
+            let mut size = (buf.len() * 2) as u32;
+            let ok = RegGetValueW(
+                key,
+                &HSTRING::from(sub),
+                &HSTRING::from("MatchedExeFullPath"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+            .is_ok();
+            if ok {
+                let n = (size as usize / 2).saturating_sub(1); // size counts the trailing NUL
+                let path = String::from_utf16_lossy(&buf[..n]).to_lowercase();
+                if !path.is_empty() {
+                    out.push(path);
+                }
+            }
+        }
+        let _ = RegCloseKey(key);
+    }
+    out
+}
+
 /// Is any app using the microphone ("microphone") or camera ("webcam") right now?
 /// Windows records this per app under CapabilityAccessManager\ConsentStore:
 /// LastUsedTimeStop == 0 while the device is in use.

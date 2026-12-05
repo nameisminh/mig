@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.2.0
+# Tổng quan — Rust Dynamic Island v0.3.0
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình chính. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -16,8 +16,8 @@ Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên 
 | **Cuộc gọi** | Có app đang dùng mic | Nút mic (bấm để tắt/bật mic) + thời gian đã gọi |
 | **Hoạt động** | Vài giây sau một sự kiện | Âm lượng, đổi loa/tai nghe, cắm/rút USB, cắm/rút sạc, Caps Lock, đổi bàn phím, thông báo Windows, V/E của MingKey, ảnh chụp màn hình, điện thoại kết nối |
 | **Bảng 6 tab** | Bấm vào island | Xem mục 2 |
-| **Thanh thông số** | Đang chơi game toàn màn hình | % CPU, GPU, RAM; chuột click xuyên qua |
-| **Ẩn** | App toàn màn hình khác (phim…) hoặc tự ẩn từ khay | — |
+| **Ẩn** | Đang chơi game (toàn màn hình, hoặc game dạng cửa sổ có trong danh sách game của Windows / thư viện Steam), app toàn màn hình khác (phim…), hoặc tự ẩn từ khay | — |
+| **Thanh thông số** | Đang chơi game và đã bật "Hiện thanh CPU/GPU khi chơi game" trong khay | % CPU, GPU, RAM; chuột click xuyên qua |
 
 Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu lại.
 
@@ -66,7 +66,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 - **Bấm phải:** mở menu gồm
   - Ẩn island
   - Hiện thông báo
-  - Thanh thông số khi chơi game
+  - Hiện thanh CPU/GPU khi chơi game (tắt sẵn: khi chơi game island ẩn hẳn)
   - Khởi động cùng Windows
   - Ngôn ngữ (English / Tiếng Việt)
   - Thoát
@@ -165,6 +165,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.3.0**: tự ẩn khi chơi game, nhận cả game dạng cửa sổ; thanh CPU/GPU thành tuỳ chọn.
 - **v0.2.0**: kéo island sang ngang, giữ Ctrl để bấm xuyên qua, ẩn khỏi ảnh chụp, tab Điều khiển nhanh dạng lưới nút, sửa lỗi độ sáng.
 - **v0.1.0**:
   - bảng 6 tab: lời bài hát, thời tiết + lịch, điều khiển nhanh, clipboard, kệ file, remote điện thoại;
