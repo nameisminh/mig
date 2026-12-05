@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.8.1 · Mới nhất
+## Phiên bản 0.8.2 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Island ở taskbar giờ hoà hẳn vào taskbar, kể cả khi taskbar đổi màu theo hình nền.
+
+- **Cải thiện · Trong suốt trên taskbar**
+  Viên thuốc và thông báo không còn tô một màu chung nữa. Nền của chúng trong suốt, nên bạn thấy chính taskbar thật phía sau, có hiệu ứng mờ và sắc màu theo hình nền. Chỉ còn chữ, icon và sóng nhạc như in trên taskbar. Vẫn bấm vào được như cũ.
+
+- **Cải thiện · Mép bảng mở tự nhận màu bên cạnh**
+  Island đọc màu taskbar dọc theo cả màn hình. Phần đáy của bảng mở lấy đúng màu taskbar ngay bên dưới từng cột, nên chỗ nối liền mạch cả khi taskbar đậm nhạt khác nhau từ trái sang phải.
+
+- **Cải thiện · Chuyển chế độ vẫn thấy chấm trượt**
+  Khi chuyển giữa taskbar và mép trên, chấm tròn dần chuyển sang đen lúc trượt đi, nên vẫn nhìn thấy nó chạy.
+
+---
+
+## Phiên bản 0.8.1
 
 **5 tháng 12, 2026**
 

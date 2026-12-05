@@ -39,7 +39,7 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetPixel, GetMonitorInfoW, HBITMAP, HDC,
+    BitBlt, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, SRCCOPY,
     MONITORINFO, MonitorFromWindow, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
@@ -226,6 +226,8 @@ struct App {
     mon_rect: RECT,
     tb_color: Option<Rgb>, // taskbar mode: the (dark) taskbar color the island blends into
     tb_sampled: Instant,
+    tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
+    tb_row_x0: i32,
     pill_hover: bool, // taskbar mode: cursor on the closed island (taskbar-button highlight)
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
@@ -715,21 +717,31 @@ impl App {
         }
     }
 
-    /// Taskbar mode: read the taskbar color just below its top edge, across the island's width.
+    /// Taskbar mode: read the taskbar just below its top edge across the whole monitor; keep the
+    /// row (for the panel's edge, column by column) and its median under the island.
     fn sample_taskbar_color(&mut self) {
         let r = self.mon_rect;
         let s = self.canvas.scale;
-        let pw = self.canvas.pm.width() as i32;
-        let x0 = self.home.0 + self.nudge_px;
         let y = r.bottom - (self.tb_h * s) as i32 + (4.0 * s) as i32;
-        let xs: Vec<i32> = (0..7).map(|i| x0 + 8 + (pw - 16) * i / 6).collect();
-        let col = unsafe { sample_taskbar(&xs, y) };
+        let Some(row) = (unsafe { read_row(r.left, y, r.right - r.left) }) else { return };
+        let pw = self.canvas.pm.width() as usize;
+        let a = ((self.home.0 + self.nudge_px - r.left).max(0) as usize).min(row.len());
+        let b = (a + pw).min(row.len());
+        let col = median_rgb(&row[a..b]);
         // only on a dark taskbar: everything on the island is drawn in white
         let dark = col.filter(|c| (c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32) / 10 < 110);
-        if dark != self.tb_color {
-            self.tb_color = dark;
+        if dark != self.tb_color || row != self.tb_row {
             self.dirty = true;
         }
+        self.tb_color = dark;
+        self.tb_row = row;
+        self.tb_row_x0 = r.left;
+    }
+
+    /// The taskbar color under logical x of the window, from the last sampled row.
+    fn tb_at(&self, xl: f32) -> Option<Rgb> {
+        let abs = self.home.0 + self.nudge_px + (xl * self.canvas.scale) as i32;
+        self.tb_row.get(usize::try_from(abs - self.tb_row_x0).ok()?).copied()
     }
 
     fn set_shown(&mut self, show: bool) {
@@ -1004,19 +1016,36 @@ impl App {
         }
         let mut hits = Hits(Vec::new());
         let k = self.floating();
+        // taskbar mode: colors of the taskbar under the panel's bottom edge, 2 px columns,
+        // each band as tall as the panel's outline allows there (shorter under the curved feet)
+        let mut band: Vec<(f32, f32, Rgb)> = Vec::new();
+        if self.taskbar && k > 0.0 && self.tb_color.is_some() {
+            let f = 14.0 * k;
+            let mut bx = x - f;
+            while bx < x + w + f {
+                let u = if bx < x { bx - (x - f) } else if bx >= x + w { x + w + f - bx - 2.0 } else { f };
+                let u = u.clamp(0.0, f);
+                let hgt = if u >= f { 10.0 } else { (f - (f * f - (f - u) * (f - u)).max(0.0).sqrt()).min(10.0) };
+                if let (true, Some(cl)) = (hgt > 0.5, self.tb_at(bx + 1.0)) {
+                    band.push((bx, hgt, cl));
+                }
+                bx += 2.0;
+            }
+        }
+        let solid = if self.taskbar { (self.drop.pos / self.hide_dist()).clamp(0.0, 1.0) } else { 0.0 };
         {
             let c = &mut self.canvas;
             c.clear();
             let pill_r = (h / 2.0).min(SQUARE_RADIUS);
             let blend = if self.taskbar { self.tb_color } else { None };
             if let Some(col) = blend {
-                // taskbar mode on a dark taskbar: painted in the taskbar's own color, so the
-                // island reads as part of the taskbar and the panel grows out of it as one surface
+                // taskbar mode on a dark taskbar: the closed island is see-through (alpha just
+                // above 0 so it still takes clicks), so the live taskbar shows behind its content;
+                // the panel grows out of the taskbar and meets it in the taskbar's own colors
                 let jy = WIN_H - self.tb_h; // the taskbar's top edge
                 let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
+                const CLEAR: f32 = 1.5 / 255.0;
                 if k > 0.0 && y < jy - r {
-                    // the panel: a little lighter at the top, fading into the exact taskbar
-                    // color where it meets the taskbar, with a rim and shadow that fade the same way
                     let f = 14.0 * k;
                     let lit = |v: u8, t: f32| (v as f32 + (255.0 - v as f32) * t) as u8;
                     let top = [lit(col[0], 0.07), lit(col[1], 0.07), lit(col[2], 0.07)];
@@ -1025,16 +1054,24 @@ impl App {
                         let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy, jy, r + g, 0.0, true);
                         c.fill_vgrad(p, y, BLACK, 0.07 * k, jy, BLACK, 0.0);
                     }
-                    let body = draw::standing_path(x, y, w, jy, WIN_H, r, f, true);
+                    let body = draw::standing_path(x, y, w, jy, jy, r, f, true);
                     c.fill_vgrad(body, y, top, 1.0, jy, col, 1.0);
-                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, WIN_H, r, f, false);
+                    // the last few px take the color of the taskbar right below, column by column
+                    for &(bx, bh, bc) in &band {
+                        c.rect_vgrad(bx, jy - bh, 2.0, bh, bc, 0.0, bc, 1.0);
+                    }
+                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, jy, r, f, false);
                     c.stroke_vgrad(rim, 1.0, y, WHITE, 0.16 * k, jy - f, WHITE, 0.0);
-                } else {
+                    c.rect(x - f, jy, w + 2.0 * f, WIN_H - jy, BLACK, CLEAR);
+                } else if k > 0.0 {
                     c.rrect(x, y, w, h, r, col, 1.0);
-                    if k > 0.0 {
-                        let mid = y + h / 2.0;
-                        c.rect(x, mid, w, (WIN_H - mid).max(0.0), col, 1.0);
-                    } else if view == View::Pill && self.pill_hover {
+                    let mid = y + h / 2.0;
+                    c.rect(x, mid, w, (jy - mid).max(0.0), col, 1.0);
+                    c.rect(x, jy.max(mid), w, WIN_H - jy.max(mid), BLACK, CLEAR);
+                } else {
+                    // switching edges: the dot turns solid so the slide stays visible
+                    c.rrect(x, y, w, h, pill_r, BLACK, solid.max(CLEAR));
+                    if view == View::Pill && self.pill_hover {
                         // like a taskbar button under the cursor
                         c.rrect(x, y + 3.0, w, h - 6.0, (h - 6.0) / 2.0, WHITE, 0.07);
                     }
@@ -1181,31 +1218,55 @@ impl App {
 
 
 
-/// Taskbar mode: the taskbar's color, read from the screen beside and under the island
-/// (the island itself is excluded from capture, so the readback shows what is behind it).
-/// Per-channel median of a few points, so an icon under one of them does not matter.
-unsafe fn sample_taskbar(xs: &[i32], y: i32) -> Option<Rgb> {
+/// Taskbar mode: one row of screen pixels (physical) starting at (x0, y), `w` wide. The island is
+/// excluded from capture, so this shows the taskbar behind it.
+unsafe fn read_row(x0: i32, y: i32, w: i32) -> Option<Vec<Rgb>> {
     unsafe {
-        let dc = GetDC(None);
-        let mut px: Vec<[u8; 3]> = Vec::new();
-        for &x in xs {
-            let c = GetPixel(dc, x, y).0;
-            if c != 0xFFFF_FFFF {
-                px.push([(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8]);
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -1,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let out = match CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bmp) => {
+                let old = SelectObject(mem, bmp.into());
+                let ok = BitBlt(mem, 0, 0, w, 1, Some(screen), x0, y, SRCCOPY).is_ok();
+                let px = std::slice::from_raw_parts(bits as *const u8, w as usize * 4);
+                let row = px.chunks_exact(4).map(|p| [p[2], p[1], p[0]]).collect();
+                SelectObject(mem, old);
+                let _ = DeleteObject(bmp.into());
+                ok.then_some(row)
             }
-        }
-        ReleaseDC(None, dc);
-        if px.len() < 3 {
-            return None;
-        }
-        let mut out = [0u8; 3];
-        for (ch, o) in out.iter_mut().enumerate() {
-            let mut v: Vec<u8> = px.iter().map(|p| p[ch]).collect();
-            v.sort();
-            *o = v[v.len() / 2];
-        }
-        Some(out)
+            Err(_) => None,
+        };
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        out
     }
+}
+
+/// Per-channel median, so a stray icon pixel does not tint the result.
+fn median_rgb(px: &[Rgb]) -> Option<Rgb> {
+    if px.is_empty() {
+        return None;
+    }
+    let mut out = [0u8; 3];
+    for (ch, o) in out.iter_mut().enumerate() {
+        let mut v: Vec<u8> = px.iter().map(|p| p[ch]).collect();
+        v.sort_unstable();
+        *o = v[v.len() / 2];
+    }
+    Some(out)
 }
 fn draw_dots(c: &mut Canvas, info: &SysInfo, right: f32, cy: f32, a: f32) {
     let mut x = right;
@@ -1750,6 +1811,8 @@ fn main() -> windows::core::Result<()> {
             tb_color: None,
             tb_sampled: Instant::now() - Duration::from_secs(10),
             pill_hover: false,
+            tb_row: Vec::new(),
+            tb_row_x0: 0,
             tb_h: 48.0,
             moving: None,
             shown: false,

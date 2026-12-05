@@ -71,6 +71,12 @@ impl Canvas {
         self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
     }
 
+    /// A rectangle filled with a vertical gradient.
+    pub fn rect_vgrad(&mut self, x: f32, y: f32, w: f32, h: f32, c0: Rgb, a0: f32, c1: Rgb, a1: f32) {
+        let p = tiny_skia::Rect::from_xywh(x, y, w, h).map(PathBuilder::from_rect);
+        self.fill_vgrad(p, y, c0, a0, y + h, c1, a1);
+    }
+
     /// Stroke `path` with a vertical gradient (see `vgrad`).
     pub fn stroke_vgrad(&mut self, path: Option<Path>, width: f32, y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) {
         let (Some(path), Some(paint)) = (path, Self::vgrad(y0, c0, a0, y1, c1, a1)) else { return };
