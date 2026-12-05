@@ -39,7 +39,7 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetPixel, GetMonitorInfoW, HBITMAP, HDC,
     MONITORINFO, MonitorFromWindow, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
@@ -224,6 +224,8 @@ struct App {
     nudge_px: i32, // the shift applied to the window, physical px
     home: (i32, i32), // window position place() picked, before the shift
     mon_rect: RECT,
+    tb_color: Option<Rgb>, // taskbar mode: the (dark) taskbar color the island blends into
+    tb_sampled: Instant,
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
     fs_checked: Instant,
@@ -586,7 +588,9 @@ impl App {
 
     /// Taskbar mode: how far a floating card is raised above the pill's place.
     fn float_lift(&self) -> f32 {
-        self.pill_bottom() - (WIN_H - self.tb_h - FLOAT_GAP)
+        // blended into the taskbar the panel grows straight out of it; otherwise it floats
+        let gap = if self.tb_color.is_some() { 0.0 } else { FLOAT_GAP };
+        self.pill_bottom() - (WIN_H - self.tb_h - gap)
     }
 
     /// 0 = collapsed pill in the taskbar, 1 = card floating above it.
@@ -629,6 +633,7 @@ impl App {
         self.lift.snap(0.0);
         self.place();
         self.switch = None;
+        self.tb_sampled = Instant::now() - Duration::from_secs(10);
         // start just outside the new edge and spring back in
         self.drop.snap(self.hide_dist());
     }
@@ -702,7 +707,29 @@ impl App {
         let exe = foreground_exe().unwrap_or_default();
         // full screen and not a browser / video player, or a known game even in a window
         self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || (!exe.is_empty() && is_known_game(&exe, &self.games));
-        self.fs_hidden |= self.fs_game;    }
+        self.fs_hidden |= self.fs_game;
+        if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) {
+            self.tb_sampled = Instant::now();
+            self.sample_taskbar_color();
+        }
+    }
+
+    /// Taskbar mode: read the taskbar color just below its top edge, across the island's width.
+    fn sample_taskbar_color(&mut self) {
+        let r = self.mon_rect;
+        let s = self.canvas.scale;
+        let pw = self.canvas.pm.width() as i32;
+        let x0 = self.home.0 + self.nudge_px;
+        let y = r.bottom - (self.tb_h * s) as i32 + (4.0 * s) as i32;
+        let xs: Vec<i32> = (0..7).map(|i| x0 + 8 + (pw - 16) * i / 6).collect();
+        let col = unsafe { sample_taskbar(&xs, y) };
+        // only on a dark taskbar: everything on the island is drawn in white
+        let dark = col.filter(|c| (c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32) / 10 < 110);
+        if dark != self.tb_color {
+            self.tb_color = dark;
+            self.dirty = true;
+        }
+    }
 
     fn set_shown(&mut self, show: bool) {
         if show != self.shown {
@@ -849,9 +876,9 @@ impl App {
         // taskbar mode: the open panel floats above the taskbar
         let lift_to = if self.taskbar && target_view == View::Square { self.float_lift() } else { 0.0 };
         let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
-        // taskbar mode: a wide activity slides along the taskbar into free space
+        // taskbar mode: a wide activity or the panel slides along the taskbar into free space
         let nudge_to = match target_view {
-            View::Act(_) if self.taskbar && self.moving.is_none() => {
+            View::Act(_) | View::Square if self.taskbar && self.moving.is_none() => {
                 let s = self.canvas.scale;
                 let c = self.home.0 + self.canvas.pm.width() as i32 / 2;
                 let half = ((target.0 / 2.0 + 6.0) * s) as i32;
@@ -978,7 +1005,26 @@ impl App {
             let c = &mut self.canvas;
             c.clear();
             let pill_r = (h / 2.0).min(SQUARE_RADIUS);
-            if k > 0.0 {
+            let blend = if self.taskbar { self.tb_color } else { None };
+            if let Some(col) = blend {
+                // taskbar mode on a dark taskbar: painted in the taskbar's own color, so the
+                // island reads as part of the taskbar and the panel grows out of it as one surface
+                let jy = WIN_H - self.tb_h; // the taskbar's top edge
+                let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
+                c.rrect(x, y, w, h, r, col, 1.0);
+                if k > 0.0 {
+                    let mid = y + h / 2.0;
+                    if mid < WIN_H {
+                        c.rect(x, mid, w, WIN_H - mid, col, 1.0);
+                    }
+                    // concave corners where the panel meets the taskbar
+                    if y < jy - r {
+                        let f = 12.0 * k;
+                        fillet(c, x, jy, f, -1.0, col);
+                        fillet(c, x + w, jy, f, 1.0, col);
+                    }
+                }
+            } else if k > 0.0 {
                 // taskbar mode: a card lifted off the taskbar, with a soft shadow and a hairline rim
                 let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
                 for i in 1..=5 {
@@ -989,14 +1035,14 @@ impl App {
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
             } else {
                 c.rrect(x, y, w, h, pill_r, BLACK, 1.0);
-                // taskbar mode: an activity counts down to when it goes away, like a toast
-                if let (true, View::Act(_), Some((act, until))) = (self.taskbar, view, &self.act) {
-                    let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
-                    let frac = (left / act.duration().as_secs_f32()).clamp(0.0, 1.0);
-                    let (bx, bw, by) = (x + pill_r, w - 2.0 * pill_r, y + h - 3.5);
-                    c.rrect(bx, by, bw, 1.5, 0.75, WHITE, 0.10 * a);
-                    c.rrect(bx, by, bw * frac, 1.5, 0.75, WHITE, 0.40 * a);
-                }
+            }
+            // taskbar mode: an activity counts down to when it goes away, like a toast
+            if let (true, true, View::Act(_), Some((act, until))) = (self.taskbar, k == 0.0, view, &self.act) {
+                let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                let frac = (left / act.duration().as_secs_f32()).clamp(0.0, 1.0);
+                let (bx, bw, by) = (x + pill_r, w - 2.0 * pill_r, y + h - 3.5);
+                c.rrect(bx, by, bw, 1.5, 0.75, WHITE, 0.10 * a);
+                c.rrect(bx, by, bw * frac, 1.5, 0.75, WHITE, 0.40 * a);
             }
         }
         if a > 0.01 {
@@ -1118,6 +1164,48 @@ impl App {
 // ---------------------------------------------------------------- drawing
 
 
+
+/// A concave corner of size `f` at (ex, jy): fills the outside of a quarter circle so a shape
+/// standing on a surface curves into it. `dir` -1 for the left side, 1 for the right.
+fn fillet(c: &mut Canvas, ex: f32, jy: f32, f: f32, dir: f32, col: Rgb) {
+    if f < 0.5 {
+        return;
+    }
+    let (cx, cy) = (ex + dir * f, jy - f);
+    let mut pts = vec![(ex, jy)];
+    for i in 0..=12 {
+        let t = i as f32 / 12.0 * std::f32::consts::FRAC_PI_2;
+        pts.push((cx - dir * f * t.cos(), cy + f * t.sin()));
+    }
+    c.poly(&pts, col, 1.0);
+}
+
+/// Taskbar mode: the taskbar's color, read from the screen beside and under the island
+/// (the island itself is excluded from capture, so the readback shows what is behind it).
+/// Per-channel median of a few points, so an icon under one of them does not matter.
+unsafe fn sample_taskbar(xs: &[i32], y: i32) -> Option<Rgb> {
+    unsafe {
+        let dc = GetDC(None);
+        let mut px: Vec<[u8; 3]> = Vec::new();
+        for &x in xs {
+            let c = GetPixel(dc, x, y).0;
+            if c != 0xFFFF_FFFF {
+                px.push([(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8]);
+            }
+        }
+        ReleaseDC(None, dc);
+        if px.len() < 3 {
+            return None;
+        }
+        let mut out = [0u8; 3];
+        for (ch, o) in out.iter_mut().enumerate() {
+            let mut v: Vec<u8> = px.iter().map(|p| p[ch]).collect();
+            v.sort();
+            *o = v[v.len() / 2];
+        }
+        Some(out)
+    }
+}
 fn draw_dots(c: &mut Canvas, info: &SysInfo, right: f32, cy: f32, a: f32) {
     let mut x = right;
     for (on, col) in [(info.cam, CAM_GREEN), (info.mic, MIC_ORANGE)] {
@@ -1658,6 +1746,8 @@ fn main() -> windows::core::Result<()> {
             nudge_px: 0,
             home: (0, 0),
             mon_rect: RECT::default(),
+            tb_color: None,
+            tb_sampled: Instant::now() - Duration::from_secs(10),
             tb_h: 48.0,
             moving: None,
             shown: false,

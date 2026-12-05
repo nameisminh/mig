@@ -1,6 +1,6 @@
 # Rust Dynamic Island
 
-> Bản **v0.7.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.8.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
@@ -23,7 +23,7 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
   - ⇪ Bật / tắt Caps Lock, đổi ngôn ngữ bàn phím
   - 🔔 Thông báo mới của Windows (Discord, Messenger, Mail…). Tắt được trong menu khay.
   - V/E của bộ gõ [MingKey](https://github.com/nameisminh/mingkey) (khi MingKey gửi tín hiệu `MingKey.Mode`)
-- **Chế độ taskbar:** đặt island vào khoảng trống của taskbar ở đáy màn hình. Thông báo giãn sang ngang ngay trong taskbar (có vạch đếm ngược mảnh), và tự trượt sang chỗ trống nếu sắp đè lên nút Start, icon app hay khay hệ thống. Bảng mở nổi lên thành thẻ phía trên taskbar. Chuyển qua lại với mép trên bằng nút **Taskbar** / **Dynamic** trong tab Điều khiển nhanh (nút ghi chế độ sẽ chuyển sang, island co lại, trượt ra khỏi mép này rồi bật ra ở mép kia) hoặc menu khay → "Đặt island trong taskbar". Mỗi chế độ nhớ vị trí riêng.
+- **Chế độ taskbar:** đặt island vào khoảng trống của taskbar ở đáy màn hình. Island lấy màu của taskbar (taskbar tối) nên trông như hoà vào taskbar, bảng mở mọc thẳng lên từ taskbar thành một khối liền. Thông báo giãn sang ngang ngay trong taskbar (có vạch đếm ngược mảnh), và tự trượt sang chỗ trống nếu sắp đè lên nút Start, icon app hay khay hệ thống. Bảng mở cũng tự tránh icon. Chuyển qua lại với mép trên bằng nút **Taskbar** / **Dynamic** trong tab Điều khiển nhanh (nút ghi chế độ sẽ chuyển sang, island co lại, trượt ra khỏi mép này rồi bật ra ở mép kia) hoặc menu khay → "Đặt island trong taskbar". Mỗi chế độ nhớ vị trí riêng.
 - **Kéo island sang ngang:** nhấn giữ viên thuốc rồi kéo sang trái/phải để nó không che tab trình duyệt. Vị trí được nhớ; kéo lại gần giữa thì nó tự hít vào chính giữa.
 - **Không lọt vào ảnh chụp / quay / chia sẻ màn hình:** island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên).
 - **Bấm xuyên qua island:** giữ **Ctrl** khi chuột đang ở trên island thì nó mờ đi và cho bấm xuyên qua, tiện để đóng tab trình duyệt hay bấm thứ nằm phía sau. Đưa chuột ra chỗ khác thì island hiện lại.

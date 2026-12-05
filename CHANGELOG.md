@@ -10,7 +10,26 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.7.0 · Mới nhất
+## Phiên bản 0.8.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Ở chế độ taskbar, island giờ hoà vào taskbar: không còn viên thuốc đen, bảng mở mọc thẳng lên từ taskbar.
+
+- **Mới · Hoà vào taskbar**
+  Island tự lấy màu của taskbar và vẽ bằng đúng màu đó. Đồng hồ, sóng nhạc và thông báo trông như nằm sẵn trên taskbar. Đổi hình nền làm taskbar đổi sắc thì island đổi theo sau vài giây.
+
+- **Mới · Bảng mở liền với taskbar**
+  Bấm vào island thì bảng 6 tab mọc lên từ taskbar thành một khối liền, chỗ nối bo cong vào taskbar, không còn khe hở hay bóng đổ.
+
+- **Cải thiện · Bảng mở cũng tránh icon taskbar**
+  Giống thông báo, bảng mở tự dịch sang bên nếu sắp che nút Start hay icon app.
+
+Taskbar sáng (chế độ Light) vẫn dùng viên thuốc đen như cũ, vì chữ trên island là chữ trắng.
+
+---
+
+## Phiên bản 0.7.0
 
 **5 tháng 12, 2026**
 
