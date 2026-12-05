@@ -1,6 +1,6 @@
-# Tổng quan — Rust Dynamic Island v0.12.0
+# Tổng quan — mig v0.12.1
 
-Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
+**mig**: Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust (trước v0.12.1 tên là "Rust Dynamic Island"). Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
 - **Nhẹ:** khoảng 40 MB RAM, gần như 0% CPU khi nghỉ. Không dùng GPU, không dùng thư viện giao diện.
 - **Hai ngôn ngữ:** English và Tiếng Việt. Mặc định theo ngôn ngữ Windows, đổi trong menu khay → Ngôn ngữ.
@@ -99,7 +99,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
   - Ngôn ngữ (English / Tiếng Việt)
   - Thoát
 
-Cài đặt lưu ở `HKCU\Software\RustDynamicIsland`.
+Cài đặt lưu ở `HKCU\Software\RustDynamicIsland` (giữ tên khoá cũ để không mất cài đặt). Mục khởi động cùng Windows tên `mig` trong khoá Run; lần chạy đầu sau khi đổi tên, app chuyển mục cũ `Dynamic Island` sang tên mới.
 
 ## 4. Quyền riêng tư và mạng
 
@@ -181,7 +181,7 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 
 ```powershell
 cargo build --release
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\setup.iss   # -> installer\Output\DynamicIsland-Setup.exe
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\setup.iss   # -> installer\Output\mig-Setup.exe
 ```
 
 Biến môi trường để debug:
@@ -197,6 +197,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.12.1**: đổi tên app thành mig; bỏ chữ "notch" và "Dynamic" khỏi giao diện.
 - **v0.12.0**: chỉnh kích thước 100–150 % (mặc định 115 %), lời bài hát co giãn theo từng dòng, thanh âm lượng ở trang nhạc, rê chuột để chuyển trang, nút Xoá hết ở kệ file, notch gọn khi nghỉ.
 - **v0.11.0**: nút bánh răng mở trang Cài đặt ngay trong island (ngôn ngữ, vị trí, thông báo, khởi động cùng Windows, hiện khi quay màn hình, kiểu và màu mắt).
 - **v0.10.2**: sửa lỗi viên thuốc tự phóng to thu nhỏ liên tục khi để chuột ở đầu viên thuốc.

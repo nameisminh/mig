@@ -10,7 +10,9 @@ use windows::core::{HSTRING, PWSTR};
 
 pub const SETTINGS: &str = r"Software\RustDynamicIsland";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_NAME: &str = "Dynamic Island";
+const RUN_NAME: &str = "mig";
+/// the Run value name before the app was renamed to mig
+const OLD_RUN_NAME: &str = "Dynamic Island";
 
 pub fn get_bool(name: &str, default: bool) -> bool {
     get_dword(SETTINGS, name).map(|v| v != 0).unwrap_or(default)
@@ -65,6 +67,37 @@ pub fn autostart() -> bool {
             Some(&mut size),
         )
         .is_ok()
+    }
+}
+
+/// The app used to be called "Dynamic Island": move its start-with-Windows entry to the new
+/// name, keeping the command it had.
+pub fn migrate_autostart() {
+    unsafe {
+        let mut buf = [0u16; MAX_PATH as usize * 2];
+        let mut size = (buf.len() * 2) as u32;
+        let old = RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(RUN),
+            &HSTRING::from(OLD_RUN_NAME),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        );
+        if old.is_err() {
+            return;
+        }
+        let n = (size as usize / 2).min(buf.len());
+        let _ = RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(RUN),
+            &HSTRING::from(RUN_NAME),
+            REG_SZ.0,
+            Some(buf.as_ptr() as *const _),
+            (n * 2) as u32,
+        );
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(OLD_RUN_NAME));
     }
 }
 

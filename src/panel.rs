@@ -374,7 +374,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp").into(), false, WHITE),
         (Hit::Record, IC_RECORD, "R", tr("Record", "Quay").into(), false, WHITE),
         // names the mode it switches to
-        (Hit::Dock, IC_TASKBAR, "T", if cx.taskbar { "Dynamic" } else { "Taskbar" }.into(), false, WHITE),
+        (Hit::Dock, IC_TASKBAR, "T", if cx.taskbar { tr("Top edge", "Mép trên") } else { "Taskbar" }.into(), false, WHITE),
         (
             Hit::Timer,
             IC_TIMER,
@@ -633,7 +633,7 @@ pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, (x, y, w, h): (f32, f32, f
 }
 
 /// A small screen showing the mode the Dock button switches to: a bar along the bottom
-/// (taskbar) or a pill at the top edge (Dynamic Island).
+/// (taskbar) or a pill at the top edge.
 fn dock_icon(c: &mut Canvas, cx: f32, cy: f32, to_taskbar: bool, a: f32) {
     let (w, h) = (26.0, 18.0);
     let (x, y) = (cx - w / 2.0, cy - h / 2.0 - 2.0);
@@ -725,7 +725,7 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
         (tr("Show notifications", "Hiện thông báo"), notif, Setting::Notif),
         (tr("Start with Windows", "Khởi động cùng Windows"), autostart, Setting::Autostart),
         (tr("Show in screen recordings", "Hiện khi chụp / quay màn hình"), capture, Setting::Capture),
-        (tr("Minimal notch when idle", "Notch gọn khi nghỉ (chỉ có mắt)"), cx.ui.1, Setting::Minimal),
+        (tr("Compact when idle", "Thu gọn khi nghỉ (chỉ có mắt)"), cx.ui.1, Setting::Minimal),
     ] {
         label(c, text, ry);
         switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);

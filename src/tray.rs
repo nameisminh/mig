@@ -52,7 +52,7 @@ pub fn add(hwnd: HWND) {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = make_icon().unwrap_or_default();
-    let tip: Vec<u16> = "Dynamic Island".encode_utf16().collect();
+    let tip: Vec<u16> = "mig".encode_utf16().collect();
     nid.szTip[..tip.len()].copy_from_slice(&tip);
     unsafe {
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);

@@ -1,9 +1,9 @@
-; Inno Setup script for Dynamic Island
+; Inno Setup script for mig
 ; Build: cargo build --release, then: iscc installer\setup.iss
-; Output: installer\Output\DynamicIsland-Setup.exe
+; Output: installer\Output\mig-Setup.exe
 
-#define AppName "Dynamic Island"
-#define AppVersion "0.12.0"
+#define AppName "mig"
+#define AppVersion "0.12.1"
 #define AppExe "rust-dynamic-island.exe"
 
 [Setup]
@@ -17,7 +17,7 @@ DisableProgramGroupPage=yes
 ; Install for the current user only -> no admin prompt
 PrivilegesRequired=lowest
 OutputDir=Output
-OutputBaseFilename=DynamicIsland-Setup
+OutputBaseFilename=mig-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -30,7 +30,7 @@ CloseApplications=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "startup"; Description: "Start Dynamic Island when Windows starts"; GroupDescription: "Options:"
+Name: "startup"; Description: "Start mig when Windows starts"; GroupDescription: "Options:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
 
 [Files]
@@ -43,6 +43,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 ; "Start with Windows" uses the Run key, which the tray menu can toggle.
 [Registry]
+; the app used to be called "Dynamic Island": drop its old start-with-Windows entry
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Dynamic Island"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\RustDynamicIsland"; Flags: uninsdeletekey dontcreatekey
 

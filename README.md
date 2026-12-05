@@ -1,8 +1,8 @@
-# Rust Dynamic Island
+# mig
 
-> Bản **v0.12.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.12.1**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
-Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi ở nút bánh răng ⚙ trong island, hoặc menu khay → Ngôn ngữ).
+**mig** là một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi ở nút bánh răng ⚙ trong island, hoặc menu khay → Ngôn ngữ).
 
 ## Tính năng
 
@@ -50,12 +50,12 @@ Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài kh
 
 ## Cài đặt
 
-1. Tải `DynamicIsland-Setup.exe` ở trang [Releases](../../releases).
+1. Tải `mig-Setup.exe` ở trang [Releases](../../releases).
 2. Chạy file setup. Không cần quyền admin.
    - File chưa được ký số nên Windows có thể hiện **"Windows protected your PC"**. Bấm **More info → Run anyway**.
 3. Tùy chọn trong bộ cài: tự chạy khi mở máy (bật sẵn), tạo shortcut ngoài Desktop.
 
-Gỡ cài đặt: **Settings → Apps → Dynamic Island → Uninstall**.
+Gỡ cài đặt: **Settings → Apps → mig → Uninstall** (bản cài trước v0.12.1 có tên "Dynamic Island").
 
 ## Yêu cầu
 
@@ -69,7 +69,7 @@ Cần [Rust](https://rustup.rs) và, nếu muốn build bộ cài, [Inno Setup 6
 cargo build --release
 # chạy thử
 .\target\release\rust-dynamic-island.exe
-# build bộ cài -> installer\Output\DynamicIsland-Setup.exe
+# build bộ cài -> installer\Output\mig-Setup.exe
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\setup.iss
 ```
 

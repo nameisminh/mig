@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 
-//! Dynamic Island for Windows. Raw Win32 layered window + CPU rendering (tiny-skia),
+//! mig: a Dynamic Island for Windows. Raw Win32 layered window + CPU rendering (tiny-skia),
 //! so it needs no GPU driver and stays very light on RAM.
 
 mod ask;
@@ -2209,7 +2209,7 @@ fn main() -> windows::core::Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("Dynamic Island"),
+            w!("mig"),
             WS_POPUP,
             0,
             0,
@@ -2232,6 +2232,7 @@ fn main() -> windows::core::Result<()> {
         audio::spawn();
         bt::spawn();
         eyes::load();
+        reg::migrate_autostart();
         taskbar::spawn();
         let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
         notify::spawn(notif_on.clone());

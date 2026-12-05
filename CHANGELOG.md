@@ -1,6 +1,6 @@
 # Có gì mới
 
-Từng phiên bản của Rust Dynamic Island cho Windows. Bản mới nhất ở trên cùng.
+Từng phiên bản của mig cho Windows. Bản mới nhất ở trên cùng.
 
 Mỗi thay đổi có một nhãn:
 
@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.12.0 · Mới nhất
+## Phiên bản 0.12.1 · Mới nhất
+
+**5 tháng 12, 2026**
+
+App có tên mới: **mig**.
+
+- **Cải thiện · Đổi tên thành mig**
+  Icon khay, tên cửa sổ, bộ cài (`mig-Setup.exe`) và tài liệu giờ dùng tên mig. Cài đặt của bạn và mục khởi động cùng Windows được giữ nguyên, tự chuyển sang tên mới.
+
+- **Cải thiện · Gọn chữ trong giao diện**
+  Nút chuyển chế độ ghi "Mép trên" thay cho "Dynamic", tuỳ chọn "Notch gọn khi nghỉ" đổi thành "Thu gọn khi nghỉ".
+
+---
+
+## Phiên bản 0.12.0
 
 **5 tháng 12, 2026**
 
