@@ -226,3 +226,13 @@ pub fn start_recording() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_SHIFT};
     crate::input::combo(&[VK_LWIN.0, VK_SHIFT.0, b'R' as u16]);
 }
+
+/// Open a URL in the default browser.
+pub fn open_url(url: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, w};
+    unsafe {
+        ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+    }
+}

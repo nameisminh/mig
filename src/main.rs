@@ -3,11 +3,13 @@
 //! Dynamic Island for Windows. Raw Win32 layered window + CPU rendering (tiny-skia),
 //! so it needs no GPU driver and stays very light on RAM.
 
+mod ask;
 mod audio;
 mod bt;
 mod clip;
 mod controls;
 mod draw;
+mod eyes;
 mod events;
 mod i18n;
 mod input;
@@ -31,6 +33,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use draw::{BLACK, Canvas, Rgb, WHITE};
+use eyes::{Eyes, Mood, BLINK};
 use events::Event;
 use i18n::tr;
 use panel::{Hit, Hits};
@@ -68,11 +71,15 @@ const PILL_H: f32 = 34.0;
 const PILL_IDLE_W: f32 = 120.0;
 const PILL_MUSIC_W: f32 = 190.0;
 const PILL_CALL_W: f32 = 210.0;
+const PILL_CTRL_W: f32 = 170.0; // hover: media buttons
+const PILL_TB_MUSIC_W: f32 = 300.0; // taskbar mode while playing: cover + lyric line
+const FOCUS: Duration = Duration::from_secs(25 * 60);
+const BREAK: Duration = Duration::from_secs(5 * 60);
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
 const SQUARE: (f32, f32) = (340.0, 330.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
-const BLINK: Duration = Duration::from_millis(170);
+
 const MAX_CLIPS: usize = 7;
 
 const GREEN: Rgb = [120, 220, 140];
@@ -216,7 +223,7 @@ struct App {
     click_through: bool,
     peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
     offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
-    moving: Option<(i32, f32, bool)>, // dragging the island: start cursor x (screen), start offset, moved yet
+    moving: Option<(i32, i32, f32, bool)>, // dragging the island: start cursor x, y (screen), start offset, moved yet
     taskbar: bool, // taskbar mode: the island lives in the taskbar and opens upward
     lift: Spring,  // taskbar mode: how far the island has risen off the taskbar
     drop: Spring,  // mode switch: how far the island has slid out through its screen edge
@@ -225,13 +232,26 @@ struct App {
     nudge_px: i32, // the shift applied to the window, physical px
     home: (i32, i32), // window position place() picked, before the shift
     mon_rect: RECT,
-    tb_color: Option<Rgb>, // taskbar mode: the (dark) taskbar color the island blends into
+    tb_color: Option<Rgb>, // taskbar mode: the taskbar color the island blends into
+    tb_light: bool,        // ... and it is a light one: dark content, floating panel card
     tb_sampled: Instant,
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
     eye_look: (f32, f32), // idle eyes: where they look, eased toward the cursor
     blink_at: Instant,    // next blink
     happy_until: Instant, // smiling eyes after an activity
+    eye_mood: Mood,
+    eye_charging: bool,
+    hover_since: Option<Instant>, // cursor resting on the closed island since
+    ctrl_on: bool,                // showing media buttons on the closed island
+    tb_line: Option<String>,      // taskbar mode while playing: lyric line or title
+    timer: Option<(Instant, Duration, bool)>, // Pomodoro: ends at, length, focus round
+    ask_text: String,   // Ask box: what is typed
+    ask_answer: String, // ... and the answer to it
+    ask_focus: bool,    // ... and whether it takes the keyboard
+    pulled: bool,                      // the island was just pulled open: ignore that release
+    wheel_acc: i32,                    // Shift+wheel: delta collected toward one track skip
+    wheel_vol: Option<(f32, Instant)>, // volume set by the wheel, and when
     pill_hover: bool, // taskbar mode: cursor on the closed island (taskbar-button highlight)
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
@@ -287,8 +307,8 @@ impl App {
             self.press = None;
             // pressing on the closed island may start dragging it sideways
             if !self.open {
-                if let Some((cx, _)) = sys::cursor_pos() {
-                    self.moving = Some((cx, self.offset_x, false));
+                if let Some((cx, cy)) = sys::cursor_pos() {
+                    self.moving = Some((cx, cy, self.offset_x, false));
                     unsafe { SetCapture(self.hwnd) };
                 }
             }
@@ -325,17 +345,122 @@ impl App {
         self.slider = if self.slider == Some(s) { None } else { Some(s) };
     }
 
+    /// Ask box: start typing (the island takes keyboard focus for as long as it is open).
+    fn ask_focus_on(&mut self) {
+        self.ask_focus = true;
+        unsafe {
+            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.hwnd));
+        }
+    }
+
+    /// Stop typing and give the island back its never-takes-focus style.
+    fn ask_blur(&mut self) {
+        if !self.ask_focus {
+            return;
+        }
+        self.ask_focus = false;
+        unsafe {
+            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
+        }
+        self.dirty = true;
+    }
+
+    /// A typed character for the Ask box.
+    fn on_char(&mut self, ch: u32) {
+        if !self.ask_focus {
+            return;
+        }
+        match ch {
+            0x08 => {
+                self.ask_text.pop();
+            }
+            0x0D => self.ask_submit(),
+            0x1B => {
+                self.ask_text.clear();
+                self.ask_answer.clear();
+                self.ask_blur();
+            }
+            0x16 => {
+                // Ctrl+V
+                if let Some(s) = clip::read_text(self.hwnd) {
+                    self.ask_text.push_str(s.lines().next().unwrap_or_default());
+                }
+            }
+            c if c >= 0x20 => {
+                if let Some(c) = char::from_u32(c) {
+                    if self.ask_text.chars().count() < 200 {
+                        self.ask_text.push(c);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    fn ask_submit(&mut self) {
+        let info = self.info.lock().unwrap().clone();
+        match ask::reply(&self.ask_text, &info.clock, info.ymd) {
+            ask::Reply::Text(t) => self.ask_answer = t,
+            ask::Reply::Pending => self.ask_answer = tr("Looking up rates…", "Đang lấy tỷ giá…").into(),
+            ask::Reply::Web => {
+                ask::search_web(&self.ask_text);
+                self.ask_answer = tr("Opened a web search", "Đã mở tìm kiếm trên trình duyệt").into();
+            }
+        }
+    }
+
+    /// Wheel over the closed island: volume; with Shift: previous / next track.
+    fn on_wheel(&mut self, delta: i16) {
+        if self.open || !self.cursor_over(2.0) {
+            return;
+        }
+        if sys::shift_down() {
+            // touchpads send small steps: one track per full notch
+            self.wheel_acc += delta as i32;
+            if self.wheel_acc.abs() >= 120 {
+                let _ = self.cmd.send(if self.wheel_acc > 0 { MediaCmd::Prev } else { MediaCmd::Next });
+                self.wheel_acc = 0;
+            }
+            return;
+        }
+        // 2 % per notch; keep our own value while scrolling fast (the audio thread lags)
+        let base = match self.wheel_vol {
+            Some((v, t)) if t.elapsed() < Duration::from_millis(600) => v,
+            _ => audio::state().level,
+        };
+        let v = (base + delta as f32 / 120.0 * 0.02).clamp(0.0, 1.0);
+        self.wheel_vol = Some((v, Instant::now()));
+        audio::send(audio::Cmd::SetVolume(v));
+    }
+
     fn on_move(&mut self, m: (f32, f32)) {
         self.mouse = Some(m);
         self.dirty = true;
-        if let Some((cx0, off0, moved)) = self.moving {
-            let Some((cx, _)) = sys::cursor_pos() else { return };
+        if let Some((cx0, cy0, off0, moved)) = self.moving {
+            let Some((cx, cy)) = sys::cursor_pos() else { return };
             let dx = (cx - cx0) as f32 / self.canvas.scale;
+            // pulling the island away from its edge (down from the top, up from the taskbar) opens it
+            let pull = (cy - cy0) as f32 / self.canvas.scale * if self.taskbar { -1.0 } else { 1.0 };
+            if !moved && pull > 16.0 && pull > dx.abs() {
+                self.moving = None;
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                self.open = true;
+                self.act = None;
+                self.pulled = true;
+                return;
+            }
             if moved || dx.abs() > 6.0 {
                 // snap back to the middle when close to it
                 let off = off0 + dx;
                 self.offset_x = if off.abs() < 16.0 { 0.0 } else { off };
-                self.moving = Some((cx0, off0, true));
+                self.moving = Some((cx0, cy0, off0, true));
                 self.place();
             }
             return;
@@ -356,7 +481,10 @@ impl App {
     }
 
     fn on_up(&mut self) {
-        if let Some((_, _, moved)) = self.moving.take() {
+        if std::mem::take(&mut self.pulled) {
+            return; // the release ending a pull-to-open: keep it open
+        }
+        if let Some((_, _, _, moved)) = self.moving.take() {
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -378,6 +506,13 @@ impl App {
         self.dirty = true;
         if !self.open {
             if !self.contains(m, 0.0) {
+                return;
+            }
+            // the media buttons that come up when the cursor rests on the island
+            if let Some(Hit::Media(c)) = self.hovered() {
+                if pressed == Some(Hit::Media(c)) {
+                    let _ = self.cmd.send(c);
+                }
                 return;
             }
             if self.view == View::Call && self.hovered() == Some(Hit::CallMute) {
@@ -402,6 +537,8 @@ impl App {
                 self.slider = None;
             }
             Hit::Dock => self.set_taskbar(!self.taskbar),
+            Hit::Timer => self.toggle_timer(),
+            Hit::AskField => self.ask_focus_on(),
             Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
             Hit::BrightBtn => self.toggle_slider(Hit::Bright),
             Hit::Media(c) => {
@@ -598,7 +735,7 @@ impl App {
     /// Taskbar mode: how far a floating card is raised above the pill's place.
     fn float_lift(&self) -> f32 {
         // blended into the taskbar the panel grows straight out of it; otherwise it floats
-        let gap = if self.tb_color.is_some() { 0.0 } else { FLOAT_GAP };
+        let gap = if self.tb_color.is_some() && !self.tb_light { 0.0 } else { FLOAT_GAP };
         self.pill_bottom() - (WIN_H - self.tb_h - gap)
     }
 
@@ -723,21 +860,74 @@ impl App {
         }
     }
 
+    /// Pomodoro: seconds left and whether this is a focus round.
+    fn timer_left(&self) -> Option<(u64, bool)> {
+        self.timer.map(|(end, _, focus)| (end.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64, focus))
+    }
+
+    /// Pomodoro button: start a 25 minute focus round, or stop the one running.
+    fn toggle_timer(&mut self) {
+        self.timer = match self.timer {
+            Some(_) => None,
+            None => Some((Instant::now() + FOCUS, FOCUS, true)),
+        };
+    }
+
+    /// A focus round ends in a 5 minute break; the break ends the timer.
+    fn step_timer(&mut self) {
+        let Some((end, _, focus)) = self.timer else { return };
+        if Instant::now() < end {
+            return;
+        }
+        if focus {
+            self.timer = Some((Instant::now() + BREAK, BREAK, false));
+            self.show(Act::Info {
+                icon: '\u{E916}',
+                label: tr("Focus done", "Xong phiên tập trung").into(),
+                state: tr("5 min break", "Nghỉ 5 phút").into(),
+                on: true,
+            });
+        } else {
+            self.timer = None;
+            self.show(Act::Info {
+                icon: '\u{E916}',
+                label: tr("Break over", "Hết giờ nghỉ").into(),
+                state: tr("Back to it", "Quay lại nào").into(),
+                on: true,
+            });
+        }
+    }
+
     /// The idle eyes as they should be drawn now.
     fn eyes(&self) -> Eyes {
         let now = Instant::now();
-        let blink = if now >= self.blink_at {
-            let p = (now - self.blink_at).as_secs_f32() / BLINK.as_secs_f32();
-            if p < 1.0 { 1.0 - (2.0 * p - 1.0).abs() } else { 0.0 }
+        let blink = if now >= self.blink_at && matches!(self.eye_mood, Mood::Normal | Mood::Tired) {
+            eyes::blink_curve(now.saturating_duration_since(self.blink_at).as_secs_f32() / BLINK.as_secs_f32())
         } else {
             0.0
         };
-        Eyes { look: self.eye_look, blink, happy: now < self.happy_until }
+        let mood = if now < self.happy_until { Mood::Happy } else { self.eye_mood };
+        Eyes { look: self.eye_look, blink, mood, charging: self.eye_charging }
     }
 
-    /// Eyes: ease toward the cursor, blink now and then. True while they are moving.
-    fn step_eyes(&mut self, dt: f32) -> bool {
+    /// Eyes: pick a mood, ease toward the cursor, blink now and then. True while they move
+    /// (or a blink is about to start), so the frame loop runs at the display rate.
+    fn step_eyes(&mut self, dt: f32, info: &SysInfo) -> bool {
         let now = Instant::now();
+        let idle = sys::idle_secs();
+        let night = (0..5).contains(&sys::local_hour());
+        self.eye_charging = info.battery.is_some_and(|b| b.charging);
+        self.eye_mood = if idle > 180 || (night && idle > 20) {
+            Mood::Sleep
+        } else if info.battery.is_some_and(|b| b.percent <= 20 && !b.charging) {
+            Mood::Tired
+        } else {
+            Mood::Normal
+        };
+        if self.eye_mood == Mood::Sleep {
+            self.eye_look = (0.0, 0.0);
+            return false;
+        }
         let (x, y, _, h) = self.shape();
         let mut r = RECT::default();
         unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
@@ -751,14 +941,15 @@ impl App {
         let old = self.eye_look;
         self.eye_look.0 += (target.0 - old.0) * k;
         self.eye_look.1 += (target.1 - old.1) * k;
-        let moving = (self.eye_look.0 - target.0).abs() > 0.02 || (self.eye_look.1 - target.1).abs() > 0.02;
+        let moving = (self.eye_look.0 - target.0).abs() > 0.01 || (self.eye_look.1 - target.1).abs() > 0.01;
         if now >= self.blink_at + BLINK {
             // next blink in 2.5..6.5 s; now and then a quick double blink
             let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-            let gap = if n % 5 == 0 { 250 } else { 2500 + n % 4000 };
+            let gap = if n % 5 == 0 { 320 } else { 2500 + n % 4000 };
             self.blink_at = now + Duration::from_millis(gap as u64);
         }
-        moving || (now >= self.blink_at && now < self.blink_at + BLINK)
+        // wake a little early so the blink starts on its first frame
+        moving || (now + Duration::from_millis(80) >= self.blink_at && now < self.blink_at + BLINK)
     }
 
     /// Taskbar mode: read the taskbar just below its top edge across the whole monitor; keep the
@@ -772,12 +963,13 @@ impl App {
         let a = ((self.home.0 + self.nudge_px - r.left).max(0) as usize).min(row.len());
         let b = (a + pw).min(row.len());
         let col = median_rgb(&row[a..b]);
-        // only on a dark taskbar: everything on the island is drawn in white
-        let dark = col.filter(|c| (c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32) / 10 < 110);
-        if dark != self.tb_color || row != self.tb_row {
+        // a light taskbar gets dark content on the closed island, and the floating card for the panel
+        let light = col.is_some_and(|c| (c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32) / 10 >= 120);
+        if col != self.tb_color || light != self.tb_light || row != self.tb_row {
             self.dirty = true;
         }
-        self.tb_color = dark;
+        self.tb_color = col;
+        self.tb_light = light;
         self.tb_row = row;
         self.tb_row_x0 = r.left;
     }
@@ -889,7 +1081,7 @@ impl App {
         }
         self.set_shown(!self.user_hidden && !self.fs_hidden && self.shot_at.is_none());
         self.update_peek();
-        self.pill_hover = self.taskbar && !self.open && self.cursor_over(0.0);
+        self.pill_hover = !self.open && self.cursor_over(0.0);
         self.set_click_through(self.peek);
         if !self.shown {
             self.open = false;
@@ -898,6 +1090,14 @@ impl App {
         }
         if self.act.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
             self.act = None;
+        }
+        // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
+        if self.ask_focus && (!self.open || self.tab != panel::T_ASK) {
+            self.ask_blur();
+        }
+        if let Some(r) = ask::take_result() {
+            self.ask_answer = r;
+            self.dirty = true;
         }
 
         // Click outside the open square closes it (polled globally: those clicks never reach us).
@@ -913,6 +1113,23 @@ impl App {
             (false, Some(_)) => self.mic_since = None,
             _ => {}
         }
+        // resting the cursor on the island with media around brings up its buttons
+        let calm = !self.open && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
+        if self.pill_hover && calm && info.media.is_some() {
+            self.hover_since.get_or_insert_with(Instant::now);
+        } else {
+            self.hover_since = None;
+        }
+        self.ctrl_on = self.hover_since.is_some_and(|t| t.elapsed() > Duration::from_millis(350));
+        let playing_now = info.media.as_ref().is_some_and(|m| m.playing);
+        self.tb_line = if self.taskbar && playing_now && !self.ctrl_on {
+            let lyric = self.lyric_lines(&info).map(|l| l.0).filter(|l| l != "\u{266a}");
+            let m = info.media.as_ref().unwrap();
+            Some(lyric.unwrap_or_else(|| if m.artist.is_empty() { m.title.clone() } else { format!("{} \u{2014} {}", m.title, m.artist) }))
+        } else {
+            None
+        };
+        self.step_timer();
         let dots = info.mic as u8 + info.cam as u8;
         let (target_view, target) = if self.switch.is_some() {
             // switching edges: shrink to a dot on the way out
@@ -929,7 +1146,15 @@ impl App {
         } else {
             // paused music counts as idle: the eyes come back, the bars only show while playing
             let playing = info.media.as_ref().is_some_and(|m| m.playing);
-            let base = if playing { PILL_MUSIC_W } else { PILL_IDLE_W };
+            let base = if self.ctrl_on {
+                PILL_CTRL_W
+            } else if playing && self.tb_line.is_some() {
+                PILL_TB_MUSIC_W
+            } else if playing {
+                PILL_MUSIC_W
+            } else {
+                PILL_IDLE_W
+            };
             (View::Pill, (base + DOT_W * dots as f32, PILL_H))
         };
 
@@ -938,7 +1163,7 @@ impl App {
         let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
         // taskbar mode: a wide activity or the panel slides along the taskbar into free space
         let nudge_to = match target_view {
-            View::Act(_) | View::Square if self.taskbar && self.moving.is_none() => {
+            View::Act(_) | View::Square | View::Pill if self.taskbar && self.moving.is_none() => {
                 let s = self.canvas.scale;
                 let c = self.home.0 + self.canvas.pm.width() as i32 / 2;
                 let half = ((target.0 / 2.0 + 6.0) * s) as i32;
@@ -1004,18 +1229,17 @@ impl App {
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
-        let eyes_on = self.view == View::Pill && !playing;
-        let eyes_moving = eyes_on && self.step_eyes(dt);
+        let eyes_on = self.view == View::Pill && !playing && !eyes::off();
+        let eyes_moving = eyes_on && self.step_eyes(dt, &info);
         let eyes_key = if eyes_on {
             let e = self.eyes();
-            format!("{:.2},{:.2},{:.2},{}", e.look.0, e.look.1, e.blink, e.happy)
+            format!("{:.2},{:.2},{:.3},{:?},{}", e.look.0, e.look.1, e.blink, e.mood, e.charging)
         } else {
             String::new()
         };
         // taskbar mode: activity cards show a running countdown bar
         let bars_moving = (playing && self.view == View::Pill)
-            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some())
-            || eyes_moving;
+            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some());
 
         // Only redraw when something visible changed. The open panel and the small live views
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
@@ -1023,7 +1247,7 @@ impl App {
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
             "{}|{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
-            eyes_key,
+            format!("{eyes_key}|{}|{:?}|{:?}|{}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some())),
             self.pill_hover,
             self.w.pos,
             self.h.pos,
@@ -1049,7 +1273,7 @@ impl App {
             self.last_render = Instant::now();
         }
 
-        if animating {
+        if animating || eyes_moving {
             Motion::Shape
         } else if bars_moving {
             Motion::Bars
@@ -1076,7 +1300,7 @@ impl App {
         // taskbar mode: colors of the taskbar under the panel's bottom edge, 2 px columns,
         // each band as tall as the panel's outline allows there (shorter under the curved feet)
         let mut band: Vec<(f32, f32, Rgb)> = Vec::new();
-        if self.taskbar && k > 0.0 && self.tb_color.is_some() {
+        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_light {
             let f = 14.0 * k;
             let mut bx = x - f;
             while bx < x + w + f {
@@ -1094,7 +1318,8 @@ impl App {
             let c = &mut self.canvas;
             c.clear();
             let pill_r = (h / 2.0).min(SQUARE_RADIUS);
-            let blend = if self.taskbar { self.tb_color } else { None };
+            // a light taskbar blends only the closed island; its panel stays a dark floating card
+            let blend = if self.taskbar && !(self.tb_light && k > 0.0) { self.tb_color } else { None };
             if let Some(col) = blend {
                 // taskbar mode on a dark taskbar: the closed island is see-through (alpha just
                 // above 0 so it still takes clicks), so the live taskbar shows behind its content;
@@ -1162,8 +1387,11 @@ impl App {
         if a > 0.01 {
             match view {
                 View::Pill => {
-                    let eyes = self.eyes();
-                    draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, eyes)
+                    let playing = info.media.as_ref().is_some_and(|m| m.playing);
+                    let eyes = (!playing && !eyes::off()).then(|| self.eyes());
+                    let timer = self.timer_left();
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), timer };
+                    draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
                 }
                 View::Call | View::Square => {
                     let audio = audio::state();
@@ -1178,6 +1406,8 @@ impl App {
                         bright: controls::brightness(),
                         slider: self.slider,
                         taskbar: self.taskbar,
+                        timer: self.timer_left(),
+                        ask: (&self.ask_text, &self.ask_answer, self.ask_focus),
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
@@ -1201,6 +1431,10 @@ impl App {
                     }
                 }
             }
+        }
+        if self.taskbar && self.tb_light && self.tb_color.is_some() && k == 0.0 {
+            // light taskbar: the white text and icons turn dark
+            self.canvas.invert_grays(x - 4.0, y - 4.0, w + 8.0, h + 8.0);
         }
         // hit rects only count once the content is (almost) in place
         self.hits = if a > 0.6 { hits } else { Hits(Vec::new()) };
@@ -1247,6 +1481,8 @@ impl App {
         let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(),
             taskbar: self.taskbar,
             monitors: monitors::menu_items(&mons),
+            eye_style: eyes::style(),
+            eye_color: eyes::color(),
         };
         match tray::menu(self.hwnd, &st) {
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
@@ -1262,6 +1498,14 @@ impl App {
             }
             tray::CMD_AUTOSTART => reg::set_autostart(!reg::autostart()),
             tray::CMD_TASKBAR => self.set_taskbar(!self.taskbar),
+            cmd if (tray::CMD_EYE_STYLE..tray::CMD_EYE_STYLE + eyes::STYLES).contains(&cmd) => {
+                eyes::set_style(cmd - tray::CMD_EYE_STYLE);
+                self.last_key.clear();
+            }
+            cmd if (tray::CMD_EYE_COLOR..tray::CMD_EYE_COLOR + eyes::COLORS.len()).contains(&cmd) => {
+                eyes::set_color(cmd - tray::CMD_EYE_COLOR);
+                self.last_key.clear();
+            }
             tray::CMD_QUIT => unsafe {
                 let _ = DestroyWindow(self.hwnd);
             },
@@ -1343,53 +1587,80 @@ fn draw_dots(c: &mut Canvas, info: &SysInfo, right: f32, cy: f32, a: f32) {
     }
 }
 
-/// The idle island's eyes: where they look (-1..1 each way), how shut they are (0 open, 1
-/// shut) and whether they are smiling (^ ^) after something happened.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Eyes {
-    look: (f32, f32),
-    blink: f32,
-    happy: bool,
+/// What the collapsed island shows besides the clock and music bars.
+struct PillOpts<'a> {
+    /// idle eyes (None: turned off, or music playing)
+    eyes: Option<Eyes>,
+    /// cursor resting on it with media around: show ⏮ ⏯ ⏭
+    ctrl: bool,
+    hover: Option<Hit>,
+    /// taskbar mode while playing: the lyric line (or title) to show with the cover
+    line: Option<&'a str>,
+    /// Pomodoro: seconds left and whether it is a focus (not a break) round
+    timer: Option<(u64, bool)>,
 }
 
-const EYE_COL: Rgb = [210, 232, 255];
+const TIMER_FOCUS: Rgb = [255, 159, 10];
 
-fn draw_eyes(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32) {
-    for side in [-1.0f32, 1.0] {
-        let ex = cx + side * 6.5 + e.look.0 * 2.5;
-        let ey = cy + e.look.1 * 2.0;
-        c.circle(ex, ey, 5.5, EYE_COL, a * 0.12); // soft glow
-        if e.happy {
-            // ^ : a chevron, two strokes meeting at the top
-            let pts = [(ex - 4.0, ey + 2.0), (ex, ey - 2.5), (ex + 4.0, ey + 2.0), (ex + 4.0, ey + 4.2), (ex, ey - 0.2), (ex - 4.0, ey + 4.2)];
-            c.poly(&pts, EYE_COL, a);
-        } else {
-            let eh = (10.0 * (1.0 - e.blink)).max(1.6);
-            c.rrect(ex - 2.6, ey - eh / 2.0, 5.2, eh, 2.6_f32.min(eh / 2.0), EYE_COL, a);
-        }
-    }
-}
-
-fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32), a: f32, t: f32, eyes: Eyes) {
+fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32), a: f32, t: f32, o: &PillOpts, hits: &mut Hits) {
     let cy = y + h / 2.0;
     let dots = (info.mic as u8 + info.cam as u8) as f32;
     draw_dots(c, info, x + w - 16.0, cy, a);
     let right = x + w - dots * DOT_W; // content area ends here
-    match info.media.as_ref().filter(|m| m.playing) {
-        Some(m) => {
-            c.text(&info.clock, x + 20.0, cy, 14.0, 0.0, 0.5, WHITE, a);
-            for k in 0..4 {
-                let amp = if m.playing { (t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5 } else { 0.0 };
-                let bh = 4.0 + 10.0 * amp;
-                let bx = right - 38.0 + k as f32 * 5.5;
-                c.rrect(bx, cy - bh / 2.0, 3.0, bh, 1.5, GREEN, a);
+    // the clock, or the Pomodoro countdown while one runs
+    let (clock, clock_col) = match o.timer {
+        Some((left, focus)) => (mmss(left as f64), if focus { TIMER_FOCUS } else { GREEN }),
+        None => (info.clock.clone(), WHITE),
+    };
+    let bars = |c: &mut Canvas, bx0: f32| {
+        for k in 0..4 {
+            let amp = (t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5;
+            let bh = 4.0 + 10.0 * amp;
+            c.rrect(bx0 + k as f32 * 5.5, cy - bh / 2.0, 3.0, bh, 1.5, GREEN, a);
+        }
+    };
+    if o.ctrl {
+        // hover: media buttons right on the island
+        let playing = info.media.as_ref().is_some_and(|m| m.playing);
+        let mid = (x + right) / 2.0;
+        for (cmd, bx) in [(MediaCmd::Prev, mid - 42.0), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + 42.0)] {
+            if o.hover == Some(Hit::Media(cmd)) {
+                c.circle(bx, cy, 14.0, WHITE, a * 0.16);
             }
+            icon(c, cmd, playing, bx, cy, a, 0.72);
+            hits.add(bx - 20.0, y, 40.0, h, Hit::Media(cmd));
         }
-        None => {
+        return;
+    }
+    match info.media.as_ref().filter(|m| m.playing) {
+        Some(m) if o.line.is_some() => {
+            // taskbar: cover, the current lyric line, bars
+            let tx = if let Some(px) = &m.cover {
+                c.image(px, sys::COVER_PX, x + 9.0, cy - 12.0, 24.0, 24.0, 6.0, a);
+                x + 42.0
+            } else {
+                c.rrect(x + 9.0, cy - 12.0, 24.0, 24.0, 6.0, GREEN, a * 0.18);
+                if !c.icon('\u{EC4F}', x + 21.0, cy, 12.0, GREEN, a) {
+                    c.circle(x + 21.0, cy, 3.0, GREEN, a);
+                }
+                x + 42.0
+            };
+            let line = c.fit(o.line.unwrap_or_default(), 13.0, right - 44.0 - tx);
+            c.text(&line, tx, cy, 13.0, 0.0, 0.5, WHITE, a);
+            bars(c, right - 36.0);
+        }
+        Some(_) => {
+            c.text(&clock, x + 20.0, cy, 14.0, 0.0, 0.5, clock_col, a);
+            bars(c, right - 38.0);
+        }
+        None => match o.eyes {
             // idle: the eyes on the left, the clock beside them
-            draw_eyes(c, eyes, x + 30.0, cy, a);
-            c.text(&info.clock, (x + 48.0 + right - 8.0) / 2.0, cy, 14.0, 0.5, 0.5, WHITE, a);
-        }
+            Some(e) => {
+                eyes::draw(c, e, x + 30.0, cy, a);
+                c.text(&clock, (x + 48.0 + right - 8.0) / 2.0, cy, 14.0, 0.5, 0.5, clock_col, a);
+            }
+            None => c.text(&clock, (x + right) / 2.0, cy, 14.0, 0.5, 0.5, clock_col, a),
+        },
     }
 }
 
@@ -1541,20 +1812,21 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32) {
+fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32, k: f32) {
+    let p = |dx: f32, dy: f32| (x + dx * k, y + dy * k);
     match cmd {
         MediaCmd::Toggle if playing => {
-            c.rrect(x - 7.0, y - 9.0, 5.0, 18.0, 1.5, WHITE, a);
-            c.rrect(x + 2.0, y - 9.0, 5.0, 18.0, 1.5, WHITE, a);
+            c.rrect(x - 7.0 * k, y - 9.0 * k, 5.0 * k, 18.0 * k, 1.5 * k, WHITE, a);
+            c.rrect(x + 2.0 * k, y - 9.0 * k, 5.0 * k, 18.0 * k, 1.5 * k, WHITE, a);
         }
-        MediaCmd::Toggle => c.poly(&[(x - 6.0, y - 10.0), (x - 6.0, y + 10.0), (x + 10.0, y)], WHITE, a),
+        MediaCmd::Toggle => c.poly(&[p(-6.0, -10.0), p(-6.0, 10.0), p(10.0, 0.0)], WHITE, a),
         MediaCmd::Next => {
-            c.poly(&[(x - 8.0, y - 8.0), (x - 8.0, y + 8.0), (x + 4.0, y)], WHITE, a);
-            c.rrect(x + 4.0, y - 8.0, 3.0, 16.0, 1.0, WHITE, a);
+            c.poly(&[p(-8.0, -8.0), p(-8.0, 8.0), p(4.0, 0.0)], WHITE, a);
+            c.rrect(x + 4.0 * k, y - 8.0 * k, 3.0 * k, 16.0 * k, k, WHITE, a);
         }
         MediaCmd::Prev => {
-            c.poly(&[(x + 8.0, y - 8.0), (x + 8.0, y + 8.0), (x - 4.0, y)], WHITE, a);
-            c.rrect(x - 7.0, y - 8.0, 3.0, 16.0, 1.0, WHITE, a);
+            c.poly(&[p(8.0, -8.0), p(8.0, 8.0), p(-4.0, 0.0)], WHITE, a);
+            c.rrect(x - 7.0 * k, y - 8.0 * k, 3.0 * k, 16.0 * k, k, WHITE, a);
         }
     }
 }
@@ -1743,11 +2015,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.dirty = true;
             }
         }),
+        WM_CHAR => with_app(|a| a.on_char(wp.0 as u32)),
+        WM_KILLFOCUS => with_app(|a| a.ask_blur()),
+        WM_MOUSEWHEEL => with_app(|a| a.on_wheel((wp.0 >> 16) as u16 as i16)),
         WM_LBUTTONDOWN => with_app(|a| a.on_down()),
         WM_LBUTTONUP => with_app(|a| a.on_up()),
         WM_CAPTURECHANGED => with_app(|a| {
             // our own ReleaseCapture in on_up comes here too, after `moving` was taken
-            if a.moving.take().is_some_and(|m| m.2) {
+            if a.moving.take().is_some_and(|m| m.3) {
                 a.save_offset();
             }
             a.dragging = None;
@@ -1846,6 +2121,7 @@ fn main() -> windows::core::Result<()> {
         let (info, cmd) = sys::spawn();
         audio::spawn();
         bt::spawn();
+        eyes::load();
         taskbar::spawn();
         let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
         notify::spawn(notif_on.clone());
@@ -1905,6 +2181,7 @@ fn main() -> windows::core::Result<()> {
             home: (0, 0),
             mon_rect: RECT::default(),
             tb_color: None,
+            tb_light: false,
             tb_sampled: Instant::now() - Duration::from_secs(10),
             pill_hover: false,
             tb_row: Vec::new(),
@@ -1912,6 +2189,18 @@ fn main() -> windows::core::Result<()> {
             eye_look: (0.0, 0.0),
             blink_at: Instant::now() + Duration::from_secs(3),
             happy_until: Instant::now(),
+            eye_mood: Mood::Normal,
+            eye_charging: false,
+            hover_since: None,
+            ctrl_on: false,
+            tb_line: None,
+            timer: None,
+            wheel_acc: 0,
+            pulled: false,
+            ask_text: String::new(),
+            ask_answer: String::new(),
+            ask_focus: false,
+            wheel_vol: None,
             tb_h: 48.0,
             moving: None,
             shown: false,

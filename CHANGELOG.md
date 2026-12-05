@@ -10,7 +10,48 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.9.0 · Mới nhất
+## Phiên bản 0.10.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Đôi mắt chớp mượt hơn và tuỳ chỉnh được. Island có thêm ô Hỏi nhanh, hẹn giờ Pomodoro, ảnh bìa album, và điều khiển nhạc ngay trên viên thuốc.
+
+- **Mới · Tuỳ chỉnh đôi mắt**
+  Menu khay có mục "Mắt": chọn kiểu (viên nhộng, tròn, vuông, hoặc tắt hẳn) và màu (xanh băng, trắng, xanh lá, hồng, vàng).
+
+- **Mới · Mắt có tâm trạng**
+  Mắt nhắm ngủ kèm chữ "z" khi bạn rời máy hơn 3 phút, hoặc khuya từ 0 đến 5 giờ sáng. Pin dưới 20 % mà chưa cắm sạc thì mắt lim dim. Đang sạc thì mắt toả sáng xanh lá.
+
+- **Mới · Ô Hỏi nhanh**
+  Bảng mở có thêm tab Hỏi. Gõ câu hỏi rồi Enter: hỏi giờ, hỏi ngày, tính nhẩm như "(3+4)^2 * 15%" hay "15% của 200", đổi tiền như "100 usd" hay "50k vnd sang yên". Câu khác thì mở tìm kiếm Google trong trình duyệt.
+
+- **Mới · Hẹn giờ Pomodoro**
+  Tab Điều khiển nhanh có nút Pomodoro: 25 phút tập trung rồi 5 phút nghỉ. Viên thuốc hiện thời gian còn lại, island báo khi hết mỗi phiên. Bấm lần nữa để dừng.
+
+- **Mới · Ảnh bìa album**
+  Tab Chính hiện ảnh bìa của bài đang phát cạnh tên bài. Trên taskbar, viên thuốc nhạc cũng hiện ảnh bìa.
+
+- **Mới · Lời bài hát ngay trên taskbar**
+  Ở chế độ taskbar, khi đang phát nhạc, viên thuốc giãn ra và chạy dòng lời bài hát hiện tại. Bài không có lời thì hiện tên bài và ca sĩ.
+
+- **Mới · Cuộn chuột trên island**
+  Cuộn chuột trên island để chỉnh âm lượng. Giữ Shift khi cuộn để chuyển bài.
+
+- **Mới · Nút nhạc khi rê chuột**
+  Rê chuột lên viên thuốc khi đang có nhạc thì hiện nút ⏮ ⏯ ⏭, bấm luôn không cần mở bảng.
+
+- **Mới · Kéo để mở**
+  Kéo island ra khỏi mép (kéo xuống khi ở mép trên, kéo lên khi ở taskbar) là bảng mở ra.
+
+- **Cải thiện · Chớp mắt mượt hơn**
+  Cú chớp giờ nhắm nhanh rồi mở chậm hơn, có độ êm ở hai đầu như mắt thật, và vẽ ở tần số quét màn hình thay vì giật theo khung hình nghỉ.
+
+- **Cải thiện · Taskbar sáng**
+  Trên taskbar màu sáng, chữ và icon của island chuyển sang màu tối cho dễ đọc.
+
+---
+
+## Phiên bản 0.9.0
 
 **5 tháng 12, 2026**
 

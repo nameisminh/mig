@@ -24,7 +24,11 @@ pub struct Media {
     pub position: f64,
     pub duration: f64,
     pub sampled: std::time::Instant,
+    /// album art, square RGBA (premultiplied), COVER_PX on each side
+    pub cover: Option<Arc<Vec<u8>>>,
 }
+
+pub const COVER_PX: u32 = 96;
 
 impl Media {
     /// Current position, advanced by the time since it was sampled while playing.
@@ -71,6 +75,7 @@ pub fn spawn() -> (Shared, Sender<MediaCmd>) {
 fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
     let manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
     let mut last_power: Option<bool> = None;
+    let mut cover_cache: (String, Option<Arc<Vec<u8>>>, u8) = (String::new(), None, 0);
     loop {
         // handle queued commands quickly
         while let Ok(cmd) = rx.try_recv() {
@@ -93,6 +98,9 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
         info.mic = crate::reg::device_in_use("microphone");
         info.cam = crate::reg::device_in_use("webcam");
         info.media = manager.as_ref().and_then(|m| media(m).ok().flatten());
+        if let (Some(m), Some(md)) = (&manager, info.media.as_mut()) {
+            md.cover = cover_for(m, &format!("{}|{}", md.title, md.artist), &mut cover_cache);
+        }
         *shared.lock().unwrap() = info;
 
         // wait up to 500ms, but wake early for a command
@@ -134,6 +142,7 @@ fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
         position,
         duration,
         sampled: std::time::Instant::now(),
+        cover: None,
     }))
 }
 
@@ -192,4 +201,84 @@ pub fn ctrl_down() -> bool {
 pub fn left_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+/// Is a Shift key currently held (global).
+pub fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+/// Seconds since the last keyboard / mouse input anywhere.
+pub fn idle_secs() -> u32 {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut li = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        if !GetLastInputInfo(&mut li).as_bool() {
+            return 0;
+        }
+        GetTickCount().wrapping_sub(li.dwTime) / 1000
+    }
+}
+
+/// The local hour, 0..23.
+pub fn local_hour() -> u16 {
+    unsafe { GetLocalTime().wHour }
+}
+
+/// Album art of the current track, read once per track (title + artist) and kept.
+fn cover_for(m: &Manager, key: &str, cache: &mut (String, Option<Arc<Vec<u8>>>, u8)) -> Option<Arc<Vec<u8>>> {
+    if cache.0 != key {
+        *cache = (key.to_string(), None, 0);
+    }
+    // players often set the art a moment after the title: retry a few times (every ~2 s)
+    if cache.1.is_none() && cache.2 < 24 {
+        if cache.2 % 4 == 0 {
+            cache.1 = read_cover(m).ok().flatten().map(Arc::new);
+        }
+        cache.2 += 1;
+    }
+    cache.1.clone()
+}
+
+fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
+        ColorManagementMode, ExifOrientationMode,
+    };
+    let s = m.GetCurrentSession()?;
+    let props = s.TryGetMediaPropertiesAsync()?.join()?;
+    let Ok(thumb) = props.Thumbnail() else { return Ok(None) };
+    let stream = thumb.OpenReadAsync()?.join()?;
+    let dec = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    // center-crop to a square, then scale down
+    let (w, h) = (dec.PixelWidth()?, dec.PixelHeight()?);
+    let side = w.min(h);
+    if side == 0 {
+        return Ok(None);
+    }
+    let k = COVER_PX as f64 / side as f64;
+    let t = BitmapTransform::new()?;
+    t.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    t.SetScaledWidth((w as f64 * k).round() as u32)?;
+    t.SetScaledHeight((h as f64 * k).round() as u32)?;
+    let (sw, sh) = ((w as f64 * k).round() as u32, (h as f64 * k).round() as u32);
+    t.SetBounds(windows::Graphics::Imaging::BitmapBounds {
+        X: (sw - COVER_PX.min(sw)) / 2,
+        Y: (sh - COVER_PX.min(sh)) / 2,
+        Width: COVER_PX.min(sw),
+        Height: COVER_PX.min(sh),
+    })?;
+    let data = dec
+        .GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Rgba8,
+            BitmapAlphaMode::Premultiplied,
+            &t,
+            ExifOrientationMode::RespectExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        )?
+        .join()?;
+    let px = data.DetachPixelData()?.to_vec();
+    Ok((px.len() == (COVER_PX * COVER_PX * 4) as usize).then_some(px))
 }

@@ -21,6 +21,8 @@ pub const CMD_LANG_VI: usize = 6;
 pub const CMD_TASKBAR: usize = 8;
 /// "Display" submenu: CMD_MON + index into MenuState::monitors.
 pub const CMD_MON: usize = 100;
+pub const CMD_EYE_STYLE: usize = 200; // + style index
+pub const CMD_EYE_COLOR: usize = 220; // + color index
 
 pub struct MenuState {
     pub hidden: bool,
@@ -29,6 +31,8 @@ pub struct MenuState {
     pub taskbar: bool,
     /// (label, chosen) per monitor
     pub monitors: Vec<(String, bool)>,
+    pub eye_style: usize,
+    pub eye_color: usize,
 }
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -78,6 +82,16 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
                 }
                 let _ = AppendMenuW(m, MF_POPUP, mons.0 as usize, &HSTRING::from(tr("Display", "Màn hình")));
             }
+        }
+        if let Ok(eyes) = CreatePopupMenu() {
+            for (i, name) in crate::eyes::style_names().iter().enumerate() {
+                item(eyes, MF_STRING | check(s.eye_style == i), CMD_EYE_STYLE + i, name);
+            }
+            let _ = AppendMenuW(eyes, MF_SEPARATOR, 0, None);
+            for (i, name) in crate::eyes::color_names().iter().enumerate() {
+                item(eyes, MF_STRING | check(s.eye_color == i), CMD_EYE_COLOR + i, name);
+            }
+            let _ = AppendMenuW(m, MF_POPUP, eyes.0 as usize, &HSTRING::from(tr("Eyes", "Mắt")));
         }
         if let Ok(lang) = CreatePopupMenu() {
             item(lang, MF_STRING | check(!is_vi()), CMD_LANG_EN, "English");

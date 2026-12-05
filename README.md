@@ -1,19 +1,21 @@
 # Rust Dynamic Island
 
-> Bản **v0.9.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.10.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
 ## Tính năng
 
-- **Thu gọn:** ở mép trên, island là một notch đen dính liền mép màn hình (hai góc trên cong lõm vào mép). Lúc nghỉ hiện đôi mắt phát sáng (chớp mắt, liếc theo chuột, cười "^ ^" sau mỗi thông báo) cạnh đồng hồ; khi đang phát nhạc thì hiện đồng hồ và sóng nhạc.
-- **Bấm vào:** nở thành bảng có 6 tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
-  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát, **lời bài hát chạy theo nhạc**, thanh tiến độ, nút ⏮ ⏯ ⏭.
+- **Thu gọn:** ở mép trên, island là một notch đen dính liền mép màn hình (hai góc trên cong lõm vào mép). Lúc nghỉ hiện đôi mắt phát sáng (chớp mắt, liếc theo chuột, cười "^ ^" sau mỗi thông báo) cạnh đồng hồ; khi đang phát nhạc thì hiện đồng hồ và sóng nhạc. Đổi kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu trong menu khay → Mắt. Mắt nhắm ngủ khi bạn rời máy hoặc khuya, lim dim khi pin yếu, sáng xanh khi đang sạc.
+- **Trên viên thuốc:** rê chuột khi có nhạc thì hiện nút ⏮ ⏯ ⏭; cuộn chuột để chỉnh âm lượng, giữ Shift khi cuộn để chuyển bài; kéo island ra khỏi mép để mở bảng.
+- **Bấm vào:** nở thành bảng có 7 tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
+  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát kèm ảnh bìa album, **lời bài hát chạy theo nhạc**, thanh tiến độ, nút ⏮ ⏯ ⏭.
   - ☀️ **Thời tiết + lịch:** nhiệt độ, trời, cao/thấp trong ngày, lịch tháng (tuần bắt đầu từ thứ hai).
-  - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình (mở trình quay của Snipping Tool).
+  - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình (mở trình quay của Snipping Tool), hẹn giờ Pomodoro (25 phút tập trung, 5 phút nghỉ, viên thuốc đếm ngược).
   - 📋 **Lịch sử clipboard:** 7 đoạn chữ copy gần nhất, bấm để copy lại. Chỉ giữ trong RAM, tắt app là mất; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
   - 📁 **Kệ file:** kéo file thả vào island để để tạm, sau đó kéo ra chỗ khác (Explorer, Discord, trình duyệt…). Chỉ lưu đường dẫn, không copy file.
   - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, và **tải được các file trên kệ**. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
+  - 🔍 **Hỏi nhanh:** gõ rồi Enter. Trả lời ngay giờ, ngày, phép tính ("(3+4)^2 * 15%", "15% của 200") và đổi tiền ("100 usd", "50k vnd sang yên"); câu khác thì mở tìm kiếm Google trong trình duyệt.
 - **Đang gọi (mic đang được dùng):** island hiện nút mic, bấm để tắt/bật mic, kèm đồng hồ đếm thời gian.
 - **Tự giãn ra khi có hoạt động:**
   - 🔊 Chỉnh âm lượng (hoặc tắt tiếng)
@@ -23,7 +25,7 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
   - ⇪ Bật / tắt Caps Lock, đổi ngôn ngữ bàn phím
   - 🔔 Thông báo mới của Windows (Discord, Messenger, Mail…). Tắt được trong menu khay.
   - V/E của bộ gõ [MingKey](https://github.com/nameisminh/mingkey) (khi MingKey gửi tín hiệu `MingKey.Mode`)
-- **Chế độ taskbar:** đặt island vào khoảng trống của taskbar ở đáy màn hình. Trên taskbar tối, island trong suốt nên trông như in thẳng lên taskbar, bảng mở mọc thẳng lên từ taskbar thành một khối liền. Thông báo giãn sang ngang ngay trong taskbar (có vạch đếm ngược mảnh), và tự trượt sang chỗ trống nếu sắp đè lên nút Start, icon app hay khay hệ thống. Bảng mở cũng tự tránh icon. Chuyển qua lại với mép trên bằng nút **Taskbar** / **Dynamic** trong tab Điều khiển nhanh (nút ghi chế độ sẽ chuyển sang, island co lại, trượt ra khỏi mép này rồi bật ra ở mép kia) hoặc menu khay → "Đặt island trong taskbar". Mỗi chế độ nhớ vị trí riêng.
+- **Chế độ taskbar:** đặt island vào khoảng trống của taskbar ở đáy màn hình. Trên taskbar tối, island trong suốt nên trông như in thẳng lên taskbar, bảng mở mọc thẳng lên từ taskbar thành một khối liền. Khi phát nhạc, viên thuốc giãn ra hiện ảnh bìa và dòng lời bài hát đang hát. Taskbar sáng thì chữ và icon chuyển sang màu tối. Thông báo giãn sang ngang ngay trong taskbar (có vạch đếm ngược mảnh), và tự trượt sang chỗ trống nếu sắp đè lên nút Start, icon app hay khay hệ thống. Bảng mở cũng tự tránh icon. Chuyển qua lại với mép trên bằng nút **Taskbar** / **Dynamic** trong tab Điều khiển nhanh (nút ghi chế độ sẽ chuyển sang, island co lại, trượt ra khỏi mép này rồi bật ra ở mép kia) hoặc menu khay → "Đặt island trong taskbar". Mỗi chế độ nhớ vị trí riêng.
 - **Kéo island sang ngang:** nhấn giữ viên thuốc rồi kéo sang trái/phải để nó không che tab trình duyệt. Vị trí được nhớ; kéo lại gần giữa thì nó tự hít vào chính giữa.
 - **Không lọt vào ảnh chụp / quay / chia sẻ màn hình:** island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên).
 - **Bấm xuyên qua island:** giữ **Ctrl** khi chuột đang ở trên island thì nó mờ đi và cho bấm xuyên qua, tiện để đóng tab trình duyệt hay bấm thứ nằm phía sau. Đưa chuột ra chỗ khác thì island hiện lại.
@@ -32,7 +34,7 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
 - **Chọn màn hình:** dùng nhiều màn hình thì chọn island nằm trên màn hình nào trong menu khay → Màn hình. Độ sáng và tự ẩn toàn màn hình theo đúng màn hình đó.
 - **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại.
 - **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn.
-- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Đặt island trong taskbar, Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
+- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Đặt island trong taskbar, Mắt (kiểu và màu), Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
 - Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
 
 ## Quyền riêng tư
@@ -40,6 +42,8 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
 Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài khoản hay theo dõi gì:
 
 - **Lời bài hát:** gửi tên bài, ca sĩ, độ dài bài tới [lrclib.net](https://lrclib.net).
+- **Đổi tiền (tab Hỏi):** gửi mã tiền tệ gốc (ví dụ USD) tới [open.er-api.com](https://open.er-api.com) để lấy tỷ giá, giữ lại 6 giờ. Số tiền không gửi đi.
+- **Tìm kiếm (tab Hỏi):** câu hỏi không trả lời được tại chỗ được mở bằng Google trong trình duyệt, chỉ khi bạn bấm Enter.
 - **Thời tiết:** vị trí theo cấp thành phố lấy từ địa chỉ IP qua [ip-api.com](https://ip-api.com), rồi lấy thời tiết từ [open-meteo.com](https://open-meteo.com).
 - **Remote điện thoại:** chỉ chạy trong mạng nội bộ, không qua máy chủ nào.
 
@@ -84,7 +88,7 @@ cargo build --release
 | `src/tray.rs` | Icon khay và menu |
 | `src/reg.rs` | Cài đặt, khởi động cùng Windows, đọc trạng thái micro/camera |
 | `src/events.rs` | Sự kiện từ các luồng nền sang giao diện |
-| `src/panel.rs` | Bảng 6 tab, viên thuốc cuộc gọi |
+| `src/panel.rs` | Bảng 7 tab, viên thuốc cuộc gọi |
 | `src/i18n.rs` | Chữ tiếng Anh / tiếng Việt |
 | `src/lyrics.rs` | Lời bài hát (LRCLIB) |
 | `src/weather.rs` | Thời tiết (Open-Meteo) |
@@ -97,6 +101,8 @@ cargo build --release
 | `src/bt.rs` | Pin thiết bị Bluetooth |
 | `src/monitors.rs` | Chọn màn hình cho island |
 | `src/taskbar.rs` | Vị trí các nút trên taskbar (UI Automation) |
+| `src/eyes.rs` | Đôi mắt: kiểu, màu, cú chớp, tâm trạng |
+| `src/ask.rs` | Hỏi nhanh: phép tính, đổi tiền, tìm kiếm |
 | `installer/setup.iss` | Script bộ cài Inno Setup |
 
 ## Góp ý / báo lỗi

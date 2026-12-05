@@ -64,6 +64,54 @@ impl Canvas {
         Some(paint)
     }
 
+    /// Turn light, colorless pixels in a rect dark (for content on a light taskbar), keeping
+    /// colored ones (green bars, app badges) as they are.
+    pub fn invert_grays(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        let s = self.scale;
+        let (x0, y0) = (((x * s) as i32).clamp(0, pw), ((y * s) as i32).clamp(0, ph));
+        let (x1, y1) = ((((x + w) * s).ceil() as i32).clamp(0, pw), (((y + h) * s).ceil() as i32).clamp(0, ph));
+        let data = self.pm.data_mut();
+        for yy in y0..y1 {
+            for xx in x0..x1 {
+                let i = ((yy * pw + xx) * 4) as usize;
+                let a = data[i + 3] as u32;
+                if a < 3 {
+                    continue;
+                }
+                // premultiplied: un-premultiply to judge the color
+                let (r, g, b) = (data[i] as u32 * 255 / a, data[i + 1] as u32 * 255 / a, data[i + 2] as u32 * 255 / a);
+                let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+                if mx - mn < 70 && mx > 110 {
+                    for k in 0..3 {
+                        let v = data[i + k] as u32 * 255 / a;
+                        data[i + k] = ((255 - v.min(255)) * a / 255) as u8;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw a square premultiplied RGBA image (`side` px) into a rounded rect.
+    pub fn image(&mut self, px: &[u8], side: u32, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
+        let Some(size) = tiny_skia::IntSize::from_wh(side, side) else { return };
+        let Some(img) = Pixmap::from_vec(px.to_vec(), size) else { return };
+        let Some(path) = rrect_path(x, y, w, h, r) else { return };
+        let k = (w / side as f32, h / side as f32);
+        let shader = tiny_skia::Pattern::new(
+            img.as_ref(),
+            SpreadMode::Pad,
+            tiny_skia::FilterQuality::Bicubic,
+            a.clamp(0.0, 1.0),
+            Transform::from_row(k.0, 0.0, 0.0, k.1, x, y),
+        );
+        let mut paint = Paint::default();
+        paint.shader = shader;
+        paint.anti_alias = true;
+        let t = Transform::from_scale(self.scale, self.scale);
+        self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
+    }
+
     /// Fill `path` with a vertical gradient (see `vgrad`).
     pub fn fill_vgrad(&mut self, path: Option<Path>, y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) {
         let (Some(path), Some(paint)) = (path, Self::vgrad(y0, c0, a0, y1, c1, a1)) else { return };

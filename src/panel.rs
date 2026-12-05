@@ -8,18 +8,20 @@ use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
-pub const TABS: u8 = 6;
+pub const TABS: u8 = 7;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
 pub const T_CLIP: u8 = 3;
 pub const T_SHELF: u8 = 4;
 pub const T_PHONE: u8 = 5;
+pub const T_ASK: u8 = 6;
 
 const PAD: f32 = 22.0;
 const TOP_BAR: f32 = 60.0;
 
 const IC_HOME: char = '\u{E80F}';
+const IC_SEARCH: char = '\u{E721}';
 const IC_SUN: char = '\u{E706}';
 const IC_MOON: char = '\u{E708}';
 const IC_CLOUD: char = '\u{E753}';
@@ -37,6 +39,7 @@ const IC_X: char = '\u{E711}';
 const IC_TRASH: char = '\u{E74D}';
 const IC_HEADSET: char = '\u{E7F6}';
 const IC_TASKBAR: char = '\u{E7C4}'; // Task View
+const IC_TIMER: char = '\u{E916}'; // Stopwatch
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -57,6 +60,10 @@ pub enum Hit {
     ShelfDel(u32),
     Phone,
     CallMute,
+    /// the Ask box: click to type
+    AskField,
+    /// Pomodoro: start / stop a focus round
+    Timer,
     /// switch between the top edge and the taskbar
     Dock,
 }
@@ -85,7 +92,7 @@ impl HitRect {
 pub struct Hits(pub Vec<HitRect>);
 
 impl Hits {
-    fn add(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit) {
+    pub fn add(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit) {
         self.0.push(HitRect { x, y, w, h, hit });
     }
     /// Topmost hit under the point (later rects win).
@@ -106,6 +113,10 @@ pub struct Ctx<'a> {
     /// Which slider (Hit::Volume / Hit::Bright) is shown on the controls tab.
     pub slider: Option<Hit>,
     /// island lives in the taskbar (opens upward) instead of the top edge
+    /// Pomodoro: seconds left, focus round
+    pub timer: Option<(u64, bool)>,
+    /// Ask box: typed text, answer, focused (typing)
+    pub ask: (&'a str, &'a str, bool),
     pub taskbar: bool,
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
@@ -126,7 +137,7 @@ fn ic(c: &mut Canvas, code: char, fallback: &str, x: f32, y: f32, px: f32, col: 
 
 pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     // tab bar
-    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M")];
+    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M"), (IC_SEARCH, "?")];
     let (bx, bw) = (x + PAD, w - 2.0 * PAD);
     let tw = bw / TABS as f32;
     let ty = y + 16.0;
@@ -147,6 +158,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_CLIP => clip_tab(c, cx, area, a, hits),
         T_SHELF => shelf_tab(c, cx, area, a, hits),
         T_PHONE => phone_tab(c, cx, area, a, hits),
+        T_ASK => ask_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
 }
@@ -187,10 +199,17 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
         c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, y + 150.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
         return;
     };
-    let title = c.fit(&m.title, 17.0, w);
-    let artist = c.fit(&m.artist, 13.0, w);
-    c.text(&title, x, y + 68.0, 17.0, 0.0, 0.0, WHITE, a);
-    c.text(&artist, x, y + 92.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+    // album art beside the title, when the player provides it
+    let tx = if let Some(px) = &m.cover {
+        c.image(px, crate::sys::COVER_PX, x, y + 66.0, 44.0, 44.0, 10.0, a);
+        x + 56.0
+    } else {
+        x
+    };
+    let title = c.fit(&m.title, 17.0, x + w - tx);
+    let artist = c.fit(&m.artist, 13.0, x + w - tx);
+    c.text(&title, tx, y + 68.0, 17.0, 0.0, 0.0, WHITE, a);
+    c.text(&artist, tx, y + 92.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
     if let Some((cur, next)) = &cx.lyric {
         let cur = c.fit(cur, 14.0, w);
         let next = c.fit(next, 12.0, w);
@@ -212,7 +231,7 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
         if cx.hover == Some(Hit::Media(cmd)) {
             c.circle(bx, cy, 22.0, WHITE, a * 0.15);
         }
-        crate::icon(c, cmd, m.playing, bx, cy, a);
+        crate::icon(c, cmd, m.playing, bx, cy, a, 1.0);
         hits.add(bx - 24.0, cy - 24.0, 48.0, 48.0, Hit::Media(cmd));
     }
 }
@@ -299,7 +318,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     let bright_label = cx.bright.map(pct).unwrap_or_else(|| tr("Brightness", "Độ sáng").into());
 
     // a grid of round buttons, 4 per row; free cells are room for more controls
-    let btns: [(Hit, char, &str, String, bool, Rgb); 7] = [
+    let btns: [(Hit, char, &str, String, bool, Rgb); 8] = [
         (Hit::VolumeBtn, if muted { IC_MUTE } else { IC_VOL }, "V", vol_label, cx.slider == Some(Hit::Volume), WHITE),
         (Hit::BrightBtn, IC_SUN, "B", bright_label, cx.slider == Some(Hit::Bright), WHITE),
         (
@@ -315,6 +334,14 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         (Hit::Record, IC_RECORD, "R", tr("Record", "Quay").into(), false, WHITE),
         // names the mode it switches to
         (Hit::Dock, IC_TASKBAR, "T", if cx.taskbar { "Dynamic" } else { "Taskbar" }.into(), false, WHITE),
+        (
+            Hit::Timer,
+            IC_TIMER,
+            "P",
+            cx.timer.map_or_else(|| "Pomodoro".to_string(), |(s, _)| crate::mmss(s as f64)),
+            cx.timer.is_some(),
+            if cx.timer.is_some_and(|t| !t.1) { GREEN } else { [255, 159, 10] },
+        ),
     ];
     let size = 56.0;
     let col_w = w / 4.0;
@@ -567,5 +594,53 @@ fn dock_icon(c: &mut Canvas, cx: f32, cy: f32, to_taskbar: bool, a: f32) {
         c.rrect(cx - 4.0, y + h - 3.5, 8.0, 2.5, 1.25, BLACK, a);
     } else {
         c.rrect(cx - 6.0, y + 2.0, 12.0, 4.0, 2.0, WHITE, a);
+    }
+}
+
+// ---------------------------------------------------------------- ask
+
+fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let (text, answer, focus) = cx.ask;
+    // the input box
+    let (fh, fy) = (40.0, y + 2.0);
+    let hov = cx.hover == Some(Hit::AskField);
+    c.rrect(x, fy, w, fh, fh / 2.0, WHITE, a * if focus { 0.16 } else if hov { 0.12 } else { 0.08 });
+    ic(c, IC_SEARCH, "?", x + 22.0, fy + fh / 2.0, 14.0, WHITE, a * 0.6);
+    let tx = x + 42.0;
+    if text.is_empty() && !focus {
+        c.text(tr("Ask: time, 12*7, 100 usd…", "Hỏi: mấy giờ, 12*7, 100 usd…"), tx, fy + fh / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.45);
+    } else {
+        // keep the end of a long line in view
+        let room = w - 42.0 - 18.0;
+        let mut shown: &str = text;
+        while c.text_width(shown, 14.0) > room {
+            let mut ch = shown.char_indices();
+            ch.next();
+            shown = ch.next().map_or("", |(i, _)| &shown[i..]);
+        }
+        c.text(shown, tx, fy + fh / 2.0, 14.0, 0.0, 0.5, WHITE, a);
+        // caret, blinking
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if focus && blink {
+            let cxp = tx + c.text_width(shown, 14.0) + 2.0;
+            c.rrect(cxp, fy + 11.0, 1.6, fh - 22.0, 0.8, WHITE, a * 0.9);
+        }
+    }
+    hits.add(x, fy, w, fh, Hit::AskField);
+
+    // the answer
+    if !answer.is_empty() {
+        let ans = c.fit(answer, 20.0, w);
+        c.text(&ans, x + 4.0, fy + fh + 30.0, 20.0, 0.0, 0.5, WHITE, a);
+    }
+    // what it can do
+    let tips = [
+        tr("Time and date: \"what time\", \"today\"", "Ngày giờ: \"mấy giờ\", \"hôm nay\""),
+        tr("Math: 12*7, (3+4)^2, 15% of 200", "Tính toán: 12*7, (3+4)^2, 15% của 200"),
+        tr("Currency: 100 usd, 50k vnd to usd", "Tiền tệ: 100 usd, 50k vnd sang usd"),
+        tr("Anything else: Enter searches the web", "Câu khác: Enter để tìm trên web"),
+    ];
+    for (i, t) in tips.iter().enumerate() {
+        c.text(t, x + 4.0, fy + fh + 74.0 + i as f32 * 22.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
     }
 }
