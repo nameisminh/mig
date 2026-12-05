@@ -538,6 +538,7 @@ impl App {
                 self.slider = None;
             }
             Hit::Dock => self.set_taskbar(!self.taskbar),
+            Hit::Set(s) => self.apply_setting(s),
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
             Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
@@ -1411,6 +1412,11 @@ impl App {
                         bright: controls::brightness(),
                         slider: self.slider,
                         taskbar: self.taskbar,
+                        settings: if self.tab == panel::T_SETTINGS {
+                            (self.notif_on.load(Ordering::Relaxed), reg::autostart(), self.capture)
+                        } else {
+                            (false, false, false)
+                        },
                         timer: self.timer_left(),
                         ask: (&self.ask_text, &self.ask_answer, self.ask_focus),
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
@@ -1480,7 +1486,41 @@ impl App {
         }
     }
 
+    /// One setting changed, from the settings page or the tray menu.
+    fn apply_setting(&mut self, s: panel::Setting) {
+        use panel::Setting;
+        match s {
+            Setting::Lang(vi) => {
+                i18n::set_vi(vi);
+                reg::set_dword(reg::SETTINGS, "Language", vi as u32);
+                self.last_key.clear();
+            }
+            Setting::Dock(on) => self.set_taskbar(on),
+            Setting::Notif => {
+                let on = !self.notif_on.load(Ordering::Relaxed);
+                self.notif_on.store(on, Ordering::Relaxed);
+                reg::set_bool("ShowNotifications", on);
+            }
+            Setting::Autostart => reg::set_autostart(!reg::autostart()),
+            Setting::Capture => {
+                self.capture = !self.capture;
+                reg::set_bool("ShowInCapture", self.capture);
+                set_capture(self.hwnd, self.capture);
+            }
+            Setting::EyeStyle(i) => {
+                eyes::set_style(i);
+                self.last_key.clear();
+            }
+            Setting::EyeColor(i) => {
+                eyes::set_color(i);
+                self.last_key.clear();
+            }
+        }
+        self.dirty = true;
+    }
+
     fn tray_menu(&mut self) {
+        use panel::Setting;
         let notif = self.notif_on.load(Ordering::Relaxed);
         let mons = monitors::list();
         let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(),
@@ -1492,30 +1532,17 @@ impl App {
         };
         match tray::menu(self.hwnd, &st) {
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
-            tray::CMD_NOTIF => {
-                self.notif_on.store(!notif, Ordering::Relaxed);
-                reg::set_bool("ShowNotifications", !notif);
-            }
-            cmd @ (tray::CMD_LANG_EN | tray::CMD_LANG_VI) => {
-                let vi = cmd == tray::CMD_LANG_VI;
-                i18n::set_vi(vi);
-                reg::set_dword(reg::SETTINGS, "Language", vi as u32);
-                self.last_key.clear();
-            }
-            tray::CMD_AUTOSTART => reg::set_autostart(!reg::autostart()),
-            tray::CMD_TASKBAR => self.set_taskbar(!self.taskbar),
-            tray::CMD_CAPTURE => {
-                self.capture = !self.capture;
-                reg::set_bool("ShowInCapture", self.capture);
-                set_capture(self.hwnd, self.capture);
-            }
+            tray::CMD_NOTIF => self.apply_setting(Setting::Notif),
+            tray::CMD_LANG_EN => self.apply_setting(Setting::Lang(false)),
+            tray::CMD_LANG_VI => self.apply_setting(Setting::Lang(true)),
+            tray::CMD_AUTOSTART => self.apply_setting(Setting::Autostart),
+            tray::CMD_TASKBAR => self.apply_setting(Setting::Dock(!self.taskbar)),
+            tray::CMD_CAPTURE => self.apply_setting(Setting::Capture),
             cmd if (tray::CMD_EYE_STYLE..tray::CMD_EYE_STYLE + eyes::STYLES).contains(&cmd) => {
-                eyes::set_style(cmd - tray::CMD_EYE_STYLE);
-                self.last_key.clear();
+                self.apply_setting(Setting::EyeStyle(cmd - tray::CMD_EYE_STYLE))
             }
             cmd if (tray::CMD_EYE_COLOR..tray::CMD_EYE_COLOR + eyes::COLORS.len()).contains(&cmd) => {
-                eyes::set_color(cmd - tray::CMD_EYE_COLOR);
-                self.last_key.clear();
+                self.apply_setting(Setting::EyeColor(cmd - tray::CMD_EYE_COLOR))
             }
             tray::CMD_QUIT => unsafe {
                 let _ = DestroyWindow(self.hwnd);

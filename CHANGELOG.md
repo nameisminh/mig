@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.10.2 · Mới nhất
+## Phiên bản 0.11.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Mọi tuỳ chọn giờ nằm ngay trong island, sau nút bánh răng.
+
+- **Mới · Trang Cài đặt**
+  Cuối thanh tab của bảng mở có nút bánh răng ⚙. Bấm vào để đổi ngôn ngữ (English / Tiếng Việt), chuyển island giữa mép trên và taskbar, bật tắt thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình, chọn kiểu mắt và màu mắt. Không cần mở menu khay nữa, menu khay vẫn dùng được như cũ.
+
+---
+
+## Phiên bản 0.10.2
 
 **5 tháng 12, 2026**
 

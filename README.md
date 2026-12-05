@@ -1,20 +1,21 @@
 # Rust Dynamic Island
 
-> Bản **v0.10.2**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.11.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
-Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
+Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi ở nút bánh răng ⚙ trong island, hoặc menu khay → Ngôn ngữ).
 
 ## Tính năng
 
 - **Thu gọn:** ở mép trên, island là một notch đen dính liền mép màn hình (hai góc trên cong lõm vào mép). Lúc nghỉ hiện đôi mắt phát sáng (chớp mắt, liếc theo chuột, cười "^ ^" sau mỗi thông báo) cạnh đồng hồ; khi đang phát nhạc thì hiện đồng hồ và sóng nhạc. Đổi kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu trong menu khay → Mắt. Mắt nhắm ngủ khi bạn rời máy hoặc khuya, lim dim khi pin yếu, sáng xanh khi đang sạc.
 - **Trên viên thuốc:** rê chuột khi có nhạc thì hiện nút ⏮ ⏯ ⏭; cuộn chuột để chỉnh âm lượng, giữ Shift khi cuộn để chuyển bài; kéo island ra khỏi mép để mở bảng.
-- **Bấm vào:** nở thành bảng có 7 tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
+- **Bấm vào:** nở thành bảng có 7 tab và nút bánh răng ⚙ ở cuối thanh tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
   - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát kèm ảnh bìa album, **lời bài hát chạy theo nhạc**, thanh tiến độ, nút ⏮ ⏯ ⏭.
   - ☀️ **Thời tiết + lịch:** nhiệt độ, trời, cao/thấp trong ngày, lịch tháng (tuần bắt đầu từ thứ hai).
   - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình (mở trình quay của Snipping Tool), hẹn giờ Pomodoro (25 phút tập trung, 5 phút nghỉ, viên thuốc đếm ngược).
   - 📋 **Lịch sử clipboard:** 7 đoạn chữ copy gần nhất, bấm để copy lại. Chỉ giữ trong RAM, tắt app là mất; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
   - 📁 **Kệ file:** kéo file thả vào island để để tạm, sau đó kéo ra chỗ khác (Explorer, Discord, trình duyệt…). Chỉ lưu đường dẫn, không copy file.
   - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, và **tải được các file trên kệ**. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
+  - ⚙️ **Cài đặt:** đổi ngôn ngữ (English / Tiếng Việt), vị trí (mép trên / taskbar), bật tắt thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình, kiểu mắt và màu mắt, ngay trong island không cần mở menu khay.
   - 🔍 **Hỏi nhanh:** gõ rồi Enter. Trả lời ngay giờ, ngày, phép tính ("(3+4)^2 * 15%", "15% của 200") và đổi tiền ("100 usd", "50k vnd sang yên"); câu khác thì mở tìm kiếm Google trong trình duyệt.
 - **Đang gọi (mic đang được dùng):** island hiện nút mic, bấm để tắt/bật mic, kèm đồng hồ đếm thời gian.
 - **Tự giãn ra khi có hoạt động:**

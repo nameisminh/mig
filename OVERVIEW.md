@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.10.2
+# Tổng quan — Rust Dynamic Island v0.11.0
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Lúc nghỉ (không phát nhạc, kể cả nhạc tạm dừng) notch hiện đôi mắt cạnh đồng hồ: mắt dịu dần theo con trỏ chuột, chớp mỗi 2,5–6,5 giây (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp dài 240 ms theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu (5 màu) chọn ở menu khay → Mắt, lưu ở registry (`EyeStyle`, `EyeColor`). Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -71,6 +71,12 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
    - Bấm vào ô rồi gõ, Enter để hỏi, Esc để thôi. Lúc gõ island tạm nhận bàn phím (bỏ `WS_EX_NOACTIVATE`).
    - Trả lời tại chỗ: giờ, ngày; phép tính (+ - * / ^ %, ngoặc, "của", "x", "÷", dấu phẩy thập phân hoặc phân cách hàng nghìn); đổi tiền (USD, VND, EUR, JPY, KRW, CNY, GBP, THB, SGD, AUD, TWD, hậu tố k / tr).
    - Câu khác: mở tìm kiếm Google trong trình duyệt.
+8. **⚙️ Cài đặt** (nút bánh răng cuối thanh tab)
+   - Ngôn ngữ: English / Tiếng Việt.
+   - Vị trí: mép trên / taskbar (có animation chuyển như nút ở tab Điều khiển nhanh).
+   - Công tắc: hiện thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình.
+   - Kiểu mắt (viên nhộng, tròn, vuông, tắt) và 5 màu mắt.
+   - Trang này và menu khay cùng gọi `apply_setting`, nên đổi ở đâu cũng giống nhau. Chọn màn hình vẫn ở menu khay.
 
 ## 3. Menu khay hệ thống
 
@@ -140,7 +146,7 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 | File | Nội dung |
 |---|---|
 | `src/main.rs` | Cửa sổ, vòng lặp, trạng thái, chuột, animation |
-| `src/panel.rs` | Vẽ bảng 7 tab, Hỏi nhanh, viên thuốc cuộc gọi |
+| `src/panel.rs` | Vẽ bảng 7 tab, trang Cài đặt, Hỏi nhanh, viên thuốc cuộc gọi |
 | `src/draw.rs` | Canvas: hình, chữ, icon |
 | `src/i18n.rs` | Chữ EN / VI, ngày tháng |
 | `src/sys.rs` | Giờ, pin, nhạc, mic/camera |
@@ -184,6 +190,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.11.0**: nút bánh răng mở trang Cài đặt ngay trong island (ngôn ngữ, vị trí, thông báo, khởi động cùng Windows, hiện khi quay màn hình, kiểu và màu mắt).
 - **v0.10.2**: sửa lỗi viên thuốc tự phóng to thu nhỏ liên tục khi để chuột ở đầu viên thuốc.
 - **v0.10.1**: tuỳ chọn cho island hiện trong ảnh chụp / video quay, emoji và biểu tượng trong chữ không còn thành ô vuông.
 - **v0.10.0**: tuỳ chỉnh mắt + chớp mượt, mắt có tâm trạng, Hỏi nhanh, Pomodoro, ảnh bìa album, lời bài hát trên taskbar, cuộn chuột chỉnh âm lượng / chuyển bài, nút nhạc khi rê chuột, kéo để mở, hỗ trợ taskbar sáng.

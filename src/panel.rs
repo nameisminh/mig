@@ -1,4 +1,4 @@
-//! The open island: a tab bar and six small pages, plus the call pill.
+//! The open island: a tab bar with seven small pages and a settings page, plus the call pill.
 //! Every clickable thing is recorded as a hit rect while drawing, so layout lives in one place.
 
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
-pub const TABS: u8 = 7;
+pub const TABS: u8 = 8;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -16,6 +16,8 @@ pub const T_CLIP: u8 = 3;
 pub const T_SHELF: u8 = 4;
 pub const T_PHONE: u8 = 5;
 pub const T_ASK: u8 = 6;
+/// the gear at the end of the tab bar
+pub const T_SETTINGS: u8 = 7;
 
 const PAD: f32 = 22.0;
 const TOP_BAR: f32 = 60.0;
@@ -40,6 +42,7 @@ const IC_TRASH: char = '\u{E74D}';
 const IC_HEADSET: char = '\u{E7F6}';
 const IC_TASKBAR: char = '\u{E7C4}'; // Task View
 const IC_TIMER: char = '\u{E916}'; // Stopwatch
+const IC_GEAR: char = '\u{E713}';
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -66,6 +69,22 @@ pub enum Hit {
     Timer,
     /// switch between the top edge and the taskbar
     Dock,
+    /// a control on the settings page
+    Set(Setting),
+}
+
+/// What a control on the settings page changes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Setting {
+    /// true = Vietnamese
+    Lang(bool),
+    /// true = in the taskbar
+    Dock(bool),
+    Notif,
+    Autostart,
+    Capture,
+    EyeStyle(usize),
+    EyeColor(usize),
 }
 
 impl Hit {
@@ -118,6 +137,8 @@ pub struct Ctx<'a> {
     /// Ask box: typed text, answer, focused (typing)
     pub ask: (&'a str, &'a str, bool),
     pub taskbar: bool,
+    /// settings page: notifications on, start with Windows, shown in captures
+    pub settings: (bool, bool, bool),
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
@@ -137,7 +158,7 @@ fn ic(c: &mut Canvas, code: char, fallback: &str, x: f32, y: f32, px: f32, col: 
 
 pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     // tab bar
-    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M"), (IC_SEARCH, "?")];
+    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_GEAR, "*")];
     let (bx, bw) = (x + PAD, w - 2.0 * PAD);
     let tw = bw / TABS as f32;
     let ty = y + 16.0;
@@ -159,6 +180,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_SHELF => shelf_tab(c, cx, area, a, hits),
         T_PHONE => phone_tab(c, cx, area, a, hits),
         T_ASK => ask_tab(c, cx, area, a, hits),
+        T_SETTINGS => settings_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
 }
@@ -643,4 +665,93 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
     for (i, t) in tips.iter().enumerate() {
         c.text(t, x + 4.0, fy + fh + 74.0 + i as f32 * 22.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
     }
+}
+
+// ---------------------------------------------------------------- settings
+
+fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let vi = i18n::is_vi();
+    let (notif, autostart, capture) = cx.settings;
+    let row_h = 34.0;
+    let right = x + w;
+    let mut ry = y + 2.0;
+    let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
+
+    label(c, tr("Language", "Ngôn ngữ"), ry);
+    segments(c, cx, right, ry + row_h / 2.0, 62.0, &[("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))], Setting::Lang(vi), a, hits);
+    ry += row_h;
+
+    label(c, tr("Position", "Vị trí"), ry);
+    let dock = [(tr("Top edge", "Mép trên"), Setting::Dock(false)), ("Taskbar", Setting::Dock(true))];
+    segments(c, cx, right, ry + row_h / 2.0, 62.0, &dock, Setting::Dock(cx.taskbar), a, hits);
+    ry += row_h;
+
+    for (text, on, set) in [
+        (tr("Show notifications", "Hiện thông báo"), notif, Setting::Notif),
+        (tr("Start with Windows", "Khởi động cùng Windows"), autostart, Setting::Autostart),
+        (tr("Show in screen recordings", "Hiện khi chụp / quay màn hình"), capture, Setting::Capture),
+    ] {
+        label(c, text, ry);
+        switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);
+        ry += row_h;
+    }
+
+    label(c, tr("Eyes", "Mắt"), ry);
+    let names = crate::eyes::style_names();
+    let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
+    segments(c, cx, right, ry + row_h / 2.0, 60.0, &styles, Setting::EyeStyle(crate::eyes::style()), a, hits);
+    ry += row_h;
+
+    label(c, tr("Eye color", "Màu mắt"), ry);
+    let mid = ry + row_h / 2.0;
+    let n = crate::eyes::COLORS.len();
+    for (i, col) in crate::eyes::COLORS.iter().enumerate() {
+        let dx = right - 12.0 - (n - 1 - i) as f32 * 30.0;
+        let set = Setting::EyeColor(i);
+        if crate::eyes::color() == i {
+            c.circle(dx, mid, 11.5, WHITE, a * 0.9);
+            c.circle(dx, mid, 9.5, BLACK, a);
+        } else if cx.hover == Some(Hit::Set(set)) {
+            c.circle(dx, mid, 11.5, WHITE, a * 0.25);
+        }
+        c.circle(dx, mid, 8.0, *col, a);
+        hits.add(dx - 14.0, mid - 14.0, 28.0, 28.0, Hit::Set(set));
+    }
+}
+
+/// A row of choices ending at `right`, each `seg_w` wide; `chosen` is filled.
+fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &[(&str, Setting)], chosen: Setting, a: f32, hits: &mut Hits) {
+    let h = 24.0;
+    let total = seg_w * items.len() as f32;
+    let x0 = right - total;
+    c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.08);
+    for (i, (text, set)) in items.iter().enumerate() {
+        let sx = x0 + seg_w * i as f32;
+        let on = *set == chosen;
+        if on {
+            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.92);
+        } else if cx.hover == Some(Hit::Set(*set)) {
+            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.14);
+        }
+        let t = c.fit(text, 11.0, seg_w - 8.0);
+        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
+        if !on {
+            hits.add(sx, mid - h / 2.0 - 4.0, seg_w, h + 8.0, Hit::Set(*set));
+        }
+    }
+}
+
+/// An on / off switch ending at `right`.
+fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting, a: f32, hits: &mut Hits) {
+    let (w, h) = (38.0, 22.0);
+    let x0 = right - w;
+    let hov = cx.hover == Some(Hit::Set(set));
+    if on {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a);
+    } else {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * if hov { 0.28 } else { 0.18 });
+    }
+    let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
+    c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
+    hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, Hit::Set(set));
 }
