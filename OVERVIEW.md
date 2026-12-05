@@ -101,11 +101,13 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
   - Hiện thông báo
   - Đặt island trong taskbar
   - Hiện trong ảnh chụp và quay màn hình
-  - Mắt: kiểu (viên nhộng, tròn, vuông, tắt) và màu
-  - Màn hình (chỉ hiện khi có nhiều màn hình): chọn island nằm trên màn hình nào
   - Khởi động cùng Windows
+  - Màn hình (chỉ hiện khi có nhiều màn hình): chọn island nằm trên màn hình nào
+  - Mắt: kiểu (viên nhộng, tròn, vuông, tắt) và màu
   - Ngôn ngữ (English / Tiếng Việt)
   - Thoát
+
+Hầu hết các mục này cũng có trong trang **Cài đặt** (nút bánh răng trong island), kèm thêm kích thước, vị trí Trái / Giữa / Phải, khoá vị trí và notch gọn. Riêng chọn màn hình chỉ có ở menu khay.
 
 Cài đặt lưu ở `HKCU\Software\RustDynamicIsland` (giữ tên khoá cũ để không mất cài đặt). Mục khởi động cùng Windows tên `mig` trong khoá Run; lần chạy đầu sau khi đổi tên, app chuyển mục cũ `Dynamic Island` sang tên mới.
 
@@ -129,7 +131,7 @@ Chữ đã ghim trong clipboard được lưu ở registry của máy (HKCU). Cl
 
 ## 5. Giới hạn đã biết
 
-- **Game toàn màn hình độc quyền** (exclusive fullscreen) sẽ che island. Chế độ borderless thì vẫn thấy.
+- **Nhận diện game** dựa vào cửa sổ toàn màn hình, danh sách game của Windows và thư viện Steam. Game dạng cửa sổ không có trong hai danh sách đó thì island vẫn hiện.
 - **Độ sáng** chỉ chỉnh được màn rời có DDC/CI. Màn laptop chưa hỗ trợ.
 - **Lời bài hát** chỉ có khi LRCLIB có bản đồng bộ theo thời gian.
 - **Chưa ký số:** file cài chưa được ký nên Windows SmartScreen sẽ cảnh báo lần đầu.
@@ -140,10 +142,12 @@ Chữ đã ghim trong clipboard được lưu ở registry của máy (HKCU). Cl
               ┌───────────── luồng giao diện (main.rs) ─────────────┐
  sys.rs  ───▶ │ vòng lặp khung hình: DwmFlush khi động, 30 fps cho   │
  audio.rs ──▶ │ sóng nhạc, 60 ms khi nghỉ → lò xo → panel.rs vẽ →    │ ──▶ UpdateLayeredWindow
- notify.rs ─▶ │ tiny-skia canvas → DIB BGRA                          │
+ notify.rs ─▶ │ tiny-skia canvas → DIB BGRA; eyes.rs vẽ đôi mắt       │
  lyrics.rs ─▶ │ chuột: hit-rect ghi lại lúc vẽ                       │
- weather.rs ▶ └──────────────────────────────────────────────────────┘
- controls.rs (DDC), bt.rs (SetupAPI), remote.rs (TCP + WebSocket), shelf.rs (OLE drag-drop)
+ weather.rs ▶ │ ask.rs (Hỏi nhanh), remind.rs (báo thức, nhắc việc)  │
+ taskbar.rs ▶ └──────────────────────────────────────────────────────┘
+ controls.rs (DDC), bt.rs (SetupAPI), monitors.rs (chọn màn hình), update.rs (GitHub),
+ remote.rs (TCP + WebSocket), shelf.rs (OLE drag-drop)
 ```
 
 - **Cửa sổ:** Win32 layered window (`WS_EX_LAYERED | TOPMOST | TOOLWINDOW | NOACTIVATE`). Alpha theo từng pixel, vùng trong suốt click xuyên qua được.
@@ -156,6 +160,8 @@ Chữ đã ghim trong clipboard được lưu ở registry của máy (HKCU). Cl
   - lời bài hát, thời tiết (WinHTTP + serde_json);
   - độ sáng (DDC/CI);
   - pin Bluetooth (SetupAPI, mỗi phút một lần);
+  - vị trí nút taskbar (UI Automation, quét lại khi có hoạt động mới);
+  - kiểm tra bản mới (GitHub, lúc mở app và mỗi 12 giờ);
   - server remote: `std::net` + `tungstenite`, QR bằng `qrcodegen`.
 - **Giao tiếp giữa các luồng:** các luồng gửi sự kiện qua kênh, rồi `PostMessage` đánh thức luồng giao diện.
 
