@@ -1,4 +1,4 @@
-# Tổng quan — Rust Dynamic Island v0.1.0
+# Tổng quan — Rust Dynamic Island v0.2.0
 
 Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình chính. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -20,6 +20,12 @@ Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên 
 | **Ẩn** | App toàn màn hình khác (phim…) hoặc tự ẩn từ khay | — |
 
 Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu lại.
+
+**Kéo sang ngang:** nhấn giữ island đang thu gọn rồi kéo trái/phải. Vị trí lưu ở registry (`IslandX`); kéo gần giữa thì tự hít vào chính giữa.
+
+**Ẩn khỏi ảnh chụp:** island dùng `WDA_EXCLUDEFROMCAPTURE` nên không lọt vào ảnh chụp, video quay hay chia sẻ màn hình.
+
+**Bấm xuyên qua:** giữ Ctrl khi chuột ở trên island (lúc đang thu gọn), island mờ đi và mọi cú bấm đi xuyên xuống cửa sổ phía sau (tab trình duyệt, nút đóng…). Đưa chuột ra khỏi island thì nó hiện lại bình thường.
 
 ## 2. Bảng 6 tab
 
@@ -157,6 +163,9 @@ Biến môi trường để debug:
 
 ## 8. Lịch sử phiên bản
 
+Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
+
+- **v0.2.0**: kéo island sang ngang, giữ Ctrl để bấm xuyên qua, ẩn khỏi ảnh chụp, tab Điều khiển nhanh dạng lưới nút, sửa lỗi độ sáng.
 - **v0.1.0**:
   - bảng 6 tab: lời bài hát, thời tiết + lịch, điều khiển nhanh, clipboard, kệ file, remote điện thoại;
   - viên thuốc cuộc gọi;

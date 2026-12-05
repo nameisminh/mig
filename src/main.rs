@@ -196,6 +196,7 @@ struct App {
     press: Option<(Hit, (f32, f32))>, // what the left button went down on
     dragging: Option<Hit>,            // slider being dragged
     vol_drag: Option<f32>,
+    slider: Option<Hit>, // slider shown on the controls tab
     dirty: bool,
     last_render: Instant,
     last_key: String,
@@ -208,6 +209,9 @@ struct App {
     fs_game: bool, // the full-screen app is not a browser / video player
     stats_on: bool,
     click_through: bool,
+    peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
+    offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
+    moving: Option<(i32, f32, bool)>, // dragging the island: start cursor x (screen), start offset, moved yet
     shown: bool,
     fs_checked: Instant,
     notif_on: Arc<AtomicBool>,
@@ -248,6 +252,13 @@ impl App {
         let Some(m) = self.mouse else { return };
         let Some(r) = self.hits.at(m) else {
             self.press = None;
+            // pressing on the closed island may start dragging it sideways
+            if !self.open {
+                if let Some((cx, _)) = sys::cursor_pos() {
+                    self.moving = Some((cx, self.offset_x, false));
+                    unsafe { SetCapture(self.hwnd) };
+                }
+            }
             return;
         };
         self.press = Some((r.hit, m));
@@ -277,9 +288,25 @@ impl App {
         self.dirty = true;
     }
 
+    fn toggle_slider(&mut self, s: Hit) {
+        self.slider = if self.slider == Some(s) { None } else { Some(s) };
+    }
+
     fn on_move(&mut self, m: (f32, f32)) {
         self.mouse = Some(m);
         self.dirty = true;
+        if let Some((cx0, off0, moved)) = self.moving {
+            let Some((cx, _)) = sys::cursor_pos() else { return };
+            let dx = (cx - cx0) as f32 / self.canvas.scale;
+            if moved || dx.abs() > 6.0 {
+                // snap back to the middle when close to it
+                let off = off0 + dx;
+                self.offset_x = if off.abs() < 16.0 { 0.0 } else { off };
+                self.moving = Some((cx0, off0, true));
+                self.place();
+            }
+            return;
+        }
         if self.dragging.is_some() {
             self.slide(m);
             return;
@@ -296,6 +323,15 @@ impl App {
     }
 
     fn on_up(&mut self) {
+        if let Some((_, _, moved)) = self.moving.take() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            if moved {
+                reg::set_dword(reg::SETTINGS, "IslandX", self.offset_x.round() as i32 as u32);
+                return; // a drag, not a click: don't open
+            }
+        }
         if self.dragging.take().is_some() {
             unsafe {
                 let _ = ReleaseCapture();
@@ -328,7 +364,12 @@ impl App {
             return;
         }
         match hit.unwrap() {
-            Hit::Tab(t) => self.tab = t,
+            Hit::Tab(t) => {
+                self.tab = t;
+                self.slider = None;
+            }
+            Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
+            Hit::BrightBtn => self.toggle_slider(Hit::Bright),
             Hit::Media(c) => {
                 let _ = self.cmd.send(c);
             }
@@ -524,7 +565,10 @@ impl App {
             }
             let (pw, ph) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
             let r = mi.rcMonitor;
-            let x = r.left + (r.right - r.left - pw) / 2;
+            // keep the open square on the monitor wherever the island was dragged
+            let max_off = (((r.right - r.left) as f32 / scale - SQUARE.0) / 2.0 - 8.0).max(0.0);
+            self.offset_x = self.offset_x.clamp(-max_off, max_off);
+            let x = r.left + (r.right - r.left - pw) / 2 + (self.offset_x * scale).round() as i32;
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, r.top, pw, ph, SWP_NOACTIVATE);
             self.last_key.clear(); // force a redraw
         }
@@ -560,6 +604,29 @@ impl App {
                 let t = WS_EX_TRANSPARENT.0 as isize;
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if on { ex | t } else { ex & !t });
             }
+        }
+    }
+
+    /// Is the global cursor over the island (with `pad` logical px around it)?
+    fn cursor_over(&self, pad: f32) -> bool {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
+        let s = self.canvas.scale;
+        sys::cursor_pos()
+            .map(|(x, y)| ((x - r.left) as f32 / s, (y - r.top) as f32 / s))
+            .is_some_and(|p| self.contains(p, pad))
+    }
+
+    /// Hold Ctrl with the cursor on the closed island: it fades and lets clicks through to
+    /// what is behind it (browser tabs, close buttons) until the cursor moves away.
+    fn update_peek(&mut self) {
+        let peek = self.shown
+            && !self.open
+            && if self.peek { self.cursor_over(12.0) } else { sys::ctrl_down() && self.cursor_over(0.0) };
+        if peek != self.peek {
+            self.peek = peek;
+            self.mouse = None; // no mouse messages reach us while click-through
+            self.dirty = true;
         }
     }
 
@@ -619,7 +686,8 @@ impl App {
             self.take_shot();
         }
         self.set_shown(!self.user_hidden && (!self.fs_hidden || strip) && self.shot_at.is_none());
-        self.set_click_through(strip);
+        self.update_peek();
+        self.set_click_through(strip || self.peek);
         if !self.shown {
             self.open = false;
             self.act = None;
@@ -635,16 +703,8 @@ impl App {
 
         // Click outside the open square closes it (polled globally: those clicks never reach us).
         let down = sys::left_down();
-        if down && !self.was_down && self.open && self.dragging.is_none() {
-            let mut r = RECT::default();
-            unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
-            let s = self.canvas.scale;
-            let over = sys::cursor_pos()
-                .map(|(x, y)| ((x - r.left) as f32 / s, (y - r.top) as f32 / s))
-                .is_some_and(|p| self.contains(p, 2.0));
-            if !over {
-                self.open = false;
-            }
+        if down && !self.was_down && self.open && self.dragging.is_none() && !self.cursor_over(2.0) {
+            self.open = false;
         }
         self.was_down = down;
 
@@ -770,6 +830,7 @@ impl App {
                         audio,
                         volume: self.vol_drag.unwrap_or(audio.level),
                         bright: controls::brightness(),
+                        slider: self.slider,
                         dark: self.dark,
                         clips: &self.clips,
                         shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
@@ -812,7 +873,7 @@ impl App {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: if self.peek { 40 } else { 255 },
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         unsafe {
@@ -1226,6 +1287,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_LBUTTONDOWN => with_app(|a| a.on_down()),
         WM_LBUTTONUP => with_app(|a| a.on_up()),
         WM_CAPTURECHANGED => with_app(|a| {
+            // our own ReleaseCapture in on_up comes here too, after `moving` was taken
+            if a.moving.take().is_some_and(|m| m.2) {
+                reg::set_dword(reg::SETTINGS, "IslandX", a.offset_x.round() as i32 as u32);
+            }
             a.dragging = None;
             a.vol_drag = None;
         }),
@@ -1311,6 +1376,8 @@ fn main() -> windows::core::Result<()> {
             Some(hinst.into()),
             None,
         )?;
+        // keep the island out of screenshots, recordings and screen sharing (Windows 10 2004+)
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let dib_dc = CreateCompatibleDC(None);
         let (dib_bmp, dib_bits) = make_dib(dib_dc, &canvas).ok_or_else(windows::core::Error::from_thread)?;
         SelectObject(dib_dc, dib_bmp.into());
@@ -1350,6 +1417,7 @@ fn main() -> windows::core::Result<()> {
             press: None,
             dragging: None,
             vol_drag: None,
+            slider: None,
             dirty: true,
             last_render: Instant::now(),
             last_key: String::new(),
@@ -1362,6 +1430,9 @@ fn main() -> windows::core::Result<()> {
             fs_game: false,
             stats_on: reg::get_bool("GameStats", true),
             click_through: false,
+            peek: false,
+            offset_x: reg::get_dword(reg::SETTINGS, "IslandX").map(|v| v as i32 as f32).unwrap_or(0.0),
+            moving: None,
             shown: false,
             fs_checked: Instant::now() - Duration::from_secs(1),
             notif_on,

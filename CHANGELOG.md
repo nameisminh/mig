@@ -1,0 +1,90 @@
+# Có gì mới
+
+Từng phiên bản của Rust Dynamic Island cho Windows. Bản mới nhất ở trên cùng.
+
+Mỗi thay đổi có một nhãn:
+
+- **Mới:** tính năng mới.
+- **Cải thiện:** tính năng cũ dùng tốt hơn.
+- **Sửa lỗi:** sửa một lỗi.
+
+---
+
+## Phiên bản 0.2.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Kéo island sang ngang, giữ Ctrl để bấm xuyên qua, ẩn khỏi ảnh chụp, tab Điều khiển nhanh gọn hơn, và chỉnh độ sáng không còn bị rớt lệnh.
+
+- **Mới · Kéo island sang ngang**
+  Nhấn giữ viên thuốc rồi kéo dọc mép trên nếu nó che tab hay nút của ứng dụng khác. Vị trí được nhớ sau khi khởi động lại; thả gần giữa sẽ tự về giữa.
+
+- **Mới · Giữ Ctrl để bấm xuyên qua**
+  Đưa chuột lên island rồi giữ Ctrl: island mờ đi và mọi cú bấm đi xuống cửa sổ phía sau, như tab trình duyệt hay nút đóng. Đưa chuột ra chỗ khác thì island hiện lại.
+
+- **Mới · Không lọt vào ảnh chụp và chia sẻ màn hình**
+  Island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên). Thứ bạn gửi đi chỉ có nội dung của bạn.
+
+- **Cải thiện · Tab Điều khiển nhanh gọn hơn**
+  Âm lượng và Độ sáng giờ là nút tròn, xếp chung lưới với Mic, Tối, Chụp, Quay. Bấm vào nút thì thanh kéo mới hiện ra, bấm lại thì ẩn. Lưới còn chỗ trống cho các nút sau này.
+
+- **Sửa lỗi · Màn hình tối đi sau khi kéo thanh độ sáng**
+  Kéo nhanh thanh độ sáng có thể làm màn hình bỏ lỡ lệnh cuối, nên màn hình tối hơn số % đang hiện. Giờ các lệnh được gửi cách nhau và island kiểm tra lại giá trị sau khi bạn thả chuột.
+
+- **Sửa lỗi · Thanh độ sáng biến mất**
+  Một lần đọc độ sáng lỗi không còn làm thanh độ sáng đổi thành dòng "Màn hình không hỗ trợ chỉnh sáng".
+
+---
+
+## Phiên bản 0.1.0
+
+**5 tháng 12, 2026**
+
+Bấm vào island để mở bảng 6 tab: nhạc có lời, thời tiết và lịch, điều khiển nhanh, clipboard, kệ file, điện thoại làm remote.
+
+- **Mới · Bảng 6 tab**
+  Bấm vào island để mở bảng có các tab Chính, Thời tiết, Điều khiển nhanh, Clipboard, Kệ file và Điện thoại. Bấm ra ngoài thì thu lại.
+
+- **Mới · Lời bài hát**
+  Lời bài hát đồng bộ chạy theo nhạc ở tab Chính, lấy từ LRCLIB.
+
+- **Mới · Thời tiết và lịch**
+  Nhiệt độ, trời, cao và thấp trong ngày theo thành phố của bạn, cùng lịch tháng bắt đầu từ thứ hai.
+
+- **Mới · Điều khiển nhanh**
+  Âm lượng, độ sáng màn hình rời (DDC/CI), tắt mic, chế độ tối, chụp màn hình và quay màn hình.
+
+- **Mới · Lịch sử clipboard**
+  7 đoạn chữ copy gần nhất, bấm để copy lại. Chỉ giữ trong RAM và bỏ qua nội dung của trình quản lý mật khẩu.
+
+- **Mới · Kệ file**
+  Thả file vào island để giữ tạm, rồi kéo ra Explorer, Discord hay trình duyệt.
+
+- **Mới · Điện thoại làm remote**
+  Quét QR khi chung Wi‑Fi: bàn di chuột, ô gõ chữ có tiếng Việt, phím tắt, nút nhạc, và tải file trên kệ.
+
+- **Mới · Viên thuốc cuộc gọi**
+  Khi có app dùng mic, island hiện nút tắt mic và thời gian đã gọi.
+
+- **Mới · Thanh thông số khi chơi game**
+  Khi chơi game toàn màn hình, island thu thành thanh nhỏ hiện % CPU, GPU, RAM, chuột bấm xuyên qua được.
+
+- **Mới · Tiếng Anh và tiếng Việt**
+  Mặc định theo ngôn ngữ Windows, đổi trong menu khay.
+
+---
+
+## Phiên bản 0.1.0-alpha.1
+
+**5 tháng 12, 2026**
+
+Phiên bản đầu tiên cho Windows.
+
+- **Mới · Island ở mép trên màn hình**
+  Viên thuốc đen hiện đồng hồ và sóng nhạc, giãn ra bằng chuyển động lò xo.
+
+- **Mới · Tự giãn ra khi có hoạt động**
+  Âm lượng, đổi loa hoặc tai nghe, USB, sạc, Caps Lock, đổi bàn phím, thông báo Windows, và V/E của MingKey.
+
+- **Mới · Icon khay và bộ cài**
+  Bấm trái để ẩn hoặc hiện island, bấm phải để mở menu. Bộ cài không cần quyền admin.

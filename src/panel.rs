@@ -42,7 +42,9 @@ pub enum Hit {
     Media(MediaCmd),
     Volume,
     VolumeMute,
+    VolumeBtn,
     Bright,
+    BrightBtn,
     MicMute,
     Dark,
     Shot,
@@ -97,6 +99,8 @@ pub struct Ctx<'a> {
     pub audio: audio::State,
     pub volume: f32,
     pub bright: Option<f32>,
+    /// Which slider (Hit::Volume / Hit::Bright) is shown on the controls tab.
+    pub slider: Option<Hit>,
     pub dark: bool,
     pub clips: &'a [String],
     pub shelf: Vec<shelf::Item>,
@@ -260,67 +264,85 @@ fn slider(c: &mut Canvas, cx: &Ctx, x: f32, y: f32, w: f32, v: f32, hit: Hit, a:
     hits.add(x - 6.0, y - 14.0, w + 12.0, 28.0, hit);
 }
 
-fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    let (sx, sw) = (x + 36.0, w - 36.0 - 44.0);
-    // volume
-    let vy = y + 18.0;
+fn pct(v: f32) -> String {
+    format!("{}%", (v * 100.0).round() as u32)
+}
+
+fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let muted = cx.audio.muted;
-    if cx.hover == Some(Hit::VolumeMute) {
-        c.circle(x + 12.0, vy, 16.0, WHITE, a * 0.12);
-    }
-    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", x + 12.0, vy, 16.0, if muted { RED } else { WHITE }, a);
-    hits.add(x - 6.0, vy - 16.0, 36.0, 32.0, Hit::VolumeMute);
-    slider(c, cx, sx, vy, sw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
-    let pct = if muted { tr("Muted", "Tắt").to_string() } else { format!("{}%", (cx.volume * 100.0).round() as u32) };
-    c.text(&pct, x + w, vy, 12.0, 1.0, 0.5, WHITE, a * 0.7);
-
-    // brightness
-    let by = y + 62.0;
-    ic(c, IC_SUN, "B", x + 12.0, by, 16.0, WHITE, a);
-    match cx.bright {
-        Some(b) => {
-            slider(c, cx, sx, by, sw, b, Hit::Bright, a, hits);
-            c.text(&format!("{}%", (b * 100.0).round() as u32), x + w, by, 12.0, 1.0, 0.5, WHITE, a * 0.7);
-        }
-        None => {
-            let t = tr("Monitor has no DDC/CI brightness", "Màn hình không hỗ trợ chỉnh sáng");
-            c.text(t, sx, by, 12.0, 0.0, 0.5, WHITE, a * 0.4);
-        }
-    }
-
-    // round buttons
     let mic_muted = cx.audio.mic_muted;
-    let btns: [(Hit, char, &str, &str, bool, Rgb); 4] = [
+    let vol_label = if muted { tr("Muted", "Tắt tiếng").to_string() } else { pct(cx.volume) };
+    let bright_label = cx.bright.map(pct).unwrap_or_else(|| tr("Brightness", "Độ sáng").into());
+
+    // a grid of round buttons, 4 per row; free cells are room for more controls
+    let btns: [(Hit, char, &str, String, bool, Rgb); 6] = [
+        (Hit::VolumeBtn, if muted { IC_MUTE } else { IC_VOL }, "V", vol_label, cx.slider == Some(Hit::Volume), WHITE),
+        (Hit::BrightBtn, IC_SUN, "B", bright_label, cx.slider == Some(Hit::Bright), WHITE),
         (
             Hit::MicMute,
             if mic_muted == Some(true) { IC_MIC_OFF } else { IC_MIC },
             "M",
-            tr("Mic", "Mic"),
+            if mic_muted.is_none() { tr("No mic", "Không có mic") } else { tr("Mic", "Mic") }.into(),
             mic_muted == Some(true),
             RED,
         ),
-        (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối"), cx.dark, [94, 92, 230]),
-        (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp"), false, WHITE),
-        (Hit::Record, IC_RECORD, "R", tr("Record", "Quay"), false, WHITE),
+        (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối").into(), cx.dark, [94, 92, 230]),
+        (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp").into(), false, WHITE),
+        (Hit::Record, IC_RECORD, "R", tr("Record", "Quay").into(), false, WHITE),
     ];
-    let size = 60.0;
-    let gap = (w - size * 4.0) / 3.0;
-    let ty = y + 112.0;
+    let size = 56.0;
+    let col_w = w / 4.0;
     for (i, (hit, code, fb, label, on, col)) in btns.iter().enumerate() {
-        let bx = x + i as f32 * (size + gap);
+        let (r, k) = (i / 4, i % 4);
+        let bx = x + col_w * k as f32 + (col_w - size) / 2.0;
+        let by = y + 4.0 + r as f32 * 88.0;
         let hov = cx.hover == Some(*hit);
         let bg = if *on { *col } else { WHITE };
         let alpha = if *on { 0.95 } else if hov { 0.22 } else { 0.13 };
-        c.rrect(bx, ty, size, size, 18.0, bg, a * alpha);
+        c.rrect(bx, by, size, size, 18.0, bg, a * alpha);
         let fg = if *on && *col == WHITE { BLACK } else { WHITE };
-        let fg = if *hit == Hit::Record { RED } else { fg };
-        ic(c, *code, fb, bx + size / 2.0, ty + size / 2.0, 20.0, fg, a);
-        c.text(label, bx + size / 2.0, ty + size + 14.0, 11.0, 0.5, 0.5, WHITE, a * 0.65);
-        hits.add(bx, ty, size, size, *hit);
+        let fg = match hit {
+            Hit::Record => RED,
+            Hit::VolumeBtn if muted => RED,
+            _ => fg,
+        };
+        let dim = if *hit == Hit::MicMute && mic_muted.is_none() { 0.4 } else { 1.0 };
+        ic(c, *code, fb, bx + size / 2.0, by + size / 2.0, 20.0, fg, a * dim);
+        let label = c.fit(label, 11.0, col_w - 4.0);
+        c.text(&label, bx + size / 2.0, by + size + 14.0, 11.0, 0.5, 0.5, WHITE, a * 0.65);
+        hits.add(bx, by, size, size, *hit);
     }
-    if mic_muted.is_none() {
-        // no microphone: the mic button does nothing, say so quietly
-        c.text(tr("No microphone", "Không có mic"), x, ty + size + 34.0, 11.0, 0.0, 0.5, WHITE, a * 0.35);
+
+    // the slider of the opened button, at the bottom
+    let Some(open) = cx.slider else { return };
+    let (sh, sy) = (44.0, y + h - 50.0);
+    c.rrect(x, sy, w, sh, sh / 2.0, WHITE, a * 0.08);
+    let (mid, ix) = (sy + sh / 2.0, x + 24.0);
+    let (sx, sw) = (x + 48.0, w - 48.0 - 58.0);
+    match open {
+        Hit::Volume => {
+            if cx.hover == Some(Hit::VolumeMute) {
+                c.circle(ix, mid, 16.0, WHITE, a * 0.12);
+            }
+            ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", ix, mid, 16.0, if muted { RED } else { WHITE }, a);
+            hits.add(ix - 18.0, sy, 36.0, sh, Hit::VolumeMute);
+            slider(c, cx, sx, mid, sw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
+            let t = if muted { tr("Muted", "Tắt").to_string() } else { pct(cx.volume) };
+            c.text(&t, x + w - 18.0, mid, 12.0, 1.0, 0.5, WHITE, a * 0.7);
+        }
+        _ => {
+            ic(c, IC_SUN, "B", ix, mid, 16.0, WHITE, a);
+            match cx.bright {
+                Some(b) => {
+                    slider(c, cx, sx, mid, sw, b, Hit::Bright, a, hits);
+                    c.text(&pct(b), x + w - 18.0, mid, 12.0, 1.0, 0.5, WHITE, a * 0.7);
+                }
+                None => {
+                    let t = tr("Monitor has no DDC/CI brightness", "Màn hình không hỗ trợ chỉnh sáng");
+                    c.text(t, sx, mid, 12.0, 0.0, 0.5, WHITE, a * 0.4);
+                }
+            }
+        }
     }
 }
 

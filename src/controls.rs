@@ -36,41 +36,74 @@ pub fn set_brightness(v: f32) {
     }
 }
 
+/// Monitors drop DDC/CI commands that arrive too close together (the spec asks for ~50 ms).
+const DDC_GAP: Duration = Duration::from_millis(80);
+
+/// (min, current, max) brightness of the primary monitor.
+fn read_brightness() -> Option<(u32, u32, u32)> {
+    with_monitor(|m| unsafe {
+        let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
+        (GetMonitorBrightness(m, &mut lo, &mut cur, &mut hi) != 0 && hi > lo).then_some((lo, cur, hi))
+    })
+    .flatten()
+}
+
+fn write_brightness(target: u32) {
+    with_monitor(|m| unsafe { SetMonitorBrightness(m, target) });
+}
+
 /// DDC/CI is slow (tens of ms per call), so it lives on its own thread.
 pub fn spawn_brightness() {
     let (tx, rx) = channel::<f32>();
     let _ = BRIGHT_TX.set(tx);
     std::thread::spawn(move || {
+        let mut range: Option<(u32, u32)> = None;
         let mut since_read = Duration::MAX;
         loop {
             if since_read >= Duration::from_secs(30) {
-                let v = with_monitor(|m| unsafe {
-                    let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
-                    if GetMonitorBrightness(m, &mut lo, &mut cur, &mut hi) != 0 && hi > lo {
-                        Some((cur - lo) as f32 / (hi - lo) as f32)
-                    } else {
-                        None
+                match read_brightness() {
+                    Some((lo, cur, hi)) => {
+                        range = Some((lo, hi));
+                        *BRIGHT.lock().unwrap() = Some((cur.clamp(lo, hi) - lo) as f32 / (hi - lo) as f32);
                     }
-                })
-                .flatten();
-                *BRIGHT.lock().unwrap() = v;
+                    // one failed read on a monitor that worked before is just a flaky bus
+                    None if range.is_none() => *BRIGHT.lock().unwrap() = None,
+                    None => {}
+                }
                 since_read = Duration::ZERO;
             }
-            match rx.recv_timeout(Duration::from_secs(5)) {
-                Ok(mut v) => {
-                    while let Ok(newer) = rx.try_recv() {
-                        v = newer; // only the latest slider position matters
-                    }
-                    with_monitor(|m| unsafe {
-                        let (mut lo, mut cur, mut hi) = (0u32, 0u32, 100u32);
-                        let _ = GetMonitorBrightness(m, &mut lo, &mut cur, &mut hi);
-                        let target = lo + ((hi - lo) as f32 * v).round() as u32;
-                        SetMonitorBrightness(m, target);
-                    });
-                    since_read = Duration::ZERO;
+            let Ok(mut v) = rx.recv_timeout(Duration::from_secs(5)) else {
+                since_read += Duration::from_secs(5);
+                continue;
+            };
+            let (lo, hi) = range.unwrap_or((0, 100));
+            'apply: loop {
+                while let Ok(newer) = rx.try_recv() {
+                    v = newer; // only the latest slider position matters
                 }
-                Err(_) => since_read += Duration::from_secs(5),
+                let target = lo + ((hi - lo) as f32 * v).round() as u32;
+                write_brightness(target);
+                std::thread::sleep(DDC_GAP);
+                // slider settled: make sure the monitor really took the last value
+                for _ in 0..3 {
+                    if let Ok(newer) = rx.try_recv() {
+                        v = newer;
+                        continue 'apply;
+                    }
+                    if matches!(read_brightness(), Some((_, cur, _)) if cur == target) {
+                        break;
+                    }
+                    std::thread::sleep(DDC_GAP);
+                    write_brightness(target);
+                    std::thread::sleep(DDC_GAP);
+                }
+                if let Ok(newer) = rx.try_recv() {
+                    v = newer;
+                    continue 'apply;
+                }
+                break;
             }
+            since_read = Duration::ZERO;
         }
     });
 }

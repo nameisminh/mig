@@ -1,6 +1,6 @@
 # Rust Dynamic Island
 
-> Bản **v0.1.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md).
+> Bản **v0.2.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
@@ -23,6 +23,9 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
   - ⇪ Bật / tắt Caps Lock, đổi ngôn ngữ bàn phím
   - 🔔 Thông báo mới của Windows (Discord, Messenger, Mail…). Tắt được trong menu khay.
   - V/E của bộ gõ [MingKey](https://github.com/nameisminh/mingkey) (khi MingKey gửi tín hiệu `MingKey.Mode`)
+- **Kéo island sang ngang:** nhấn giữ viên thuốc rồi kéo sang trái/phải để nó không che tab trình duyệt. Vị trí được nhớ; kéo lại gần giữa thì nó tự hít vào chính giữa.
+- **Không lọt vào ảnh chụp / quay / chia sẻ màn hình:** island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên).
+- **Bấm xuyên qua island:** giữ **Ctrl** khi chuột đang ở trên island thì nó mờ đi và cho bấm xuyên qua, tiện để đóng tab trình duyệt hay bấm thứ nằm phía sau. Đưa chuột ra chỗ khác thì island hiện lại.
 - **Chấm báo micro (cam) / camera (xanh)** khi có app đang dùng, giống iPhone.
 - **Khi có app toàn màn hình:** island tự ẩn. Riêng khi chơi game, nó thu thành một thanh nhỏ hiện **% CPU, GPU, RAM** (click xuyên qua được, không cản chuột). Không hiện khi xem phim bằng trình duyệt/VLC. Tắt trong menu khay. Không đo được FPS thật vì việc đó cần quyền admin.
 - **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Thanh thông số khi chơi game, Khởi động cùng Windows, Ngôn ngữ, Thoát.
@@ -92,4 +95,4 @@ cargo build --release
 
 ## Góp ý / báo lỗi
 
-Mở [Issue](../../issues) kèm ảnh chụp màn hình, phiên bản Windows và độ phân giải / scale màn hình.
+Mở [Issue](../../issues) kèm ảnh chụp màn hình (island không lọt vào ảnh chụp thường; chạy với `ISLAND_SNAP=<file.png>` để lưu ảnh của island), phiên bản Windows và độ phân giải / scale màn hình.
