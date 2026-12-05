@@ -8,10 +8,10 @@ use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
     GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness,
 };
-use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, GetDC, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
+    DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -19,7 +19,7 @@ use windows::core::w;
 
 // ---------------------------------------------------------------- brightness
 
-/// Current brightness 0..1 of the primary monitor, None if it doesn't support DDC/CI.
+/// Current brightness 0..1 of the island's monitor, None if it doesn't support DDC/CI.
 static BRIGHT: Mutex<Option<f32>> = Mutex::new(None);
 static BRIGHT_TX: OnceLock<Sender<f32>> = OnceLock::new();
 
@@ -110,7 +110,8 @@ pub fn spawn_brightness() {
 
 fn with_monitor<T>(f: impl FnOnce(windows::Win32::Foundation::HANDLE) -> T) -> Option<T> {
     unsafe {
-        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        // brightness of the monitor the island is on
+        let mon = crate::monitors::current();
         let mut n = 0u32;
         GetNumberOfPhysicalMonitorsFromHMONITOR(mon, &mut n).ok()?;
         if n == 0 {

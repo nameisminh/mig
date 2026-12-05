@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.3.0 · Mới nhất
+## Phiên bản 0.4.0 · Mới nhất
+
+**5 tháng 12, 2026**
+
+Pin tai nghe, chuột, bàn phím Bluetooth ngay trên island, chọn màn hình cho island, và bỏ thanh thông số khi chơi game.
+
+- **Mới · Pin thiết bị Bluetooth**
+  Tab Chính hiện pin của tai nghe, chuột, bàn phím Bluetooth đang kết nối, máy yếu nhất đứng đầu. Dưới 20 % thì island nhắc một lần, sạc lại rồi mới nhắc tiếp.
+
+- **Mới · Chọn màn hình cho island**
+  Dùng nhiều màn hình thì vào menu khay → Màn hình để chọn island nằm ở đâu. Thanh độ sáng và việc tự ẩn khi có app toàn màn hình đi theo đúng màn hình đó. Rút màn hình ra thì island về màn hình chính.
+
+- **Cải thiện · Bỏ thanh thông số khi chơi game**
+  Thanh % CPU, GPU, RAM đã được gỡ bỏ. Khi chơi game, island chỉ đơn giản là ẩn hẳn, app nhẹ hơn vì không còn đo thông số chạy nền.
+
+---
+
+## Phiên bản 0.3.0
 
 **5 tháng 12, 2026**
 

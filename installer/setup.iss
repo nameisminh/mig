@@ -3,7 +3,7 @@
 ; Output: installer\Output\DynamicIsland-Setup.exe
 
 #define AppName "Dynamic Island"
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 #define AppExe "rust-dynamic-island.exe"
 
 [Setup]

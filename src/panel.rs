@@ -1,4 +1,4 @@
-//! The open island: a tab bar and six small pages, plus the call pill and the game stats strip.
+//! The open island: a tab bar and six small pages, plus the call pill.
 //! Every clickable thing is recorded as a hit rect while drawing, so layout lives in one place.
 
 use std::sync::Arc;
@@ -35,6 +35,7 @@ const IC_VOL: char = '\u{E767}';
 const IC_MUTE: char = '\u{E74F}';
 const IC_X: char = '\u{E711}';
 const IC_TRASH: char = '\u{E74D}';
+const IC_HEADSET: char = '\u{E7F6}';
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -101,6 +102,8 @@ pub struct Ctx<'a> {
     pub bright: Option<f32>,
     /// Which slider (Hit::Volume / Hit::Bright) is shown on the controls tab.
     pub slider: Option<Hit>,
+    /// Bluetooth devices with a battery level: (name, percent), weakest first.
+    pub bt: Vec<(String, u8)>,
     pub dark: bool,
     pub clips: &'a [String],
     pub shelf: Vec<shelf::Item>,
@@ -157,7 +160,23 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
     }
     crate::draw_dots(c, info, right - 4.0, y + 17.0, a);
     let (yy, mm, dd, dow) = info.ymd;
-    c.text(&i18n::date_line(yy, mm, dd, dow), x, y + 40.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+    let date = i18n::date_line(yy, mm, dd, dow);
+    c.text(&date, x, y + 40.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+
+    // Bluetooth battery: the weakest device on the date line, "+N" for the others
+    if let Some((name, pct)) = cx.bt.first() {
+        let col = if *pct < crate::bt::LOW { RED } else { WHITE };
+        let more = if cx.bt.len() > 1 { format!("  +{}", cx.bt.len() - 1) } else { String::new() };
+        let tail = format!("{pct}%{more}");
+        let room = w - c.text_width(&date, 13.0) - c.text_width(&tail, 12.0) - 40.0;
+        let name = c.fit(name, 12.0, room.max(30.0));
+        let ty = y + 48.0;
+        let tw = c.text_width(&tail, 12.0);
+        c.text(&tail, x + w, ty, 12.0, 1.0, 0.5, col, a * 0.85);
+        let nx = x + w - tw - 6.0;
+        c.text(&name, nx, ty, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+        ic(c, IC_HEADSET, "", nx - c.text_width(&name, 12.0) - 10.0, ty, 12.0, WHITE, a * 0.6);
+    }
 
     let Some(m) = &info.media else {
         c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, y + 150.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
@@ -507,7 +526,7 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     c.text(&note, x, y + h - 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
 }
 
-// ---------------------------------------------------------------- call pill + stats strip
+// ---------------------------------------------------------------- call pill
 
 /// Collapsed island while the microphone is in use: mic button (mute) + call timer.
 pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
@@ -523,25 +542,4 @@ pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, (x, y, w, h): (f32, f32, f
     c.text(label, x + 42.0, cy, 12.0, 0.0, 0.5, WHITE, a * 0.6);
     let t = format!("{}:{:02}", secs / 60, secs % 60);
     c.text(&t, x + w - 18.0, cy, 13.0, 1.0, 0.5, col, a);
-}
-
-/// Slim click-through strip shown over full-screen games.
-pub fn draw_strip(c: &mut Canvas, s: Option<crate::stats::Stats>, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
-    let cy = y + h / 2.0;
-    let Some(s) = s else {
-        c.text("…", x + w / 2.0, cy, 11.0, 0.5, 0.5, WHITE, a * 0.6);
-        return;
-    };
-    let mut parts: Vec<(&str, f32)> = vec![("CPU", s.cpu)];
-    if let Some(g) = s.gpu {
-        parts.push(("GPU", g));
-    }
-    parts.push(("RAM", s.ram));
-    let seg = (w - 20.0) / parts.len() as f32;
-    for (i, (name, v)) in parts.iter().enumerate() {
-        let sx = x + 10.0 + seg * i as f32 + seg / 2.0;
-        let col = if *v > 0.9 { RED } else if *v > 0.7 { MIC_ORANGE } else { GREEN };
-        c.text(name, sx - 3.0, cy, 10.0, 1.0, 0.5, WHITE, a * 0.55);
-        c.text(&format!("{}%", (v * 100.0).round() as u32), sx + 1.0, cy, 11.0, 0.0, 0.5, col, a);
-    }
 }

@@ -1,6 +1,6 @@
 # Rust Dynamic Island
 
-> Bản **v0.3.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.4.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi trong menu khay → Ngôn ngữ).
 
@@ -27,9 +27,11 @@ Một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm 
 - **Không lọt vào ảnh chụp / quay / chia sẻ màn hình:** island bị loại khỏi ảnh chụp màn hình, video quay và buổi chia sẻ màn hình (Windows 10 2004 trở lên).
 - **Bấm xuyên qua island:** giữ **Ctrl** khi chuột đang ở trên island thì nó mờ đi và cho bấm xuyên qua, tiện để đóng tab trình duyệt hay bấm thứ nằm phía sau. Đưa chuột ra chỗ khác thì island hiện lại.
 - **Chấm báo micro (cam) / camera (xanh)** khi có app đang dùng, giống iPhone.
-- **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại. Muốn xem **% CPU, GPU, RAM** khi chơi thì bật "Hiện thanh CPU/GPU khi chơi game" trong menu khay (thanh này click xuyên qua được). Không đo được FPS thật vì việc đó cần quyền admin.
+- **Pin thiết bị Bluetooth:** tab Chính hiện pin của tai nghe, chuột, bàn phím Bluetooth đang kết nối (máy yếu nhất đứng đầu). Dưới 20 % thì island nhắc một lần.
+- **Chọn màn hình:** dùng nhiều màn hình thì chọn island nằm trên màn hình nào trong menu khay → Màn hình. Độ sáng và tự ẩn toàn màn hình theo đúng màn hình đó.
+- **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại.
 - **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn.
-- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Hiện thanh CPU/GPU khi chơi game, Khởi động cùng Windows, Ngôn ngữ, Thoát.
+- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
 - Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
 
 ## Quyền riêng tư
@@ -81,7 +83,7 @@ cargo build --release
 | `src/tray.rs` | Icon khay và menu |
 | `src/reg.rs` | Cài đặt, khởi động cùng Windows, đọc trạng thái micro/camera |
 | `src/events.rs` | Sự kiện từ các luồng nền sang giao diện |
-| `src/panel.rs` | Bảng 6 tab, viên thuốc cuộc gọi, thanh thông số game |
+| `src/panel.rs` | Bảng 6 tab, viên thuốc cuộc gọi |
 | `src/i18n.rs` | Chữ tiếng Anh / tiếng Việt |
 | `src/lyrics.rs` | Lời bài hát (LRCLIB) |
 | `src/weather.rs` | Thời tiết (Open-Meteo) |
@@ -91,7 +93,8 @@ cargo build --release
 | `src/controls.rs` | Độ sáng, chế độ tối, chụp / quay màn hình |
 | `src/remote.rs` | Web server cho điện thoại (trang, WebSocket, tải file) |
 | `src/input.rs` | Giả lập chuột / phím (SendInput) |
-| `src/stats.rs` | % CPU, GPU, RAM |
+| `src/bt.rs` | Pin thiết bị Bluetooth |
+| `src/monitors.rs` | Chọn màn hình cho island |
 | `installer/setup.iss` | Script bộ cài Inno Setup |
 
 ## Góp ý / báo lỗi

@@ -20,6 +20,10 @@ pub enum Event {
     Phone(bool),
     /// screenshot finished (saved or copied)
     Screenshot(bool),
+    /// a Bluetooth device's battery dropped below bt::LOW
+    BtLow { name: String, percent: u8 },
+    /// background data changed: just redraw
+    Redraw,
 }
 
 static TX: OnceLock<Sender<Event>> = OnceLock::new();

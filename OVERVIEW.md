@@ -1,6 +1,6 @@
-# Tổng quan — Rust Dynamic Island v0.3.0
+# Tổng quan — Rust Dynamic Island v0.4.0
 
-Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình chính. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
+Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên thuốc màu đen nằm giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn). Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
 - **Nhẹ:** khoảng 40 MB RAM, gần như 0% CPU khi nghỉ. Không dùng GPU, không dùng thư viện giao diện.
 - **Hai ngôn ngữ:** English và Tiếng Việt. Mặc định theo ngôn ngữ Windows, đổi trong menu khay → Ngôn ngữ.
@@ -14,10 +14,9 @@ Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust. Một viên 
 |---|---|---|
 | **Viên thuốc** | Bình thường | Đồng hồ; khi có nhạc thì thêm sóng nhạc; chấm cam (mic) / xanh (camera) khi có app đang dùng |
 | **Cuộc gọi** | Có app đang dùng mic | Nút mic (bấm để tắt/bật mic) + thời gian đã gọi |
-| **Hoạt động** | Vài giây sau một sự kiện | Âm lượng, đổi loa/tai nghe, cắm/rút USB, cắm/rút sạc, Caps Lock, đổi bàn phím, thông báo Windows, V/E của MingKey, ảnh chụp màn hình, điện thoại kết nối |
+| **Hoạt động** | Vài giây sau một sự kiện | Âm lượng, đổi loa/tai nghe, cắm/rút USB, cắm/rút sạc, Caps Lock, đổi bàn phím, thông báo Windows, V/E của MingKey, ảnh chụp màn hình, điện thoại kết nối, pin Bluetooth yếu |
 | **Bảng 6 tab** | Bấm vào island | Xem mục 2 |
 | **Ẩn** | Đang chơi game (toàn màn hình, hoặc game dạng cửa sổ có trong danh sách game của Windows / thư viện Steam), app toàn màn hình khác (phim…), hoặc tự ẩn từ khay | — |
-| **Thanh thông số** | Đang chơi game và đã bật "Hiện thanh CPU/GPU khi chơi game" trong khay | % CPU, GPU, RAM; chuột click xuyên qua |
 
 Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu lại.
 
@@ -31,6 +30,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 
 1. **🏠 Chính**
    - Giờ, ngày, % pin (laptop).
+   - Pin thiết bị Bluetooth (tai nghe, chuột, bàn phím): máy yếu nhất hiện cạnh ngày, kèm "+N" nếu còn máy khác. Dưới 20 % thì chữ đỏ và island nhắc một lần.
    - Bài đang phát, lời bài hát chạy theo nhạc, thanh tiến độ.
    - Nút ⏮ ⏯ ⏭. Chạy với mọi app phát nhạc có báo cho Windows: Spotify, trình duyệt, YouTube Music…
 2. **☀️ Thời tiết + lịch**
@@ -66,7 +66,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 - **Bấm phải:** mở menu gồm
   - Ẩn island
   - Hiện thông báo
-  - Hiện thanh CPU/GPU khi chơi game (tắt sẵn: khi chơi game island ẩn hẳn)
+  - Màn hình (chỉ hiện khi có nhiều màn hình): chọn island nằm trên màn hình nào
   - Khởi động cùng Windows
   - Ngôn ngữ (English / Tiếng Việt)
   - Thoát
@@ -90,11 +90,9 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 
 ## 5. Giới hạn đã biết
 
-- **Không có FPS thật** trong game. Muốn đo cần quyền admin và theo dõi ETW, nên chỉ hiện CPU / GPU / RAM.
 - **Game toàn màn hình độc quyền** (exclusive fullscreen) sẽ che island. Chế độ borderless thì vẫn thấy.
 - **Độ sáng** chỉ chỉnh được màn rời có DDC/CI. Màn laptop chưa hỗ trợ.
 - **Lời bài hát** chỉ có khi LRCLIB có bản đồng bộ theo thời gian.
-- **Chỉ màn hình chính:** island chỉ hiện trên màn hình chính.
 - **Chưa ký số:** file cài chưa được ký nên Windows SmartScreen sẽ cảnh báo lần đầu.
 
 ## 6. Kiến trúc
@@ -106,7 +104,7 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
  notify.rs ─▶ │ tiny-skia canvas → DIB BGRA                          │
  lyrics.rs ─▶ │ chuột: hit-rect ghi lại lúc vẽ                       │
  weather.rs ▶ └──────────────────────────────────────────────────────┘
- controls.rs (DDC), stats.rs (PDH), remote.rs (TCP + WebSocket), shelf.rs (OLE drag-drop)
+ controls.rs (DDC), bt.rs (SetupAPI), remote.rs (TCP + WebSocket), shelf.rs (OLE drag-drop)
 ```
 
 - **Cửa sổ:** Win32 layered window (`WS_EX_LAYERED | TOPMOST | TOOLWINDOW | NOACTIVATE`). Alpha theo từng pixel, vùng trong suốt click xuyên qua được.
@@ -118,14 +116,14 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
   - thông báo (UserNotificationListener);
   - lời bài hát, thời tiết (WinHTTP + serde_json);
   - độ sáng (DDC/CI);
-  - thông số game (GetSystemTimes + PDH);
+  - pin Bluetooth (SetupAPI, mỗi phút một lần);
   - server remote: `std::net` + `tungstenite`, QR bằng `qrcodegen`.
 - **Giao tiếp giữa các luồng:** các luồng gửi sự kiện qua kênh, rồi `PostMessage` đánh thức luồng giao diện.
 
 | File | Nội dung |
 |---|---|
 | `src/main.rs` | Cửa sổ, vòng lặp, trạng thái, chuột, animation |
-| `src/panel.rs` | Vẽ bảng 6 tab, viên thuốc cuộc gọi, thanh thông số |
+| `src/panel.rs` | Vẽ bảng 6 tab, viên thuốc cuộc gọi |
 | `src/draw.rs` | Canvas: hình, chữ, icon |
 | `src/i18n.rs` | Chữ EN / VI, ngày tháng |
 | `src/sys.rs` | Giờ, pin, nhạc, mic/camera |
@@ -139,7 +137,8 @@ Clipboard và kệ file không bao giờ rời khỏi máy, trừ khi bạn tự
 | `src/controls.rs` | Độ sáng, chế độ tối, chụp / quay màn hình |
 | `src/remote.rs` | Server + trang web cho điện thoại |
 | `src/input.rs` | Giả lập chuột / phím (SendInput) |
-| `src/stats.rs` | CPU / GPU / RAM |
+| `src/bt.rs` | Pin thiết bị Bluetooth |
+| `src/monitors.rs` | Chọn màn hình cho island |
 | `src/tray.rs` | Icon khay + menu |
 | `src/reg.rs` | Registry: cài đặt, khởi động cùng Windows, mic/camera |
 | `src/events.rs` | Sự kiện giữa các luồng, log debug |
@@ -165,6 +164,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.4.0**: pin thiết bị Bluetooth, chọn màn hình, bỏ thanh thông số CPU/GPU/RAM.
 - **v0.3.0**: tự ẩn khi chơi game, nhận cả game dạng cửa sổ; thanh CPU/GPU thành tuỳ chọn.
 - **v0.2.0**: kéo island sang ngang, giữ Ctrl để bấm xuyên qua, ẩn khỏi ảnh chụp, tab Điều khiển nhanh dạng lưới nút, sửa lỗi độ sáng.
 - **v0.1.0**:

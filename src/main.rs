@@ -4,6 +4,7 @@
 //! so it needs no GPU driver and stays very light on RAM.
 
 mod audio;
+mod bt;
 mod clip;
 mod controls;
 mod draw;
@@ -11,13 +12,13 @@ mod events;
 mod i18n;
 mod input;
 mod lyrics;
+mod monitors;
 mod net;
 mod notify;
 mod panel;
 mod reg;
 mod remote;
 mod shelf;
-mod stats;
 mod sys;
 mod tray;
 mod weather;
@@ -37,8 +38,8 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC,
+    MONITORINFO, MonitorFromWindow, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
@@ -65,7 +66,6 @@ const PILL_IDLE_W: f32 = 120.0;
 const PILL_MUSIC_W: f32 = 190.0;
 const PILL_CALL_W: f32 = 210.0;
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
-const STRIP: (f32, f32) = (230.0, 24.0);
 const SQUARE: (f32, f32) = (340.0, 330.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
@@ -144,7 +144,6 @@ impl Act {
 enum View {
     Pill,
     Call,
-    Strip,
     Square,
     Act(u8),
 }
@@ -209,7 +208,6 @@ struct App {
     fs_game: bool, // a game is in front (full screen, or a known game in a window)
     games: Vec<String>, // exe paths Windows lists as games, refreshed every minute
     games_at: Instant,
-    stats_on: bool,
     click_through: bool,
     peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
     offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
@@ -476,6 +474,13 @@ impl App {
                 state: if ok { tr("Saved + copied", "Đã lưu + copy") } else { tr("Failed", "Lỗi") }.into(),
                 on: ok,
             }),
+            Event::BtLow { name, percent } => self.show(Act::Info {
+                icon: '\u{E851}', // battery almost empty
+                label: name,
+                state: format!("{} · {percent}%", tr("Low battery", "Pin yếu")),
+                on: false,
+            }),
+            Event::Redraw => {}
         }
     }
 
@@ -546,10 +551,10 @@ impl App {
         });
     }
 
-    /// Put the window at the top-center of the primary monitor, at that monitor's DPI.
+    /// Put the window at the top of the chosen monitor (primary by default), at that monitor's DPI.
     fn place(&mut self) {
         unsafe {
-            let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            let mon = monitors::pick();
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(mon, &mut mi);
             let (mut dx, mut dy) = (96u32, 96u32);
@@ -590,9 +595,7 @@ impl App {
         let exe = foreground_exe().unwrap_or_default();
         // full screen and not a browser / video player, or a known game even in a window
         self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || (!exe.is_empty() && is_known_game(&exe, &self.games));
-        self.fs_hidden |= self.fs_game;
-        stats::set_active(self.fs_game && self.stats_on && !self.user_hidden);
-    }
+        self.fs_hidden |= self.fs_game;    }
 
     fn set_shown(&mut self, show: bool) {
         if show != self.shown {
@@ -689,22 +692,17 @@ impl App {
         }
         self.poll_keys();
         self.check_fullscreen();
-        let strip = self.fs_game && self.stats_on;
         if self.shot_at.is_some_and(|t| Instant::now() >= t) {
             self.shot_at = None;
             self.take_shot();
         }
-        self.set_shown(!self.user_hidden && (!self.fs_hidden || strip) && self.shot_at.is_none());
+        self.set_shown(!self.user_hidden && !self.fs_hidden && self.shot_at.is_none());
         self.update_peek();
-        self.set_click_through(strip || self.peek);
+        self.set_click_through(self.peek);
         if !self.shown {
             self.open = false;
             self.act = None;
             return Motion::Still;
-        }
-        if strip {
-            self.open = false;
-            self.act = None;
         }
         if self.act.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
             self.act = None;
@@ -724,9 +722,7 @@ impl App {
             _ => {}
         }
         let dots = info.mic as u8 + info.cam as u8;
-        let (target_view, target) = if strip {
-            (View::Strip, STRIP)
-        } else if self.open {
+        let (target_view, target) = if self.open {
             (View::Square, SQUARE)
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
@@ -769,8 +765,8 @@ impl App {
         let bars_moving = playing && self.view == View::Pill;
 
         // Only redraw when something visible changed. The open panel and the small live views
-        // (call timer, stats) also refresh a few times a second for clocks / lyrics / levels.
-        let live = matches!(self.view, View::Square | View::Call | View::Strip);
+        // (call timer) also refresh a few times a second for clocks / lyrics / levels.
+        let live = matches!(self.view, View::Square | View::Call);
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
             "{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
@@ -827,7 +823,6 @@ impl App {
         if a > 0.01 {
             match view {
                 View::Pill => draw_pill(&mut self.canvas, info, (x, y, w, h), a, t),
-                View::Strip => panel::draw_strip(&mut self.canvas, stats::get(), (x, y, w, h), a),
                 View::Call | View::Square => {
                     let audio = audio::state();
                     let ctx = panel::Ctx {
@@ -840,6 +835,7 @@ impl App {
                         volume: self.vol_drag.unwrap_or(audio.level),
                         bright: controls::brightness(),
                         slider: self.slider,
+                        bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
                         shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
@@ -904,16 +900,13 @@ impl App {
 
     fn tray_menu(&mut self) {
         let notif = self.notif_on.load(Ordering::Relaxed);
-        let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(), stats: self.stats_on };
+        let mons = monitors::list();
+        let st = tray::MenuState { hidden: self.user_hidden, notif, autostart: reg::autostart(), monitors: monitors::menu_items(&mons) };
         match tray::menu(self.hwnd, &st) {
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
             tray::CMD_NOTIF => {
                 self.notif_on.store(!notif, Ordering::Relaxed);
                 reg::set_bool("ShowNotifications", !notif);
-            }
-            tray::CMD_STATS => {
-                self.stats_on = !self.stats_on;
-                reg::set_bool("GameStats", self.stats_on);
             }
             cmd @ (tray::CMD_LANG_EN | tray::CMD_LANG_VI) => {
                 let vi = cmd == tray::CMD_LANG_VI;
@@ -925,6 +918,13 @@ impl App {
             tray::CMD_QUIT => unsafe {
                 let _ = DestroyWindow(self.hwnd);
             },
+            cmd if cmd >= tray::CMD_MON && cmd < tray::CMD_MON + mons.len() => {
+                let m = &mons[cmd - tray::CMD_MON];
+                // the primary is saved as 0 so the island follows it if the primary changes
+                monitors::choose(if m.primary { 0 } else { m.num });
+                self.open = false;
+                self.place();
+            }
             _ => {}
         }
         self.dirty = true;
@@ -1117,7 +1117,7 @@ fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32) {
 
 // ---------------------------------------------------------------- win32 plumbing
 
-/// Browsers and video players go full screen for films: no stats strip over those.
+/// Browsers and video players go full screen for films: those are not games.
 /// Lowercased exe path of the foreground window's process.
 fn foreground_exe() -> Option<String> {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
@@ -1161,12 +1161,13 @@ unsafe fn foreground_is_fullscreen(own: HWND) -> bool {
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
             return false;
         }
-        let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        if MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != primary {
+        // only a full-screen app on the island's own monitor hides it
+        let mon = monitors::current();
+        if MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != mon {
             return false;
         }
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(primary, &mut mi);
+        let _ = GetMonitorInfoW(mon, &mut mi);
         let mut r = RECT::default();
         if GetWindowRect(fg, &mut r).is_err() {
             return false;
@@ -1223,19 +1224,16 @@ fn frame_log(moving: bool) {
     });
 }
 
-/// Debug: with env ISLAND_SNAP=<file.png>, save what the island shows (at most twice a second).
+/// Debug: with env ISLAND_SNAP=<file.png>, save what the island shows after every redraw
+/// (so the file always holds the last frame, also the one an animation settles on).
 fn snap(c: &Canvas) {
     thread_local! {
-        static LAST: RefCell<(Option<String>, Option<Instant>)> = RefCell::new((std::env::var("ISLAND_SNAP").ok(), None));
+        static PATH: Option<String> = std::env::var("ISLAND_SNAP").ok();
     }
-    LAST.with(|l| {
-        let (path, last) = &mut *l.borrow_mut();
-        let Some(path) = path else { return };
-        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
-            return;
+    PATH.with(|p| {
+        if let Some(path) = p {
+            let _ = c.pm.save_png(path);
         }
-        *last = Some(Instant::now());
-        let _ = c.pm.save_png(&*path);
     });
 }
 
@@ -1248,6 +1246,8 @@ fn spawn_demo() {
         let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
         wait(1500);
         loop {
+            events::emit(Event::BtLow { name: "WH-1000XM4".into(), percent: 15 });
+            wait(3500);
             for l in [0.3f32, 0.45, 0.6] {
                 events::emit(Event::Volume { level: l, muted: false });
                 wait(250);
@@ -1401,13 +1401,13 @@ fn main() -> windows::core::Result<()> {
         events::set_wake_window(hwnd);
         let (info, cmd) = sys::spawn();
         audio::spawn();
+        bt::spawn();
         let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
         notify::spawn(notif_on.clone());
         spawn_demo();
         let (lyrics, lyrics_tx) = lyrics::spawn();
         let weather = weather::spawn();
         controls::spawn_brightness();
-        stats::spawn();
 
         let app = App {
             hwnd,
@@ -1445,8 +1445,6 @@ fn main() -> windows::core::Result<()> {
             fs_game: false,
             games: Vec::new(),
             games_at: Instant::now() - Duration::from_secs(3600),
-            // in games the island hides by default; the stats strip is opt-in from the tray
-            stats_on: reg::get_bool("GameStats", false),
             click_through: false,
             peek: false,
             offset_x: reg::get_dword(reg::SETTINGS, "IslandX").map(|v| v as i32 as f32).unwrap_or(0.0),

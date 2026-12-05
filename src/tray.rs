@@ -18,13 +18,15 @@ pub const CMD_AUTOSTART: usize = 3;
 pub const CMD_QUIT: usize = 4;
 pub const CMD_LANG_EN: usize = 5;
 pub const CMD_LANG_VI: usize = 6;
-pub const CMD_STATS: usize = 7;
+/// "Display" submenu: CMD_MON + index into MenuState::monitors.
+pub const CMD_MON: usize = 100;
 
 pub struct MenuState {
     pub hidden: bool,
     pub notif: bool,
     pub autostart: bool,
-    pub stats: bool,
+    /// (label, chosen) per monitor
+    pub monitors: Vec<(String, bool)>,
 }
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -65,8 +67,15 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         let Ok(m) = CreatePopupMenu() else { return 0 };
         item(m, MF_STRING, CMD_TOGGLE, if s.hidden { tr("Show island", "Hiện island") } else { tr("Hide island", "Ẩn island") });
         item(m, MF_STRING | check(s.notif), CMD_NOTIF, tr("Show notifications", "Hiện thông báo"));
-        item(m, MF_STRING | check(s.stats), CMD_STATS, tr("Show CPU/GPU bar in games", "Hiện thanh CPU/GPU khi chơi game"));
         item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
+        if s.monitors.len() > 1 {
+            if let Ok(mons) = CreatePopupMenu() {
+                for (i, (label, on)) in s.monitors.iter().enumerate() {
+                    item(mons, MF_STRING | check(*on), CMD_MON + i, label);
+                }
+                let _ = AppendMenuW(m, MF_POPUP, mons.0 as usize, &HSTRING::from(tr("Display", "Màn hình")));
+            }
+        }
         if let Ok(lang) = CreatePopupMenu() {
             item(lang, MF_STRING | check(!is_vi()), CMD_LANG_EN, "English");
             item(lang, MF_STRING | check(is_vi()), CMD_LANG_VI, "Tiếng Việt");
