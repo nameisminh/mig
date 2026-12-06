@@ -30,6 +30,7 @@ mod remind;
 mod remote;
 mod select;
 mod shelf;
+mod spectrum;
 mod sys;
 mod taskbar;
 mod theme;
@@ -862,9 +863,8 @@ impl App {
                 remind::save_break_every(m);
             }
             Hit::Update => {
-                if let Some((_, url)) = update::available() {
-                    controls::open_url(&url);
-                }
+                self.open = false; // the island shows how the download goes
+                update::install();
             }
             Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
             Hit::BrightBtn => self.toggle_slider(Hit::Bright),
@@ -1504,6 +1504,22 @@ impl App {
                     state,
                 });
             }
+            Event::Updating(p) => {
+                let label = tr("Updating mig", "Đang cập nhật mig");
+                match p {
+                    // the installer is running: get out of its way (it starts the new mig)
+                    Some(100) => unsafe {
+                        let _ = DestroyWindow(self.hwnd);
+                    },
+                    Some(p) => self.show(Act::Info { icon: remind::IC_UPDATE, label: label.into(), state: format!("{p}%"), on: true }),
+                    None => self.show(Act::Info {
+                        icon: remind::IC_UPDATE,
+                        label: label.into(),
+                        state: tr("Couldn't download", "Không tải được").into(),
+                        on: false,
+                    }),
+                }
+            }
             Event::Recorded(path) => {
                 if self.act.as_ref().is_some_and(|a| matches!(a.0, Act::Rec { .. })) {
                     self.act = None;
@@ -1822,6 +1838,7 @@ impl App {
         let playing = (demo && !self.music_hidden) || info.media.as_ref().is_some_and(|m| m.playing);
         let showing = playing && matches!(self.view, View::Pill | View::Square) && self.shown;
         self.liquid_on = self.liquid_pref > 0 && showing;
+        spectrum::want(self.liquid_on);
         self.fx_on = self.music.fx > 0 && showing;
         if self.fx_on {
             self.meter.step(dt, audio::peak());
@@ -1846,7 +1863,7 @@ impl App {
         // Debug: the lyrics demo also sweeps a make-believe cursor across, to watch the drop
         let cursor = if demo && std::env::var_os("ISLAND_DEMO_CURSOR").is_some() { Some((0.5 + 0.45 * (self.start.elapsed().as_secs_f32() * 0.7).sin(), 1.0)) } else { cursor };
         let level = audio::peak();
-        self.liquid.step(dt, &wave::Pull { cursor, level, width: w - 2.0 * rb, amount: self.liquid_pref });
+        self.liquid.step(dt, &wave::Pull { cursor, level, width: w - 2.0 * rb, amount: self.liquid_pref, bands: Some(spectrum::bands()) });
         if cursor.is_some() || self.liquid.pulled() { 2 } else { 1 }
     }
 
@@ -3808,6 +3825,7 @@ fn main() -> windows::core::Result<()> {
         events::set_wake_window(hwnd);
         let (info, cmd) = sys::spawn();
         audio::spawn();
+        spectrum::spawn();
         bt::spawn();
         eyes::load();
         theme::load();

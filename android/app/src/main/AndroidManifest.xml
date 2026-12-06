@@ -66,6 +66,11 @@
             </intent-filter>
         </activity>
 
+        <!-- the update's result from PackageInstaller (Updater.install) -->
+        <receiver
+            android:name=".UpdateInstalled"
+            android:exported="false" />
+
         <!-- QR scanner (ScanActivity tunes zxing's CaptureActivity for close-up codes) -->
         <activity
             android:name=".ScanActivity"

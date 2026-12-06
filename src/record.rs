@@ -160,14 +160,14 @@ fn e2s(e: windows::core::Error) -> String {
 
 /// One audio input (the computer's output via loopback, or the microphone), converted by
 /// Windows to 48 kHz stereo 16-bit.
-struct Source {
+pub(crate) struct Source {
     client: IAudioClient,
     cap: IAudioCaptureClient,
-    buf: VecDeque<i16>,
+    pub(crate) buf: VecDeque<i16>,
 }
 
 impl Source {
-    unsafe fn open(flow: EDataFlow) -> windows::core::Result<Source> {
+    pub(crate) unsafe fn open(flow: EDataFlow) -> windows::core::Result<Source> {
         unsafe {
             let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let dev = en.GetDefaultAudioEndpoint(flow, eConsole)?;
@@ -193,7 +193,7 @@ impl Source {
     }
 
     /// Move everything captured so far into `buf`.
-    unsafe fn drain(&mut self) {
+    pub(crate) unsafe fn drain(&mut self) {
         unsafe {
             while let Ok(n) = self.cap.GetNextPacketSize() {
                 if n == 0 {

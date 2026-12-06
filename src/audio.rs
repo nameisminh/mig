@@ -33,6 +33,8 @@ static STATE: Mutex<State> = Mutex::new(State { level: 0.0, muted: false, mic_mu
 static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
 /// The loudest sample just played, 0..1 (f32 bits): what the island's liquid edge dances to.
 static PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Goes up each time the default output device changes (the spectrum reopens its capture).
+pub static DEVICE_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// How loud the computer is playing right now, 0..1 (before the master volume).
 pub fn peak() -> f32 {
@@ -85,6 +87,7 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
                                 }
                             }
                             dev_id = id;
+                            DEVICE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             last = None;
                         }
                     }

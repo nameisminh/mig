@@ -45,5 +45,7 @@
     <string name="update_title">Có bản mig mới: %1$s</string>
     <string name="update_text">Cập nhật để có tính năng mới và bản sửa lỗi.</string>
     <string name="update_now">Cập nhật</string>
+    <string name="update_installing">Đang cài bản mới… app sẽ tự đóng</string>
+    <string name="update_failed">Không cập nhật được. %1$s</string>
     <string name="later">Để sau</string>
 </resources>

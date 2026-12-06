@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.16.1"
+#define AppVersion "0.16.2"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -78,6 +78,8 @@ Type: files; Name: "{app}\rust-dynamic-island.exe"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+; mig's own update runs this installer silently: start the new mig when it is done
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"

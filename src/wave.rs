@@ -42,6 +42,8 @@ pub struct Pull {
     pub width: f32,
     /// how much wave, 1..LEVELS-1
     pub amount: usize,
+    /// the song low to high (0..1 each): the wave rises where it plays, bass on the left
+    pub bands: Option<[f32; crate::spectrum::BANDS]>,
 }
 
 impl Liquid {
@@ -53,6 +55,8 @@ impl Liquid {
         let k = if p.level > self.level { 0.5 } else { 0.08 };
         self.level += (p.level - self.level) * k;
         let w = p.width.max(40.0);
+        // nothing in the bands (the capture is just starting): only the loudness
+        let spec = p.bands.as_ref().filter(|b| b.iter().any(|v| *v > 0.02));
         let mut target = [0.0f32; N];
         for (i, tg) in target.iter_mut().enumerate() {
             let u = i as f32 / (N - 1) as f32;
@@ -67,7 +71,14 @@ impl Liquid {
             let fine = 0.5 + 0.5 * (x * fine_k - t * 2.4).sin();
             let broad = 0.5 + 0.5 * (x * 0.057 + t * 1.5).sin();
             let drips = (x * drip_k - t * 0.9).sin().max(0.0).powi(10) * (0.6 + 0.4 * (x * 0.011 + t * 0.6).sin());
-            let music = amp * (0.45 * fine + 0.55 * fine * broad + drip_d * drips);
+            let music = match spec {
+                // the song's pitch: high where it plays, a small fringe everywhere else
+                Some(b) => {
+                    let pitch = band_at(b, u);
+                    base * 0.4 * (0.45 * fine + 0.55 * fine * broad) + loud * 1.8 * pitch.powf(1.3) * (0.75 + 0.25 * fine) + amp * 0.4 * drip_d * drips
+                }
+                None => amp * (0.45 * fine + 0.55 * fine * broad + drip_d * drips),
+            };
             // the cursor: a deep drop right under it
             let drop = p.cursor.map_or(0.0, |(cx, near)| {
                 let d = (x - cx * w) / 13.0;
@@ -123,6 +134,13 @@ impl Liquid {
     }
 }
 
+/// The bands at `u` (0 left .. 1 right), eased between neighbours.
+fn band_at(b: &[f32; crate::spectrum::BANDS], u: f32) -> f32 {
+    let f = u.clamp(0.0, 1.0) * (b.len() - 1) as f32;
+    let i = (f as usize).min(b.len() - 2);
+    b[i] + (b[i + 1] - b[i]) * smooth(f - i as f32)
+}
+
 fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
@@ -159,14 +177,14 @@ mod tests {
     #[test]
     fn a_drop_forms_under_the_cursor_and_settles_flat() {
         let mut l = Liquid::default();
-        let near = Pull { cursor: Some((0.5, 1.0)), level: 0.0, width: 300.0, amount: 2 };
+        let near = Pull { cursor: Some((0.5, 1.0)), level: 0.0, width: 300.0, amount: 2, bands: None };
         for _ in 0..120 {
             l.step(1.0 / 60.0, &near);
         }
         let mid = l.h[N / 2];
         assert!(mid > 6.0, "drop under the cursor: {mid}");
         assert!(l.h[2].abs() < 1.0, "corners stay put: {}", l.h[2]);
-        let away = Pull { cursor: None, level: 0.0, width: 300.0, amount: 2 };
+        let away = Pull { cursor: None, level: 0.0, width: 300.0, amount: 2, bands: None };
         for _ in 0..600 {
             l.step(1.0 / 60.0, &away);
         }

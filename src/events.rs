@@ -40,6 +40,9 @@ pub enum Event {
     TextFound(Option<String>),
     /// a screen recording ended: the saved file, or None if it failed
     Recorded(Option<String>),
+    /// mig's own update: download percent (100: the installer started, mig should close),
+    /// or None when it failed
+    Updating(Option<u8>),
 }
 
 static TX: OnceLock<Sender<Event>> = OnceLock::new();

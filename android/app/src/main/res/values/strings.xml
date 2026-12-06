@@ -47,5 +47,7 @@
     <string name="update_title">New mig: %1$s</string>
     <string name="update_text">Update for the new features and fixes.</string>
     <string name="update_now">Update</string>
+    <string name="update_installing">Installing the new version… mig will close</string>
+    <string name="update_failed">Couldn\'t update. %1$s</string>
     <string name="later">Later</string>
 </resources>

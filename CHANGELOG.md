@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.16.1 · Mới nhất
+## Phiên bản 0.16.2 · Mới nhất
+
+**6 tháng 12, 2026**
+
+Sóng nhạc giờ chạy theo cao độ của bài hát, và mig tự cập nhật trên cả máy tính lẫn điện thoại.
+
+- **Mới · Tự cập nhật trên máy tính**
+  Có bản mới thì nút trong Cài đặt đổi thành **Cập nhật lên vX**. Bấm vào là mig tự tải bộ cài, island hiện "Đang cập nhật mig" kèm phần trăm, tải xong mig tự đóng, cài bản mới mà không hiện cửa sổ nào (giữ thư mục và lựa chọn của lần cài trước), rồi tự mở lại. Tải không được thì island báo "Không tải được" và mở trang tải về như trước.
+
+- **Cải thiện · Tự cập nhật app Android**
+  Bấm **Cập nhật** trong thông báo bản mới thì app tải APK ngay trong app với thanh tiến độ, rồi tự cài đè lên bản cũ (vẫn giữ ghép đôi với máy tính) thay vì mở trình tải của hệ thống. Lần đầu Android hỏi xác nhận như mọi app cài ngoài; từ Android 12 trở đi, sau lần cập nhật đầu tiên theo cách này, các lần sau cài luôn không cần bấm gì.
+
+- **Cải thiện · Sóng nhạc theo cao độ**
+  Trước đây sóng chỉ to lên nhỏ xuống theo độ lớn của tiếng. Giờ mig nghe âm thanh máy đang phát và tách ra từ trầm tới bổng: bên trái sóng là tiếng trầm (trống, bass), bên phải là tiếng bổng (giọng cao, cymbal), chỗ nào đang vang thì sóng nhô lên ở đúng chỗ đó. Bài nhỏ tiếng cũng thấy rõ như bài to vì mig tự chỉnh độ nhạy. Chỉ nghe khi sóng đang hiện (đang phát nhạc và bật Sóng nhạc), tắt sóng là thôi nghe; đổi loa hay tai nghe thì tự nghe theo thiết bị mới.
+
+---
+
+## Phiên bản 0.16.1
 
 **6 tháng 12, 2026**
 

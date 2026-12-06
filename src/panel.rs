@@ -1995,7 +1995,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let mid_v = ry + ROW_H / 2.0;
     match &cx.update {
         Some(v) => {
-            let t = format!("{} v{v}", tr("Get", "Tải bản"));
+            let t = format!("{} v{v}", tr("Update to", "Cập nhật lên"));
             let bw = c.text_width(&t, 11.0) + 22.0;
             let hov = cx.hv(Hit::Update);
             c.rrect(right - bw, mid_v - 10.0, bw, 20.0, 10.0, GREEN, a * mix(0.85, 1.0, hov));
