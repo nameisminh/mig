@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.16.0 · Mới nhất
+## Phiên bản 0.16.1 · Mới nhất
+
+**6 tháng 12, 2026**
+
+App mig cho Android mở nhanh hơn hẳn.
+
+- **Cải thiện · App Android mở nhanh**
+  Mở app là thấy ngay màn "Đang kết nối tới máy tính…" (đôi mắt và vòng quay) thay cho màn trống. App hỏi máy tính trong tối đa 1,2 giây: máy trả lời thì trang remote tải ngầm phía sau rồi hiện lên khi đã vẽ xong; không trả lời (máy tính đổi địa chỉ Wi-Fi, mig chưa chạy, tường lửa chặn) thì đi tìm máy ngay, thay vì chờ trình duyệt bên trong app tự bỏ cuộc sau 20 giây trở lên như trước. Việc tìm lại máy cũng nhanh hơn: thử 128 địa chỉ cùng lúc thay vì 48, chờ mỗi địa chỉ ngắn hơn, bỏ cuộc sau 10 giây thay vì 15. Nút **Thử lại** cũng đi theo đường nhanh này.
+
+---
+
+## Phiên bản 0.16.0
 
 **6 tháng 12, 2026**
 

@@ -35,6 +35,7 @@
     <string name="not_paired">mig is not paired with a computer yet.</string>
     <string name="open_app">Open mig</string>
     <string name="nothing_to_send">Nothing to send.</string>
+    <string name="connecting">Connecting to your computer…</string>
     <string name="finding">Looking for your computer…</string>
     <string name="finding_hint">It may have a new address on the Wi-Fi; mig is finding it again.</string>
     <string name="found_again">Found your computer again (%1$s)</string>

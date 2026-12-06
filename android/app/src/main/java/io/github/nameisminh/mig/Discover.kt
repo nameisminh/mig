@@ -25,15 +25,15 @@ object Discover {
     private val PORTS = 8765..8768
 
     /** Blocking. The saved address if it still answers, else the computer's new one, or null. */
-    fun find(ctx: Context, saved: String): String? {
+    fun find(ctx: Context, saved: String, checkSaved: Boolean = true): String? {
         val key = Pairing.key(saved) ?: return null
-        if (ping(Pairing.host(saved), key, 1500)) return saved
+        if (checkSaved && ping(Pairing.host(saved), key, 1500)) return saved
         val hosts = udp(ctx)
         hosts.firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(saved, it) }
         return scan(ctx, key)?.let { Pairing.at(saved, it) }
     }
 
-    private fun ping(host: String, key: String, timeout: Int): Boolean = runCatching {
+    fun ping(host: String, key: String, timeout: Int): Boolean = runCatching {
         val c = URL("http://$host/ping?k=$key").openConnection() as HttpURLConnection
         c.connectTimeout = timeout
         c.readTimeout = timeout
@@ -51,7 +51,7 @@ object Discover {
                 val targets = listOfNotNull(GROUP, "255.255.255.255", subnetBroadcast(ctx))
                 repeat(2) {
                     for (t in targets) runCatching { s.send(DatagramPacket(msg, msg.size, InetAddress.getByName(t), PORT)) }
-                    val until = System.currentTimeMillis() + 700
+                    val until = System.currentTimeMillis() + 450
                     val buf = ByteArray(64)
                     while (System.currentTimeMillis() < until) {
                         val p = DatagramPacket(buf, buf.size)
@@ -71,18 +71,18 @@ object Discover {
     private fun scan(ctx: Context, key: String): String? {
         val me = myIp(ctx) ?: return null
         val prefix = me.substringBeforeLast('.')
-        val pool = Executors.newFixedThreadPool(48)
+        val pool = Executors.newFixedThreadPool(128)
         val hit = AtomicReference<String?>(null)
         try {
             for (port in PORTS) {
                 for (i in 1..254) {
                     val host = "$prefix.$i:$port"
-                    pool.execute { if (hit.get() == null && ping(host, key, 600)) hit.compareAndSet(null, host) }
+                    pool.execute { if (hit.get() == null && ping(host, key, 450)) hit.compareAndSet(null, host) }
                 }
             }
             pool.shutdown()
             // stop early once found
-            val until = System.currentTimeMillis() + 15_000
+            val until = System.currentTimeMillis() + 10_000
             while (!pool.awaitTermination(100, TimeUnit.MILLISECONDS)) {
                 if (hit.get() != null || System.currentTimeMillis() > until) break
             }

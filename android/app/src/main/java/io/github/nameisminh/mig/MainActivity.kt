@@ -43,6 +43,8 @@ class MainActivity : Activity() {
     /** Set once the page failed and the computer was looked for; cleared when a page loads. */
     private var searched = false
     private var loadFailed = false
+    /** Bumped by each connect / search, so a late answer from an older one is ignored. */
+    private var attempt = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,7 +67,42 @@ class MainActivity : Activity() {
 
     private fun show() {
         val url = Pairing.url(this)
-        if (url == null) pairScreen(null) else remote(url)
+        if (url == null) pairScreen(null) else connect(url)
+    }
+
+    /**
+     * Opening the app: a "Connecting" screen right away, then a quick check that the computer
+     * answers (1.2 s at most). Loading an address that doesn't answer straight into the WebView
+     * left a blank screen for 20 s or more (the WebView's own connect timeout) before the
+     * search for the computer's new address even started.
+     */
+    private fun connect(url: String) {
+        val key = Pairing.key(url) ?: return pairScreen(null)
+        waiting(getString(R.string.connecting), Pairing.host(url))
+        val token = ++attempt
+        Thread {
+            val up = Discover.ping(Pairing.host(url), key, 1200)
+            runOnUiThread {
+                if (isFinishing || token != attempt) return@runOnUiThread
+                if (up) remote(url) else reconnect(skipSaved = true)
+            }
+        }.start()
+    }
+
+    /** The logo, a line, a spinner: shown while connecting or searching. */
+    private fun waitingView(title: String, hint: String?): View {
+        val box = column()
+        box.addView(EyesLogo(this), LinearLayout.LayoutParams(dp(92), dp(54)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        box.addView(Ui.text(this, title, 22f, bold = true).apply { gravity = Gravity.CENTER }, gap(26))
+        if (hint != null) box.addView(Ui.text(this, hint, 14.5f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(10))
+        box.addView(android.widget.ProgressBar(this).apply { indeterminateTintList = Ui.tint(Ui.ACCENT) },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(26) })
+        return scroll(box)
+    }
+
+    private fun waiting(title: String, hint: String?) {
+        dropWeb()
+        setContentView(waitingView(title, hint))
     }
 
     // ------------------------------------------------------------------ pairing
@@ -183,8 +220,15 @@ class MainActivity : Activity() {
                     loadFailed = false
                 }
 
+                override fun onPageCommitVisible(view: WebView, u: String) {
+                    if (!loadFailed) uncover(view)
+                }
+
                 override fun onPageFinished(view: WebView, u: String) {
-                    if (!loadFailed) searched = false
+                    if (!loadFailed) {
+                        searched = false
+                        uncover(view)
+                    }
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
@@ -216,7 +260,21 @@ class MainActivity : Activity() {
             loadUrl(url)
         }
         web = w
-        setContentView(w)
+        // the connecting screen stays on top until the page has drawn (no blank screen meanwhile)
+        val frame = android.widget.FrameLayout(this)
+        frame.addView(w, -1, -1)
+        val cover = waitingView(getString(R.string.connecting), Pairing.host(url))
+        frame.addView(cover, -1, -1)
+        cover.tag = COVER
+        setContentView(frame)
+    }
+
+    /** The page has drawn: fade the connecting screen away. */
+    private fun uncover(view: WebView) {
+        val frame = view.parent as? ViewGroup ?: return
+        val cover = frame.findViewWithTag<View>(COVER) ?: return
+        cover.tag = null
+        cover.animate().alpha(0f).setDuration(180).withEndAction { frame.removeView(cover) }.start()
     }
 
     /** What the remote page may ask of the app (only the page of the paired computer loads here). */
@@ -229,21 +287,15 @@ class MainActivity : Activity() {
     }
 
     /** The page did not load: the computer may have a new address on the Wi-Fi, so look for it. */
-    private fun reconnect() {
+    private fun reconnect(skipSaved: Boolean = false) {
         val saved = Pairing.url(this) ?: return pairScreen(null)
         searched = true
-        dropWeb()
-        val box = column()
-        box.addView(EyesLogo(this), LinearLayout.LayoutParams(dp(92), dp(54)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        box.addView(Ui.text(this, getString(R.string.finding), 22f, bold = true).apply { gravity = Gravity.CENTER }, gap(26))
-        box.addView(Ui.text(this, getString(R.string.finding_hint), 14.5f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(10))
-        box.addView(android.widget.ProgressBar(this).apply { indeterminateTintList = Ui.tint(Ui.ACCENT) },
-            LinearLayout.LayoutParams(dp(36), dp(36)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(26) })
-        setContentView(scroll(box))
+        waiting(getString(R.string.finding), getString(R.string.finding_hint))
+        val token = ++attempt
         Thread {
-            val found = Discover.find(this, saved)
+            val found = Discover.find(this, saved, checkSaved = !skipSaved)
             runOnUiThread {
-                if (isFinishing) return@runOnUiThread
+                if (isFinishing || token != attempt) return@runOnUiThread
                 if (found == null) {
                     unreachable()
                 } else {
@@ -266,7 +318,7 @@ class MainActivity : Activity() {
         Pairing.url(this)?.let { u ->
             box.addView(Ui.text(this, Pairing.host(u), 13f, 0x55FFFFFF).apply { gravity = Gravity.CENTER }, gap(10))
         }
-        box.addView(Ui.button(this, getString(R.string.retry), true) { searched = false; reconnect() }, gap(36))
+        box.addView(Ui.button(this, getString(R.string.retry), true) { searched = false; Pairing.url(this)?.let(::connect) ?: pairScreen(null) }, gap(36))
         box.addView(Ui.button(this, getString(R.string.rescan), false) { scan() }, gap(10))
         setContentView(scroll(box))
     }
@@ -366,5 +418,6 @@ class MainActivity : Activity() {
     private companion object {
         const val PICK = 7101
         const val STORAGE = 7102
+        const val COVER = "cover"
     }
 }

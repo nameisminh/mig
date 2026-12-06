@@ -33,6 +33,7 @@
     <string name="not_paired">mig chưa ghép với máy tính nào.</string>
     <string name="open_app">Mở mig</string>
     <string name="nothing_to_send">Không có gì để gửi.</string>
+    <string name="connecting">Đang kết nối tới máy tính…</string>
     <string name="finding">Đang tìm máy tính…</string>
     <string name="finding_hint">Máy tính có thể vừa đổi địa chỉ trong Wi-Fi, mig đang tìm lại.</string>
     <string name="found_again">Đã tìm lại máy tính (%1$s)</string>
