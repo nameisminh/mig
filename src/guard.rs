@@ -1,6 +1,7 @@
 //! Keeps mig running: `mig.exe` starts a small watcher that runs the island as a child
 //! (`mig.exe --island`) and starts it again if it crashes. A panic is written to
 //! %APPDATA%\mig\crash.log first. Quitting from the tray exits with 0, which ends the watcher.
+//! With "Restart after a crash" off in Settings (`AutoRestart`) there is no watcher: one process.
 
 use std::os::windows::io::AsRawHandle;
 use std::process::Command;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
 
@@ -22,10 +23,15 @@ const RESTART_WINDOW: Duration = Duration::from_secs(60);
 /// crash.log is cut back to its newest part past this size
 const LOG_MAX: usize = 64 * 1024;
 
+/// Whether mig runs a watcher that restarts the island after a crash (Settings, on by default).
+pub fn enabled() -> bool {
+    crate::reg::get_bool("AutoRestart", true)
+}
+
 /// True in the island process (go on starting the island). In the watcher this runs the
 /// island until it quits normally, then returns false.
 pub fn island_or_watch() -> bool {
-    if std::env::args().any(|a| a == ISLAND_ARG) {
+    if std::env::args().any(|a| a == ISLAND_ARG) || !enabled() {
         std::panic::set_hook(Box::new(|p| {
             crash_log(&p.to_string().replace('\n', " "));
             // leave right away: unwinding into a Win32 callback would abort through Windows
@@ -67,7 +73,8 @@ fn kill_with_me() -> Option<HANDLE> {
     unsafe {
         let job = CreateJobObjectW(None, None).ok()?;
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // breakaway: the island can start a fresh mig that outlives this watcher (`restart`)
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         SetInformationJobObject(
             job,
             JobObjectExtendedLimitInformation,
@@ -97,4 +104,33 @@ pub fn crash_log(msg: &str) {
     let stamp = format!("{}-{:02}-{:02} {:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     let _ = std::fs::write(&path, format!("{old}{stamp}  v{}  {msg}\n", env!("CARGO_PKG_VERSION")));
     crate::events::log(msg);
+}
+
+/// Start a fresh mig that waits for this island to be gone (`--after <pid>`), outside the
+/// watcher's job so it survives the watcher. The caller then quits normally (exit code 0).
+pub fn restart() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let pid = std::process::id().to_string();
+    let spawn = |flags: u32| Command::new(&exe).args(["--after", &pid]).creation_flags(flags).spawn().is_ok();
+    // no watcher: nothing to break away from, and Windows refuses the flag outside a job
+    spawn(CREATE_BREAKAWAY_FROM_JOB) || spawn(0)
+}
+
+/// `--after <pid>`: wait (up to 10 s) for the mig being replaced to quit and free the island.
+pub fn wait_for_previous() {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let args: Vec<String> = std::env::args().collect();
+    let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) else {
+        return;
+    };
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, 10_000);
+            let _ = windows::Win32::Foundation::CloseHandle(h);
+        }
+    }
+    // its watcher leaves a moment after it
+    std::thread::sleep(Duration::from_millis(300));
 }

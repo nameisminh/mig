@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.15.0"
+#define AppVersion "0.16.0"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -52,6 +52,23 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Dynamic Island"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\RustDynamicIsland"; Flags: uninsdeletekey dontcreatekey
+; Explorer's right-click "Convert with mig" on images: mig writes it at start (in its language);
+; the installer adds it too, and takes it away on uninstall
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\mig.convert"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Convert with mig"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\mig.convert"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\mig.convert\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\mig.convert"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Convert with mig"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\mig.convert"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\mig.convert\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\mig.convert"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Convert with mig"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\mig.convert"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\mig.convert\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\mig.convert"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Convert with mig"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\mig.convert"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\mig.convert\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\mig.convert"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Convert with mig"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\mig.convert"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\mig.convert\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --convert ""%1"""
 
 ; Older versions used a Startup-folder shortcut; remove it so the app does not start twice.
 [InstallDelete]

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::draw::{BLACK, Canvas, Rgb, WHITE};
+use crate::draw::{self, BLACK, Canvas, Rgb, WHITE};
 use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
@@ -64,6 +64,7 @@ const PAD: f32 = 22.0;
 const TOP_BAR: f32 = 60.0;
 
 const IC_HOME: char = '\u{E80F}';
+const IC_IMAGE: char = '\u{E91B}';
 const IC_SEARCH: char = '\u{E721}';
 const IC_SUN: char = '\u{E706}';
 const IC_MOON: char = '\u{E708}';
@@ -79,6 +80,7 @@ const IC_RECORD: char = '\u{E7C8}';
 const IC_OCR: char = '\u{E8C8}'; // copy
 const IC_VOL: char = '\u{E767}';
 const IC_MUTE: char = '\u{E74F}';
+const IC_HIDE: char = '\u{ED1A}';
 const IC_X: char = '\u{E711}';
 const IC_TRASH: char = '\u{E74D}';
 const IC_HEADSET: char = '\u{E7F6}';
@@ -122,6 +124,10 @@ pub enum Hit {
     Record,
     /// copy the text inside a region of the screen (OCR)
     Ocr,
+    /// hide the playing song from the island (true) or show it again (false)
+    MusicHide(bool),
+    /// the lyrics: jump to the line just sung (-1), the start of this one (0), the next one (1)
+    LyricJump(i8),
     /// recording settings: the computer-sound (false) or mic (true) volume slider
     RecVol(bool),
     /// recording settings: open the folder videos are saved in
@@ -136,6 +142,13 @@ pub enum Hit {
     ShelfPhone(u32),
     /// the phone question on the island: Accept (true) or Decline
     Offer(bool),
+    /// open the image converter for this shelf file / clipboard image
+    ShelfConvert(u32),
+    ClipConvert(usize),
+    /// the converter sheet: convert, cancel, and the dimmed rest of the panel (does nothing)
+    ConvGo,
+    ConvCancel,
+    ConvBlock,
     /// empty the shelf
     ShelfClear,
     Phone,
@@ -144,6 +157,8 @@ pub enum Hit {
     CallMute,
     /// the Ask box: click to type
     AskField,
+    /// the Ask tab: try one of the examples (index into ask_examples)
+    AskTry(usize),
     /// Pomodoro: start / stop a focus round
     Timer,
     /// switch between the top edge and the taskbar
@@ -176,11 +191,21 @@ pub enum Setting {
     Capture,
     EyeStyle(usize),
     EyeColor(usize),
-    /// eye speeds: (which, choice) as in eyes::speed
-    EyeSpeed(usize, usize),
     /// index into SIZES
     Size(usize),
     Minimal,
+    /// how much the edge waves while music plays: 0 off .. 3 a lot (wave::LEVELS)
+    Liquid(usize),
+    /// music: only players that are music apps (not a browser tab)
+    MusicOnly,
+    /// music: the effect drawn while a song plays (index into fx::names)
+    MusicFx(usize),
+    /// music: the wave's and effect's color, 0 = the album art's, 1 = the theme's
+    FxColor(usize),
+    /// the island's background (index into backdrop::names)
+    Backdrop(usize),
+    /// pick a picture of your own for the background
+    BackdropPick,
     /// the island can't be dragged sideways
     DragLock,
     /// 0 = left, 1 = center, 2 = right
@@ -203,12 +228,24 @@ pub enum Setting {
     RecMic,
     /// buttons: wait for a key press to become this hotkey slot (keys::HK_*)
     Hotkey(usize),
-    /// buttons: the next (false) or previous (true) action of a click on the island (keys::CLICK..)
-    Gesture(usize, bool),
     /// buttons: every Controls button back, in the first order
     ControlsReset,
+    /// general: a watcher process restarts the island after a crash (mig starts over to apply it)
+    AutoRestart,
     /// phone: ask before taking files from it
     PhoneAsk,
+    /// image converter: format (convert::FORMATS), size (0..convert::SIZES), quality (0..3)
+    ConvFormat(usize),
+    ConvSize(usize),
+    ConvQuality(usize),
+    /// settings: open (or close) the drop-down list of a choice row, by row id
+    Menu(u8),
+    /// settings: close the open drop-down list (a click beside it)
+    MenuClose,
+    /// settings: all three eye speeds at once (0 calm, 1 normal, 2 lively)
+    EyeMood(usize),
+    /// buttons: what a click on the island does (gesture, index into keys::ACTIONS)
+    GestureSet(usize, usize),
 }
 
 impl Hit {
@@ -282,6 +319,8 @@ pub struct Ctx<'a> {
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
     pub clips: &'a [crate::clip::Item],
+    /// the image converter sheet, when open
+    pub conv: Option<ConvView>,
     /// a clip being held down to paste it: (index, 0..1)
     pub hold: Option<(usize, f32)>,
     /// the last tab change: (tab it came from, 0..1 through it)
@@ -304,6 +343,16 @@ pub struct Ctx<'a> {
     pub hotkeys: [crate::keys::Hotkey; crate::keys::HOTKEYS],
     pub hk_edit: Option<usize>,
     pub hk_fail: Option<usize>,
+    /// music plays, but the user hid it from the island
+    pub music_hidden: bool,
+    /// how much the edge waves while music plays (0 off)
+    pub liquid: usize,
+    /// the playing track's album art color (the wide music panel's bars and glow)
+    pub accent: Rgb,
+    /// settings → music
+    pub music: MusicPrefs,
+    /// settings: the choice row whose drop-down list is open
+    pub menu: Option<u8>,
     pub shelf: Vec<shelf::Item>,
     pub phone: Option<Arc<remote::Info>>,
     pub clients: usize,
@@ -370,25 +419,11 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let mut area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
     // a two-page group: a switch between its pages on top
     let g = group_of(cx.tab);
-    if let Some(pages) = G_PAGES.get(g as usize).filter(|p| p.len() > 1) {
-        let seg_w = 96.0;
-        let total = seg_w * pages.len() as f32;
-        let (x0, mid) = (x + w / 2.0 - total / 2.0, area.1 + 9.0);
-        let sh = 22.0;
-        c.rrect(x0, mid - sh / 2.0, total, sh, sh / 2.0, WHITE, a * 0.08);
-        for (i, p) in pages.iter().enumerate() {
-            let sx = x0 + seg_w * i as f32;
-            let on = *p == cx.tab;
-            if on {
-                c.rrect(sx + 2.0, mid - sh / 2.0 + 2.0, seg_w - 4.0, sh - 4.0, (sh - 4.0) / 2.0, WHITE, a * 0.92);
-            } else if cx.hv(Hit::Tab(*p)) > 0.0 {
-                c.rrect(sx + 2.0, mid - sh / 2.0 + 2.0, seg_w - 4.0, sh - 4.0, (sh - 4.0) / 2.0, WHITE, a * 0.14 * cx.hv(Hit::Tab(*p)));
-            }
-            c.text(page_name(*p), sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
-            if !on {
-                hits.add(sx, mid - sh / 2.0 - 4.0, seg_w, sh + 8.0, Hit::Tab(*p));
-            }
-        }
+    let wide_music = w > 420.0 && cx.tab == T_HOME && cx.info.media.is_some();
+    if let Some(pages) = G_PAGES.get(g as usize).filter(|p| p.len() > 1 && !wide_music) {
+        let items: Vec<(&str, Hit)> = pages.iter().map(|p| (page_name(*p), Hit::Tab(*p))).collect();
+        let chosen = pages.iter().position(|p| *p == cx.tab).unwrap_or(0);
+        text_tabs(c, cx, x + w / 2.0, area.1 + 7.0, &items, chosen, a, hits);
         area.1 += SUB_H;
         area.3 -= SUB_H;
     }
@@ -405,117 +440,358 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_TODO => todo_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
+    if let Some(cv) = &cx.conv {
+        conv_sheet(c, cx, cv, (x, y, w, h), a, hits);
+    }
 }
 
 // ---------------------------------------------------------------- home
 
-fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+pub fn weather_icon(wt: &weather::Weather) -> char {
+    match wt.code {
+        0 | 1 if !wt.day => IC_MOON,
+        0 | 1 => IC_SUN,
+        _ => IC_CLOUD,
+    }
+}
+
+fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let info = cx.info;
-    c.text(&info.clock, x, y - 2.0, 32.0, 0.0, 0.0, WHITE, a);
+    // music on: the island opened wide, a player on the left and the lyrics on the right
+    if w > 420.0 {
+        if let Some(m) = &info.media {
+            return music_wide(c, cx, m, (x, y, w, h), a, hits);
+        }
+    }
+    // one header: the clock on the left; weather, battery and the mic / camera dots on the right
+    c.text(&info.clock, x, y - 3.0, 30.0, 0.0, 0.0, WHITE, a);
+    let head = y + 15.0;
     let mut right = x + w;
     if let Some(b) = info.battery {
         let col = if b.charging { GREEN } else { WHITE };
         let txt = format!("{}%", b.percent);
-        c.text(&txt, right, y + 8.0, 14.0, 1.0, 0.0, col, a * 0.85);
-        right -= c.text_width(&txt, 14.0) + 12.0;
+        c.text(&txt, right, head, 13.0, 1.0, 0.5, col, a * 0.8);
+        right -= c.text_width(&txt, 13.0) + 14.0;
     }
-    crate::draw_dots(c, info, right - 4.0, y + 17.0, a);
+    if let Some(wt) = &cx.weather {
+        let t = format!("{:.0}°", wt.temp);
+        c.text(&t, right, head, 13.0, 1.0, 0.5, WHITE, a * 0.8);
+        right -= c.text_width(&t, 13.0) + 12.0;
+        ic(c, weather_icon(wt), "", right, head, 14.0, WHITE, a * 0.8);
+        right -= 22.0;
+    }
+    crate::draw_dots(c, info, right, head, a);
     let (yy, mm, dd, dow) = info.ymd;
     let date = i18n::date_line(yy, mm, dd, dow);
-    c.text(&date, x, y + 40.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+    let line = y + 43.0;
+    c.text(&date, x, line, 12.5, 0.0, 0.5, WHITE, a * 0.55);
 
     // Bluetooth battery: the weakest device on the date line, "+N" for the others
     if let Some((name, pct)) = cx.bt.first() {
         let col = if *pct < crate::bt::LOW { RED } else { WHITE };
         let more = if cx.bt.len() > 1 { format!("  +{}", cx.bt.len() - 1) } else { String::new() };
         let tail = format!("{pct}%{more}");
-        let room = w - c.text_width(&date, 13.0) - c.text_width(&tail, 12.0) - 40.0;
+        let room = w - c.text_width(&date, 12.5) - c.text_width(&tail, 12.0) - 40.0;
         let name = c.fit(name, 12.0, room.max(30.0));
-        let ty = y + 48.0;
         let tw = c.text_width(&tail, 12.0);
-        c.text(&tail, x + w, ty, 12.0, 1.0, 0.5, col, a * 0.85);
+        c.text(&tail, x + w, line, 12.0, 1.0, 0.5, col, a * 0.8);
         let nx = x + w - tw - 6.0;
-        c.text(&name, nx, ty, 12.0, 1.0, 0.5, WHITE, a * 0.6);
-        ic(c, IC_HEADSET, "", nx - c.text_width(&name, 12.0) - 10.0, ty, 12.0, WHITE, a * 0.6);
+        c.text(&name, nx, line, 12.0, 1.0, 0.5, WHITE, a * 0.55);
+        ic(c, IC_HEADSET, "", nx - c.text_width(&name, 12.0) - 10.0, line, 12.0, WHITE, a * 0.55);
     }
 
+    // the music, in a card
+    let top = y + 58.0;
+    let bottom = (y + h).max(top + 170.0);
+    c.rrect(x - 4.0, top, w + 8.0, bottom - top, 16.0, WHITE, a * 0.06);
     let Some(m) = &info.media else {
-        c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, y + 150.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
+        let mid = (top + bottom) / 2.0;
+        if cx.music_hidden {
+            // the song is hidden: say so, with a button to bring it back
+            ic(c, IC_HIDE, "-", x + w / 2.0, mid - 26.0, 18.0, WHITE, a * 0.45);
+            c.text(tr("The song is hidden", "Đang ẩn bài hát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.5);
+            let t = tr("Show it", "Hiện bài hát");
+            let bw = c.text_width(t, 11.0) + 26.0;
+            button_small(c, cx, t, x + w / 2.0 - bw / 2.0, mid + 16.0, bw, Hit::MusicHide(false), a, hits);
+        } else {
+            c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.4);
+        }
         return;
     };
+    let (x, w) = (x + 8.0, w - 16.0);
     // album art beside the title, when the player provides it
     let tx = if let Some(px) = &m.cover {
-        c.image(px, crate::sys::COVER_PX, x, y + 66.0, 44.0, 44.0, 10.0, a);
+        c.image(px, crate::sys::COVER_PX, x, top + 12.0, 44.0, 44.0, 10.0, a);
         x + 56.0
     } else {
         x
     };
-    let title = c.fit(&m.title, 17.0, x + w - tx);
-    let artist = c.fit(&m.artist, 13.0, x + w - tx);
-    c.text(&title, tx, y + 68.0, 17.0, 0.0, 0.0, WHITE, a);
-    c.text(&artist, tx, y + 92.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
+    let title = c.fit(&m.title, 15.0, x + w - tx);
+    let artist = c.fit(&m.artist, 12.5, x + w - tx);
+    c.text(&title, tx, top + 26.0, 15.0, 0.0, 0.5, WHITE, a);
+    c.text(&artist, tx, top + 45.0, 12.5, 0.0, 0.5, WHITE, a * 0.55);
+    let cy = bottom - 26.0;
+    let by = cy - 50.0;
     if let Some(l) = &cx.lyric {
         // lines roll up like a music app's lyrics: the sung line leaves upward, the next one
-        // rises into its place (growing, turning green), and a new next line comes up from below
+        // rises into its place (growing, turning green), and a new next line comes up from below.
+        // A lone "♪" (a break in the song) is left out.
+        let clean = |s: &str| if s.trim() == "♪" { String::new() } else { s.to_string() };
+        let (old, cur, next) = (clean(&l.old), clean(&l.cur), clean(&l.next));
         let p = l.p;
-        let (top, low) = (y + 118.0, y + 139.0);
-        if p < 1.0 && !l.old.is_empty() {
-            let size = 14.0;
-            let old = c.fit(&l.old, size, w);
-            c.text(&old, x, top - 12.0 * p, size, 0.0, 0.0, GREEN, a * 0.95 * (1.0 - p) * (1.0 - p));
+        let (ltop, low) = (top + 72.0, top + 92.0);
+        if p < 1.0 && !old.is_empty() {
+            let old = c.fit(&old, 14.0, w);
+            c.text(&old, x, ltop - 12.0 * p, 14.0, 0.0, 0.0, GREEN, a * 0.95 * (1.0 - p) * (1.0 - p));
         }
         let size = 12.0 + 2.0 * p;
-        let cur = c.fit(&l.cur, 14.0, w); // cut at its final size, so the "…" stays put while it grows
-        c.text(&cur, x, low + (top - low) * p, size, 0.0, 0.0, mix_rgb(WHITE, GREEN, p), a * mix(0.4, 0.95, p));
-        let next = c.fit(&l.next, 12.0, w);
-        c.text(&next, x, low + 14.0 * (1.0 - p), 12.0, 0.0, 0.0, WHITE, a * 0.4 * p);
+        let cur = c.fit(&cur, 14.0, w); // cut at its final size, so the "…" stays put while it grows
+        c.text(&cur, x, low + (ltop - low) * p, size, 0.0, 0.0, mix_rgb(WHITE, GREEN, p), a * mix(0.4, 0.95, p));
+        if low + 14.0 + 14.0 < by {
+            let next = c.fit(&next, 12.0, w);
+            c.text(&next, x, low + 14.0 * (1.0 - p), 12.0, 0.0, 0.0, WHITE, a * 0.4 * p);
+        }
     }
     if m.duration > 0.0 {
         // while dragging, show where it will jump to
         let pos = cx.seek.map_or(m.position_now(), |v| v as f64 * m.duration);
         let frac = (pos / m.duration).clamp(0.0, 1.0) as f32;
-        let by = y + 166.0;
         let active = cx.seek.is_some() || cx.hover == Some(Hit::Seek);
-        let th = if active { 7.0 } else { 5.0 };
+        let th = if active { 7.0 } else { 4.0 };
         let ty = by + 2.5 - th / 2.0;
-        c.rrect(x, ty, w, th, th / 2.0, WHITE, a * 0.2);
+        c.rrect(x, ty, w, th, th / 2.0, WHITE, a * 0.18);
         c.rrect(x, ty, (w * frac).max(th), th, th / 2.0, WHITE, a * 0.9);
         if active {
             c.circle(x + w * frac, by + 2.5, 6.5, WHITE, a);
         }
         hits.add(x - 6.0, by - 10.0, w + 12.0, 25.0, Hit::Seek);
-        c.text(&crate::mmss(pos), x, by + 10.0, 11.0, 0.0, 0.0, WHITE, a * 0.5);
-        c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.5);
+        c.text(&crate::mmss(pos), x, by + 10.0, 11.0, 0.0, 0.0, WHITE, a * 0.45);
+        c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.45);
     }
-    let cy = y + 222.0;
-    // volume right in the music page: speaker to mute, slider to set
+    // volume right in the music card: speaker to mute, slider to set
     let muted = cx.audio.muted;
-    let (vx, vw) = (x + w - 84.0, 56.0);
+    let (vx, vw) = (x + w - 80.0, 52.0);
     slider(c, cx, vx, cy, vw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
-    let sx = x + w - 12.0;
+    let sx = x + w - 10.0;
     if cx.hv(Hit::VolumeMute) > 0.0 {
         c.circle(sx, cy, 15.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
     }
-    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", sx, cy, 15.0, if muted { RED } else { WHITE }, a * 0.85);
+    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", sx, cy, 14.0, if muted { RED } else { WHITE }, a * 0.8);
     hits.add(sx - 16.0, cy - 16.0, 32.0, 32.0, Hit::VolumeMute);
     // ⏪ 10 s · ⏮ · ⏯ · ⏭ · 10 s ⏩
-    let mid = x + (w - 92.0) / 2.0;
-    let gap = 42.0;
+    let mid = x + (w - 88.0) / 2.0;
+    let gap = 40.0;
     for (ahead, bx) in [(false, mid - 2.0 * gap), (true, mid + 2.0 * gap)] {
         let hit = Hit::Skip(ahead);
         if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 18.0, WHITE, a * 0.15 * cx.hv(hit));
+            c.circle(bx, cy, 17.0, WHITE, a * 0.15 * cx.hv(hit));
         }
-        skip_icon(c, bx, cy - 3.0, ahead, a * 0.8);
-        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.6);
-        hits.add(bx - 20.0, cy - 22.0, 40.0, 44.0, hit);
+        skip_icon(c, bx, cy - 3.0, ahead, a * 0.7);
+        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.5);
+        hits.add(bx - 19.0, cy - 21.0, 38.0, 42.0, hit);
     }
     for (cmd, bx) in [(MediaCmd::Prev, mid - gap), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + gap)] {
         if cx.hv(Hit::Media(cmd)) > 0.0 {
-            c.circle(bx, cy, 20.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
+            c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
         }
         crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
-        hits.add(bx - 21.0, cy - 22.0, 42.0, 44.0, Hit::Media(cmd));
+        hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
+    }
+}
+
+/// The wide music panel, like a desktop music app's mini player. Left: the cover with the title
+/// and artist, a line with the playing bars, the time and the weather, the progress bar, and the
+/// buttons around a big white play button. Right: the lyrics, the line just sung dim on top, the
+/// sung line big and bright, the next one dim below; a new line rolls up into place.
+fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let acc = cx.accent;
+    let lw = 206.0; // the left column
+    let cs = 54.0;
+    let y = y - 6.0;
+    if let Some(px) = &m.cover {
+        c.image(px, crate::sys::COVER_PX, x, y, cs, cs, 9.0, a);
+    } else {
+        c.rrect(x, y, cs, cs, 9.0, acc, a * 0.25);
+        ic(c, '\u{EC4F}', "", x + cs / 2.0, y + cs / 2.0, 20.0, acc, a);
+    }
+    // on the right of the left column: the playing bars, the time, the weather (stacked)
+    let rx = x + lw;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 100_000) as f32 / 1000.0);
+    let level = if m.playing { 0.35 + 0.65 * audio::peak().min(1.0) } else { 0.0 };
+    for k in 0..4 {
+        let amp = ((t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5) * level;
+        let bh = 3.0 + 8.0 * amp;
+        c.rrect(rx - 20.0 + k as f32 * 5.0, y + 6.0 - bh / 2.0, 3.0, bh, 1.5, acc, a);
+    }
+    bold(c, &cx.info.clock, rx, y + 26.0, 13.5, 1.0, 0.5, WHITE, a);
+    let mut side_w = c.text_width(&cx.info.clock, 13.5);
+    if let Some(wt) = &cx.weather {
+        // a click on the weather opens the Weather page
+        let tt = format!("{:.0}°", wt.temp);
+        let tw = c.text_width(&tt, 12.5);
+        let hit = Hit::Tab(T_WEATHER);
+        if cx.hv(hit) > 0.0 {
+            c.rrect(rx - tw - 22.0, y + 37.0, tw + 26.0, 18.0, 9.0, WHITE, a * 0.1 * cx.hv(hit));
+        }
+        bold(c, &tt, rx, y + 46.0, 12.5, 1.0, 0.5, WHITE, a);
+        ic(c, weather_icon(wt), "", rx - tw - 10.0, y + 46.0, 12.5, [255, 205, 110], a);
+        hits.add(rx - tw - 24.0, y + 35.0, tw + 30.0, 22.0, hit);
+        side_w = side_w.max(tw + 20.0);
+    }
+    // the title, the artist
+    let tx = x + cs + 12.0;
+    let room = rx - side_w - 10.0 - tx;
+    let title = c.fit(&m.title, 14.0, room);
+    let artist = c.fit(&m.artist, 12.0, room);
+    bold(c, &title, tx, y + 15.0, 14.0, 0.0, 0.5, WHITE, a);
+    c.text(&artist, tx, y + 33.0, 12.0, 0.0, 0.5, WHITE, a * 0.55);
+    crate::draw_dots(c, cx.info, tx + c.text_width(&artist, 12.0) + 14.0, y + 33.0, a);
+
+    // the progress bar between the time played and the time left
+    let by = y + 72.0;
+    if m.duration > 0.0 {
+        let pos = cx.seek.map_or(m.position_now(), |v| v as f64 * m.duration);
+        let frac = (pos / m.duration).clamp(0.0, 1.0) as f32;
+        let active = cx.seek.is_some() || cx.hover == Some(Hit::Seek);
+        let (l0, l1) = (x + 32.0, rx - 38.0);
+        let bw = l1 - l0;
+        let th = if active { 6.0 } else { 4.0 };
+        c.rrect(l0, by - th / 2.0, bw, th, th / 2.0, WHITE, a * 0.16);
+        c.rrect(l0, by - th / 2.0, (bw * frac).max(th), th, th / 2.0, acc, a);
+        c.circle(l0 + bw * frac, by, if active { 6.5 } else { 4.5 }, WHITE, a);
+        hits.add(l0 - 6.0, by - 12.0, bw + 12.0, 24.0, Hit::Seek);
+        c.text(&crate::mmss(pos), x, by, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+        c.text(&format!("-{}", crate::mmss(m.duration - pos)), rx, by, 11.0, 1.0, 0.5, WHITE, a * 0.5);
+    }
+
+    // ⏪ 10 s · ⏮ · (⏯) · ⏭ · 10 s ⏩
+    let cy = by + 36.0;
+    let mid = x + lw / 2.0;
+    for (ahead, bx) in [(false, x + 10.0), (true, rx - 10.0)] {
+        let hit = Hit::Skip(ahead);
+        if cx.hv(hit) > 0.0 {
+            c.circle(bx, cy, 16.0, WHITE, a * 0.15 * cx.hv(hit));
+        }
+        skip_icon(c, bx, cy - 3.0, ahead, a * 0.55);
+        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.4);
+        hits.add(bx - 18.0, cy - 20.0, 36.0, 40.0, hit);
+    }
+    for (cmd, bx) in [(MediaCmd::Prev, mid - 44.0), (MediaCmd::Next, mid + 44.0)] {
+        if cx.hv(Hit::Media(cmd)) > 0.0 {
+            c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
+        }
+        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
+        hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
+    }
+    // the big white play / pause button, swelling a little under the cursor
+    let r = 18.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle));
+    c.circle(mid, cy, r, WHITE, a);
+    if m.playing {
+        c.rrect(mid - 6.0, cy - 7.0, 4.0, 14.0, 1.5, BLACK, a);
+        c.rrect(mid + 2.0, cy - 7.0, 4.0, 14.0, 1.5, BLACK, a);
+    } else {
+        c.poly(&[(mid - 4.5, cy - 8.0), (mid - 4.5, cy + 8.0), (mid + 8.0, cy)], BLACK, a);
+    }
+    hits.add(mid - 22.0, cy - 22.0, 44.0, 44.0, Hit::Media(MediaCmd::Toggle));
+
+    // the lyrics on the right
+    let lx = rx + 22.0;
+    let lwid = x + w - lx;
+    let bottom = y + h - 20.0;
+    match &cx.lyric {
+        Some(l) => lyric_column(c, cx, l, (lx, y, lwid, bottom - y), a, hits),
+        None => {
+            c.text(tr("No lyrics for this song", "Bài này chưa có lời"), lx + lwid / 2.0, (y + bottom) / 2.0, 13.0, 0.5, 0.5, WHITE, a * 0.35);
+        }
+    }
+    // the volume, and the lyrics' source in the corner
+    let vy = cy;
+    let muted = cx.audio.muted;
+    if cx.hv(Hit::VolumeMute) > 0.0 {
+        c.circle(lx + 7.0, vy, 13.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
+    }
+    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", lx + 7.0, vy, 12.0, if muted { RED } else { WHITE }, a * 0.6);
+    hits.add(lx - 7.0, vy - 14.0, 28.0, 28.0, Hit::VolumeMute);
+    slider(c, cx, lx + 26.0, vy, 64.0, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
+    // hide the song from the island (the corner button), the lyrics' source beside it
+    let hx = x + w - 8.0;
+    let hit = Hit::MusicHide(true);
+    if cx.hv(hit) > 0.0 {
+        c.circle(hx, vy, 13.0, WHITE, a * 0.12 * cx.hv(hit));
+        c.text(tr("Hide the song", "Ẩn bài hát"), hx - 18.0, vy, 10.5, 1.0, 0.5, WHITE, a * 0.7 * cx.hv(hit));
+    } else {
+        c.text("LRCLIB", hx - 18.0, vy, 9.5, 1.0, 0.5, WHITE, a * 0.3);
+    }
+    ic(c, IC_HIDE, "-", hx, vy, 12.5, WHITE, a * 0.6);
+    hits.add(hx - 14.0, vy - 14.0, 28.0, 28.0, hit);
+}
+
+/// Text a little heavier: drawn twice, a hair apart.
+fn bold(c: &mut Canvas, s: &str, x: f32, y: f32, px: f32, ha: f32, va: f32, col: Rgb, a: f32) {
+    c.text(s, x, y, px, ha, va, col, a);
+    c.text(s, x + 0.45, y, px, ha, va, col, a * 0.8);
+}
+
+/// The lyrics in the wide panel: the line just sung (dim, small) on top, the sung line (big,
+/// bright, up to two lines), the next one (dim) below. While a new line comes in (`l.p` 0..1) the
+/// old one shrinks up into the top slot and the new one grows up out of the next slot.
+fn lyric_column(c: &mut Canvas, cx: &Ctx, l: &LyricView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    const BIG: f32 = 15.0;
+    const SMALL: f32 = 12.0;
+    let clean = |s: &str| if s.trim() == "\u{266a}" { String::new() } else { s.to_string() };
+    let (old, cur, next) = (clean(&l.old), clean(&l.cur), clean(&l.next));
+    let p = l.p.clamp(0.0, 1.0);
+    let lh = |s: f32| s * 1.32;
+    let top = y + 2.0;
+    let cur_top = top + lh(SMALL) + 6.0;
+    let old_lines = wrap(c, &old, BIG, w, 2);
+    let cur_lines = wrap(c, &cur, BIG, w, 2);
+    // where the sung line starts: below the old line while it was still the sung one
+    let from = cur_top + old_lines.len().max(1) as f32 * lh(BIG) + 10.0;
+    let next_top = cur_top + cur_lines.len().max(1) as f32 * lh(BIG) + 10.0;
+    // a click on a line jumps there (once the roll has settled, so the lines sit still)
+    if p >= 1.0 && l.jump {
+        for (jump, top_, bot_, has) in [
+            (-1i8, top - 3.0, top + lh(SMALL) + 3.0, !old.is_empty()),
+            (0, cur_top - 3.0, next_top - 6.0, !cur.is_empty()),
+            (1, next_top + 2.0, (next_top + lh(SMALL) + 6.0).min(y + h), !next.is_empty()),
+        ] {
+            if !has {
+                continue;
+            }
+            let hit = Hit::LyricJump(jump);
+            if cx.hv(hit) > 0.0 {
+                c.rrect(x - 8.0, top_, w + 10.0, bot_ - top_, 8.0, WHITE, a * 0.07 * cx.hv(hit));
+            }
+            hits.add(x - 8.0, top_, w + 10.0, bot_ - top_, hit);
+        }
+    }
+    // the old line: from the big slot up into the small one
+    if !old.is_empty() {
+        let s = BIG + (SMALL - BIG) * p;
+        let oy = cur_top + (top - cur_top) * p;
+        let shown = if p >= 1.0 { vec![c.fit(&old, SMALL, w)] } else { old_lines.clone() };
+        for (i, ln) in shown.iter().enumerate() {
+            c.text(ln, x, oy + i as f32 * lh(s), s, 0.0, 0.0, WHITE, a * (1.0 - 0.65 * p) * if i > 0 { 1.0 - p } else { 1.0 });
+        }
+    }
+    // the sung line: from the next slot up, growing and brightening
+    let s = SMALL + (BIG - SMALL) * p;
+    let cy = from + (cur_top - from) * p;
+    for (i, ln) in cur_lines.iter().enumerate() {
+        let ly = cy + i as f32 * lh(s);
+        if ly + lh(s) <= y + h + 4.0 {
+            bold(c, ln, x, ly, s, 0.0, 0.0, WHITE, a * (0.35 + 0.65 * p));
+        }
+    }
+    // the next line fades in under it, if there is room
+    if !next.is_empty() && p > 0.0 {
+        for (i, ln) in wrap(c, &next, SMALL, w, 2).iter().enumerate() {
+            let ly = next_top + i as f32 * lh(SMALL) + 8.0 * (1.0 - p);
+            if ly + lh(SMALL) <= y + h {
+                c.text(ln, x, ly, SMALL, 0.0, 0.0, WHITE, a * 0.35 * p);
+            }
+        }
     }
 }
 
@@ -533,11 +809,7 @@ fn skip_icon(c: &mut Canvas, x: f32, y: f32, ahead: bool, a: f32) {
 fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32) {
     match &cx.weather {
         Some(wt) => {
-            let code = match wt.code {
-                0 | 1 if !wt.day => IC_MOON,
-                0 | 1 => IC_SUN,
-                _ => IC_CLOUD,
-            };
+            let code = weather_icon(wt);
             ic(c, code, "*", x + 18.0, y + 20.0, 28.0, WHITE, a);
             c.text(&format!("{:.0}°", wt.temp), x + 44.0, y + 20.0, 30.0, 0.0, 0.5, WHITE, a);
             c.text(i18n::weather_text(wt.code), x + w, y + 4.0, 14.0, 1.0, 0.0, WHITE, a);
@@ -731,7 +1003,7 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let row = 29.0;
     for (i, it) in cx.clips.iter().enumerate().take(crate::clip::MAX_ITEMS) {
         let ry = y + 26.0 + i as f32 * (row + 2.0);
-        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) if j == i);
+        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) | Some(Hit::ClipConvert(j)) if j == i);
         c.rrect(x, ry, w, row, 9.0, WHITE, a * mix(0.07, 0.16, cx.hv(Hit::Clip(i)).max(cx.hv(Hit::ClipPin(i)))));
         // held down: the row fills up until it pastes
         if let Some((j, k)) = cx.hold {
@@ -772,11 +1044,32 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             ic(c, code, "^", px, ry + row / 2.0, 12.0, col, a * if it.pinned || on { 1.0 } else { 0.6 });
             hits.add(px - pin_w / 2.0, ry, pin_w, row, Hit::ClipPin(i));
         }
+        // an image: save it as PNG / JPG / WEBP
+        if it.image.is_some() && hov {
+            let px = x + w - pin_w * 1.5 - 6.0;
+            let on = cx.hover == Some(Hit::ClipConvert(i));
+            c.rrect(px - 21.0, ry + 5.0, 42.0, row - 10.0, (row - 10.0) / 2.0, WHITE, a * if on { 0.3 } else { 0.16 });
+            c.text(tr("Save", "Lưu"), px, ry + row / 2.0, 11.0, 0.5, 0.5, WHITE, a);
+            hits.add(px - 22.0, ry, 44.0, row, Hit::ClipConvert(i));
+        }
     }
     if cx.clips.len() > 1 && cx.hold.is_none() {
         let hint = tr("Hold to paste right away, or drag it out", "Nhấn giữ để dán ngay, hoặc kéo ra ngoài");
         c.text(hint, x + w / 2.0, y + h - 6.0, 11.0, 0.5, 0.5, WHITE, a * 0.35);
     }
+}
+
+/// Settings → Music.
+#[derive(Clone, Default)]
+pub struct MusicPrefs {
+    /// only music apps show on the island (no browser tabs)
+    pub only: bool,
+    /// the effect (fx::names), its color (0 album, 1 theme)
+    pub fx: usize,
+    pub color: usize,
+    /// the background (backdrop::names) and the user's own picture
+    pub backdrop: usize,
+    pub file: String,
 }
 
 /// The lyrics as drawn: the line just sung, the current one, the next one, and how far the
@@ -787,6 +1080,8 @@ pub struct LyricView {
     pub cur: String,
     pub next: String,
     pub p: f32,
+    /// the lines have times (real lyrics), so a click on one can jump there
+    pub jump: bool,
 }
 
 /// Blend two colors, t = 0 gives `a`, t = 1 gives `b`.
@@ -816,7 +1111,7 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         let (r, k) = (i / 4, i % 4);
         let tx = x + col * k as f32;
         let ty = y + 4.0 + r as f32 * 104.0;
-        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) | Some(Hit::ShelfPhone(id)) if id == it.id);
+        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) | Some(Hit::ShelfPhone(id)) | Some(Hit::ShelfConvert(id)) if id == it.id);
         if hov || cx.hv(Hit::Shelf(it.id)) > 0.0 {
             c.rrect(tx + 2.0, ty - 2.0, col - 4.0, 98.0, 14.0, WHITE, a * 0.08 * cx.hv(Hit::Shelf(it.id)).max(cx.hv(Hit::ShelfDel(it.id))));
         }
@@ -838,6 +1133,14 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.circle(qx, qy, 9.0, [60, 60, 64], a);
             ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
             hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(it.id));
+            // an image: convert it (the button sits over the extension label)
+            if crate::convert::is_image(&it.path) {
+                let (bx, by) = (dx + dw / 2.0, ty + 6.0 + dh / 2.0);
+                let lit = cx.hover == Some(Hit::ShelfConvert(it.id));
+                c.rrect(bx - 20.0, by - 10.0, 40.0, 20.0, 10.0, [28, 28, 32], a * if lit { 1.0 } else { 0.88 });
+                c.text(tr("Convert", "Đổi"), bx, by, 11.0, 0.5, 0.5, WHITE, a);
+                hits.add(bx - 22.0, by - 12.0, 44.0, 24.0, Hit::ShelfConvert(it.id));
+            }
             // a phone with mig open: send it there
             if cx.clients > 0 {
                 let (px, py) = (dx, ty + 6.0);
@@ -1038,19 +1341,42 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
     if !answer.is_empty() {
         c.text(answer, x + 4.0, fy + fh + 30.0, 20.0, 0.0, 0.5, WHITE, a);
     }
-    // what it can do
-    let tips = [
-        tr("Time and date: \"what time\", \"today\"", "Ngày giờ: \"mấy giờ\", \"hôm nay\""),
-        tr("Math: 12*7, (3+4)^2, 15% of 200", "Tính toán: 12*7, (3+4)^2, 15% của 200"),
-        tr("Currency: 100 usd, 50k vnd to usd", "Tiền tệ: 100 usd, 50k vnd sang usd"),
-        tr("Translate: \"translate hello\" (alone: the clipboard)", "Dịch: \"dịch hello\" (chỉ \"dịch\": chữ trong clipboard)"),
-        tr("Anything else: Enter searches the web", "Câu khác: Enter để tìm trên web"),
-    ];
-    let hk = cx.hotkeys[crate::keys::HK_ASK];
-    let anywhere = (hk.vk != 0).then(|| format!("{} {}", tr("From anywhere:", "Mở từ bất cứ đâu:"), crate::keys::name(hk)));
-    for (i, t) in tips.iter().copied().chain(anywhere.as_deref()).enumerate() {
-        c.text(t, x + 4.0, fy + fh + 74.0 + i as f32 * 22.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+    // what it can do: examples to tap, which ask them right away
+    let cy = fy + fh + if answer.is_empty() { 22.0 } else { 62.0 };
+    caption(c, tr("Try", "Thử hỏi"), x, cy, a);
+    let (ch, gap) = (26.0, 6.0);
+    let (mut tx, mut ty) = (x, cy + 20.0);
+    for (i, q) in ask_examples().iter().enumerate() {
+        let tw = c.text_width(q, 12.0) + 24.0;
+        if tx + tw > x + w && tx > x {
+            tx = x;
+            ty += ch + gap;
+        }
+        let hit = Hit::AskTry(i);
+        c.rrect(tx, ty, tw, ch, ch / 2.0, WHITE, a * mix(0.08, 0.16, cx.hv(hit)));
+        c.text(q, tx + tw / 2.0, ty + ch / 2.0, 12.0, 0.5, 0.5, WHITE, a * 0.85);
+        hits.add(tx, ty, tw, ch, hit);
+        tx += tw + gap;
     }
+    let mut ny = ty + ch + 14.0;
+    caption(c, tr("Anything else: Enter searches the web", "Câu khác: Enter để tìm trên web"), x, ny, a);
+    let hk = cx.hotkeys[crate::keys::HK_ASK];
+    if hk.vk != 0 {
+        ny += 18.0;
+        caption(c, &format!("{} {}", tr("From anywhere:", "Mở từ bất cứ đâu:"), crate::keys::name(hk)), x, ny, a);
+    }
+}
+
+/// Questions the Ask tab offers to try (main asks the one tapped).
+pub fn ask_examples() -> [&'static str; 6] {
+    [
+        tr("what time", "mấy giờ"),
+        tr("today", "hôm nay"),
+        "12*7",
+        tr("15% of 200", "15% của 200"),
+        tr("100 usd to vnd", "100 usd sang vnd"),
+        tr("translate hello", "dịch hello"),
+    ]
 }
 
 /// Break `s` into at most `max` lines of width `w` at spaces (a last line that does not fit
@@ -1079,138 +1405,666 @@ fn wrap(c: &Canvas, s: &str, px: f32, w: f32, max: usize) -> Vec<String> {
 
 // ---------------------------------------------------------------- settings
 
-fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    let vi = i18n::is_vi();
-    let (notif, autostart, capture) = cx.settings;
-    let row_h = 23.0;
-    let right = x + w;
-    let mut ry = y + 2.0;
-    let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
+/// Settings rows sit in rounded cards: one height, the label on the left, its control on the right.
+const ROW_H: f32 = 24.0;
+/// how far labels and controls sit in from a card's sides
+const IN: f32 = 12.0;
+/// space between two cards
+const GAP: f32 = 8.0;
+const IC_CHECK: char = '\u{E73E}';
+const IC_DOWN: char = '\u{E70D}';
 
+/// A card of rows `heights` tall, with hairlines between the rows.
+fn card(c: &mut Canvas, x: f32, y: f32, w: f32, heights: &[f32], a: f32) {
+    let h: f32 = heights.iter().sum();
+    c.rrect(x, y, w, h, 12.0, WHITE, a * 0.06);
+    let mut ry = y;
+    for rh in &heights[..heights.len().saturating_sub(1)] {
+        ry += rh;
+        c.rect(x + IN, ry - 0.5, w - 2.0 * IN, 1.0, WHITE, a * 0.07);
+    }
+}
+
+fn row_label(c: &mut Canvas, text: &str, x: f32, ry: f32, a: f32) {
+    c.text(text, x + IN, ry + ROW_H / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+}
+
+/// A small title above a card.
+fn caption(c: &mut Canvas, text: &str, x: f32, y: f32, a: f32) {
+    c.text(text, x + 4.0, y + 6.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+}
+
+/// The soft highlight of a row under the cursor.
+fn row_hover(c: &mut Canvas, x: f32, ry: f32, w: f32, h: f32, k: f32, a: f32) {
+    if k > 0.0 {
+        c.rrect(x + 3.0, ry + 2.0, w - 6.0, h - 4.0, 9.0, WHITE, a * 0.05 * k);
+    }
+}
+
+/// An open drop-down list. It is drawn after the page, so it lies over the rows below it.
+struct Menu {
+    right: f32,
+    top: f32,
+    row_top: f32,
+    /// (name, what it sets, can be chosen)
+    items: Vec<(String, Setting, bool)>,
+    chosen: Setting,
+}
+
+/// A row with one of several choices: shows the chosen one, a click opens the list (row `id`).
+/// `other` names a value that is none of the items.
+#[allow(clippy::too_many_arguments)]
+fn pick_row(
+    c: &mut Canvas,
+    cx: &Ctx,
+    id: u8,
+    label: &str,
+    (x, ry, w): (f32, f32, f32),
+    items: &[(&str, Setting)],
+    chosen: Setting,
+    other: &str,
+    a: f32,
+    hits: &mut Hits,
+) -> Option<Menu> {
+    let open = cx.menu == Some(id);
+    let hit = Hit::Set(Setting::Menu(id));
+    row_hover(c, x, ry, w, ROW_H, if open { 1.0 } else { cx.hv(hit) }, a);
+    row_label(c, label, x, ry, a);
+    let value = items.iter().find(|i| i.1 == chosen).map_or(other, |i| i.0);
+    let (right, mid) = (x + w - IN, ry + ROW_H / 2.0);
+    ic(c, IC_DOWN, "v", right - 4.0, mid + 1.0, 8.5, WHITE, a * 0.45);
+    let room = w - 2.0 * IN - c.text_width(label, 12.5) - 28.0;
+    let v = c.fit(value, 12.0, room.max(40.0));
+    c.text(&v, right - 15.0, mid, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+    hits.add(x, ry, w, ROW_H, hit);
+    open.then(|| Menu {
+        right: right + 6.0,
+        top: ry + ROW_H - 2.0,
+        row_top: ry + 2.0,
+        items: items.iter().map(|(t, s)| (t.to_string(), *s, true)).collect(),
+        chosen,
+    })
+}
+
+fn draw_menu(c: &mut Canvas, cx: &Ctx, m: &Menu, (ceil, bottom): (f32, f32), a: f32, hits: &mut Hits) {
+    // a click anywhere beside the list closes it
+    hits.add(-4000.0, -4000.0, 9000.0, 9000.0, Hit::Set(Setting::MenuClose));
+    let ih = 26.0;
+    let widest = m.items.iter().map(|i| c.text_width(&i.0, 12.5)).fold(0.0, f32::max);
+    let mw = (widest + 50.0).max(130.0);
+    let mh = ih * m.items.len() as f32 + 8.0;
+    let x0 = m.right - mw;
+    // below the row, or above it when there is no room, or as low as fits when neither has room
+    let y0 = if m.top + mh <= bottom {
+        m.top
+    } else if m.row_top - mh >= ceil {
+        m.row_top - mh
+    } else {
+        (bottom - mh).max(ceil)
+    };
+    c.rrect(x0 - 1.0, y0 - 1.0, mw + 2.0, mh + 2.0, 13.0, WHITE, a * 0.16);
+    c.rrect(x0, y0, mw, mh, 12.0, crate::theme::BASE_BG, a);
+    c.rrect(x0, y0, mw, mh, 12.0, WHITE, a * 0.09);
+    for (i, (t, set, can)) in m.items.iter().enumerate() {
+        let iy = y0 + 4.0 + ih * i as f32;
+        let hit = Hit::Set(*set);
+        let on = *set == m.chosen;
+        if *can && !on && cx.hv(hit) > 0.0 {
+            c.rrect(x0 + 4.0, iy, mw - 8.0, ih, 8.0, WHITE, a * 0.1 * cx.hv(hit));
+        }
+        let al = if !*can { 0.28 } else if on { 1.0 } else { 0.8 };
+        c.text(t, x0 + 14.0, iy + ih / 2.0, 12.5, 0.0, 0.5, WHITE, a * al);
+        if on {
+            ic(c, IC_CHECK, "*", x0 + mw - 18.0, iy + ih / 2.0, 11.0, crate::theme::BASE_ACCENT, a);
+        }
+        if *can {
+            hits.add(x0 + 4.0, iy, mw - 8.0, ih, hit);
+        }
+    }
+}
+
+/// Page names as plain words in a row: the chosen one bright, with a short bar under it.
+fn text_tabs(c: &mut Canvas, cx: &Ctx, center: f32, mid: f32, items: &[(&str, Hit)], chosen: usize, a: f32, hits: &mut Hits) {
+    let (px, gap) = (13.0, if items.len() > 4 { 15.0 } else { 22.0 });
+    let widths: Vec<f32> = items.iter().map(|i| c.text_width(i.0, px)).collect();
+    let total = widths.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
+    let mut tx = center - total / 2.0;
+    for (i, (t, hit)) in items.iter().enumerate() {
+        let on = i == chosen;
+        let al = if on { 1.0 } else { mix(0.45, 0.75, cx.hv(*hit)) };
+        c.text(t, tx, mid, px, 0.0, 0.5, WHITE, a * al);
+        if on {
+            c.rrect(tx + widths[i] / 2.0 - 8.0, mid + 11.0, 16.0, 3.0, 1.5, crate::theme::BASE_ACCENT, a);
+        } else {
+            hits.add(tx - gap / 2.0, mid - 13.0, widths[i] + gap, 28.0, *hit);
+        }
+        tx += widths[i] + gap;
+    }
+}
+
+fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let pages = [
-        (tr("General", "Chung"), Setting::Page(0)),
-        (tr("Look", "Giao diện"), Setting::Page(1)),
-        (tr("Screen", "Màn hình"), Setting::Page(2)),
-        (tr("Buttons", "Nút"), Setting::Page(3)),
+        (tr("General", "Chung"), Hit::Set(Setting::Page(0))),
+        (tr("Look", "Giao diện"), Hit::Set(Setting::Page(1))),
+        (tr("Screen", "Màn hình"), Hit::Set(Setting::Page(2))),
+        (tr("Buttons", "Nút"), Hit::Set(Setting::Page(3))),
+        (tr("Music", "Nhạc"), Hit::Set(Setting::Page(4))),
     ];
-    segments(c, cx, x + w / 2.0 + 150.0, ry + row_h / 2.0, 75.0, &pages, Setting::Page(cx.settings_page), a, hits);
-    ry += row_h + 6.0;
+    text_tabs(c, cx, x + w / 2.0, y + 7.0, &pages, cx.settings_page as usize, a, hits);
+    let top = (x, y + 28.0, w);
+    let menu = match cx.settings_page {
+        1 => look_page(c, cx, top, a, hits),
+        2 => rec_page(c, cx, top, a, hits),
+        3 => buttons_page(c, cx, top, a, hits),
+        4 => music_page(c, cx, top, a, hits),
+        _ => general_page(c, cx, top, a, hits),
+    };
+    if let Some(m) = menu {
+        draw_menu(c, cx, &m, (y - 40.0, y + h), a, hits);
+    }
+    preview_card(c, cx, (x, y, w, h), a, hits);
+}
 
-    match cx.settings_page {
-        1 => return look_page(c, cx, (x, ry, w), a, hits),
-        2 => return rec_page(c, cx, (x, ry, w), a, hits),
-        3 => return buttons_page(c, cx, (x, ry, w), a, hits),
+// ---------------------------------------------------------------- settings preview
+
+/// The setting a hovered control stands for: a choice in a list or a switch is itself, a row
+/// with a list shows what it is set to now.
+fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
+    let Hit::Set(s) = hit else { return None };
+    Some(match s {
+        Setting::Menu(id) => match id {
+            0 => Setting::Lang(i18n::is_vi()),
+            1 => Setting::HoverMode(cx.hover_mode),
+            2 => Setting::Dock(cx.taskbar),
+            3 => Setting::Align(cx.place.0.unwrap_or(1)),
+            10 => Setting::Skin(crate::theme::skin()),
+            11 => Setting::Size(SIZES.iter().position(|p| *p == cx.ui.0).unwrap_or(1)),
+            12 => Setting::EyeStyle(crate::eyes::style()),
+            13 => Setting::EyeMood(crate::eyes::speed(0)),
+            14 => Setting::Liquid(cx.liquid),
+            15 => Setting::MusicFx(cx.music.fx),
+            16 => Setting::FxColor(cx.music.color),
+            17 => Setting::Backdrop(cx.music.backdrop),
+            20 => Setting::RecRegion(cx.rec.1.region),
+            21 => Setting::RecFps(cx.rec.1.fps),
+            g @ 30..=39 => {
+                let g = (g - 30) as usize;
+                let now = crate::keys::ACTIONS.iter().position(|act| *act == crate::keys::action(g)).unwrap_or(0);
+                Setting::GestureSet(g, now)
+            }
+            _ => return None,
+        },
+        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick => return None,
+        Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
+        s => s,
+    })
+}
+
+/// One line or two on what a setting does.
+fn preview_text(s: Setting) -> String {
+    use crate::keys;
+    let t = |en: &'static str, vi: &'static str| tr(en, vi).to_string();
+    match s {
+        Setting::Lang(true) => t("Vietnamese everywhere in mig", "Chữ trong mig bằng tiếng Việt"),
+        Setting::Lang(false) => t("English everywhere in mig", "Chữ trong mig bằng tiếng Anh"),
+        Setting::HoverMode(false) => t("Click the island to open it and to switch tabs", "Bấm vào island để mở bảng và đổi tab"),
+        Setting::HoverMode(true) => t("Rest the cursor on the island: it opens by itself", "Đưa chuột lên island là bảng tự mở, không cần bấm"),
+        Setting::Dock(false) => t("A notch hanging from the top of the screen", "Notch treo ở mép trên màn hình"),
+        Setting::Dock(true) => t("A pill inside the taskbar, opening upward", "Viên thuốc nằm trong taskbar, mở lên trên"),
+        Setting::Align(0) => t("On the left of the screen", "Ở bên trái màn hình"),
+        Setting::Align(2) => t("On the right of the screen", "Ở bên phải màn hình"),
+        Setting::Align(_) => t("In the middle of the screen", "Ở giữa màn hình"),
+        Setting::Notif => t("App notifications drop down from the island", "Thông báo của các app hiện trên island"),
+        Setting::Autostart => t("mig opens by itself when Windows starts", "mig tự mở khi bật máy"),
+        Setting::Capture => t("Off: screenshots and recordings leave the island out", "Tắt thì ảnh chụp và video quay màn hình không có island"),
+        Setting::DragLock => t("The island stays put: it can't be dragged sideways", "Island đứng yên, không kéo sang ngang được"),
+        Setting::AutoRestart => t("A small helper opens mig again if it ever crashes", "Một tiến trình nhỏ mở lại mig nếu nó tắt đột ngột"),
+        Setting::Theme(i) => format!("{} · {}", tr("Colors", "Màu"), crate::theme::theme_names()[i.min(crate::theme::THEMES.len() - 1)]),
+        Setting::Skin(i) => match i {
+            crate::theme::SKIN_FLOAT => t("A pill floating a little below the edge", "Viên thuốc lơ lửng cách mép một chút"),
+            crate::theme::SKIN_TAB => t("A flat tab with small corners", "Thẻ phẳng, góc bo nhỏ"),
+            crate::theme::SKIN_GLOW => t("The notch with a thin glowing rim", "Notch có viền sáng mảnh"),
+            _ => t("Hangs from the edge, its sides curving into it", "Treo từ mép, hai bên cong liền vào mép"),
+        },
+        Setting::Size(i) => format!("{} {}%", tr("Everything at", "Island và chữ cỡ"), SIZES[i.min(SIZES.len() - 1)]),
+        Setting::Minimal => t("When idle only the eyes show, in a small notch", "Lúc nghỉ chỉ còn đôi mắt trong notch nhỏ"),
+        Setting::MusicOnly => t("Only music apps show here: a video in a browser tab doesn't", "Chỉ hiện nhạc từ app nghe nhạc, video trong trình duyệt thì không"),
+        Setting::MusicFx(0) => t("No effect, just the song", "Không có hiệu ứng, chỉ có bài hát"),
+        Setting::MusicFx(i) => format!("{} · {}", tr("While music plays", "Khi phát nhạc"), crate::fx::names()[i.min(crate::fx::COUNT - 1)]),
+        Setting::FxColor(0) => t("The wave and effect take the album art's color", "Sóng và hiệu ứng lấy màu theo ảnh bìa"),
+        Setting::FxColor(_) => t("The wave and effect take the theme's color", "Sóng và hiệu ứng lấy màu theo chủ đề"),
+        Setting::Backdrop(0) => t("The island's own color", "Island giữ màu của chủ đề"),
+        Setting::Backdrop(i) if i == crate::backdrop::OWN => t("A picture of yours behind the island", "Ảnh của bạn làm nền island"),
+        Setting::Backdrop(i) => format!("{} · {}", tr("Background", "Nền"), crate::backdrop::names()[i.min(crate::backdrop::COUNT - 1)]),
+        Setting::Liquid(0) => t("No wave: the edge stays straight", "Không có sóng, mép island thẳng"),
+        Setting::Liquid(1) => t("A few soft waves, barely moving", "Ít sóng, gợn nhẹ"),
+        Setting::Liquid(3) => t("Lots of small waves and drips, deep when it's loud", "Nhiều sóng nhỏ và giọt, nhạc to thì gợn sâu"),
+        Setting::Liquid(_) => t("While music plays the edge ripples, a drop follows the cursor", "Khi nghe nhạc mép island gợn sóng, giọt chạy theo chuột"),
+        Setting::EyeStyle(i) if i + 1 >= crate::eyes::STYLES => t("No eyes: the clock shows instead", "Không có mắt, hiện đồng hồ"),
+        Setting::EyeStyle(i) => format!("{} · {}", tr("Eyes", "Mắt"), crate::eyes::style_names()[i]),
+        Setting::EyeColor(i) => format!("{} · {}", tr("Eye color", "Màu mắt"), crate::eyes::color_names()[i.min(4)]),
+        Setting::EyeMood(0) => t("Calm: slow blinks, the eyes follow lazily", "Điềm tĩnh: chớp chậm, liếc theo thong thả"),
+        Setting::EyeMood(2) => t("Lively: quick blinks, the eyes dart after the cursor", "Lanh lợi: chớp nhanh, liếc theo chuột ngay"),
+        Setting::EyeMood(_) => t("Blinks and follows the cursor at a normal pace", "Chớp và liếc theo chuột vừa phải"),
+        Setting::RecRegion(false) => t("Records the whole screen the island is on", "Quay cả màn hình đang có island"),
+        Setting::RecRegion(true) => t("Drag a box first: only that part is recorded", "Kéo một khung trước, chỉ quay phần đó"),
+        Setting::RecFps(i) => format!("{} fps · {}", crate::record::FPS[i.min(crate::record::FPS.len() - 1)], tr("smoother video, bigger file", "càng cao video càng mượt, file càng nặng")),
+        Setting::RecSys => t("Records what the computer plays", "Thu tiếng máy đang phát"),
+        Setting::RecMic => t("Records your microphone too", "Thu cả tiếng mic"),
+        Setting::Hotkey(keys::HK_TEXT) => t("Drag around text on screen to copy it", "Kéo quanh chữ trên màn hình để copy"),
+        Setting::Hotkey(_) => t("Opens Quick ask from anywhere", "Mở Hỏi nhanh từ bất cứ đâu"),
+        Setting::GestureSet(g, i) => format!("{} → {}", keys::gesture_name(g), keys::ACTIONS[i.min(keys::ACTIONS.len() - 1)].name()),
+        _ => String::new(),
+    }
+}
+
+/// While a setting is under the cursor, a card beside the panel shows what it does: a small
+/// picture of the island (or the screen) with that setting, and a line about it.
+fn preview_card(c: &mut Canvas, cx: &Ctx, (x, y, _w, h): (f32, f32, f32, f32), a: f32, hits: &Hits) {
+    let Some(hit) = cx.hover else { return };
+    let Some(set) = preview_of(cx, hit) else { return };
+    let k = cx.hv(hit);
+    if k <= 0.0 {
+        return;
+    }
+    let a = a * k;
+    let text = preview_text(set);
+    let lines = wrap(c, &text, 10.5, 104.0, 3);
+    const CW: f32 = 120.0;
+    let sh = 60.0;
+    let ch = 8.0 + sh + 8.0 + 13.0 * lines.len() as f32 + 6.0;
+    // beside the panel, level with the control (on the right when the island sits on the left)
+    let at = hits.0.iter().rev().find(|r| r.hit == hit).map_or(y + h / 2.0, |r| r.y + r.h / 2.0);
+    let py = (at - ch / 2.0).clamp(y - 40.0, y + h - ch);
+    let px = if cx.place.0 == Some(0) { x + _w + PAD + 8.0 } else { x - PAD - 8.0 - CW };
+    c.rrect(px - 1.0, py - 1.0, CW + 2.0, ch + 2.0, 15.0, WHITE, a * 0.16);
+    c.rrect(px, py, CW, ch, 14.0, crate::theme::BASE_BG, a);
+    let (sx, sy, sw) = (px + 8.0, py + 8.0, CW - 16.0);
+    // the "screen": a soft desktop gradient
+    c.fill_vgrad(draw::rrect_path(sx, sy, sw, sh, 9.0), sy, [88, 104, 150], a, sy + sh, [44, 50, 78], a);
+    preview_scene(c, cx, set, (sx, sy, sw, sh), a);
+    for (i, l) in lines.iter().enumerate() {
+        c.text(l, sx, sy + sh + 14.0 + 13.0 * i as f32, 10.5, 0.0, 0.5, WHITE, a * 0.75);
+    }
+}
+
+/// A tiny notch hanging from `top`, centered on `mx`.
+fn mini_notch(c: &mut Canvas, mx: f32, top: f32, w: f32, h: f32, col: Rgb, a: f32) {
+    c.fill(draw::hanging_path(mx - w / 2.0, top, w, top + h, (h / 2.0).min(7.0), 3.0), col, a);
+}
+
+/// Two small eyes.
+fn mini_eyes(c: &mut Canvas, mx: f32, my: f32, col: Rgb, a: f32) {
+    for s in [-1.0, 1.0] {
+        c.rrect(mx + s * 4.0 - 1.4, my - 2.6, 2.8, 5.2, 1.4, col, a);
+    }
+}
+
+/// A cursor arrow with its tip at (x, y).
+fn mini_cursor(c: &mut Canvas, x: f32, y: f32, a: f32) {
+    let pts = [(x, y), (x, y + 13.0), (x + 3.4, y + 9.8), (x + 6.0, y + 15.0), (x + 8.0, y + 14.0), (x + 5.6, y + 9.0), (x + 9.6, y + 9.0)];
+    c.poly(&pts, BLACK, a * 0.6);
+    let inner = [(x + 1.0, y + 2.4), (x + 1.0, y + 11.0), (x + 3.6, y + 8.4), (x + 6.4, y + 13.4), (x + 7.0, y + 13.1), (x + 4.6, y + 8.1), (x + 7.6, y + 8.1)];
+    c.poly(&inner, WHITE, a);
+}
+
+fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
+    use crate::theme;
+    let mx = x + w / 2.0;
+    let eye = crate::theme::eye_color(crate::eyes::COLORS[crate::eyes::color()]);
+    match s {
+        Setting::Lang(vi) => {
+            mini_notch(c, mx, y, 74.0, 18.0, BLACK, a);
+            c.text(if vi { "Xin chào" } else { "Hello" }, mx, y + 9.0, 10.0, 0.5, 0.5, WHITE, a);
+        }
+        Setting::HoverMode(hover) => {
+            if hover {
+                // resting on it: it has opened
+                c.fill(draw::hanging_path(mx - 38.0, y, 76.0, y + 40.0, 10.0, 3.0), BLACK, a);
+                for i in 0..3 {
+                    c.rrect(mx - 28.0, y + 10.0 + i as f32 * 8.0, 40.0 - i as f32 * 8.0, 3.0, 1.5, WHITE, a * 0.35);
+                }
+                mini_cursor(c, mx + 14.0, y + 22.0, a);
+            } else {
+                mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+                mini_eyes(c, mx, y + 7.0, eye, a);
+                c.circle(mx + 4.0, y + 18.0, 7.0, WHITE, a * 0.25);
+                c.circle(mx + 4.0, y + 18.0, 4.0, WHITE, a * 0.35);
+                mini_cursor(c, mx + 4.0, y + 18.0, a);
+            }
+        }
+        Setting::Dock(false) => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            mini_eyes(c, mx, y + 7.0, eye, a);
+        }
+        Setting::Dock(true) => {
+            c.rrect(x, y + h - 11.0, w, 11.0, 0.0, [24, 26, 34], a);
+            c.rrect(x + 8.0, y + h - 11.0, w - 16.0, 0.5, 0.0, WHITE, a * 0.1);
+            for i in 0..4 {
+                c.rrect(mx + 6.0 + i as f32 * 8.0, y + h - 8.0, 5.0, 5.0, 1.0, WHITE, a * 0.4);
+            }
+            c.rrect(mx - 40.0, y + h - 9.0, 36.0, 7.0, 3.5, BLACK, a);
+            mini_eyes(c, mx - 22.0, y + h - 5.5, eye, a * 0.9);
+        }
+        Setting::Align(i) => {
+            let at = match i {
+                0 => x + 26.0,
+                2 => x + w - 26.0,
+                _ => mx,
+            };
+            mini_notch(c, at, y, 40.0, 13.0, BLACK, a);
+            mini_eyes(c, at, y + 6.5, eye, a);
+        }
+        Setting::Notif => {
+            c.fill(draw::hanging_path(mx - 40.0, y, 80.0, y + 26.0, 10.0, 3.0), BLACK, a);
+            c.circle(mx - 26.0, y + 13.0, 6.0, [90, 170, 255], a);
+            c.rrect(mx - 16.0, y + 8.0, 44.0, 3.5, 1.7, WHITE, a * 0.8);
+            c.rrect(mx - 16.0, y + 15.0, 30.0, 3.0, 1.5, WHITE, a * 0.4);
+        }
+        Setting::Autostart => {
+            mini_notch(c, mx, y, 40.0, 12.0, BLACK, a);
+            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                c.rrect(mx + dx * 6.0 - 5.0, y + 36.0 + dy * 6.0 - 5.0, 10.0, 10.0, 1.5, [120, 190, 255], a);
+            }
+        }
+        Setting::Capture => {
+            mini_notch(c, mx, y + 0.0, 40.0, 12.0, BLACK, a * if cx.settings.2 { 1.0 } else { 0.5 });
+            // a viewfinder around the screen
+            for (cx_, cy_, dx, dy) in [(x + 6.0, y + 6.0, 1.0, 1.0), (x + w - 6.0, y + 6.0, -1.0, 1.0), (x + 6.0, y + h - 6.0, 1.0, -1.0), (x + w - 6.0, y + h - 6.0, -1.0, -1.0)] {
+                c.polyline(&[(cx_, cy_ + 9.0 * dy), (cx_, cy_), (cx_ + 9.0 * dx, cy_)], 1.6, WHITE, a * 0.85);
+            }
+            c.circle(mx, y + 38.0, 5.0, RED, a);
+        }
+        Setting::DragLock => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            mini_eyes(c, mx, y + 7.0, eye, a);
+            ic(c, '\u{E72E}', "L", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::AutoRestart => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            ic(c, '\u{E72C}', "R", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::Theme(i) => {
+            let p = &theme::THEMES[i.min(theme::THEMES.len() - 1)];
+            // dodge the base colors the canvas remaps, like the swatches do
+            let raw = |col: Rgb| if [theme::BASE_BG, theme::BASE_FG, theme::BASE_CARD, theme::BASE_ACCENT].contains(&col) { [col[0], col[1], col[2] ^ 1] } else { col };
+            c.fill(draw::hanging_path(mx - 40.0, y, 80.0, y + 46.0, 12.0, 3.0), raw(p.bg), a);
+            c.rrect(mx - 30.0, y + 8.0, 60.0, 16.0, 6.0, raw(p.card), a);
+            c.rrect(mx - 24.0, y + 14.5, 26.0, 3.0, 1.5, raw(p.fg), a * 0.9);
+            c.circle(mx + 20.0, y + 16.0, 4.0, raw(p.accent), a);
+            c.rrect(mx - 30.0, y + 30.0, 60.0, 8.0, 4.0, raw(p.card), a);
+            c.rrect(mx - 30.0, y + 30.0, 34.0, 8.0, 4.0, raw(p.accent), a);
+        }
+        Setting::Skin(i) => {
+            let (w0, h0) = (64.0, 18.0);
+            match i {
+                theme::SKIN_FLOAT => c.rrect(mx - w0 / 2.0, y + 5.0, w0, h0, h0 / 2.0, BLACK, a),
+                theme::SKIN_TAB => c.fill(draw::hanging_path(mx - w0 / 2.0, y, w0, y + h0, 3.0, 0.0), BLACK, a),
+                _ => {
+                    c.fill(draw::hanging_path(mx - w0 / 2.0, y, w0, y + h0, 8.0, 4.0), BLACK, a);
+                    if i == theme::SKIN_GLOW {
+                        let rim = draw::hanging_path(mx - w0 / 2.0 + 0.5, y, w0 - 1.0, y + h0 - 0.5, 8.0, 4.0);
+                        c.stroke_vgrad(rim, 1.3, y + 1.0, GREEN, 0.0, y + h0, GREEN, 0.95);
+                    }
+                }
+            }
+            let ey = if i == theme::SKIN_FLOAT { y + 5.0 + h0 / 2.0 } else { y + h0 / 2.0 };
+            mini_eyes(c, mx, ey, eye, a);
+        }
+        Setting::Size(i) => {
+            let k = SIZES[i.min(SIZES.len() - 1)] as f32 / 115.0;
+            let (w0, h0) = (48.0 * k, 15.0 * k);
+            mini_notch(c, mx, y, w0, h0, BLACK, a);
+            mini_eyes(c, mx - w0 * 0.22, y + h0 / 2.0, eye, a);
+            c.text("9:41", mx + w0 * 0.2, y + h0 / 2.0, 7.0 * k, 0.5, 0.5, WHITE, a);
+        }
+        Setting::MusicOnly => {
+            // two players: the music app shows, the browser tab is crossed out
+            mini_notch(c, mx, y, 84.0, 20.0, BLACK, a);
+            c.rrect(mx - 34.0, y + 5.0, 10.0, 10.0, 2.5, cx.accent, a);
+            c.text(tr("Music app", "App nhạc"), mx - 20.0, y + 10.0, 8.5, 0.0, 0.5, WHITE, a);
+            c.rrect(mx - 40.0, y + 30.0, 80.0, 18.0, 6.0, WHITE, a * 0.2);
+            c.text(tr("Browser video", "Video trình duyệt"), mx, y + 39.0, 8.5, 0.5, 0.5, WHITE, a * 0.6);
+            c.polyline(&[(mx - 36.0, y + 46.0), (mx + 36.0, y + 32.0)], 1.4, [255, 90, 90], a);
+        }
+        Setting::MusicFx(i) | Setting::FxColor(i) => {
+            let (fxi, col) = match s {
+                Setting::MusicFx(_) => (i, if cx.music.color == 1 { crate::theme::map(crate::theme::BASE_ACCENT) } else { cx.accent }),
+                _ => (if cx.music.fx == 0 { 1 } else { cx.music.fx }, if i == 1 { crate::theme::map(crate::theme::BASE_ACCENT) } else { cx.accent }),
+            };
+            let (w0, h0) = (96.0, 34.0);
+            let body = draw::hanging_path(mx - w0 / 2.0, y, w0, y + h0, 12.0, 3.0);
+            c.fill(body.clone(), BLACK, a);
+            c.rrect(mx - w0 / 2.0 + 12.0, y + 9.0, 14.0, 14.0, 3.0, cx.accent, a * 0.9);
+            c.rrect(mx - 12.0, y + 11.0, 36.0, 3.0, 1.5, WHITE, a * 0.7);
+            c.rrect(mx - 12.0, y + 18.0, 24.0, 2.5, 1.2, WHITE, a * 0.4);
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 100_000) as f32 / 1000.0);
+            let f = crate::fx::Frame { body: body.as_ref(), rect: (mx - w0 / 2.0, y, w0, h0), r: 12.0, edge: y + h0, dir: 1.0, color: col, t, level: 0.6, beat: 0.8, a };
+            crate::fx::draw(c, fxi, &f);
+        }
+        Setting::Backdrop(i) => {
+            let (w0, h0) = (100.0, 44.0);
+            let body = draw::hanging_path(mx - w0 / 2.0, y, w0, y + h0, 14.0, 3.0);
+            c.fill(body.clone(), BLACK, a);
+            let m = cx.info.media.as_ref();
+            let key = m.map(|m| format!("{}|{}", m.title, m.artist)).unwrap_or_default();
+            if let Some(pm) = crate::backdrop::get(i, m.and_then(|m| m.cover.as_deref().map(|v| v.as_slice())), &key, cx.accent, &cx.music.file) {
+                c.fill_pixmap(body, &pm, (mx - w0 / 2.0, y, w0, h0), a);
+            } else if i == crate::backdrop::OWN {
+                // no picture yet: just say so
+                c.text(tr("Pick a picture", "Chọn ảnh…"), mx, y + h0 / 2.0, 9.5, 0.5, 0.5, WHITE, a * 0.7);
+                return;
+            }
+            c.rrect(mx - w0 / 2.0 + 14.0, y + 13.0, 16.0, 16.0, 3.0, cx.accent, a);
+            c.rrect(mx - 10.0, y + 16.0, 40.0, 3.0, 1.5, WHITE, a * 0.85);
+            c.rrect(mx - 10.0, y + 23.0, 26.0, 2.5, 1.2, WHITE, a * 0.55);
+        }
+        Setting::Minimal => {
+            mini_notch(c, mx, y, 28.0, 13.0, BLACK, a);
+            mini_eyes(c, mx, y + 6.5, eye, a);
+        }
+        Setting::Liquid(lv) => {
+            let (w0, h0) = (84.0, 16.0);
+            let acc = cx.accent;
+            let deep = mix_rgb(BLACK, acc, 0.3);
+            c.fill(draw::hanging_path(mx - w0 / 2.0, y, w0, y + h0, 8.0, 3.0), BLACK, a);
+            let mut pts = vec![(mx - w0 / 2.0 + 8.0, y + h0 - 2.0)];
+            for j in 0..=40 {
+                let u = j as f32 / 40.0;
+                let px = mx - w0 / 2.0 + 8.0 + u * (w0 - 16.0);
+                let ends = (u.min(1.0 - u) * 8.0).min(1.0);
+                // more waves at higher levels, none when off
+                let (k, d) = match lv {
+                    0 => (0.0, 0.0),
+                    1 => (14.0, 1.2),
+                    3 => (52.0, 2.6),
+                    _ => (31.0, 1.8),
+                };
+                let bump = if lv == 0 { 0.0 } else { (d + d * 0.9 * (u * k).sin() + 7.0 * (-((u - 0.6) / 0.07).powi(2)).exp()) * ends };
+                pts.push((px, y + h0 + bump.max(0.0)));
+            }
+            pts.push((mx + w0 / 2.0 - 8.0, y + h0 - 2.0));
+            c.poly(&pts, deep, a);
+            c.polyline(&pts[1..pts.len() - 1], 1.1, acc, a * 0.9);
+            c.rrect(mx - w0 / 2.0 + 8.0, y + 5.0, 10.0, 7.0, 2.0, acc, a * 0.8);
+            c.rrect(mx - 14.0, y + 7.5, 30.0, 2.5, 1.2, WHITE, a * 0.7);
+        }
+        Setting::EyeStyle(i) | Setting::EyeColor(i) => {
+            let (style, color) = match s {
+                Setting::EyeStyle(_) => (i, crate::eyes::color()),
+                _ => (crate::eyes::style(), i),
+            };
+            c.fill(draw::hanging_path(mx - 34.0, y, 68.0, y + 30.0, 12.0, 3.0), BLACK, a);
+            if style + 1 >= crate::eyes::STYLES {
+                c.text("9:41", mx, y + 15.0, 11.0, 0.5, 0.5, WHITE, a);
+            } else {
+                let e = crate::eyes::Eyes { look: (0.0, 0.0), blink: 0.0, mood: crate::eyes::Mood::Normal, charging: false, t: 0.0 };
+                crate::eyes::draw_as(c, e, mx, y + 15.0, a, style, color);
+            }
+        }
+        Setting::EyeMood(i) => {
+            c.fill(draw::hanging_path(mx - 34.0, y, 68.0, y + 30.0, 12.0, 3.0), BLACK, a);
+            // the eyes glance toward a cursor, further the livelier they are
+            let look = [0.35, 0.7, 1.0][i.min(2)];
+            let e = crate::eyes::Eyes { look: (look, 0.4), blink: 0.0, mood: crate::eyes::Mood::Normal, charging: false, t: 0.0 };
+            crate::eyes::draw(c, e, mx, y + 15.0, a);
+            mini_cursor(c, mx + 30.0, y + 36.0, a);
+        }
+        Setting::RecRegion(region) => {
+            if region {
+                c.rrect(mx - 26.0, y + 14.0, 52.0, 32.0, 2.0, WHITE, a * 0.12);
+                let (l, t, r, b) = (mx - 26.0, y + 14.0, mx + 26.0, y + 46.0);
+                c.polyline(&[(l, t), (r, t), (r, b), (l, b), (l, t)], 1.4, RED, a);
+            } else {
+                let (l, t, r, b) = (x + 3.0, y + 3.0, x + w - 3.0, y + h - 3.0);
+                c.polyline(&[(l, t), (r, t), (r, b), (l, b), (l, t)], 1.6, RED, a);
+            }
+            c.circle(x + 10.0, y + 10.0, 3.0, RED, a);
+        }
+        Setting::RecFps(i) => {
+            let f = crate::record::FPS[i.min(crate::record::FPS.len() - 1)];
+            c.text(&format!("{f}"), mx, y + h / 2.0 - 4.0, 22.0, 0.5, 0.5, WHITE, a);
+            c.text("fps", mx, y + h / 2.0 + 16.0, 10.0, 0.5, 0.5, WHITE, a * 0.6);
+        }
+        Setting::RecSys => ic(c, IC_VOL, "V", mx, y + h / 2.0, 22.0, WHITE, a),
+        Setting::RecMic => ic(c, '\u{E720}', "M", mx, y + h / 2.0, 22.0, WHITE, a),
+        Setting::Hotkey(slot) => {
+            let keys = crate::keys::name(cx.hotkeys[slot.min(cx.hotkeys.len() - 1)]);
+            let kw = c.text_width(&keys, 11.0) + 16.0;
+            c.rrect(mx - kw / 2.0, y + h / 2.0 - 11.0, kw, 22.0, 6.0, WHITE, a * 0.9);
+            c.text(&keys, mx, y + h / 2.0, 11.0, 0.5, 0.5, BLACK, a);
+        }
+        Setting::GestureSet(g, _) => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            mini_eyes(c, mx, y + 7.0, eye, a);
+            // which button: the mouse, with that button lit
+            let (bx, by) = (mx, y + 36.0);
+            c.rrect(bx - 8.0, by - 11.0, 16.0, 22.0, 8.0, WHITE, a * 0.85);
+            let lit = match g {
+                0 => (bx - 7.0, 6.0),
+                1 => (bx - 1.5, 3.0),
+                _ => (bx + 1.0, 6.0),
+            };
+            c.rrect(lit.0, by - 10.0, lit.1, 8.0, 2.0, crate::theme::BASE_ACCENT, a);
+            c.rrect(bx - 0.4, by - 11.0, 0.8, 9.0, 0.4, BLACK, a * 0.4);
+        }
         _ => {}
     }
+}
 
-    label(c, tr("Language", "Ngôn ngữ"), ry);
-    segments(c, cx, right, ry + row_h / 2.0, 62.0, &[("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))], Setting::Lang(vi), a, hits);
-    ry += row_h;
+/// Settings, "General" page: language, how the island opens, where it sits; then the switches.
+fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    let vi = i18n::is_vi();
+    let (notif, autostart, capture) = cx.settings;
+    let right = x + w - IN;
+    let mut menu = None;
 
-    label(c, tr("Size", "Kích thước"), ry);
-    let sizes: Vec<(String, Setting)> = SIZES.iter().enumerate().map(|(i, p)| (format!("{p}%"), Setting::Size(i))).collect();
-    let sizes: Vec<(&str, Setting)> = sizes.iter().map(|(t, s)| (t.as_str(), *s)).collect();
-    let chosen = SIZES.iter().position(|p| *p == cx.ui.0).unwrap_or(1);
-    segments(c, cx, right, ry + row_h / 2.0, 48.0, &sizes, Setting::Size(chosen), a, hits);
-    ry += row_h;
-
+    card(c, x, ry, w, &[ROW_H; 4], a);
+    let langs = [("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))];
+    menu = pick_row(c, cx, 0, tr("Language", "Ngôn ngữ"), (x, ry, w), &langs, Setting::Lang(vi), "", a, hits).or(menu);
+    ry += ROW_H;
     // how the island opens and tabs switch: a click, or resting the cursor on it
-    label(c, tr("Open & switch tabs", "Mở bảng, đổi tab"), ry);
     let modes = [(tr("Click", "Bấm"), Setting::HoverMode(false)), (tr("Hover", "Rê chuột"), Setting::HoverMode(true))];
-    segments(c, cx, right, ry + row_h / 2.0, 72.0, &modes, Setting::HoverMode(cx.hover_mode), a, hits);
-    ry += row_h;
-
-    label(c, tr("Position", "Vị trí"), ry);
+    menu = pick_row(c, cx, 1, tr("Open & switch tabs", "Mở bảng, đổi tab"), (x, ry, w), &modes, Setting::HoverMode(cx.hover_mode), "", a, hits).or(menu);
+    ry += ROW_H;
     let dock = [(tr("Top edge", "Mép trên"), Setting::Dock(false)), ("Taskbar", Setting::Dock(true))];
-    segments(c, cx, right, ry + row_h / 2.0, 62.0, &dock, Setting::Dock(cx.taskbar), a, hits);
+    menu = pick_row(c, cx, 2, tr("Position", "Vị trí"), (x, ry, w), &dock, Setting::Dock(cx.taskbar), "", a, hits).or(menu);
+    ry += ROW_H;
     let sides = [(tr("Left", "Trái"), Setting::Align(0)), (tr("Middle", "Giữa"), Setting::Align(1)), (tr("Right", "Phải"), Setting::Align(2))];
-    let chosen = cx.place.0.map_or(Setting::Align(9), Setting::Align);
-    segments(c, cx, right - 2.0 * 62.0 - 8.0, ry + row_h / 2.0, 40.0, &sides, chosen, a, hits);
-    ry += row_h;
+    let side = cx.place.0.map_or(Setting::Align(9), Setting::Align);
+    menu = pick_row(c, cx, 3, tr("Placed at", "Đặt ở"), (x, ry, w), &sides, side, tr("Where you dragged it", "Chỗ đã kéo tới"), a, hits).or(menu);
+    ry += ROW_H + GAP;
 
+    card(c, x, ry, w, &[ROW_H; 6], a);
     for (text, on, set) in [
         (tr("Show notifications", "Hiện thông báo"), notif, Setting::Notif),
         (tr("Start with Windows", "Khởi động cùng Windows"), autostart, Setting::Autostart),
         (tr("Show in screen recordings", "Hiện khi chụp / quay màn hình"), capture, Setting::Capture),
-        (tr("Compact when idle", "Thu gọn khi nghỉ (chỉ có mắt)"), cx.ui.1, Setting::Minimal),
         (tr("Lock position (no dragging)", "Khoá vị trí (không kéo được)"), cx.place.1, Setting::DragLock),
+        (tr("Restart after a crash (2 processes)", "Tự mở lại khi bị lỗi (2 tiến trình)"), crate::guard::enabled(), Setting::AutoRestart),
     ] {
-        label(c, text, ry);
-        switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);
-        ry += row_h;
+        // the whole row flips the switch
+        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
+        hits.add(x, ry, w, ROW_H, Hit::Set(set));
+        row_label(c, text, x, ry, a);
+        switch(c, cx, right, ry + ROW_H / 2.0, on, set, a, hits);
+        ry += ROW_H;
     }
 
-    label(c, tr("Version", "Phiên bản"), ry);
-    let mid_v = ry + row_h / 2.0;
+    row_label(c, tr("Version", "Phiên bản"), x, ry, a);
+    let mid_v = ry + ROW_H / 2.0;
     match &cx.update {
         Some(v) => {
             let t = format!("{} v{v}", tr("Get", "Tải bản"));
             let bw = c.text_width(&t, 11.0) + 22.0;
             let hov = cx.hv(Hit::Update);
-            c.rrect(right - bw, mid_v - 11.0, bw, 22.0, 11.0, GREEN, a * mix(0.85, 1.0, hov));
+            c.rrect(right - bw, mid_v - 10.0, bw, 20.0, 10.0, GREEN, a * mix(0.85, 1.0, hov));
             c.text(&t, right - bw / 2.0, mid_v, 11.0, 0.5, 0.5, BLACK, a);
-            hits.add(right - bw, mid_v - 13.0, bw, 26.0, Hit::Update);
+            hits.add(right - bw, mid_v - 12.0, bw, 24.0, Hit::Update);
         }
         None => {
             let t = format!("v{}", env!("CARGO_PKG_VERSION"));
-            c.text(&t, right, mid_v, 11.5, 1.0, 0.5, WHITE, a * 0.55);
+            c.text(&t, right, mid_v, 12.0, 1.0, 0.5, WHITE, a * 0.5);
         }
     }
+    menu
 }
 
 /// Settings, "Screen" page: recording (area, frame rate, the two sound sources with their
-/// volumes), then copying text off the screen.
-fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+/// volumes), then where videos go and copying text off the screen.
+fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     let p = cx.rec.1;
-    let row_h = 25.0;
-    let right = x + w;
-    let label = |c: &mut Canvas, text: &str, ry: f32, al: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * al);
+    let right = x + w - IN;
+    let mut menu = None;
 
-    label(c, tr("Area", "Vùng quay"), ry, 0.8);
+    card(c, x, ry, w, &[ROW_H; 2], a);
     let areas = [(tr("Whole screen", "Cả màn hình"), Setting::RecRegion(false)), (tr("Pick a region", "Chọn vùng"), Setting::RecRegion(true))];
-    segments(c, cx, right, ry + row_h / 2.0, 86.0, &areas, Setting::RecRegion(p.region), a, hits);
-    ry += row_h;
-
-    label(c, tr("Frame rate", "Khung hình"), ry, 0.8);
+    menu = pick_row(c, cx, 20, tr("Area", "Vùng quay"), (x, ry, w), &areas, Setting::RecRegion(p.region), "", a, hits).or(menu);
+    ry += ROW_H;
     let names: Vec<String> = crate::record::FPS.iter().map(|f| format!("{f} fps")).collect();
     let rates: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::RecFps(i))).collect();
-    segments(c, cx, right, ry + row_h / 2.0, 50.0, &rates, Setting::RecFps(p.fps), a, hits);
-    ry += row_h + 6.0;
+    menu = pick_row(c, cx, 21, tr("Frame rate", "Khung hình"), (x, ry, w), &rates, Setting::RecFps(p.fps), "", a, hits).or(menu);
+    ry += ROW_H + GAP;
 
     // each sound source: a switch, then its volume
+    card(c, x, ry, w, &[ROW_H; 4], a);
     for (name, on, set, vol, mic) in [
         (tr("Computer sound", "Tiếng máy"), p.sys, Setting::RecSys, p.sys_vol, false),
         (tr("Microphone", "Mic"), p.mic, Setting::RecMic, p.mic_vol, true),
     ] {
-        label(c, name, ry, 0.8);
-        switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);
-        ry += row_h;
+        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
+        hits.add(x, ry, w, ROW_H, Hit::Set(set));
+        row_label(c, name, x, ry, a);
+        switch(c, cx, right, ry + ROW_H / 2.0, on, set, a, hits);
+        ry += ROW_H;
         let al = if on { 1.0 } else { 0.4 };
-        c.text(tr("Volume", "Âm lượng"), x + 14.0, ry + row_h / 2.0, 11.5, 0.0, 0.5, WHITE, a * 0.55 * al);
-        let (sx, sw) = (x + 96.0, w - 96.0 - 46.0);
-        slider(c, cx, sx, ry + row_h / 2.0, sw, vol, Hit::RecVol(mic), a * al, hits);
-        c.text(&pct(vol), right, ry + row_h / 2.0, 11.5, 1.0, 0.5, WHITE, a * 0.7 * al);
-        ry += row_h + 6.0;
+        let mid = ry + ROW_H / 2.0;
+        c.text(tr("Volume", "Âm lượng"), x + IN + 10.0, mid, 11.5, 0.0, 0.5, WHITE, a * 0.5 * al);
+        let (sx, sw) = (x + 104.0, w - 104.0 - IN - 44.0);
+        slider(c, cx, sx, mid, sw, vol, Hit::RecVol(mic), a * al, hits);
+        c.text(&pct(vol), right, mid, 11.5, 1.0, 0.5, WHITE, a * 0.6 * al);
+        ry += ROW_H;
     }
+    ry += GAP;
 
-    // where videos go
-    label(c, tr("Saved to Videos\\mig", "Lưu vào Videos\\mig"), ry, 0.6);
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    row_label(c, tr("Saved to Videos\\mig", "Lưu vào Videos\\mig"), x, ry, a);
     let t = tr("Open folder", "Mở thư mục");
-    let bw = c.text_width(t, 11.0) + 24.0;
-    button_small(c, cx, t, right - bw, ry + row_h / 2.0 - 11.0, bw, Hit::RecFolder, a, hits);
-    ry += row_h + 6.0;
-
+    let bw = c.text_width(t, 11.0) + 22.0;
+    button_small(c, cx, t, right - bw, ry + ROW_H / 2.0 - 10.0, bw, Hit::RecFolder, a, hits);
+    ry += ROW_H;
     // copy text (OCR), on this PC: the bundled Tesseract keeps Vietnamese accents, Windows' own OCR does not
-    label(c, tr("Copy text", "Copy chữ"), ry, 0.8);
+    row_label(c, tr("Copy text", "Copy chữ"), x, ry, a);
     let keys = crate::keys::name(cx.hotkeys[crate::keys::HK_TEXT]);
-    c.text(&keys, right, ry + row_h / 2.0, 11.5, 1.0, 0.5, WHITE, a * 0.6);
-    ry += row_h;
+    c.text(&keys, right, ry + ROW_H / 2.0, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+    ry += ROW_H;
     let note = if cx.ocr_vi {
         tr("Reads the text on screen, on this PC", "Đọc chữ trên màn hình, ngay trên máy")
     } else {
         tr("Windows' OCR has no Vietnamese: accents are dropped", "OCR của Windows chưa có tiếng Việt: chữ sẽ mất dấu")
     };
-    c.text(note, x + 2.0, ry + 6.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
+    caption(c, note, x, ry + 4.0, a);
+    menu
 }
 
 /// Controls-tab buttons by keys::CONTROLS id: icon (fallback letter) for the customize row.
@@ -1240,222 +2094,263 @@ fn ctrl_name(id: u8) -> &'static str {
     }
 }
 
+/// A row of icon chips in a card: tap one to hide / show it, drag it to move it.
+fn chip_row(c: &mut Canvas, cx: &Ctx, (x, ry, w): (f32, f32, f32), icons: &[(char, &str, u16, Hit)], held: Option<Hit>, a: f32, hits: &mut Hits) {
+    let n = icons.len() as f32;
+    let step = ((w - 2.0 * IN + 4.0) / n).min(42.0);
+    let cw = step - 4.0;
+    let mid = ry + 20.0;
+    let x0 = x + w - IN - step * n + 2.0;
+    for (i, (code, fb, off, hit)) in icons.iter().enumerate() {
+        let dx = x0 + step * i as f32 + cw / 2.0;
+        let off = *off != 0;
+        let bg = if held == Some(*hit) { 0.3 } else if cx.hover == Some(*hit) { 0.18 } else if off { 0.03 } else { 0.1 };
+        c.rrect(dx - cw / 2.0, mid - 14.0, cw, 28.0, 9.0, WHITE, a * bg);
+        ic(c, *code, fb, dx, mid, 14.0, WHITE, a * if off { 0.3 } else { 0.9 });
+        if off {
+            // struck through: hidden
+            c.poly(&[(dx - 10.0, mid + 8.5), (dx + 8.5, mid - 10.0), (dx + 10.0, mid - 8.5), (dx - 8.5, mid + 10.0)], WHITE, a * 0.5);
+        }
+        hits.add(dx - cw / 2.0 - 2.0, mid - 16.0, cw + 4.0, 32.0, *hit);
+    }
+}
+
 /// Settings, "Buttons" page: the two hotkeys, what clicks on the closed island do, and which
 /// buttons the Controls tab shows.
-fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::keys;
-    let row_h = 23.0;
-    let right = x + w;
-    let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
-    let section = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + 7.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
-    // a rounded value on the right: `lit` while it waits for something
-    let chip = |c: &mut Canvas, hits: &mut Hits, text: &str, ry: f32, set: Setting, lit: bool, warn: bool| {
-        let mid = ry + row_h / 2.0;
-        let cw = (c.text_width(text, 11.0) + 26.0).max(110.0);
-        let hov = cx.hv(Hit::Set(set));
-        if lit {
-            c.rrect(right - cw, mid - 11.0, cw, 22.0, 11.0, crate::theme::BASE_ACCENT, a * 0.9);
-        } else {
-            c.rrect(right - cw, mid - 11.0, cw, 22.0, 11.0, WHITE, a * mix(0.1, 0.2, hov));
-        }
-        let col = if warn { RED } else if lit { BLACK } else { WHITE };
-        c.text(text, right - cw / 2.0, mid, 11.0, 0.5, 0.5, col, a * if lit { 1.0 } else { 0.85 });
-        hits.add(right - cw, mid - 13.0, cw, 26.0, Hit::Set(set));
-        cw
-    };
+    let right = x + w - IN;
+    let mut menu = None;
 
-    // ---- hotkeys
-    section(c, tr("HOTKEYS (FROM ANYWHERE)", "PHÍM TẮT (DÙNG Ở BẤT CỨ ĐÂU)"), ry);
-    ry += 16.0;
-    for (slot, name) in [(keys::HK_ASK, tr("Quick ask", "Hỏi nhanh")), (keys::HK_TEXT, tr("Copy text", "Copy chữ"))] {
-        label(c, name, ry);
-        let editing = cx.hk_edit == Some(slot);
-        let failed = cx.hk_fail == Some(slot);
-        let text = if editing {
-            tr("Press the keys…", "Nhấn tổ hợp phím…").to_string()
-        } else if failed {
-            tr("Taken by another app", "App khác đang dùng").to_string()
-        } else {
-            keys::name(cx.hotkeys[slot])
-        };
-        chip(c, hits, &text, ry, Setting::Hotkey(slot), editing, failed);
-        ry += row_h + 2.0;
-    }
-    let hint = if cx.hk_edit.is_some() {
+    // ---- hotkeys: click a row, then press the keys
+    let head = if cx.hk_edit.is_some() {
         tr("Ctrl / Alt / Win + a key, or an F-key · Esc: cancel · Delete: off", "Ctrl / Alt / Win + một phím, hoặc phím F · Esc: huỷ · Delete: tắt")
     } else {
-        tr("Click a hotkey to change it", "Bấm vào phím tắt để đổi")
+        tr("Hotkeys, from anywhere · click to change", "Phím tắt, dùng ở bất cứ đâu · bấm để đổi")
     };
-    c.text(hint, right, ry + 4.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
-    ry += 16.0;
-
-    // ---- clicks on the closed island
-    section(c, tr("CLICKS ON THE ISLAND", "BẤM VÀO ISLAND (KHI THU GỌN)"), ry);
-    ry += 16.0;
-    for g in 0..keys::GESTURES {
-        label(c, keys::gesture_name(g), ry);
-        let act = keys::action(g).name();
-        let text = format!("‹   {act}   ›");
-        let cw = chip(c, hits, &text, ry, Setting::Gesture(g, false), false, false);
-        // the left third of the chip goes back
-        hits.add(right - cw, ry + row_h / 2.0 - 13.0, cw / 3.0, 26.0, Hit::Set(Setting::Gesture(g, true)));
-        ry += row_h + 2.0;
-    }
-    // one click always opens the panel (keys::cycle_action keeps it so)
-    let openers = (0..keys::GESTURES).filter(|g| keys::action(*g) == keys::Action::Open).count();
-    let hint = if openers == 1 {
-        tr("One click must open the panel: set another to \"Open panel\" first", "Phải có một cú bấm mở bảng: đặt cú khác là \"Mở bảng\" trước")
-    } else {
-        tr("Click the box: next · its left end: back", "Bấm vào ô để đổi · bấm đầu trái để lùi")
-    };
-    c.text(hint, right, ry + 4.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+    caption(c, head, x, ry, a);
     ry += 18.0;
-
-    // ---- Controls tab buttons: tap to hide / show, drag to move
-    let (order, hidden, dragging) = cx.ctrls;
-    section(c, tr("CONTROLS TAB BUTTONS", "NÚT Ở TAB ĐIỀU KHIỂN"), ry);
-    let t = tr("Reset", "Mặc định");
-    let bw = c.text_width(t, 11.0) + 22.0;
-    button_small(c, cx, t, right - bw, ry - 4.0, bw, Hit::Set(Setting::ControlsReset), a, hits);
-    ry += 24.0;
-    let mid = ry + 15.0;
-    let n = keys::CONTROLS;
-    // as wide as fits: the row spans the page
-    let step = (w / n as f32).min(38.0);
-    let cw = step - 4.0;
-    for (i, id) in order.iter().enumerate() {
-        let dx = right - step / 2.0 - (n - 1 - i) as f32 * step;
-        let off = hidden & (1 << id) != 0;
-        let hit = Hit::CtrlChip(*id);
-        let held = dragging == Some(*id);
-        let bg = if held { 0.32 } else if cx.hover == Some(hit) { 0.2 } else if off { 0.05 } else { 0.12 };
-        c.rrect(dx - cw / 2.0, mid - 15.0, cw, 30.0, 10.0, WHITE, a * bg);
-        let (code, fb) = CTRL_ICONS[*id as usize];
-        ic(c, code, fb, dx, mid, 14.0, WHITE, a * if off { 0.3 } else { 0.9 });
-        if off {
-            c.poly(&[(dx - 10.0, mid + 8.5), (dx + 8.5, mid - 10.0), (dx + 10.0, mid - 8.5), (dx - 8.5, mid + 10.0)], WHITE, a * 0.55);
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    for (slot, name) in [(keys::HK_ASK, tr("Quick ask", "Hỏi nhanh")), (keys::HK_TEXT, tr("Copy text", "Copy chữ"))] {
+        let set = Setting::Hotkey(slot);
+        let editing = cx.hk_edit == Some(slot);
+        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
+        row_label(c, name, x, ry, a);
+        let mid = ry + ROW_H / 2.0;
+        if editing {
+            let t = tr("Press the keys…", "Nhấn tổ hợp phím…");
+            let bw = c.text_width(t, 11.5) + 22.0;
+            c.rrect(right - bw + 6.0, mid - 10.0, bw, 20.0, 10.0, crate::theme::BASE_ACCENT, a * 0.9);
+            c.text(t, right + 6.0 - bw / 2.0, mid, 11.5, 0.5, 0.5, BLACK, a);
+        } else if cx.hk_fail == Some(slot) {
+            c.text(tr("Taken by another app", "App khác đang dùng"), right, mid, 12.0, 1.0, 0.5, RED, a * 0.9);
+        } else {
+            c.text(&keys::name(cx.hotkeys[slot]), right, mid, 12.0, 1.0, 0.5, WHITE, a * 0.6);
         }
-        hits.add(dx - cw / 2.0 - 2.0, mid - 17.0, cw + 4.0, 34.0, hit);
+        hits.add(x, ry, w, ROW_H, Hit::Set(set));
+        ry += ROW_H;
     }
-    let hint = match cx.hover {
-        Some(Hit::CtrlChip(id)) => ctrl_name(id).to_string(),
-        _ => tr("Tap to hide or show · drag to move", "Bấm để ẩn / hiện · kéo để đổi chỗ").to_string(),
+    ry += GAP;
+
+    // ---- clicks on the closed island; one click always opens the panel (keys::ACTIONS)
+    caption(c, tr("Clicks on the island (closed)", "Bấm vào island (khi thu gọn)"), x, ry, a);
+    ry += 18.0;
+    card(c, x, ry, w, &[ROW_H; keys::GESTURES], a);
+    let names: Vec<&str> = keys::ACTIONS.iter().map(|act| act.name()).collect();
+    for g in 0..keys::GESTURES {
+        let items: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::GestureSet(g, i))).collect();
+        let now = keys::ACTIONS.iter().position(|act| *act == keys::action(g)).unwrap_or(0);
+        if let Some(mut m) = pick_row(c, cx, 30 + g as u8, keys::gesture_name(g), (x, ry, w), &items, Setting::GestureSet(g, now), "", a, hits) {
+            // the only click that opens the panel keeps doing so
+            let others_open = (0..keys::GESTURES).any(|o| o != g && keys::action(o) == keys::Action::Open);
+            for (i, it) in m.items.iter_mut().enumerate() {
+                it.2 = others_open || keys::ACTIONS[i] == keys::Action::Open;
+            }
+            menu = Some(m);
+        }
+        ry += ROW_H;
+    }
+    ry += GAP;
+
+    // ---- Controls tab buttons
+    let (order, hidden, dragging) = cx.ctrls;
+    let head = match cx.hover {
+        Some(Hit::CtrlChip(id)) => ctrl_name(id),
+        _ => tr("Controls tab · tap to hide, drag to move", "Tab Điều khiển · bấm để ẩn, kéo để đổi chỗ"),
     };
-    c.text(&hint, right, mid + 26.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+    caption(c, head, x, ry, a);
+    let t = tr("Reset", "Mặc định");
+    let tw = c.text_width(t, 11.0);
+    let hov = cx.hv(Hit::Set(Setting::ControlsReset));
+    c.text(t, right, ry + 6.0, 11.0, 1.0, 0.5, crate::theme::BASE_ACCENT, a * mix(0.75, 1.0, hov));
+    hits.add(right - tw - 6.0, ry - 4.0, tw + 12.0, 20.0, Hit::Set(Setting::ControlsReset));
+    ry += 18.0;
+    card(c, x, ry, w, &[40.0], a);
+    let chips: Vec<(char, &str, u16, Hit)> = order
+        .iter()
+        .map(|id| {
+            let (code, fb) = CTRL_ICONS[*id as usize];
+            (code, fb, hidden & (1 << id), Hit::CtrlChip(*id))
+        })
+        .collect();
+    chip_row(c, cx, (x, ry, w), &chips, dragging.map(Hit::CtrlChip), a, hits);
+    menu
 }
 
 /// A small rounded text button.
 fn button_small(c: &mut Canvas, cx: &Ctx, label: &str, x: f32, y: f32, w: f32, hit: Hit, a: f32, hits: &mut Hits) {
     let hov = cx.hv(hit);
-    c.rrect(x, y, w, 22.0, 11.0, WHITE, a * mix(0.1, 0.2, hov));
-    c.text(label, x + w / 2.0, y + 11.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
-    hits.add(x, y - 4.0, w, 30.0, hit);
+    c.rrect(x, y, w, 20.0, 10.0, WHITE, a * mix(0.1, 0.2, hov));
+    c.text(label, x + w / 2.0, y + 10.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
+    hits.add(x, y - 4.0, w, 28.0, hit);
 }
 
-/// Settings, "Look" page: theme, skin, eyes.
-fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
-    use crate::theme;
-    let row_h = 23.0;
-    let right = x + w;
-    let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
+/// Settings, "Look" page: theme, shape, size; the eyes; the tab bar.
+fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    use crate::{eyes, theme};
+    let right = x + w - IN;
+    let mut menu = None;
     // swatches show the real colors, so dodge the base colors the canvas would remap
     let raw = |col: Rgb| if [theme::BASE_BG, theme::BASE_FG, theme::BASE_CARD, theme::BASE_ACCENT].contains(&col) {
         [col[0], col[1], col[2] ^ 1]
     } else {
         col
     };
+    // a ring around the chosen swatch, a faint one under the cursor
+    let ring = |c: &mut Canvas, dx: f32, mid: f32, r: f32, on: bool, hov: f32| {
+        if on {
+            c.circle(dx, mid, r + 3.0, WHITE, a * 0.9);
+            c.circle(dx, mid, r + 1.5, BLACK, a);
+        } else if hov > 0.0 {
+            c.circle(dx, mid, r + 3.0, WHITE, a * 0.25 * hov);
+        }
+    };
 
-    label(c, tr("Theme", "Chủ đề"), ry);
-    c.text(theme::theme_names()[theme::theme()], x + 2.0, ry + row_h + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
-    let mid = ry + row_h / 2.0 + 6.0;
+    // ---- theme, shape, size, compact
+    let th = 34.0;
+    card(c, x, ry, w, &[th, ROW_H, ROW_H, ROW_H], a);
+    c.text(tr("Theme", "Chủ đề"), x + IN, ry + th / 2.0 - 6.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    c.text(theme::theme_names()[theme::theme()], x + IN, ry + th / 2.0 + 8.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
+    let mid = ry + th / 2.0;
     let n = theme::THEMES.len();
     for (i, p) in theme::THEMES.iter().enumerate() {
-        let dx = right - 13.0 - (n - 1 - i) as f32 * 32.0;
+        let dx = right - 10.0 - (n - 1 - i) as f32 * 28.0;
         let set = Setting::Theme(i);
-        if theme::theme() == i {
-            c.circle(dx, mid, 13.5, WHITE, a * 0.9);
-            c.circle(dx, mid, 11.5, BLACK, a);
-        } else if cx.hv(Hit::Set(set)) > 0.0 {
-            c.circle(dx, mid, 13.5, WHITE, a * 0.25 * cx.hv(Hit::Set(set)));
-        }
-        c.circle(dx, mid, 10.0, raw(p.bg), a);
-        c.circle(dx, mid, 10.0 - 1.0, raw(p.card), a * 0.6);
-        c.circle(dx, mid, 4.0, raw(p.accent), a);
-        hits.add(dx - 15.0, mid - 15.0, 30.0, 30.0, Hit::Set(set));
-    }
-    ry += row_h + 16.0;
-
-    label(c, tr("Shape", "Kiểu dáng"), ry);
-    let names = theme::skin_names();
-    let skins: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::Skin(i))).collect();
-    segments(c, cx, right, ry + row_h / 2.0, 58.0, &skins, Setting::Skin(theme::skin()), a, hits);
-    ry += row_h;
-    if cx.taskbar {
-        c.text(tr("Shapes apply at the top edge", "Kiểu dáng chỉ dùng khi ở mép trên"), right, ry + 6.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
-    }
-    ry += 14.0;
-
-    label(c, tr("Eyes", "Mắt"), ry);
-    let names = crate::eyes::style_names();
-    let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
-    segments(c, cx, right, ry + row_h / 2.0, 52.0, &styles, Setting::EyeStyle(crate::eyes::style()), a, hits);
-    ry += row_h + 4.0;
-
-    label(c, tr("Eye color", "Màu mắt"), ry);
-    let mid = ry + row_h / 2.0;
-    let n = crate::eyes::COLORS.len();
-    for (i, col) in crate::eyes::COLORS.iter().enumerate() {
-        let dx = right - 12.0 - (n - 1 - i) as f32 * 30.0;
-        let set = Setting::EyeColor(i);
-        if crate::eyes::color() == i {
-            c.circle(dx, mid, 11.5, WHITE, a * 0.9);
-            c.circle(dx, mid, 9.5, BLACK, a);
-        } else if cx.hv(Hit::Set(set)) > 0.0 {
-            c.circle(dx, mid, 11.5, WHITE, a * 0.25 * cx.hv(Hit::Set(set)));
-        }
-        c.circle(dx, mid, 8.0, crate::theme::eye_color(*col), a);
+        ring(c, dx, mid, 9.0, theme::theme() == i, cx.hv(Hit::Set(set)));
+        c.circle(dx, mid, 9.0, raw(p.bg), a);
+        c.circle(dx, mid, 8.0, raw(p.card), a * 0.6);
+        c.circle(dx, mid, 3.5, raw(p.accent), a);
         hits.add(dx - 14.0, mid - 14.0, 28.0, 28.0, Hit::Set(set));
     }
-    ry += row_h + 4.0;
+    ry += th;
+    let names = theme::skin_names();
+    let skins: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::Skin(i))).collect();
+    let shape = if cx.taskbar { tr("Shape (top edge only)", "Kiểu dáng (chỉ ở mép trên)") } else { tr("Shape", "Kiểu dáng") };
+    menu = pick_row(c, cx, 10, shape, (x, ry, w), &skins, Setting::Skin(theme::skin()), "", a, hits).or(menu);
+    ry += ROW_H;
+    let sizes: Vec<String> = SIZES.iter().map(|p| format!("{p}%")).collect();
+    let sizes: Vec<(&str, Setting)> = sizes.iter().enumerate().map(|(i, t)| (t.as_str(), Setting::Size(i))).collect();
+    let chosen = SIZES.iter().position(|p| *p == cx.ui.0).unwrap_or(1);
+    menu = pick_row(c, cx, 11, tr("Size", "Kích thước"), (x, ry, w), &sizes, Setting::Size(chosen), "", a, hits).or(menu);
+    ry += ROW_H;
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Minimal)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Minimal));
+    row_label(c, tr("Compact when idle (just the eyes)", "Thu gọn khi nghỉ (chỉ có mắt)"), x, ry, a);
+    switch(c, cx, right, ry + ROW_H / 2.0, cx.ui.1, Setting::Minimal, a, hits);
+    ry += ROW_H + GAP;
 
-    // how fast a blink is, how often, how quickly they follow the cursor
-    let rows = [tr("Blink speed", "Tốc độ chớp"), tr("Blinks", "Hay chớp"), tr("Follow cursor", "Nhìn theo chuột")];
-    for (which, name) in rows.iter().enumerate() {
-        label(c, name, ry);
-        let names = crate::eyes::speed_names(which);
-        let items: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeSpeed(which, i))).collect();
-        let now = Setting::EyeSpeed(which, crate::eyes::speed(which));
-        segments(c, cx, right, ry + row_h / 2.0, 56.0, &items, now, a, hits);
-        ry += row_h + 4.0;
+    // ---- the eyes: style, color, and how lively they are (blink speed, how often, following)
+    let eh = ROW_H + 4.0;
+    card(c, x, ry, w, &[ROW_H, eh, ROW_H], a);
+    let names = eyes::style_names();
+    let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
+    menu = pick_row(c, cx, 12, tr("Eyes", "Mắt"), (x, ry, w), &styles, Setting::EyeStyle(eyes::style()), "", a, hits).or(menu);
+    ry += ROW_H;
+    c.text(tr("Eye color", "Màu mắt"), x + IN, ry + eh / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let mid = ry + eh / 2.0;
+    let n = eyes::COLORS.len();
+    for (i, col) in eyes::COLORS.iter().enumerate() {
+        let dx = right - 9.0 - (n - 1 - i) as f32 * 26.0;
+        let set = Setting::EyeColor(i);
+        ring(c, dx, mid, 7.5, eyes::color() == i, cx.hv(Hit::Set(set)));
+        c.circle(dx, mid, 7.5, theme::eye_color(*col), a);
+        hits.add(dx - 13.0, mid - 13.0, 26.0, 26.0, Hit::Set(set));
     }
-    ry += 6.0;
+    ry += eh;
+    let moods = [
+        (tr("Calm", "Điềm tĩnh"), Setting::EyeMood(0)),
+        (tr("Normal", "Bình thường"), Setting::EyeMood(1)),
+        (tr("Lively", "Lanh lợi"), Setting::EyeMood(2)),
+    ];
+    let s = eyes::speed(0);
+    let now = if (1..3).all(|k| eyes::speed(k) == s) { Setting::EyeMood(s) } else { Setting::EyeMood(9) };
+    menu = pick_row(c, cx, 13, tr("Personality", "Tính cách"), (x, ry, w), &moods, now, tr("Custom", "Tuỳ chỉnh"), a, hits).or(menu);
+    ry += ROW_H + GAP;
 
-    // the tab bar: tap a button to hide / show it, drag it to move it
+    // ---- the tab bar: tap a button to hide / show it, drag it to move it
     let (order, hidden, dragging) = cx.tabs;
-    label(c, tr("Tab bar", "Thanh tab"), ry);
-    let mid = ry + row_h / 2.0;
-    let cw = 38.0;
-    for (i, g) in order.iter().enumerate() {
-        let dx = right - cw / 2.0 - (GROUPS - 1 - i) as f32 * (cw + 4.0);
-        let off = hidden & (1 << g) != 0;
-        let hit = Hit::TabChip(*g);
-        let held = dragging == Some(*g);
-        let bg = if held { 0.32 } else if cx.hover == Some(hit) { 0.2 } else if off { 0.05 } else { 0.12 };
-        c.rrect(dx - cw / 2.0, mid - 15.0, cw, 30.0, 10.0, WHITE, a * bg);
-        let (code, fb) = G_ICONS[*g as usize];
-        ic(c, code, fb, dx, mid, 15.0, WHITE, a * if off { 0.3 } else { 0.9 });
-        if off {
-            // struck through: hidden from the bar
-            c.poly(&[(dx - 11.0, mid + 9.5), (dx + 9.5, mid - 11.0), (dx + 11.0, mid - 9.5), (dx - 9.5, mid + 11.0)], WHITE, a * 0.55);
-        }
-        hits.add(dx - cw / 2.0 - 2.0, mid - 17.0, cw + 4.0, 34.0, hit);
-    }
-    // name of the button under the cursor, else how it works
-    let hint = match cx.hover {
-        Some(Hit::TabChip(g)) => group_name(g).to_string(),
-        _ => tr("Tap to hide or show · drag to move", "Bấm để ẩn / hiện · kéo để đổi chỗ").to_string(),
+    card(c, x, ry, w, &[40.0], a);
+    let label = match cx.hover {
+        Some(Hit::TabChip(g)) => group_name(g),
+        _ => tr("Tab bar", "Thanh tab"),
     };
-    c.text(&hint, right, ry + row_h + 12.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+    c.text(label, x + IN, ry + 20.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let chips: Vec<(char, &str, u16, Hit)> = order
+        .iter()
+        .map(|g| {
+            let (code, fb) = G_ICONS[*g as usize];
+            (code, fb, (hidden & (1 << g)) as u16, Hit::TabChip(*g))
+        })
+        .collect();
+    let cw = 40.0 * chips.len() as f32 + 2.0 * IN;
+    chip_row(c, cx, (x + w - cw, ry, cw), &chips, dragging.map(Hit::TabChip), a, hits);
+    // (no room left for a "tap to hide, drag to move" line: the label names the hovered tab)
+    menu
+}
+
+/// Settings → Music: the wave, an effect and their color, which players count, the background.
+fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    let right = x + w - IN;
+    let mut menu = None;
+    let m = &cx.music;
+
+    card(c, x, ry, w, &[ROW_H; 4], a);
+    let waves = [
+        (tr("Off", "Tắt"), Setting::Liquid(0)),
+        (tr("A little", "Ít"), Setting::Liquid(1)),
+        (tr("Normal", "Vừa"), Setting::Liquid(2)),
+        (tr("A lot", "Nhiều"), Setting::Liquid(3)),
+    ];
+    menu = pick_row(c, cx, 14, tr("Music wave", "Sóng nhạc"), (x, ry, w), &waves, Setting::Liquid(cx.liquid), "", a, hits).or(menu);
+    ry += ROW_H;
+    let names = crate::fx::names();
+    let effects: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::MusicFx(i))).collect();
+    menu = pick_row(c, cx, 15, tr("Effect", "Hiệu ứng nhạc"), (x, ry, w), &effects, Setting::MusicFx(m.fx), "", a, hits).or(menu);
+    ry += ROW_H;
+    let colors = [(tr("Album art", "Theo ảnh bìa"), Setting::FxColor(0)), (tr("Theme", "Theo chủ đề"), Setting::FxColor(1))];
+    menu = pick_row(c, cx, 16, tr("Color", "Màu sóng và hiệu ứng"), (x, ry, w), &colors, Setting::FxColor(m.color), "", a, hits).or(menu);
+    ry += ROW_H;
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::MusicOnly)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::MusicOnly));
+    row_label(c, tr("Only music apps (no browser videos)", "Chỉ nhạc từ app nghe nhạc"), x, ry, a);
+    switch(c, cx, right, ry + ROW_H / 2.0, m.only, Setting::MusicOnly, a, hits);
+    ry += ROW_H + GAP;
+
+    // the background, and the user's own picture
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    let names = crate::backdrop::names();
+    let bgs: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::Backdrop(i))).collect();
+    menu = pick_row(c, cx, 17, tr("Island background", "Nền island"), (x, ry, w), &bgs, Setting::Backdrop(m.backdrop), "", a, hits).or(menu);
+    ry += ROW_H;
+    let file = std::path::Path::new(&m.file).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let label = if file.is_empty() { tr("Your picture: none yet", "Ảnh của bạn: chưa chọn").to_string() } else { file };
+    let t = tr("Choose…", "Chọn ảnh…");
+    let bw = c.text_width(t, 11.0) + 26.0;
+    let room = w - 2.0 * IN - bw - 10.0;
+    let shown = c.fit(&label, 12.0, room);
+    c.text(&shown, x + IN, ry + ROW_H / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
+    button_small(c, cx, t, right - bw, ry + ROW_H / 2.0 - 10.0, bw, Hit::Set(Setting::BackdropPick), a, hits);
+    menu
 }
 
 /// A row of choices ending at `right`, each `seg_w` wide; `chosen` is filled.
@@ -1482,7 +2377,7 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
 
 /// An on / off switch ending at `right`.
 fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting, a: f32, hits: &mut Hits) {
-    let (w, h) = (38.0, 22.0);
+    let (w, h) = (34.0, 20.0);
     let x0 = right - w;
     let hov = cx.hv(Hit::Set(set));
     if on {
@@ -1492,13 +2387,16 @@ fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting
     }
     let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
     c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
-    hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, Hit::Set(set));
+    hits.add(x0 - 6.0, mid - 13.0, w + 12.0, 26.0, Hit::Set(set));
 }
 
 // ---------------------------------------------------------------- reminders
 
 fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let right = x + w;
+    // the alarm and the break reminder share a card, like the settings rows
+    c.rrect(x - 6.0, y - 4.0, w + 12.0, 70.0, 12.0, WHITE, a * 0.06);
+    c.rect(x + 6.0, y + 31.0, w - 12.0, 1.0, WHITE, a * 0.07);
     // the alarm: icon, label, time with - / +, switch
     let mid = y + 14.0;
     let (on, at) = cx.alarm;
@@ -1557,7 +2455,6 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if chosen { BLACK } else { WHITE }, a * if chosen { 1.0 } else { 0.75 });
         hits.add(sx, mid - 13.0, seg_w, 26.0, Hit::Break(*m));
     }
-    c.rrect(x, y + 66.0, w, 1.0, 0.5, WHITE, a * 0.1);
 
     // the to-do box
     let (text, focus) = cx.todo;
@@ -1644,4 +2541,68 @@ fn toggle(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a:
     let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
     c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
     hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, hit);
+}
+
+// ---------------------------------------------------------------- image converter
+
+/// What the converter sheet shows.
+#[derive(Clone, Debug)]
+pub struct ConvView {
+    /// the file's name, or "3 images", or "Clipboard image"
+    pub label: String,
+    pub opts: crate::convert::Opts,
+    /// a clipboard image has no folder: it is saved in Downloads\mig
+    pub to_downloads: bool,
+}
+
+/// The converter over the whole panel: format, size, quality, then Convert / Cancel.
+fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::convert::{FORMATS, quality_names, size_names};
+    // everything under it is dimmed and does not react
+    c.rrect(x, y, w, h, 48.0, BLACK, a * 0.72); // the open island's corner radius
+    hits.add(x, y, w, h, Hit::ConvBlock);
+    let (cw, ch) = (w - 28.0, 262.0);
+    let (cx0, cy0) = (x + 14.0, y + (h - ch) / 2.0);
+    c.rrect(cx0, cy0, cw, ch, 22.0, [28, 28, 32], a);
+    let (lx, right) = (cx0 + 18.0, cx0 + cw - 18.0);
+    ic(c, IC_IMAGE, "", lx + 9.0, cy0 + 28.0, 16.0, WHITE, a);
+    c.text(tr("Convert image", "Đổi định dạng ảnh"), lx + 26.0, cy0 + 22.0, 15.0, 0.0, 0.5, WHITE, a);
+    let label = c.fit(&cv.label, 11.0, cw - 62.0);
+    c.text(&label, lx + 26.0, cy0 + 40.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    let o = cv.opts;
+    let row = |c: &mut Canvas, mid: f32, name: &str, dim: f32| c.text(name, lx, mid, 12.0, 0.0, 0.5, WHITE, a * 0.8 * dim);
+    // format
+    let mid = cy0 + 76.0;
+    row(c, mid, tr("Format", "Định dạng"), 1.0);
+    let f: Vec<(&str, Setting)> = FORMATS.iter().enumerate().map(|(i, n)| (*n, Setting::ConvFormat(i))).collect();
+    segments(c, cx, right, mid, 56.0, &f, Setting::ConvFormat(o.format), a, hits);
+    // size
+    let mid = cy0 + 112.0;
+    row(c, mid, tr("Size", "Kích thước"), 1.0);
+    let names = size_names();
+    let s: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvSize(i))).collect();
+    segments(c, cx, right, mid, 52.0, &s, Setting::ConvSize(o.size), a, hits);
+    // quality: PNG has none (it keeps every pixel)
+    let mid = cy0 + 148.0;
+    let png = o.format == 0;
+    row(c, mid, tr("Quality", "Chất lượng"), if png { 0.45 } else { 1.0 });
+    if png {
+        c.text(tr("PNG keeps every pixel", "PNG giữ nguyên từng điểm ảnh"), right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
+    } else {
+        let names = quality_names();
+        let q: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvQuality(i))).collect();
+        segments(c, cx, right, mid, 52.0, &q, Setting::ConvQuality(o.quality), a, hits);
+    }
+    let note = if cv.to_downloads {
+        tr("Saved in Downloads\\mig, and put on the shelf", "Lưu vào Downloads\\mig và lên kệ")
+    } else {
+        tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên")
+    };
+    let note = c.fit(note, 11.0, cw - 36.0);
+    c.text(&note, lx, cy0 + 180.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    let bw = (cw - 36.0 - 10.0) / 2.0;
+    let by = cy0 + ch - 54.0;
+    button(c, cx, tr("Cancel", "Huỷ"), lx, by, bw, 36.0, Hit::ConvCancel, false, a, hits);
+    let go = format!("{} {}", tr("Convert to", "Đổi sang"), FORMATS[o.format.min(FORMATS.len() - 1)]);
+    button(c, cx, &go, lx + bw + 10.0, by, bw, 36.0, Hit::ConvGo, true, a, hits);
 }

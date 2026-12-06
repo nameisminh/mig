@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::events::{Event, emit};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
     IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
 };
@@ -31,6 +31,13 @@ pub enum Cmd {
 
 static STATE: Mutex<State> = Mutex::new(State { level: 0.0, muted: false, mic_muted: None });
 static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
+/// The loudest sample just played, 0..1 (f32 bits): what the island's liquid edge dances to.
+static PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// How loud the computer is playing right now, 0..1 (before the master volume).
+pub fn peak() -> f32 {
+    f32::from_bits(PEAK.load(std::sync::atomic::Ordering::Relaxed))
+}
 
 pub fn state() -> State {
     *STATE.lock().unwrap()
@@ -58,6 +65,7 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let mut dev_id = String::new();
         let mut vol: Option<IAudioEndpointVolume> = None;
+        let mut meter: Option<IAudioMeterInformation> = None;
         let mut mic: Option<IAudioEndpointVolume> = None;
         let mut last: Option<(f32, bool)> = None;
         let mut first = true;
@@ -70,6 +78,7 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
                         let id = device_id(&d).unwrap_or_default();
                         if id != dev_id {
                             vol = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok();
+                            meter = d.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok();
                             if !first {
                                 if let Some(name) = device_name(&d) {
                                     emit(Event::AudioDevice(name));
@@ -136,6 +145,8 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
                     st.muted = cur.1;
                 }
             }
+            let p = meter.as_ref().and_then(|m| m.GetPeakValue().ok()).unwrap_or(0.0);
+            PEAK.store(p.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
             st.mic_muted = mic.as_ref().and_then(|m| m.GetMute().ok()).map(|m| m.as_bool());
             *STATE.lock().unwrap() = st;
 

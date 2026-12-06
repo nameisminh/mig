@@ -96,15 +96,6 @@ pub fn style_names() -> [&'static str; STYLES] {
     [tr("Capsule", "Nhộng"), tr("Round", "Tròn"), tr("Square", "Vuông"), tr("Cat", "Mèo"), tr("Off", "Tắt")]
 }
 
-/// The three choices of every speed row, `which` as in speed().
-pub fn speed_names(which: usize) -> [&'static str; 3] {
-    use crate::i18n::tr;
-    match which {
-        1 => [tr("Rarely", "Ít"), tr("Normal", "Vừa"), tr("Often", "Nhiều")],
-        _ => [tr("Slow", "Chậm"), tr("Normal", "Vừa"), tr("Fast", "Nhanh")],
-    }
-}
-
 pub fn color_names() -> [&'static str; 5] {
     use crate::i18n::tr;
     [tr("Ice blue", "Xanh băng"), tr("White", "Trắng"), tr("Green", "Xanh lá"), tr("Pink", "Hồng"), tr("Amber", "Vàng")]
@@ -119,6 +110,19 @@ pub enum Mood {
     Sleep,
     /// half shut: battery low and not charging
     Tired,
+    /// ^ ^ and a little hand waving hello: at start, when you come back, when the cursor drops by
+    Wave,
+    /// one eye shut in a ^: something went well (a screenshot, copied text)
+    Wink,
+    /// beating hearts: a to-do ticked off
+    Love,
+}
+
+impl Mood {
+    /// Moods that move on their own (the hand waves, the hearts beat): the frame loop keeps going.
+    pub fn moving(self) -> bool {
+        matches!(self, Mood::Wave | Mood::Love)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,6 +134,8 @@ pub struct Eyes {
     pub mood: Mood,
     /// glow green while plugged in
     pub charging: bool,
+    /// seconds since the mood began (the wave and the heartbeat run on it)
+    pub t: f32,
 }
 
 /// How shut the eyes are `p` (0..1) of the way through a blink: they close quickly and
@@ -146,28 +152,46 @@ pub fn blink_curve(p: f32) -> f32 {
 }
 
 pub fn draw(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32) {
-    let col = crate::theme::eye_color(COLORS[color()]);
+    draw_as(c, e, cx, cy, a, style(), color());
+}
+
+/// The eyes in a given style and color (the settings preview shows a choice before it is made).
+pub fn draw_as(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32, style: usize, color: usize) {
+    let col = crate::theme::eye_color(COLORS[color.min(COLORS.len() - 1)]);
     let glow: Rgb = if e.charging { [120, 230, 150] } else { col };
-    let style = style();
     for side in [-1.0f32, 1.0] {
         let ex = cx + side * 6.5 + e.look.0 * 2.5;
         let ey = cy + e.look.1 * 2.0;
         c.circle(ex, ey, 5.5, glow, a * if e.charging { 0.22 } else { 0.12 });
-        match e.mood {
+        // what this eye does: a wink shuts only the right one, a wave smiles with both
+        let mood = match e.mood {
+            Mood::Wink if side > 0.0 => Mood::Happy,
+            Mood::Wink => Mood::Normal,
+            Mood::Wave => Mood::Happy,
+            m => m,
+        };
+        match mood {
+            Mood::Love => {
+                // a heart that beats: a quick double thump, then rest
+                let beat = (e.t * 2.2).fract();
+                let k = 1.0 + 0.16 * ((beat * std::f32::consts::TAU * 2.0).sin().max(0.0)) * (beat < 0.5) as u8 as f32;
+                c.poly(&heart(ex, ey, 0.30 * k), [255, 95, 130], a);
+            }
+            Mood::Wave | Mood::Wink => {}
             Mood::Happy => {
                 // ^ : two strokes meeting at the top
                 let pts = [(ex - 4.0, ey + 2.0), (ex, ey - 2.5), (ex + 4.0, ey + 2.0), (ex + 4.0, ey + 4.2), (ex, ey - 0.2), (ex - 4.0, ey + 4.2)];
                 c.poly(&pts, col, a);
             }
             Mood::Sleep => c.rrect(ex - 3.5, ey + 1.0, 7.0, 1.8, 0.9, col, a * 0.8),
-            Mood::Normal | Mood::Tired if style == CAT => cat_eye(c, e, ex, ey, side, col, a),
+            Mood::Normal | Mood::Tired if style == CAT => cat_eye(c, Eyes { mood, ..e }, ex, ey, side, col, a),
             Mood::Normal | Mood::Tired => {
                 let (w, full): (f32, f32) = match style {
                     1 => (7.0, 7.0),
                     2 => (6.5, 7.0),
                     _ => (5.2, 10.0),
                 };
-                let open = if e.mood == Mood::Tired { 0.45 } else { 1.0 };
+                let open = if mood == Mood::Tired { 0.45 } else { 1.0 };
                 let h = (full * open * (1.0 - e.blink)).max(1.6);
                 // a blink shuts from the top down a little more than from below
                 let top = ey - full * open / 2.0 + (full * open - h) * 0.6;
@@ -182,6 +206,59 @@ pub fn draw(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32) {
     if e.mood == Mood::Sleep {
         c.text("z", cx + 13.0, cy - 5.0, 9.0, 0.0, 0.5, col, a * 0.7);
     }
+    if e.mood == Mood::Wave {
+        hand(c, cx + 18.5, cy + 1.0, e.t, col, a);
+    }
+}
+
+/// A heart around (x, y), about 30 * `s` wide (the classic curve, point down).
+fn heart(x: f32, y: f32, s: f32) -> Vec<(f32, f32)> {
+    (0..28)
+        .map(|i| {
+            let t = i as f32 / 28.0 * std::f32::consts::TAU;
+            let hx = 16.0 * t.sin().powi(3);
+            let hy = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+            (x + hx * s, y - hy * s - 1.0 * s)
+        })
+        .collect()
+}
+
+/// A small open hand waving from the wrist at (x, y): it swings back and forth a few times,
+/// quick at first and settling, like a real wave.
+fn hand(c: &mut Canvas, x: f32, y: f32, t: f32, col: Rgb, a: f32) {
+    // pop in, then wave about 2.5 times a second, the swing fading over two seconds
+    let grow = (t / 0.18).min(1.0);
+    let fade = (1.0 - (t - 1.6).max(0.0) / 0.5).clamp(0.0, 1.0);
+    let swing = (t * 15.0).sin() * 0.42 * (1.0 - (t / 2.6).min(1.0) * 0.5);
+    let a = a * fade;
+    if a <= 0.01 {
+        return;
+    }
+    let s = 0.85 + 0.15 * grow;
+    let (sn, cs) = swing.sin_cos();
+    // a point given relative to the wrist (y up is negative), turned by the swing
+    let p = |dx: f32, dy: f32| (x + (dx * cs - dy * sn) * s, y + (dx * sn + dy * cs) * s);
+    let palm = p(0.0, -3.4);
+    c.circle(palm.0, palm.1, 2.9 * s, col, a);
+    // four fingers fanning up, the middle ones longest, and a thumb out to the side
+    for (fx, len, tilt) in [(-2.0, 3.6, -0.22), (-0.7, 4.4, -0.07), (0.7, 4.4, 0.07), (2.0, 3.6, 0.22)] {
+        let base = (fx, -4.6);
+        let tip = (fx + tilt * len, -4.6 - len);
+        capsule(c, p(base.0, base.1), p(tip.0, tip.1), 0.78 * s, col, a);
+    }
+    capsule(c, p(-2.4, -2.6), p(-4.6, -4.3), 0.8 * s, col, a);
+    // the wrist
+    capsule(c, p(0.0, -1.0), p(0.0, 0.6), 1.5 * s, col, a);
+}
+
+/// A stroke with round ends from p to q, `r` thick on each side.
+fn capsule(c: &mut Canvas, p: (f32, f32), q: (f32, f32), r: f32, col: Rgb, a: f32) {
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let len = (dx * dx + dy * dy).sqrt().max(0.001);
+    let (nx, ny) = (-dy / len * r, dx / len * r);
+    c.poly(&[(p.0 + nx, p.1 + ny), (q.0 + nx, q.1 + ny), (q.0 - nx, q.1 - ny), (p.0 - nx, p.1 - ny)], col, a);
+    c.circle(p.0, p.1, r, col, a);
+    c.circle(q.0, q.1, r, col, a);
 }
 
 /// The almond outline of a cat eye, `h` tall: pointed corners, the outer corner (`side`) lifted.
@@ -228,6 +305,16 @@ mod tests {
                 assert!(pts.iter().all(|p| p.0.is_finite() && p.1.is_finite()), "{pts:?}");
             }
         }
+    }
+
+    #[test]
+    fn heart_and_hand_shapes_are_finite() {
+        assert!(heart(10.0, 10.0, 0.3).iter().all(|p| p.0.is_finite() && p.1.is_finite()));
+        // the heart is about as wide as an eye
+        let xs: Vec<f32> = heart(0.0, 0.0, 0.3).iter().map(|p| p.0).collect();
+        let w = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
+        assert!((8.0..11.0).contains(&w), "{w}");
+        assert!(Mood::Wave.moving() && Mood::Love.moving() && !Mood::Wink.moving());
     }
 
     #[test]

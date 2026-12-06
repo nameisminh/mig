@@ -5,11 +5,14 @@
 
 mod ask;
 mod audio;
+mod backdrop;
 mod bt;
 mod clip;
 mod controls;
+mod convert;
 mod draw;
 mod eyes;
+mod fx;
 mod events;
 mod guard;
 mod i18n;
@@ -32,6 +35,7 @@ mod taskbar;
 mod theme;
 mod tray;
 mod update;
+mod wave;
 mod weather;
 
 use std::cell::RefCell;
@@ -69,8 +73,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
 
 // Window canvas (logical px) big enough for the largest state.
-const WIN_W: f32 = 390.0;
-const WIN_H: f32 = 400.0; // room for the open square floating above the taskbar
+const WIN_W: f32 = 600.0; // room for the wide music panel
+const WIN_H: f32 = 432.0; // room for the open square above the taskbar, with its wave on top
 const LYRIC_ROLL: f32 = 0.45; // seconds a lyric line takes to roll into place
 const FLOAT_GAP: f32 = 10.0; // taskbar mode: space between a floating card and the taskbar
 const CARD_RADIUS: f32 = 22.0; // taskbar mode: corners of floating cards
@@ -92,12 +96,16 @@ const TB_SEAM: f32 = 2.0;
 const TAB_ANIM: f32 = 0.26;
 const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 // a lyric line in the pill: as wide as the line, within these
+/// The liquid edge's glow when the album art has no color to give.
+const ACCENT: Rgb = [150, 120, 255];
 const PILL_LINE_MIN: f32 = 200.0;
 const PILL_LINE_MAX: f32 = 360.0;
 const FOCUS: Duration = Duration::from_secs(25 * 60);
 const BREAK: Duration = Duration::from_secs(5 * 60);
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
 const SQUARE: (f32, f32) = (340.0, 358.0);
+/// The Home tab while music is on: wide, two columns (player on the left, lyrics on the right)
+const MUSIC_WIDE: (f32, f32) = (500.0, 200.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
 /// on battery / Battery saver: animation frames at least this far apart (~60 fps)
@@ -165,7 +173,7 @@ impl Act {
             Act::Info { .. } => (290.0, 40.0),
             Act::Alarm { .. } => (370.0, 44.0),
             Act::Rec { .. } => (250.0, 40.0),
-            Act::Offer { .. } => (370.0, 44.0), // WIN_W is 390
+            Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
         }
     }
     fn duration(&self) -> Duration {
@@ -225,6 +233,13 @@ impl Spring {
     }
 }
 
+/// What the image converter sheet converts: files (shelf, a drop, Explorer's menu) or a
+/// clipboard image, which has no file.
+enum ConvSrc {
+    Files(Vec<String>),
+    Clip(Arc<clip::Image>),
+}
+
 struct App {
     hwnd: HWND,
     info: sys::Shared,
@@ -275,11 +290,13 @@ struct App {
     /// Where the window starts inside the canvas (physical px): present() trims the window to
     /// what is drawn, so screenshot tools (ShareX) snap to the island, not a big clear box.
     crop: std::cell::Cell<(i32, i32)>,
+    rows: (usize, usize),      // the pixel rows drawn last frame: only they (and this frame's) get cleared and copied
+    rows_now: (usize, usize),  // ... this frame: last frame's and this frame's together
     home: (i32, i32), // window position place() picked, before the shift
     mon_rect: RECT,
     tb_color: Option<Rgb>, // taskbar mode: the taskbar color the island blends into
     tb_light: bool,        // ... and it is a light one: dark content, floating panel card
-    tb_clear: bool,        // ... or a see-through one (TranslucentTB): the wallpaper shows, so the panel floats
+    tb_clear: bool,        // ... or a see-through one (TranslucentTB): the panel stands on its top edge, dark
     tb_sampled: Instant,
     ui_scale: f32, // size setting: 1.0 .. 1.5 on top of the display scale
     minimal: bool, // minimal notch: only the eyes while idle
@@ -292,6 +309,7 @@ struct App {
     ctrl_hidden: u16,                   // hidden Controls buttons, a bit each
     hk_edit: Option<usize>,             // settings: the hotkey slot waiting for a new key press
     hk_fail: Option<(usize, Instant)>,  // a hotkey another app holds: shown for a moment
+    menu: Option<u8>,                   // settings: the choice row whose drop-down list is open
     last_page: [u8; panel::GROUPS], // the page last shown in each group
     line_w: Option<f32>, // pill width that fits the current lyric line
     alarm: (bool, u32), // daily alarm: on, minutes after midnight
@@ -309,7 +327,24 @@ struct App {
     tb_row_x0: i32,
     eye_look: (f32, f32), // idle eyes: where they look, eased toward the cursor
     blink_at: Instant,    // next blink
-    happy_until: Instant, // smiling eyes after an activity
+    liquid: wave::Liquid,         // the liquid edge while music plays
+    liquid_on: bool,              // ... drawn this frame
+    lyr_times: (Option<f64>, Option<f64>, Option<f64>), // when the shown lyric lines start (old, current, next)
+    music_hidden: bool,           // the user hid the playing song from the island (Home → hide button)
+    music_masked: bool,           // ... and a song plays now, kept out of sight
+    liquid_pref: usize,           // ... how much wave (Settings → Music): 0 off .. 3 a lot
+    music: panel::MusicPrefs,     // Settings → Music: effect, its color, which players, the background
+    meter: fx::Meter,             // the music's loudness and beats, for the effects
+    fx_on: bool,                  // an effect is drawn this frame (a song plays)
+    pick_rx: Option<Receiver<String>>,
+    bd_sprite: (String, Option<(tiny_skia::Pixmap, i32, i32)>), // the background cut to the island's shape (and the shape it was cut for) // the picture picked for the background (the dialog runs on its own thread)
+    liquid_dir: f32,              // ... which way it hangs (1 down, -1 up): a flip starts it flat
+    accent: (String, Rgb),        // the glow color, from the playing track's album art
+    pill_side: Option<(String, Option<char>)>, // music pill: the time and temperature beside the lyric
+    happy_until: Instant, // a passing expression on the idle eyes, until then
+    happy_kind: Mood,     // ... which one
+    happy_from: Instant,  // ... and since when (it animates)
+    waved_at: Instant,    // the last hello wave (the cursor dropping by waves at most once a minute)
     eye_mood: Mood,
     eye_charging: bool,
     ctrl_on: bool, // media buttons on the closed island: off (hovering shows nothing, clicking opens)
@@ -344,6 +379,8 @@ struct App {
     lyrics_key: String,
     weather: weather::Shared,
     clips: Vec<clip::Item>,
+    /// the image converter sheet: what it converts, and the chosen options
+    conv: Option<(ConvSrc, convert::Opts)>,
     press_at: Instant, // when the left button went down (hold a clip to paste it)
     // tab change animation: the tab shown last frame, the one it came from, when it changed
     tab_shown: u8,
@@ -753,6 +790,16 @@ impl App {
             }
             Hit::Group(g) => self.go_group(g),
             Hit::TabChip(_) | Hit::CtrlChip(_) => {}
+            Hit::LyricJump(j) => {
+                let (old, cur, next) = self.lyr_times;
+                if let Some(t) = match j {
+                    -1 => old,
+                    0 => cur,
+                    _ => next,
+                } {
+                    let _ = self.cmd.send(MediaCmd::Seek(t.max(0.0)));
+                }
+            }
             Hit::Skip(ahead) => {
                 if let Some(m) = self.info.lock().unwrap().media.as_ref().filter(|m| m.duration > 0.0) {
                     let to = (m.position_now() + if ahead { 10.0 } else { -10.0 }).clamp(0.0, m.duration - 1.0);
@@ -768,6 +815,13 @@ impl App {
             }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
+            Hit::AskTry(i) => {
+                if let Some(q) = panel::ask_examples().get(i) {
+                    self.ask_text = q.to_string();
+                    self.ask_submit();
+                    self.ask_focus_on();
+                }
+            }
             Hit::TodoField => {
                 self.label_edit = false;
                 self.ask_focus_on();
@@ -781,7 +835,7 @@ impl App {
                 if let Some(t) = self.todos.get_mut(i) {
                     t.done = !t.done;
                     if t.done {
-                        self.happy_until = Instant::now() + Duration::from_millis(2500);
+                        self.emote(Mood::Love, 2500);
                     }
                     remind::save_todos(&self.todos);
                 }
@@ -844,6 +898,11 @@ impl App {
                 self.open = false;
                 select::open(self.mon_rect, select::Purpose::Text);
             }
+            Hit::MusicHide(hide) => {
+                self.music_hidden = hide;
+                reg::set_bool("HideMusic", hide);
+                self.dirty = true;
+            }
             Hit::RecVol(_) => {}
             Hit::ClipPin(i) => self.toggle_pin(i),
             Hit::Clip(i) => {
@@ -863,6 +922,32 @@ impl App {
             Hit::ShelfPhone(id) => {
                 remote::push(id);
             }
+            Hit::ShelfConvert(id) => {
+                if let Some(it) = shelf::get(id) {
+                    self.conv = Some((ConvSrc::Files(vec![it.path]), convert::Opts::load()));
+                }
+            }
+            Hit::ClipConvert(i) => {
+                if let Some(img) = self.clips.get(i).and_then(|c| c.image.clone()) {
+                    self.conv = Some((ConvSrc::Clip(img), convert::Opts::load()));
+                }
+            }
+            Hit::ConvGo => {
+                if let Some((src, opts)) = self.conv.take() {
+                    opts.save();
+                    match src {
+                        ConvSrc::Files(paths) => convert::spawn(paths, opts),
+                        ConvSrc::Clip(img) => match clip::dib_rgba(&img.dib) {
+                            Some((w, h, px)) => convert::spawn_pixels(w, h, px, opts),
+                            None => events::log("convert: clipboard image in an unknown layout"),
+                        },
+                    }
+                    // the new files land on the shelf
+                    self.tab = panel::T_SHELF;
+                }
+            }
+            Hit::ConvCancel => self.conv = None,
+            Hit::ConvBlock => {}
             Hit::Offer(_) => {}
             Hit::Phone => {
                 if remote::info().is_some() {
@@ -1082,6 +1167,7 @@ impl App {
             None => panel::T_SETTINGS,
         };
         self.slider = None;
+        self.menu = None;
     }
 
     fn on_hotkey(&mut self) {
@@ -1193,7 +1279,31 @@ impl App {
         self.tab = panel::T_SHELF;
         self.act = None;
         self.dirty = true;
-        let _ = dropped;
+        // only images dropped: offer to convert them (they are on the shelf already, Cancel keeps just that)
+        let files = if dropped { shelf::take_dropped() } else { Vec::new() };
+        if !files.is_empty() && files.iter().all(|f| convert::is_image(f)) {
+            self.open_converter(files);
+        }
+    }
+
+    /// Open the converter sheet on these files, on the shelf tab; files already waiting join them
+    /// (Explorer sends each of several chosen files on its own).
+    fn open_converter(&mut self, files: Vec<String>) {
+        self.user_hidden = false;
+        self.open = true;
+        self.act = None;
+        self.tab = panel::T_SHELF;
+        self.dirty = true;
+        match &mut self.conv {
+            Some((ConvSrc::Files(have), _)) => {
+                for f in files {
+                    if !have.contains(&f) {
+                        have.push(f);
+                    }
+                }
+            }
+            _ => self.conv = Some((ConvSrc::Files(files), convert::Opts::load())),
+        }
     }
 
     /// The daily alarm, the break reminder and the update notice.
@@ -1268,7 +1378,10 @@ impl App {
         }
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
-        // the idle eyes smile for a moment once the activity is done
+        // the idle eyes smile for a moment once the activity is done (a wink when it went well)
+        let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
+        self.happy_kind = kind;
+        self.happy_from = until;
         self.happy_until = until + Duration::from_millis(1500);
         if self.taskbar {
             taskbar::refresh(self.mon_rect); // pinned apps come and go
@@ -1322,6 +1435,23 @@ impl App {
                 if matches!(self.act, Some((Act::Offer { id: i, .. }, _)) if i == id) {
                     self.act = None;
                 }
+            }
+            Event::Converted { done, failed, format } => {
+                for p in &done {
+                    shelf::add(p.clone());
+                }
+                let state = match (done.len(), failed) {
+                    (n, 0) if n == 1 => std::path::Path::new(&done[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    (n, 0) => format!("{n} {}", tr("images", "ảnh")),
+                    (0, _) => tr("Could not read the image", "Không đọc được ảnh").into(),
+                    (n, f) => format!("{n} ✓ · {f} {}", tr("failed", "lỗi")),
+                };
+                self.show(Act::Info {
+                    icon: '\u{E91B}', // photo
+                    label: format!("{} → {format}", tr("Converted", "Đã đổi")),
+                    state,
+                    on: !done.is_empty(),
+                });
             }
             Event::PhoneText(text) => {
                 let ok = clip::write_text(self.hwnd, &text);
@@ -1562,6 +1692,7 @@ impl App {
             let scale = dpi * ui;
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.canvas.resize(WIN_W, WIN_H, scale);
+                self.rows = (0, usize::MAX); // a fresh canvas: draw it all once
                 if let Some((bmp, bits)) = make_dib(self.dib_dc, &self.canvas) {
                     let old = self.dib_bmp;
                     SelectObject(self.dib_dc, bmp.into());
@@ -1581,7 +1712,7 @@ impl App {
                 self.offset_x = if self.taskbar { -mon_w / 4.0 } else { 0.0 };
             }
             // keep the open square on the monitor wherever the island was dragged
-            let max_off = ((mon_w - SQUARE.0) / 2.0 - 8.0).max(0.0);
+            let max_off = ((mon_w - MUSIC_WIDE.0) / 2.0 - 8.0).max(0.0);
             self.offset_x = self.offset_x.clamp(-max_off, max_off);
             let x = r.left + (r.right - r.left - pw) / 2 + (self.offset_x * scale).round() as i32;
             let y = if self.taskbar { r.bottom - ph } else { r.top };
@@ -1664,8 +1795,93 @@ impl App {
         } else {
             0.0
         };
-        let mood = if now < self.happy_until { Mood::Happy } else { self.eye_mood };
-        Eyes { look: self.eye_look, blink, mood, charging: self.eye_charging }
+        let fx = now < self.happy_until && now >= self.happy_from;
+        let mood = if fx { self.happy_kind } else { self.eye_mood };
+        let t = now.saturating_duration_since(self.happy_from).as_secs_f32();
+        Eyes { look: self.eye_look, blink, mood, charging: self.eye_charging, t }
+    }
+
+    /// Show a passing expression on the idle eyes for `ms`.
+    fn emote(&mut self, mood: Mood, ms: u64) {
+        let now = Instant::now();
+        self.happy_kind = mood;
+        self.happy_from = now;
+        self.happy_until = now + Duration::from_millis(ms);
+        if mood == Mood::Wave {
+            self.waved_at = now;
+        }
+        self.dirty = true;
+    }
+
+    /// The liquid edge: on while music plays, on the closed island and the open panel (every
+    /// tab), on the top edge and in the taskbar. The music keeps it rippling, the cursor near the
+    /// edge pulls a drop out. 0: off, 1: rippling (30 fps is plenty), 2: the cursor is pulling
+    /// (every frame).
+    fn step_liquid(&mut self, dt: f32, info: &SysInfo) -> u8 {
+        let demo = std::env::var_os("ISLAND_LYRICS_DEMO").is_some();
+        let playing = (demo && !self.music_hidden) || info.media.as_ref().is_some_and(|m| m.playing);
+        let showing = playing && matches!(self.view, View::Pill | View::Square) && self.shown;
+        self.liquid_on = self.liquid_pref > 0 && showing;
+        self.fx_on = self.music.fx > 0 && showing;
+        if self.fx_on {
+            self.meter.step(dt, audio::peak());
+        }
+        if !self.liquid_on {
+            self.liquid.reset();
+            return self.fx_on as u8;
+        }
+        let (x, y, w, h) = self.shape();
+        let (edge, dir) = self.liquid_edge((x, y, w, h));
+        if dir != self.liquid_dir {
+            self.liquid_dir = dir;
+            self.liquid.reset();
+        }
+        let rb = self.liquid_rb(h);
+        let cursor = self.local_cursor().and_then(|(cx, cy)| {
+            // how far past the edge, outward (inside the island counts as touching)
+            let d = (cy - edge) * dir;
+            let inside_x = cx > x - 12.0 && cx < x + w + 12.0;
+            (inside_x && d > -h && d < 90.0).then(|| (((cx - x - rb) / (w - 2.0 * rb)).clamp(0.0, 1.0), 1.0 - d.max(0.0) / 90.0))
+        });
+        // Debug: the lyrics demo also sweeps a make-believe cursor across, to watch the drop
+        let cursor = if demo && std::env::var_os("ISLAND_DEMO_CURSOR").is_some() { Some((0.5 + 0.45 * (self.start.elapsed().as_secs_f32() * 0.7).sin(), 1.0)) } else { cursor };
+        let level = audio::peak();
+        self.liquid.step(dt, &wave::Pull { cursor, level, width: w - 2.0 * rb, amount: self.liquid_pref });
+        if cursor.is_some() || self.liquid.pulled() { 2 } else { 1 }
+    }
+
+    /// Where along the edge the liquid starts and ends: past the bottom corners (the card
+    /// lifted off the taskbar has smaller ones than the notch).
+    fn liquid_rb(&self, h: f32) -> f32 {
+        if self.taskbar && self.view == View::Square { CARD_RADIUS.min(h / 2.0) - 4.0 } else { liquid_corner(h) }
+    }
+
+    /// Taskbar mode: the open panel stands on the taskbar (rather than floating as a card).
+    fn tb_standing(&self) -> bool {
+        self.taskbar && self.tb_color.is_some() && !self.tb_card()
+    }
+
+    /// Where the liquid hangs: the bottom edge, dripping down; the pill sitting in the taskbar
+    /// has the taskbar under it, so there it rises from the top edge.
+    fn liquid_edge(&self, (_, y, _, h): (f32, f32, f32, f32)) -> (f32, f32) {
+        // the pill in the taskbar, and the panel standing on it, have the taskbar under them
+        if self.taskbar && (self.view != View::Square || self.tb_standing()) { (y, -1.0) } else { (y + h, 1.0) }
+    }
+
+    /// The wave's and effects' color: the album art's, or the theme's (Settings → Music).
+    fn music_accent(&mut self, info: &SysInfo) -> Rgb {
+        if self.music.color == 1 { theme::map(theme::BASE_ACCENT) } else { self.accent_color(info) }
+    }
+
+    /// The glow color: from the album art of the playing track (cached per track).
+    fn accent_color(&mut self, info: &SysInfo) -> Rgb {
+        let Some(m) = info.media.as_ref() else { return ACCENT };
+        let key = format!("{}\u{1}{}\u{1}{}", m.title, m.artist, m.cover.is_some());
+        if key != self.accent.0 {
+            let col = m.cover.as_ref().and_then(|px| wave::accent(px)).unwrap_or(ACCENT);
+            self.accent = (key, col);
+        }
+        self.accent.1
     }
 
     /// Eyes: pick a mood, ease toward the cursor, blink now and then. True while they move
@@ -1675,6 +1891,7 @@ impl App {
         let idle = sys::idle_secs();
         let night = (0..5).contains(&sys::local_hour());
         self.eye_charging = info.battery.is_some_and(|b| b.charging);
+        let was_asleep = self.eye_mood == Mood::Sleep;
         self.eye_mood = if idle > 180 || (night && idle > 20) {
             Mood::Sleep
         } else if info.battery.is_some_and(|b| b.percent <= 20 && !b.charging) {
@@ -1686,6 +1903,13 @@ impl App {
             self.eye_look = (0.0, 0.0);
             return false;
         }
+        // hello again: waking up, or the cursor dropping by the closed island now and then
+        let dropped_by = !self.open && self.cursor_over(0.0) && now.duration_since(self.waved_at) > Duration::from_secs(60);
+        if (was_asleep || dropped_by) && now >= self.happy_until {
+            self.emote(Mood::Wave, 2600);
+        }
+        // a waving hand or beating hearts keep the frames coming
+        let fx_moving = now < self.happy_until && self.happy_kind.moving();
         let (x, y, _, h) = self.shape();
         let (ox, oy) = self.origin();
         let s = self.canvas.scale;
@@ -1705,7 +1929,7 @@ impl App {
             self.blink_at = now + eyes::blink_gap(n);
         }
         // wake a little early so the blink starts on its first frame
-        moving || (now + Duration::from_millis(80) >= self.blink_at && now < self.blink_at + eyes::blink_len())
+        fx_moving || moving || (now + Duration::from_millis(80) >= self.blink_at && now < self.blink_at + eyes::blink_len())
     }
 
     /// Taskbar mode: read the taskbar just below its top edge across the whole monitor; keep the
@@ -1735,9 +1959,11 @@ impl App {
     }
 
     /// Taskbar mode: the open panel is a floating card instead of growing out of the taskbar,
-    /// because the taskbar is light, or see-through so there is no surface to grow out of.
+    /// because the taskbar is light. A see-through one (TranslucentTB) still has the panel
+    /// standing on it, dark, its feet curving into the taskbar's top edge.
     fn tb_card(&self) -> bool {
-        self.tb_light || self.tb_clear
+        // through a see-through taskbar "light" is only what lies behind it (a window, the wallpaper)
+        self.tb_light && !self.tb_clear
     }
 
     /// The taskbar color under logical x of the window, from the last sampled row.
@@ -1822,7 +2048,7 @@ impl App {
             self.lyr_at = (idx, cur.clone(), Instant::now());
             self.dirty = true;
         }
-        Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p() })
+        Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p(), jump: self.lyr_times != (None, None, None) })
     }
 
     /// How far the lyric roll has gone: eased 0..1 over LYRIC_ROLL.
@@ -1837,6 +2063,8 @@ impl App {
         if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
             let i = (self.start.elapsed().as_secs() / 2) as usize;
             let line = |i: usize| format!("Dòng lời thứ {} của bài hát đang phát", i + 1);
+            // make-believe times (a line every 2 s), so a click on a line can be tried
+            self.lyr_times = (i.checked_sub(1).map(|j| 2.0 * j as f64), Some(2.0 * i as f64), Some(2.0 * (i + 1) as f64));
             return Some((i, line(i), line(i + 1)));
         }
         let m = info.media.as_ref()?;
@@ -1854,16 +2082,22 @@ impl App {
         let Some(l) = guard.as_ref().filter(|l| l.key == key) else {
             drop(guard);
             self.lyr_at = (usize::MAX, String::new(), Instant::now());
+            self.lyr_times = (None, None, None);
             return None;
         };
         let pos = m.position_now();
         match lyrics::line_at(&l.lines, pos) {
             Some(i) => {
+                // where each shown line starts, for a click on it
+                self.lyr_times = (i.checked_sub(1).map(|j| l.lines[j].0), Some(l.lines[i].0), l.lines.get(i + 1).map(|x| x.0));
                 let cur = l.lines[i].1.clone();
                 let next = l.lines.get(i + 1).map(|x| x.1.clone()).unwrap_or_default();
                 Some((i, if cur.is_empty() { "♪".into() } else { cur }, next))
             }
-            None => Some((usize::MAX - 1, "♪".into(), l.lines.first().map(|x| x.1.clone()).unwrap_or_default())),
+            None => {
+                self.lyr_times = (None, None, l.lines.first().map(|x| x.0));
+                Some((usize::MAX - 1, "♪".into(), l.lines.first().map(|x| x.1.clone()).unwrap_or_default()))
+            }
         }
         .filter(|_| !l.lines.is_empty())
     }
@@ -1887,6 +2121,12 @@ impl App {
         // debug: ISLAND_CRASH=1 panics 3 s in, to try the crash log and the restart
         if std::env::var_os("ISLAND_CRASH").is_some() && self.start.elapsed() > Duration::from_secs(3) {
             panic!("ISLAND_CRASH test");
+        }
+        // debug: ISLAND_FLIP=1 flips "Restart after a crash" 3 s in, as the settings switch does
+        // (the new mig starts without the variable, so it happens once)
+        if std::env::var_os("ISLAND_FLIP").is_some() && self.start.elapsed() > Duration::from_secs(3) {
+            unsafe { std::env::remove_var("ISLAND_FLIP") };
+            self.apply_setting(panel::Setting::AutoRestart);
         }
         self.step_hold();
         self.set_click_through(self.peek);
@@ -1920,7 +2160,39 @@ impl App {
         }
         self.was_down = down;
 
-        let info = self.info.lock().unwrap().clone();
+        // the background picture picked in the file dialog
+        if let Some(path) = self.pick_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.pick_rx = None;
+            self.music.file = path;
+            self.music.backdrop = backdrop::OWN;
+            reg::set_string("BackdropFile", &self.music.file);
+            reg::set_dword(reg::SETTINGS, "Backdrop", backdrop::OWN as u32);
+            self.dirty = true;
+        }
+        let mut info = self.info.lock().unwrap().clone();
+        // Debug: the lyrics demo plays a make-believe song (purple cover) when nothing plays (paused counts as nothing)
+        if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() && !info.media.as_ref().is_some_and(|m| m.playing) {
+            let cover: Vec<u8> = (0..sys::COVER_PX * sys::COVER_PX)
+                .flat_map(|i| {
+                    let t = (i % sys::COVER_PX) as f32 / sys::COVER_PX as f32;
+                    [(120.0 + 90.0 * t) as u8, 60, (230.0 - 60.0 * t) as u8, 255]
+                })
+                .collect();
+            info.media = Some(sys::Media {
+                title: "Demo".into(),
+                artist: "mig".into(),
+                playing: true,
+                position: 0.0,
+                duration: 0.0,
+                sampled: Instant::now(),
+                cover: Some(std::sync::Arc::new(cover)),
+            });
+        }
+        // the song hidden by the user: the island acts as if nothing played (media keys still work)
+        self.music_masked = self.music_hidden && info.media.is_some();
+        if self.music_hidden {
+            info.media = None;
+        }
         match (info.mic, self.mic_since) {
             (true, None) => self.mic_since = Some(Instant::now()),
             (false, Some(_)) => self.mic_since = None,
@@ -1940,9 +2212,18 @@ impl App {
             None
         };
         // the pill fits each line; with the buttons up it keeps the width it had
+        // like a music app's mini player: the time and the temperature ride beside the lyric
+        self.pill_side = self.tb_line.as_ref().map(|_| {
+            let wt = self.weather.lock().unwrap().clone();
+            match wt {
+                Some(w) => (format!("{}  {}°", info.clock, w.temp.round() as i32), Some(panel::weather_icon(&w))),
+                None => (info.clock.clone(), None),
+            }
+        });
         if let Some(l) = &self.tb_line {
             let eyes_w = if eyes::off() { 0.0 } else { 30.0 };
-            self.line_w = Some((42.0 + self.canvas.text_width(l, 13.0) + 50.0 + eyes_w).clamp(PILL_LINE_MIN, PILL_LINE_MAX + eyes_w));
+            let side_w = self.pill_side.as_ref().map_or(0.0, |(s, ic)| self.canvas.text_width(s, 12.5) + if ic.is_some() { 17.0 } else { 0.0 } + 18.0);
+            self.line_w = Some((42.0 + self.canvas.text_width(l, 13.0) + 50.0 + eyes_w + side_w).clamp(PILL_LINE_MIN, PILL_LINE_MAX + eyes_w + side_w));
         } else if !self.ctrl_on || !playing_now {
             self.line_w = None;
         }
@@ -1961,7 +2242,8 @@ impl App {
             // switching edges: shrink to a dot on the way out
             (View::Pill, (PILL_H, PILL_H))
         } else if self.open {
-            (View::Square, SQUARE)
+            let wide = self.tab == panel::T_HOME && info.media.is_some();
+            (View::Square, if wide { MUSIC_WIDE } else { SQUARE })
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
@@ -2074,9 +2356,13 @@ impl App {
         // idle eyes: follow the cursor and blink (30 fps while they move)
         let eyes_on = matches!(self.view, View::Pill | View::Call) && !eyes::off();
         let eyes_moving = eyes_on && self.step_eyes(dt, &info);
+        let liquid = self.step_liquid(dt, &info);
+        let liquid_moving = liquid > 0;
         let eyes_key = if eyes_on {
             let e = self.eyes();
-            format!("{:.2},{:.2},{:.3},{:?},{}", e.look.0, e.look.1, e.blink, e.mood, e.charging)
+            // a waving hand or beating hearts change every frame
+            let t = if e.mood.moving() { e.t } else { 0.0 };
+            format!("{:.2},{:.2},{:.3},{:?},{},{t:.3}", e.look.0, e.look.1, e.blink, e.mood, e.charging)
         } else {
             String::new()
         };
@@ -2110,18 +2396,21 @@ impl App {
             info.cam,
             i18n::is_vi(),
         );
-        if key != self.last_key || bars_moving || lyric_rolling || self.dirty || periodic {
+        if key != self.last_key || bars_moving || lyric_rolling || liquid_moving || self.dirty || periodic {
+            let t0 = Instant::now();
             self.render(&info);
+            let t1 = Instant::now();
             self.present();
+            prof(t1 - t0, t1.elapsed());
             snap(&self.canvas);
             self.last_key = key;
             self.dirty = false;
             self.last_render = Instant::now();
         }
 
-        if animating || eyes_moving || lyric_rolling {
+        if animating || eyes_moving || lyric_rolling || liquid == 2 {
             Motion::Shape
-        } else if bars_moving {
+        } else if bars_moving || liquid_moving {
             Motion::Bars
         } else {
             Motion::Still
@@ -2129,6 +2418,10 @@ impl App {
     }
 
     fn render(&mut self, info: &SysInfo) {
+        // the converter lives in the open panel; folding the panel drops it
+        if !self.open {
+            self.conv = None;
+        }
         let (x, y, w, h) = self.shape();
         let a = smoothstep(0.0, 1.0, self.content_a);
         let slide = (1.0 - a) * 6.0;
@@ -2146,7 +2439,7 @@ impl App {
         // taskbar mode: colors of the taskbar under the panel's bottom edge, 2 px columns,
         // each band as tall as the panel's outline allows there (shorter under the curved feet)
         let mut band: Vec<(f32, f32, Rgb)> = Vec::new();
-        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_card() {
+        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_card() && !self.tb_clear {
             let f = 14.0 * k;
             let mut bx = x - f;
             while bx < x + w + f {
@@ -2160,14 +2453,45 @@ impl App {
             }
         }
         let solid = if self.taskbar { (self.drop.pos / self.hide_dist()).clamp(0.0, 1.0) } else { 0.0 };
+        let music_acc = self.music_accent(info);
+        // the background picture (Settings → Music), and the effect drawn while a song plays
+        let bd = (self.music.backdrop > 0).then(|| {
+            let m = info.media.as_ref();
+            let key = m.map(|m| format!("{}|{}", m.title, m.artist)).unwrap_or_default();
+            let album = self.accent_color(info);
+            backdrop::get(self.music.backdrop, m.and_then(|m| m.cover.as_deref().map(|v| v.as_slice())), &key, album, &self.music.file)
+        }).flatten();
+        let fx_frame = self.fx_on.then(|| {
+            let (edge, dir) = self.liquid_edge((x, y, w, h));
+            (edge, dir, self.liquid_rb(h), self.meter.level, self.meter.beat)
+        });
+        let liquid = if self.liquid_on {
+            let acc = music_acc;
+            let (edge, dir) = self.liquid_edge((x, y, w, h));
+            Some((acc, edge, dir, self.liquid_rb(h)))
+        } else {
+            None
+        };
+        // only the rows the island can reach this frame (plus last frame's, to wipe them) are
+        // cleared and copied out: the pill is ~50 px of a window ~430 px tall
+        let ph = self.canvas.pm.height() as usize;
+        let s = self.canvas.scale;
+        let reach = if self.open || self.conv.is_some() { (0.0, WIN_H) } else if self.taskbar { (y - 40.0, WIN_H) } else { (0.0, y + h + 40.0) };
+        let now = (((reach.0.max(0.0)) * s) as usize, ((reach.1 * s).ceil() as usize).min(ph));
+        self.rows_now = (now.0.min(self.rows.0), now.1.max(self.rows.1).min(ph));
+        self.rows = now;
         {
             let c = &mut self.canvas;
-            c.clear();
+            c.clear_rows(self.rows_now.0, self.rows_now.1);
             let pill_r = (h / 2.0).min(SQUARE_RADIUS);
             // a light or see-through taskbar blends only the closed island; its panel stays a dark floating card
-            let blend = if self.taskbar && !((self.tb_light || self.tb_clear) && k > 0.0) { self.tb_color } else { None };
+            let blend = if self.taskbar && !(self.tb_light && !self.tb_clear && k > 0.0) { self.tb_color } else { None };
             // blending into the taskbar: keep its colors, only the accent follows the theme
-            theme::set_neutral(blend.is_some());
+            // a background picture: white text on it whatever the theme
+            theme::set_neutral(blend.is_some() || bd.is_some());
+            // the island's outline, for the background picture and the effects' rims
+            let mut body: Option<tiny_skia::Path> = None;
+            let mut bd_done = false;
             if let Some(col) = blend {
                 // taskbar mode on a dark taskbar: the closed island is see-through (alpha just
                 // above 0 so it still takes clicks), so the live taskbar shows behind its content;
@@ -2175,6 +2499,8 @@ impl App {
                 let jy = WIN_H - self.tb_h; // the taskbar's top edge
                 let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
                 const CLEAR: f32 = 1.5 / 255.0;
+                // see-through taskbar: the wallpaper shows through it, so the panel is dark like the card
+                let col = if self.tb_clear && k > 0.0 { CARD_BG } else { col };
                 if k > 0.0 && y < jy - r {
                     let f = 14.0 * k;
                     let lit = |v: u8, t: f32| (v as f32 + (255.0 - v as f32) * t) as u8;
@@ -2185,18 +2511,29 @@ impl App {
                         let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
                         c.fill(p, draw::SHADOW, 0.06 * k);
                     }
-                    let body = draw::standing_path(x, y, w, jy, jy + TB_SEAM, r, f, true);
-                    c.fill(body, col, 1.0);
+                    let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
+                    let shape = draw::standing_path(x, y, w, jy, jy + seam, r, f, true);
+                    c.fill(shape.clone(), col, 1.0);
+                    if let Some(pm) = &bd {
+                        if let Some(sh) = &shape {
+                            paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, jy - y), 1);
+                        }
+                    }
+                    body = shape;
+                    bd_done = true;
                     // a slightly lighter top, fading out over its first 90 px
                     let lit_h = (jy - y).min(90.0);
-                    c.fill_vgrad(draw::rrect_path(x, y, w, lit_h, r), y, top, 1.0, y + lit_h, col, 1.0);
+                    if bd.is_none() {
+                        c.fill_vgrad(draw::rrect_path(x, y, w, lit_h, r), y, top, 1.0, y + lit_h, col, 1.0);
+                    }
                     // the last few px take the color of the taskbar right below, column by column
                     c.taskbar_band(&band, 2.0, jy, TB_SEAM);
                     let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, jy, r, f, false);
                     c.stroke_vgrad(rim, 1.0, y, WHITE, 0.16 * k, jy - f, WHITE, 0.0);
-                    c.rect(x - f, jy + TB_SEAM, w + 2.0 * f, WIN_H - jy - TB_SEAM, BLACK, CLEAR);
+                    c.rect(x - f, jy + seam, w + 2.0 * f, WIN_H - jy - seam, BLACK, CLEAR);
                 } else if k > 0.0 {
                     c.rrect(x, y, w, h, r, col, 1.0);
+                    body = draw::rrect_path(x, y, w, h, r);
                     let mid = y + h / 2.0;
                     c.rect(x, mid, w, (jy - mid).max(0.0), col, 1.0);
                     c.rect(x, jy.max(mid), w, WIN_H - jy.max(mid), BLACK, CLEAR);
@@ -2213,15 +2550,23 @@ impl App {
                 }
                 c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
+                body = draw::rrect_path(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0);
             } else if !self.taskbar {
                 // top edge: a notch hanging from the screen edge, its sides curving into it;
                 // the bottom corners grow rounder as it opens
                 let r = (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0));
                 match theme::skin() {
-                    theme::SKIN_FLOAT => c.rrect(x, y, w, h, (h / 2.0).min(30.0), BLACK, 1.0),
-                    theme::SKIN_TAB => c.fill(draw::hanging_path(x, y, w, y + h, r.min(8.0), 0.0), BLACK, 1.0),
+                    theme::SKIN_FLOAT => {
+                        body = draw::rrect_path(x, y, w, h, (h / 2.0).min(30.0));
+                        c.fill(body.clone(), BLACK, 1.0);
+                    }
+                    theme::SKIN_TAB => {
+                        body = draw::hanging_path(x, y, w, y + h, r.min(8.0), 0.0);
+                        c.fill(body.clone(), BLACK, 1.0);
+                    }
                     skin => {
-                        c.fill(draw::hanging_path(x, y, w, y + h, r, 10.0), BLACK, 1.0);
+                        body = draw::hanging_path(x, y, w, y + h, r, 10.0);
+                        c.fill(body.clone(), BLACK, 1.0);
                         if skin == theme::SKIN_GLOW {
                             // a rim in the accent color, fading in from the screen edge, with a soft halo
                             for (width, alpha) in [(7.0, 0.07), (3.5, 0.16), (1.3, 0.85)] {
@@ -2232,7 +2577,33 @@ impl App {
                     }
                 }
             } else {
-                c.rrect(x, y, w, h, pill_r, BLACK, 1.0);
+                body = draw::rrect_path(x, y, w, h, pill_r);
+                c.fill(body.clone(), BLACK, 1.0);
+            }
+            // the background picture over the island's own color (the standing panel has it already)
+            if let (Some(pm), false) = (&bd, bd_done) {
+                if let Some(b) = &body {
+                    paint_backdrop(c, &mut self.bd_sprite, b, pm, (x, y, w, h), theme::skin() + 2 * self.taskbar as usize + 10);
+                }
+            }
+            // music: a glow in the album art's color pooling at the edge, and the liquid drops
+            if let Some((acc, edge, dir, rb)) = liquid {
+                // the island's own color under the drops (light on the light theme)
+                let deep = panel::mix_rgb(theme::map(BLACK), acc, 0.30);
+                if dir > 0.0 {
+                    let gy = y + h * 0.45;
+                    c.fill_vgrad(draw::rrect_path(x, gy, w, y + h - gy, rb), gy, acc, 0.0, y + h, acc, 0.30);
+                }
+                let pts = self.liquid.outline(x + rb, edge, w - 2.0 * rb, dir);
+                // on the see-through taskbar pill the drops are a little lighter, so they show
+                c.poly(&pts, deep, if self.taskbar && dir < 0.0 { 0.85 } else { 1.0 });
+                c.polyline(&pts[1..pts.len() - 1], 1.3, acc, 0.9);
+            }
+            // the music effect (Settings → Music)
+            if let Some((edge, dir, rb, level, beat)) = fx_frame {
+                let outline = body.clone().or_else(|| draw::rrect_path(x, y, w, h, pill_r));
+                let f = fx::Frame { body: outline.as_ref(), rect: (x, y, w, h), r: rb, edge, dir, color: music_acc, t, level, beat, a: 1.0 };
+                fx::draw(c, self.music.fx, &f);
             }
             // taskbar mode: an activity counts down to when it goes away, like a toast
             if let (true, true, View::Act(_), Some((act, until))) = (self.taskbar, k == 0.0, view, &self.act) {
@@ -2253,17 +2624,23 @@ impl App {
                     let roll = (self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) && !self.lyr_old.is_empty() && self.lyr_old != "\u{266a}")
                         .then(|| (self.lyr_old.as_str(), lp))
                         .filter(|r| r.1 < 1.0);
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, timer, minimal: self.minimal };
+                    let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal };
                     draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
                 }
                 View::Call | View::Square => {
                     let audio = audio::state();
+                    let accent = music_acc;
                     let ctx = panel::Ctx {
+                        accent,
+                        music_hidden: self.music_masked,
+                        liquid: self.liquid_pref,
+                        music: self.music.clone(),
                         info,
                         tab: self.tab,
                         hover,
                         lyric,
-                        weather: if self.tab == panel::T_WEATHER { self.weather.lock().unwrap().clone() } else { None },
+                        weather: if matches!(self.tab, panel::T_WEATHER | panel::T_HOME) { self.weather.lock().unwrap().clone() } else { None },
                         audio,
                         volume: self.vol_drag.unwrap_or(audio.level),
                         bright: controls::brightness(),
@@ -2288,6 +2665,15 @@ impl App {
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
+                        conv: self.conv.as_ref().map(|(src, opts)| panel::ConvView {
+                            label: match src {
+                                ConvSrc::Files(f) if f.len() == 1 => std::path::Path::new(&f[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                                ConvSrc::Files(f) => format!("{} {}", f.len(), tr("images", "ảnh")),
+                                ConvSrc::Clip(img) => format!("{} · {}×{}", tr("Clipboard image", "Ảnh trong clipboard"), img.w, img.h),
+                            },
+                            opts: *opts,
+                            to_downloads: matches!(src, ConvSrc::Clip(_)),
+                        }),
                         hold: self.clip_hold(),
                         tab_anim: (self.tab_from, self.tab_progress()),
                         place: (self.align_index(), self.drag_lock),
@@ -2306,6 +2692,7 @@ impl App {
                         hotkeys: std::array::from_fn(|i| keys::hotkey(i)),
                         hk_edit: self.hk_edit,
                         hk_fail: self.hk_fail.filter(|f| f.1.elapsed() < Duration::from_secs(3)).map(|f| f.0),
+                        menu: if self.tab == panel::T_SETTINGS { self.menu } else { None },
                         shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
                         phone: remote::info(),
                         clients: remote::clients(),
@@ -2357,7 +2744,8 @@ impl App {
         // convert to BGRA and find the box around everything drawn (alpha > 0)
         let (mut x0, mut y0, mut x1, mut y1) = (w, h, -1, -1);
         let row = w as usize * 4;
-        for (y, (drow, srow)) in dst.chunks_exact_mut(row).zip(src.chunks_exact(row)).enumerate() {
+        let (r0, r1) = self.rows_now;
+        for (y, (drow, srow)) in dst.chunks_exact_mut(row).zip(src.chunks_exact(row)).enumerate().skip(r0).take(r1.saturating_sub(r0)) {
             let mut first = -1;
             let mut last = -1;
             for (x, (d, s)) in drow.chunks_exact_mut(4).zip(srow.chunks_exact(4)).enumerate() {
@@ -2409,10 +2797,24 @@ impl App {
     /// One setting changed, from the settings page or the tray menu.
     fn apply_setting(&mut self, s: panel::Setting) {
         use panel::Setting;
+        // a choice made, a page changed, a click beside the list: the drop-down list closes
+        if !matches!(s, Setting::Menu(_)) {
+            self.menu = None;
+        }
         match s {
+            Setting::Menu(id) => self.menu = if self.menu == Some(id) { None } else { Some(id) },
+            Setting::MenuClose => {}
+            Setting::EyeMood(v) => {
+                for which in 0..3 {
+                    eyes::set_speed(which, v);
+                }
+                self.blink_at = Instant::now() + eyes::blink_gap(7);
+                self.last_key.clear();
+            }
             Setting::Lang(vi) => {
                 i18n::set_vi(vi);
                 reg::set_dword(reg::SETTINGS, "Language", vi as u32);
+                reg::register_convert_menu(tr("Convert with mig", "Đổi định dạng với mig"));
                 self.last_key.clear();
             }
             Setting::Dock(on) => self.set_taskbar(on),
@@ -2435,12 +2837,6 @@ impl App {
                 eyes::set_color(i);
                 self.last_key.clear();
             }
-            Setting::EyeSpeed(which, v) => {
-                eyes::set_speed(which, v);
-                // a slower / faster blink rhythm starts from the next blink on
-                self.blink_at = Instant::now() + eyes::blink_gap(7);
-                self.last_key.clear();
-            }
             Setting::Size(i) => {
                 let pct = panel::SIZES[i];
                 self.ui_scale = pct as f32 / 100.0;
@@ -2451,6 +2847,34 @@ impl App {
                 self.minimal = !self.minimal;
                 reg::set_bool("Minimal", self.minimal);
             }
+            Setting::Liquid(i) => {
+                self.liquid_pref = i.min(wave::LEVELS - 1);
+                reg::set_dword(reg::SETTINGS, "LiquidLevel", self.liquid_pref as u32);
+            }
+            Setting::MusicOnly => {
+                self.music.only = !self.music.only;
+                sys::MUSIC_ONLY.store(self.music.only, Ordering::Relaxed);
+                reg::set_bool("MusicOnly", self.music.only);
+            }
+            Setting::MusicFx(i) => {
+                self.music.fx = i.min(fx::COUNT - 1);
+                reg::set_dword(reg::SETTINGS, "MusicFx", self.music.fx as u32);
+            }
+            Setting::FxColor(i) => {
+                self.music.color = i.min(1);
+                reg::set_dword(reg::SETTINGS, "FxColor", self.music.color as u32);
+            }
+            Setting::Backdrop(i) => {
+                let i = i.min(backdrop::COUNT - 1);
+                if i == backdrop::OWN && self.music.file.is_empty() {
+                    // no picture yet: pick one first (it is chosen once a file comes back)
+                    self.pick_rx = Some(pick_picture());
+                } else {
+                    self.music.backdrop = i;
+                    reg::set_dword(reg::SETTINGS, "Backdrop", i as u32);
+                }
+            }
+            Setting::BackdropPick => self.pick_rx = Some(pick_picture()),
             Setting::DragLock => {
                 self.drag_lock = !self.drag_lock;
                 reg::set_bool("DragLock", self.drag_lock);
@@ -2485,8 +2909,26 @@ impl App {
                 self.hover_mode = on;
                 reg::set_bool("HoverMode", on);
             }
+            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) => {
+                if let Some((_, o)) = self.conv.as_mut() {
+                    match s {
+                        Setting::ConvFormat(_) => o.format = i,
+                        Setting::ConvSize(_) => o.size = i,
+                        _ => o.quality = i,
+                    }
+                }
+            }
             Setting::Hotkey(slot) => self.edit_hotkey(slot),
-            Setting::Gesture(g, back) => keys::cycle_action(g, back),
+            Setting::AutoRestart => {
+                // the watcher exists from the start or not at all: start mig over the new way
+                reg::set_bool("AutoRestart", !guard::enabled());
+                if guard::restart() {
+                    unsafe {
+                        let _ = DestroyWindow(self.hwnd);
+                    }
+                }
+            }
+            Setting::GestureSet(g, i) => keys::set_action(g, i),
             Setting::PhoneAsk => remote::set_ask_first(!remote::ask_first()),
             Setting::ControlsReset => {
                 self.ctrl_order = std::array::from_fn(|i| i as u8);
@@ -2648,6 +3090,10 @@ struct PillOpts<'a> {
     line: Option<&'a str>,
     /// the lyric line before it, still rolling away, and how far the roll has gone (0..1)
     roll: Option<(&'a str, f32)>,
+    /// beside the lyric: the time and temperature, and the weather icon
+    side: Option<(&'a str, Option<char>)>,
+    /// the album art's color, for the bars (while the liquid edge shows)
+    accent: Option<Rgb>,
     /// Pomodoro: seconds left and whether it is a focus (not a break) round
     timer: Option<(u64, bool)>,
     /// minimal notch: the idle eyes alone, no clock
@@ -2670,7 +3116,7 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
         for k in 0..4 {
             let amp = (t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5;
             let bh = 4.0 + 10.0 * amp;
-            c.rrect(bx0 + k as f32 * 5.5, cy - bh / 2.0, 3.0, bh, 1.5, GREEN, a);
+            c.rrect(bx0 + k as f32 * 5.5, cy - bh / 2.0, 3.0, bh, 1.5, o.accent.unwrap_or(GREEN), a);
         }
     };
     if o.ctrl {
@@ -2705,10 +3151,28 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
                 }
                 x + 42.0
             };
-            // the eyes sit between the lyric and the bars
-            let room = right - 44.0 - tx - if o.eyes.is_some() { 30.0 } else { 0.0 };
+            // the eyes sit between the lyric and the bars, the time and temperature before them
+            let eyes_w = if o.eyes.is_some() { 30.0 } else { 0.0 };
+            let mut room = right - 44.0 - tx - eyes_w;
             if let Some(e) = o.eyes {
                 eyes::draw(c, e, right - 58.0, cy, a);
+            }
+            if let Some((s, ic)) = o.side {
+                // "21:12  9°": the time, then the weather icon and the temperature
+                let mut sx = right - 44.0 - eyes_w - 4.0;
+                let (time, temp) = s.split_once("  ").unwrap_or((s, ""));
+                if !temp.is_empty() {
+                    c.text(temp, sx, cy, 12.5, 1.0, 0.5, WHITE, a * 0.9);
+                    sx -= c.text_width(temp, 12.5) + 3.0;
+                    if let Some(ic) = ic {
+                        c.icon(ic, sx - 7.0, cy, 12.0, [255, 205, 110], a);
+                        sx -= 14.0;
+                    }
+                    sx -= 8.0;
+                }
+                c.text(time, sx, cy, 12.5, 1.0, 0.5, WHITE, a * 0.9);
+                let tw = c.text_width(time, 12.5);
+                room -= (right - 44.0 - eyes_w - 4.0) - (sx - tw) + 10.0;
             }
             let line = c.fit(o.line.unwrap_or_default(), 13.0, room);
             match o.roll {
@@ -3171,6 +3635,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 return LRESULT(0);
             }
         }
+        // files from `mig.exe --convert` (Explorer's right-click entry)
+        WM_COPYDATA => {
+            let data = unsafe { &*(lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT) };
+            if data.dwData == COPY_CONVERT && !data.lpData.is_null() {
+                let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
+                let files: Vec<String> =
+                    String::from_utf16_lossy(units).split('\n').filter(|f| convert::is_image(f) && std::path::Path::new(f).is_file()).map(String::from).collect();
+                if !files.is_empty() {
+                    with_app(|a| a.open_converter(files));
+                }
+                return LRESULT(1);
+            }
+        }
         // Alt + a letter: the island has no menu for it, so no "ding"
         WM_SYSCHAR => return LRESULT(0),
         WM_MBUTTONUP => with_app(|a| a.on_other_click(keys::MIDDLE)),
@@ -3231,6 +3708,38 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
+/// WM_COPYDATA tag for files to convert ("MIGC").
+const COPY_CONVERT: usize = 0x4D49_4743;
+
+/// Send files to the running island's converter (starting mig first if it isn't running).
+fn send_to_converter(files: &[String]) {
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    let files: Vec<String> = files.iter().filter(|f| !f.is_empty()).cloned().collect();
+    if files.is_empty() {
+        return;
+    }
+    let find = || unsafe { FindWindowW(w!("RustDynamicIsland"), None).ok() };
+    let mut hwnd = find();
+    if hwnd.is_none() {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+        let start = Instant::now();
+        while hwnd.is_none() && start.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(100));
+            hwnd = find();
+        }
+        // let the new island finish starting up
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    let Some(hwnd) = hwnd else { return };
+    let text: Vec<u16> = files.join("\n").encode_utf16().collect();
+    let data = COPYDATASTRUCT { dwData: COPY_CONVERT, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
+    unsafe {
+        let _ = SendMessageW(hwnd, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&data as *const _ as isize)));
+    }
+}
+
 fn main() -> windows::core::Result<()> {
     // `mig.exe --write-icon assets\mig.ico`: export the app icon (used to build the exe's icon)
     let args: Vec<String> = std::env::args().collect();
@@ -3240,6 +3749,13 @@ fn main() -> windows::core::Result<()> {
         }
         return Ok(());
     }
+    // `mig.exe --convert <file>` (Explorer's right-click entry): hand the file to the island
+    if let Some(i) = args.iter().position(|a| a == "--convert") {
+        send_to_converter(&args[i + 1..]);
+        return Ok(());
+    }
+    // a fresh start after switching "Restart after a crash": let the old mig leave first
+    guard::wait_for_previous();
     // this process may only watch the island (and restart it after a crash)
     if !guard::island_or_watch() {
         return Ok(());
@@ -3355,6 +3871,8 @@ fn main() -> windows::core::Result<()> {
             nudge: Spring::new(0.0),
             nudge_px: 0,
             crop: std::cell::Cell::new((0, 0)),
+            rows: (0, usize::MAX),
+            rows_now: (0, usize::MAX),
             home: (0, 0),
             mon_rect: RECT::default(),
             tb_color: None,
@@ -3373,6 +3891,7 @@ fn main() -> windows::core::Result<()> {
             ctrl_hidden: keys::control_hidden(),
             hk_edit: None,
             hk_fail: None,
+            menu: None,
             last_page: panel::G_PAGES.map(|p| p[0]),
             line_w: None,
             alarm: remind::alarm(),
@@ -3389,7 +3908,32 @@ fn main() -> windows::core::Result<()> {
             tb_row_x0: 0,
             eye_look: (0.0, 0.0),
             blink_at: Instant::now() + Duration::from_secs(3),
-            happy_until: Instant::now(),
+            // hello: a wave when mig starts
+            happy_until: Instant::now() + Duration::from_millis(2600),
+            happy_kind: Mood::Wave,
+            liquid: wave::Liquid::default(),
+            liquid_on: false,
+            lyr_times: (None, None, None),
+            music_hidden: reg::get_bool("HideMusic", false),
+            music_masked: false,
+            // "Liquid" was an on / off switch before the levels came in
+            liquid_pref: reg::get_dword(reg::SETTINGS, "LiquidLevel")
+                .map_or(if reg::get_bool("Liquid", true) { 2 } else { 0 }, |v| (v as usize).min(wave::LEVELS - 1)),
+            liquid_dir: 1.0,
+            music: {
+                let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
+                let only = reg::get_bool("MusicOnly", true);
+                sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
+                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default() }
+            },
+            meter: fx::Meter::default(),
+            fx_on: false,
+            pick_rx: None,
+            bd_sprite: (String::new(), None),
+            accent: (String::new(), ACCENT),
+            pill_side: None,
+            happy_from: Instant::now(),
+            waved_at: Instant::now(),
             eye_mood: Mood::Normal,
             eye_charging: false,
             ctrl_on: false,
@@ -3424,6 +3968,7 @@ fn main() -> windows::core::Result<()> {
             lyrics_key: String::new(),
             weather,
             clips: clip::load_pins(),
+            conv: None,
             press_at: Instant::now(),
             tab_shown: 0,
             tab_from: 0,
@@ -3436,12 +3981,17 @@ fn main() -> windows::core::Result<()> {
         with_app(|a| {
             a.canvas.scale = 0.0; // force place() to size everything for the real DPI
             a.place();
-            // Debug: env ISLAND_OPEN=<tab>[,<settings page>] opens the panel there (for screenshots)
+            // Debug: env ISLAND_OPEN=<tab>[,<settings page>][,<drop-down row id + 1>] opens the panel there (for screenshots)
             if let Ok(v) = std::env::var("ISLAND_OPEN") {
                 let mut it = v.split(',').map(|n| n.trim().parse::<u8>().unwrap_or(0));
+                // read the taskbar first: while open (and shown in captures) it is not read
+                if a.taskbar {
+                    a.sample_taskbar_color();
+                }
                 a.open = true;
                 a.tab = it.next().unwrap_or(0).min(panel::TABS - 1);
                 a.settings_page = it.next().unwrap_or(0);
+                a.menu = it.next().and_then(|m| m.checked_sub(1));
             }
             // Debug: env ISLAND_REC=<seconds>[,x,y,w,h] records that long right away (for testing)
             // Debug: env ISLAND_OCR=x,y,w,h copies the text in that screen area right away
@@ -3468,6 +4018,8 @@ fn main() -> windows::core::Result<()> {
             }
         });
         tray::add(hwnd);
+        // Explorer's right-click "Convert with mig" on images (kept in the current language)
+        reg::register_convert_menu(tr("Convert with mig", "Đổi định dạng với mig"));
         // the Ask and Copy text hotkeys (Ctrl + Alt + M / T unless changed in settings)
         for slot in 0..keys::HOTKEYS {
             let hk = keys::hotkey(slot);
@@ -3541,4 +4093,83 @@ mod tests {
         // a plain wallpaper the same color as nothing above (a window there): still solid
         assert!(!see_through(&solid, &[]));
     }
+}
+
+/// The bottom corner radius of the island at height `h` (same as the notch's): the liquid edge
+/// starts and ends where the corners end.
+fn liquid_corner(h: f32) -> f32 {
+    (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0))
+}
+
+/// Debug: with env ISLAND_PROF set, log the average time of render and present every 120 frames.
+fn prof(render: Duration, present: Duration) {
+    thread_local! {
+        static P: RefCell<(bool, u32, f32, f32)> = RefCell::new((std::env::var_os("ISLAND_PROF").is_some(), 0, 0.0, 0.0));
+    }
+    P.with(|p| {
+        let p = &mut *p.borrow_mut();
+        if !p.0 {
+            return;
+        }
+        p.1 += 1;
+        p.2 += render.as_secs_f32() * 1000.0;
+        p.3 += present.as_secs_f32() * 1000.0;
+        if p.1 == 120 {
+            events::log(&format!("prof: render {:.2} ms, present {:.2} ms", p.2 / 120.0, p.3 / 120.0));
+            *p = (true, 0, 0.0, 0.0);
+        }
+    });
+}
+
+/// The background picture in the island's shape. Once the shape holds still for a frame
+/// it is cut out once and stamped after that (~10x cheaper than filling with the picture).
+fn paint_backdrop(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap, i32, i32)>), shape: &tiny_skia::Path, pm: &std::rc::Rc<tiny_skia::Pixmap>, rect: (f32, f32, f32, f32), kind: usize) {
+    let b = shape.bounds();
+    let key = format!("{:p}|{kind}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{}", std::rc::Rc::as_ptr(pm), b.left(), b.top(), b.width(), b.height(), rect, c.scale);
+    match cache {
+        (k, Some((sp, px, py))) if *k == key => c.stamp(sp, *px, *py),
+        (k, _) if *k == key => {
+            // the same shape twice in a row: cut it out for the frames to come
+            cache.1 = c.pixmap_sprite(shape, pm, rect);
+            match &cache.1 {
+                Some((sp, px, py)) => c.stamp(sp, *px, *py),
+                None => c.fill_pixmap(Some(shape.clone()), pm, rect, 1.0),
+            }
+        }
+        _ => {
+            // still changing shape (opening, closing): fill straight from the picture
+            *cache = (key, None);
+            c.fill_pixmap(Some(shape.clone()), pm, rect, 1.0);
+        }
+    }
+}
+
+/// Ask for a picture (Settings → Music → background). The dialog runs on its own thread so
+/// the island keeps drawing; the path comes back on the channel (nothing if cancelled).
+fn pick_picture() -> Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let r = (|| -> windows::core::Result<String> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let spec = [COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff") }];
+            d.SetFileTypes(&spec)?;
+            d.SetTitle(&HSTRING::from(tr("Background picture", "Ảnh nền cho island")))?;
+            d.Show(None)?;
+            let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as _));
+            Ok(s)
+        })();
+        if let Ok(s) = r {
+            if !s.is_empty() {
+                let _ = tx.send(s);
+            }
+        }
+        CoUninitialize();
+    });
+    rx
 }

@@ -211,21 +211,16 @@ pub fn action(g: usize) -> Action {
     all[g]
 }
 
-/// The next action for gesture `g` (a tap on its chip goes round the list).
-/// One click always keeps opening the panel: a choice that would leave none skips past.
-pub fn cycle_action(g: usize, back: bool) {
-    let n = ACTIONS.len();
+/// Set gesture `g` to `ACTIONS[i]`, unless that leaves no click opening the panel.
+pub fn set_action(g: usize, i: usize) {
+    let Some(act) = ACTIONS.get(i).copied() else { return };
     let others_open = (0..GESTURES).any(|o| o != g && action(o) == Action::Open);
-    let mut next = ACTIONS.iter().position(|a| *a == action(g)).unwrap_or(0);
-    loop {
-        next = if back { (next + n - 1) % n } else { (next + 1) % n };
-        if others_open || ACTIONS[next] == Action::Open {
-            break;
-        }
+    if !others_open && act != Action::Open {
+        return;
     }
-    reg::set_dword(reg::SETTINGS, GESTURE_KEY[g], next as u32);
+    reg::set_dword(reg::SETTINGS, GESTURE_KEY[g], i as u32);
     if let Some(all) = GESTURE.lock().unwrap().as_mut() {
-        all[g] = ACTIONS[next];
+        all[g] = act;
     }
 }
 

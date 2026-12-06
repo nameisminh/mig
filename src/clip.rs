@@ -157,6 +157,49 @@ fn thumbnail(dib: &[u8], side: u32) -> Option<(Vec<u8>, u32, u32)> {
     Some((out, w as u32, hh as u32))
 }
 
+/// The whole picture of a clipboard DIB as top-down straight RGBA: (w, h, pixels). Reads the
+/// same 24 / 32-bit kinds as `thumbnail`; a 32-bit one whose alpha is all 0 counts as opaque
+/// (most apps leave it unset).
+pub fn dib_rgba(dib: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let u32_at = |o: usize| dib.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let header = u32_at(0)? as usize;
+    let w = u32_at(4)? as i32;
+    let h = u32_at(8)? as i32;
+    let bpp = u16::from_le_bytes([*dib.get(14)?, *dib.get(15)?]) as usize;
+    let comp = u32_at(16)?;
+    let colors = u32_at(32)? as usize;
+    if w <= 0 || h == 0 || !(bpp == 24 || bpp == 32) || !(comp == 0 || comp == 3) {
+        return None;
+    }
+    let mut off = header + colors * 4;
+    if comp == 3 && header == 40 {
+        off += 12;
+    }
+    let (w, hh) = (w as usize, h.unsigned_abs() as usize);
+    let stride = (w * bpp / 8 + 3) & !3;
+    if dib.len() < off + stride * hh {
+        return None;
+    }
+    let mut out = vec![0u8; w * hh * 4];
+    let mut any_alpha = false;
+    for y in 0..hh {
+        let row = if h > 0 { hh - 1 - y } else { y };
+        for x in 0..w {
+            let p = off + row * stride + x * bpp / 8;
+            let a = if bpp == 32 { dib[p + 3] } else { 255 };
+            any_alpha |= bpp == 32 && a != 0;
+            let o = (y * w + x) * 4;
+            out[o..o + 4].copy_from_slice(&[dib[p + 2], dib[p + 1], dib[p], a]);
+        }
+    }
+    if bpp == 32 && !any_alpha {
+        for px in out.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    }
+    Some((w as u32, hh as u32, out))
+}
+
 /// Put a kept image back on the clipboard.
 pub fn write_dib(hwnd: HWND, dib: &[u8]) -> bool {
     put(hwnd, CF_DIB.0 as u32, dib)
@@ -239,4 +282,42 @@ pub fn write_image(hwnd: HWND, w: u32, h: u32, bgra: &[u8]) -> bool {
         data.extend_from_slice(&bgra[y * row..(y + 1) * row]);
     }
     put(hwnd, CF_DIB.0 as u32, &data)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A bottom-up DIB of `w` x 2 pixels, `bpp` 24 or 32, row 0 (top) red, row 1 (bottom) blue.
+    fn dib(w: usize, bpp: usize, alpha: u8) -> Vec<u8> {
+        let stride = (w * bpp / 8 + 3) & !3;
+        let mut d = Vec::new();
+        for v in [40u32, w as u32, 2] {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&(bpp as u16).to_le_bytes());
+        d.extend_from_slice(&[0; 24]); // compression .. colors used, important
+        for bgr in [[255u8, 0, 0], [0, 0, 255]] {
+            // stored bottom row first: blue, then red
+            let mut row = Vec::new();
+            for _ in 0..w {
+                row.extend_from_slice(&bgr);
+                if bpp == 32 {
+                    row.push(alpha);
+                }
+            }
+            row.resize(stride, 0);
+            d.extend_from_slice(&row);
+        }
+        d
+    }
+
+    #[test]
+    fn dib_rgba_reads_rows_top_down() {
+        for (bpp, alpha, want_a) in [(24, 0, 255), (32, 0, 255), (32, 128, 128)] {
+            let (w, h, px) = super::dib_rgba(&dib(3, bpp, alpha)).expect("reads");
+            assert_eq!((w, h), (3, 2));
+            assert_eq!(&px[0..4], &[255, 0, 0, want_a], "top row red, {bpp} bpp");
+            assert_eq!(&px[12..16], &[0, 0, 255, want_a], "bottom row blue, {bpp} bpp");
+        }
+    }
 }

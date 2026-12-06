@@ -493,7 +493,7 @@ fn receive(r: &mut impl Read, name: &str, len: u64) -> std::io::Result<String> {
 }
 
 /// Downloads\mig, created if needed.
-fn downloads() -> Option<String> {
+pub fn downloads() -> Option<String> {
     use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_CREATE, SHGetKnownFolderPath};
     let dir = unsafe {
         let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_CREATE, None).ok()?;

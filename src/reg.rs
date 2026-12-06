@@ -167,6 +167,43 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+/// Explorer's right-click entry "Convert with mig" on images, for this user (HKCU, no admin).
+/// `image` covers what Windows calls a picture; WEBP / HEIC / AVIF are named too, since their
+/// perceived type depends on the codecs installed. Each chosen file starts `mig.exe --convert
+/// <file>`, which hands it to the running island. A cargo build (under `target\`) leaves the
+/// entry alone, so a test run never points it at a build folder.
+pub fn register_convert_menu(label: &str) {
+    unsafe {
+        let mut buf = [0u16; MAX_PATH as usize * 2];
+        let n = GetModuleFileNameW(None, &mut buf) as usize;
+        let exe = String::from_utf16_lossy(&buf[..n]);
+        if exe.to_ascii_lowercase().contains(r"\target\") {
+            return;
+        }
+        let set = |key: &str, name: Option<&str>, value: &str| {
+            let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+            let name = name.map(HSTRING::from);
+            let _ = RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key),
+                name.as_ref().map_or(windows::core::PCWSTR::null(), |n| windows::core::PCWSTR(n.as_ptr())),
+                REG_SZ.0,
+                Some(wide.as_ptr() as *const _),
+                (wide.len() * 2) as u32,
+            );
+        };
+        for kind in CONVERT_MENU_KINDS {
+            let key = format!(r"Software\Classes\SystemFileAssociations\{kind}\shell\mig.convert");
+            set(&key, Some("MUIVerb"), label);
+            set(&key, Some("Icon"), &format!("\"{exe}\""));
+            set(&format!(r"{key}\command"), None, &format!("\"{exe}\" --convert \"%1\""));
+        }
+    }
+}
+
+/// File kinds that get the "Convert with mig" entry (see `register_convert_menu`).
+pub const CONVERT_MENU_KINDS: [&str; 5] = ["image", ".webp", ".heic", ".heif", ".avif"];
+
 /// Games Windows knows about (the list Game Bar / Game Mode use): lowercased exe paths.
 pub fn game_exes() -> Vec<String> {
     let mut out = Vec::new();
@@ -314,17 +351,25 @@ fn unescape(v: &str) -> String {
 
 fn with_store<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
     let mut g = STORE.lock().unwrap();
-    let map = g.get_or_insert_with(|| match std::fs::read_to_string(settings_path()) {
-        Ok(text) => text
+    let map = g.get_or_insert_with(|| match std::fs::read(settings_path()) {
+        // lossy: a file saved in another encoding by hand keeps every other setting
+        Ok(bytes) => String::from_utf8_lossy(&bytes)
+            .trim_start_matches('\u{FEFF}')
             .lines()
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| l.split_once('='))
             .map(|(k, v)| (k.trim().to_string(), unescape(v)))
             .collect(),
-        Err(_) => {
+        // only a missing file is a first run: bring the old registry values over
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let m = import_registry();
             write_file(&m);
             m
+        }
+        // can't read it now (locked by an editor or a backup tool): never write over it
+        Err(e) => {
+            crate::events::log(&format!("settings: can't read {}: {e}", settings_path().display()));
+            BTreeMap::new()
         }
     });
     f(map)

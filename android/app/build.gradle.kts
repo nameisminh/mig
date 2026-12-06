@@ -16,8 +16,8 @@ android {
         minSdk = 24
         targetSdk = 34
         // from versionName: 0.15.0 -> 1500 (must grow with every release for the update to install)
-        versionCode = 1500
-        versionName = "0.15.0"
+        versionCode = 1600
+        versionName = "0.16.0"
     }
 
     signingConfigs {

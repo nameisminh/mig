@@ -10,7 +10,76 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.15.0 · Mới nhất
+## Phiên bản 0.16.0 · Mới nhất
+
+**6 tháng 12, 2026**
+
+Viền chất lỏng gợn theo nhạc, trình phát nhạc rộng hai cột với lời bài hát bấm để tua, trang cài đặt Nhạc mới với hiệu ứng nhạc và nền island (cảnh vẽ sẵn, ảnh bìa hoặc ảnh của bạn), chỉ hiện nhạc từ app nghe nhạc, xem trước từng cài đặt, mắt biết vẫy tay, và đổi định dạng ảnh ngay trong mig (WEBP sang PNG hay JPG và ngược lại, thu nhỏ ảnh). Nhẹ máy hơn khi nghe nhạc.
+
+- **Mới · Đổi định dạng ảnh**
+  Chọn **PNG, JPG hoặc WEBP**, kích thước (Gốc, 50%, tối đa 1920px hoặc 1280px) và chất lượng cho JPG / WEBP (Cao, Vừa, Nhỏ). File mới nằm **cạnh file gốc**, file gốc giữ nguyên; trùng tên thì thành `ảnh (2).png`. Ảnh xoay đúng chiều như khi chụp, ảnh nền trong suốt đổi sang JPG thì được lót trắng. Đọc được WEBP, PNG, JPG, BMP, GIF, TIFF, HEIC, AVIF (HEIC / AVIF cần codec của Windows). mig nhớ lựa chọn lần trước. Đổi xong, file mới lên kệ và island báo "Đã đổi → PNG".
+  Có bốn cách mở:
+  - Kệ file: nút **Đổi** trên ảnh.
+  - Thả một hay nhiều ảnh vào island: bảng đổi định dạng tự mở (bấm Huỷ thì ảnh vẫn nằm trên kệ như trước).
+  - Explorer: chuột phải vào ảnh → **Đổi định dạng với mig** (Windows 11: nằm trong "Show more options"). Chọn nhiều ảnh cùng lúc thì chúng gộp vào một bảng. mig chưa chạy thì tự mở.
+  - Tab Clipboard: nút **Lưu** trên ảnh đã copy, ảnh lưu vào `Downloads\mig`.
+
+- **Mới · Viền chất lỏng khi nghe nhạc**
+  Khi đang phát nhạc, mép dưới island thành một dải chất lỏng gợn sóng suốt chiều ngang, có vài giọt nhọn trôi dọc theo, nhạc càng to gợn càng sâu. Đưa chuột lại gần thì một giọt lớn kéo ra ngay dưới con trỏ và chạy theo nó. Có ở viên thuốc thu gọn và ở bảng mở (mọi tab), cả ở mép trên lẫn taskbar (viên thuốc nằm trong taskbar thì sóng dâng lên ở mép trên, thẻ mở từ taskbar thì nhỏ giọt ở mép dưới). Lúc chỉ gợn theo nhạc island vẽ 30 khung hình mỗi giây cho nhẹ máy; khi chuột kéo giọt thì vẽ theo tần số màn hình. Chỉnh ở Cài đặt → Nhạc → **Sóng nhạc**: **Tắt**, **Ít** (gợn nhẹ, thưa), **Vừa** (mặc định) hoặc **Nhiều** (nhiều sóng nhỏ và giọt, nhạc to thì gợn sâu). Viền, ánh màu ở đáy island và các thanh sóng nhạc lấy màu từ bìa album của bài đang phát (không có bìa thì màu tím).
+  Viên thuốc nhạc xếp lại giống trình phát mini: bìa · lời bài hát · **giờ · icon thời tiết · nhiệt độ** · mắt · sóng nhạc.
+
+- **Mới · Bảng nhạc rộng hai cột**
+  Mở tab Chính khi có nhạc, island giãn ngang thành trình phát hai cột như trình phát nhạc trên máy tính. Bên trái: bìa album, tên bài (chữ đậm) và ca sĩ; cạnh đó xếp chồng sóng nhạc màu bìa, giờ và thời tiết; thanh tiến trình màu bìa nằm giữa thời gian đã nghe và còn lại (kéo để tua), các nút tua 10 giây, bài trước / sau và nút phát tròn màu trắng ở giữa. Bên phải: lời bài hát, câu vừa hát mờ ở trên, câu đang hát to và sáng (tối đa hai dòng), câu tiếp theo mờ bên dưới; sang câu mới thì cả cột cuộn lên. Âm lượng nằm dưới cột lời, ngang hàng nút. Bấm vào ô thời tiết để mở trang Thời tiết. Sang tab khác thì island co lại thành bảng vuông như cũ. Trên taskbar, dải sóng chạy sát tới hai góc thẻ.
+
+- **Cải thiện · Bảng dính liền taskbar trong suốt**
+  Với TranslucentTB (taskbar trong suốt), bảng mở không còn là thẻ nổi cách taskbar một khoảng: nó đứng ngay trên mép taskbar, hai chân cong vào mép như notch ở mép trên, màu tối. Sóng nhạc khi đó nằm ở mép trên của bảng. Taskbar sáng (không trong suốt) vẫn dùng thẻ nổi. Đỉnh bảng vuông không còn bị cắt mất vài px ở chế độ taskbar.
+
+- **Mới · Trang cài đặt Nhạc: hiệu ứng nhạc**
+  Cài đặt có thêm trang **Nhạc**, gom mọi thứ về nhạc: Sóng nhạc (chuyển từ trang Giao diện sang), Hiệu ứng nhạc, Màu, Chỉ nhạc từ app nghe nhạc và Nền island. **Hiệu ứng nhạc** vẽ thêm lên island khi đang phát nhạc, theo độ to và nhịp của bài: **Viền neon** (viền sáng có quầng, nhạc to thì sáng hơn), **Nhịp thở** (ánh sáng dâng lên từ mép rồi dịu xuống), **Cột EQ** (các cột nhảy theo nhạc dọc mép), **Cực quang** (hai dải màu lượn), **Lấp lánh** (sao nhỏ lấp lánh), **Nhịp tim** (viền loé lên mỗi nhịp mạnh) và **Đèn chạy** (chấm sáng chạy quanh viền). Dùng cùng lúc với sóng nhạc được. **Màu sóng và hiệu ứng**: **Theo ảnh bìa** (mặc định) hoặc **Theo chủ đề**. Hiệu ứng vẽ 30 khung hình mỗi giây, mỗi khung tốn 0,05–0,5 ms.
+
+- **Mới · Nền island**
+  Cài đặt → Nhạc → **Nền island** thay màu đen của island bằng một nền: **Màu ảnh bìa** (dải màu từ bìa bài đang phát), **Ảnh bìa mờ** (chính bìa album phóng to và làm mờ), năm cảnh vẽ sẵn: **Hoàng hôn**, **Núi đêm**, **Biển chiều**, **Rừng sương**, **Cực quang**, hoặc **Ảnh của bạn** (nút **Chọn ảnh…** mở hộp chọn file; JPG, PNG, WEBP, HEIC…). Nền được làm tối đi một chút để chữ trắng vẫn dễ đọc, cả khi đang dùng chủ đề Sáng. Có ở viên thuốc và bảng mở, ở mép trên và trên taskbar. Các cảnh do mig tự vẽ, không dùng ảnh của ai. Khi island đứng yên, nền chỉ cần chép ra (dưới 0,1 ms mỗi khung).
+
+- **Mới · Chỉ hiện nhạc từ app nghe nhạc**
+  Bật sẵn ở Cài đặt → Nhạc. Video trong trình duyệt (Facebook, TikTok, YouTube trong tab Edge / Chrome / Firefox…) không còn chiếm island: island hiện bài của app nghe nhạc (Spotify, YouTube Music cài như app, ứng dụng nhạc khác), ưu tiên app đang phát. Các nút phát / dừng / bài sau cũng điều khiển đúng app đó. Web app cài từ Chrome / Edge (ví dụ YouTube Music) được tính là app nhạc. Tắt công tắc thì island theo bài Windows đang chọn như trước.
+
+- **Mới · Bấm vào lời bài hát để tua**
+  Trong bảng nhạc rộng, rê chuột lên một dòng lời thì dòng đó sáng nền; bấm vào câu vừa hát, câu đang hát hay câu tiếp theo để nhảy tới đúng lúc câu đó bắt đầu.
+
+- **Cải thiện · Sóng nhạc trên chủ đề Sáng**
+  Với chủ đề Sáng, giọt sóng nhạc pha màu nền sáng của island thay vì màu đen, nên dính liền island.
+
+- **Cải thiện · Nhẹ máy hơn khi nghe nhạc**
+  Mỗi khung hình chỉ xoá và chép ra những hàng điểm ảnh island có thể chạm tới (viên thuốc cao khoảng 50 px trong cửa sổ hơn 400 px). Viên thuốc đang phát nhạc tốn ít hơn khoảng 25 % CPU (thời gian chép ra màn hình từ khoảng 0,7 ms còn 0,25 ms mỗi khung).
+
+- **Mới · Ẩn bài hát**
+  Nút mắt gạch chéo ở góc dưới bên phải bảng nhạc ẩn bài đang phát khỏi island: viên thuốc trở về đôi mắt và đồng hồ, không còn lời bài hát, bìa hay sóng nhạc. Nhạc vẫn phát, phím media vẫn dùng được. Tab Chính khi đó ghi "Đang ẩn bài hát" với nút **Hiện bài hát** để bật lại. mig nhớ lựa chọn này cả khi mở lại.
+
+- **Mới · Xem trước cài đặt**
+  Rê chuột lên một dòng trong Cài đặt (hoặc lên một lựa chọn trong danh sách thả xuống, một ô màu chủ đề, màu mắt) là một thẻ nhỏ hiện bên cạnh bảng: hình island trông thế nào với lựa chọn đó (kiểu dáng, chủ đề, kích thước, mắt, sóng nhạc, vị trí trên màn hình, mở bằng bấm hay rê chuột…) và một câu nói nó làm gì. Các mục không vẽ được (khởi động cùng Windows, quay video, phím tắt, bấm chuột…) có icon và câu giải thích. Dòng công tắc nào cũng rê cả dòng được.
+
+- **Mới · Biểu cảm của mắt**
+  Mắt cười "^ ^" và **vẫy tay** chào khi mig mở, khi bạn quay lại máy, hoặc khi rê chuột lên island (tối đa mỗi phút một lần). **Nháy mắt** khi bật một công tắc, **tim đập** khi đánh dấu xong một việc cần làm.
+
+- **Cải thiện · Giao diện gọn hơn**
+  Bảng mở ra đỡ rối mắt: ít nút bấm chen nhau, chữ và khoảng cách đều một kiểu.
+  - **Cài đặt** xếp thành các thẻ bo góc, mỗi dòng một việc. Dòng có nhiều lựa chọn (ngôn ngữ, vị trí, kích thước, kiểu dáng, mắt…) chỉ hiện lựa chọn đang dùng, bấm vào thì mở một danh sách nhỏ để chọn. Bấm vào cả dòng công tắc cũng được.
+  - Ba dòng tốc độ của mắt gộp thành một dòng **Tính cách**: Điềm tĩnh, Bình thường, Lanh lợi. **Kích thước** và **Thu gọn khi nghỉ** chuyển sang trang Giao diện.
+  - Bấm vào island: chọn việc trong danh sách thay vì bấm vòng quanh. Việc nào làm mất cú bấm mở bảng cuối cùng thì bị làm mờ.
+  - Chuyển trang (Chính / Thời tiết, Clipboard / Kệ file, Hỏi nhanh / Nhắc việc, các trang Cài đặt) là chữ có gạch màu bên dưới, thay cho khung nút.
+  - Tab **Chính**: đồng hồ, thời tiết và pin trên một dòng; nhạc nằm trong một thẻ; dòng lời chỉ có "♪" không hiện nữa.
+  - Tab **Hỏi nhanh**: sáu câu mẫu thành nút bấm thử ngay (mấy giờ, 12*7, 100 usd sang vnd, dịch hello…), thay cho sáu dòng chữ mờ.
+  - Tab **Nhắc việc**: báo thức và nhắc nghỉ mắt chung một thẻ.
+
+- **Mới · Tắt được tự mở lại khi bị lỗi**
+  Cài đặt → Chung có công tắc **Tự mở lại khi bị lỗi (2 tiến trình)**, bật sẵn. Bật thì Task Manager hiện hai mục mig.exe: một cái nhỏ (khoảng 10 MB) chỉ để mở lại island nếu nó tắt đột ngột. Tắt thì chỉ còn một tiến trình, đổi lại mig bị lỗi sẽ không tự mở lại. Bấm công tắc là mig tự khởi động lại theo cách mới, không cần làm gì thêm.
+
+- **Sửa lỗi · Không bao giờ ghi đè file cài đặt**
+  Nếu lúc mở mig không đọc được `settings.ini` (bị app khác khoá, hoặc được lưu bằng bảng mã khác), trước đây mig có thể chép cài đặt cũ của bản rất cũ đè lên. Giờ mig chỉ làm vậy khi file chưa có; đọc lỗi thì giữ nguyên file.
+
+---
+
+## Phiên bản 0.15.0
 
 **6 tháng 12, 2026**
 

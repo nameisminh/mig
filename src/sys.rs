@@ -115,8 +115,48 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
     }
 }
 
+/// Only music apps on the island (Settings → Music): a web browser's tab (a video, a
+/// social feed) is skipped, an installed web app (YouTube Music, Spotify web as an app) is not.
+pub static MUSIC_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Is this player (its AppUserModelID) a music app rather than a browser tab?
+pub fn is_music_app(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    if id.contains("_crx_") {
+        return true; // a web app installed from Chrome/Edge
+    }
+    !["chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "thebrowsercompany", "browser.exe", "zen.exe", "308046b0af4a39cb"]
+        .iter()
+        .any(|b| id.contains(b))
+}
+
+/// The player the island follows: Windows' current one, or with MUSIC_ONLY the first
+/// music app (a playing one first).
+fn session(m: &Manager) -> windows::core::Result<windows::Media::Control::GlobalSystemMediaTransportControlsSession> {
+    let cur = m.GetCurrentSession();
+    if !MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+        return cur;
+    }
+    let ok = |s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| {
+        s.SourceAppUserModelId().map(|id| is_music_app(&id.to_string_lossy())).unwrap_or(false)
+    };
+    let playing = |s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| {
+        s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|st| st == Status::Playing)
+    };
+    if let Ok(c) = &cur {
+        if ok(c) && playing(c) {
+            return cur;
+        }
+    }
+    let all: Vec<_> = m.GetSessions()?.into_iter().filter(|s| ok(s)).collect();
+    if let Some(s) = all.iter().find(|s| playing(s)).or(all.first()) {
+        return Ok(s.clone());
+    }
+    Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+}
+
 fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
-    let s = m.GetCurrentSession()?;
+    let s = session(m)?;
     let op = match cmd {
         MediaCmd::Toggle => s.TryTogglePlayPauseAsync()?,
         MediaCmd::Next => s.TrySkipNextAsync()?,
@@ -131,7 +171,7 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
 }
 
 fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
-    let Ok(s) = m.GetCurrentSession() else {
+    let Ok(s) = session(m) else {
         return Ok(None);
     };
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
@@ -273,7 +313,7 @@ fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
         BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
         ColorManagementMode, ExifOrientationMode,
     };
-    let s = m.GetCurrentSession()?;
+    let s = session(m)?;
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
     let Ok(thumb) = props.Thumbnail() else { return Ok(None) };
     let stream = thumb.OpenReadAsync()?.join()?;
@@ -307,4 +347,17 @@ fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
         .join()?;
     let px = data.DetachPixelData()?.to_vec();
     Ok((px.len() == (COVER_PX * COVER_PX * 4) as usize).then_some(px))
+}
+
+#[cfg(test)]
+mod music_app_tests {
+    #[test]
+    fn browsers_are_not_music_apps() {
+        assert!(!super::is_music_app("MSEdge"));
+        assert!(!super::is_music_app("chrome.exe"));
+        assert!(!super::is_music_app("308046B0AF4A39CB")); // Firefox, by its id
+        assert!(super::is_music_app("Spotify.exe"));
+        assert!(super::is_music_app("ytm-rs.exe"));
+        assert!(super::is_music_app("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod")); // an installed web app
+    }
 }

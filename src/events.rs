@@ -26,6 +26,8 @@ pub enum Event {
     OfferClosed(u32),
     /// text or a link shared from the phone, for the clipboard
     PhoneText(String),
+    /// images converted (convert.rs): the new files, how many failed, the format
+    Converted { done: Vec<String>, failed: usize, format: &'static str },
     /// screenshot finished (saved or copied)
     Screenshot(bool),
     /// a Bluetooth device's battery dropped below bt::LOW

@@ -32,6 +32,13 @@ pub struct Item {
 }
 
 static ITEMS: Mutex<Vec<Item>> = Mutex::new(Vec::new());
+/// The files of the last drop, for the island to offer converting them if they are images.
+static DROPPED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The files of the last drop onto the island (empties the list).
+pub fn take_dropped() -> Vec<String> {
+    std::mem::take(&mut *DROPPED.lock().unwrap())
+}
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static DRAGGING_OUT: AtomicBool = AtomicBool::new(false);
 
@@ -126,16 +133,19 @@ impl IDropTarget_Impl for DropTarget_Impl {
             let mut medium = obj.GetData(&hdrop_format())?;
             let hdrop = HDROP(medium.u.hGlobal.0);
             let n = DragQueryFileW(hdrop, u32::MAX, None);
+            let mut dropped = Vec::new();
             for i in 0..n {
                 let len = DragQueryFileW(hdrop, i, None) as usize;
                 let mut buf = vec![0u16; len + 1];
                 DragQueryFileW(hdrop, i, Some(&mut buf));
                 let path = String::from_utf16_lossy(&buf[..len]);
                 if std::path::Path::new(&path).is_file() {
+                    dropped.push(path.clone());
                     add(path);
                 }
             }
             ReleaseStgMedium(&mut medium);
+            *DROPPED.lock().unwrap() = dropped;
             *effect = DROPEFFECT_COPY;
         }
         self.post(2);

@@ -38,7 +38,7 @@ Bấm ra ngoài hoặc bấm vào chỗ trống trong bảng thì island thu l�
 
 ## 2. Bảng tab
 
-Thanh tab có 5 nhóm và nút bánh răng: Chính + Thời tiết, Điều khiển nhanh, Clipboard + Kệ file, Điện thoại, Hỏi nhanh + Nhắc việc (`panel::G_PAGES`). Nhóm có hai trang thì có nút chuyển trang ở đầu bảng (bảng cao thêm 28 px, 340 × 358); mỗi nhóm nhớ trang xem lần cuối. Cài đặt → Giao diện → Thanh tab: bấm để ẩn / hiện một nhóm (`TabHidden`, mỗi nhóm một bit), kéo để đổi chỗ (`TabOrder`, ví dụ "0,2,1,3,4"). Bánh răng luôn ở cuối. Lớp sáng khi rê chuột trên mọi nút hiện dần trong 90 ms và tắt dần trong 160 ms (`hover_fx`, `Ctx::hv`).
+Thanh tab có 5 nhóm và nút bánh răng: Chính + Thời tiết, Điều khiển nhanh, Clipboard + Kệ file, Điện thoại, Hỏi nhanh + Nhắc việc (`panel::G_PAGES`). Nhóm có hai trang thì có chữ chuyển trang ở đầu bảng (`text_tabs`: trang đang xem sáng, có gạch màu nhấn bên dưới) (bảng cao thêm 28 px, 340 × 358); mỗi nhóm nhớ trang xem lần cuối. Cài đặt → Giao diện → Thanh tab: bấm để ẩn / hiện một nhóm (`TabHidden`, mỗi nhóm một bit), kéo để đổi chỗ (`TabOrder`, ví dụ "0,2,1,3,4"). Bánh răng luôn ở cuối. Lớp sáng khi rê chuột trên mọi nút hiện dần trong 90 ms và tắt dần trong 160 ms (`hover_fx`, `Ctx::hv`).
 
 Các trang:
 
@@ -71,6 +71,7 @@ Các trang:
    - Bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
 5. **📁 Kệ file**
    - Thả file vào island để để tạm, rồi kéo ra Explorer, Discord, trình duyệt…
+   - Đổi định dạng ảnh (từ v0.16.0, xem `src/convert.rs` trong bảng file): nút Đổi trên ảnh, thả toàn ảnh vào island, hoặc Explorer → "Đổi định dạng với mig"; ảnh trong tab Clipboard có nút Lưu.
    - Chỉ lưu đường dẫn, tối đa 8 file. Di chuột lên file để hiện nút ✕ xoá, nút "Xoá hết" để dọn cả kệ.
 6. **📱 Điện thoại**
    - Bật lên rồi quét QR bằng camera điện thoại. Điện thoại phải chung Wi-Fi với máy tính.
@@ -107,13 +108,14 @@ Các trang:
    - Ngôn ngữ: English / Tiếng Việt.
    - Vị trí: mép trên / taskbar (có animation chuyển như nút ở tab Điều khiển nhanh). Trái / Giữa / Phải đặt độ lệch bằng −¼, 0, +¼ bề ngang màn hình, island trượt tới bằng lò xo `nudge`. "Khoá vị trí" (`DragLock`) chặn kéo ngang, vẫn kéo xuống để mở được.
    - Công tắc: hiện thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình.
-   - Trang chia bốn: **Chung** (ngôn ngữ, kích thước, vị trí, mở bảng bằng bấm hay rê chuột, công tắc, phiên bản) **Giao diện** (chủ đề, kiểu dáng, mắt) và **Màn hình** (quay video: vùng, fps, tiếng máy / mic; dòng phím tắt Copy chữ; ghi chú "chữ sẽ mất dấu" chỉ hiện khi thiếu Tesseract) và **Nút** (`keys.rs`):
+   - Bố cục (từ v0.16.0): mỗi trang là các thẻ bo góc (`card`, nền trắng 6 %, vạch mảnh giữa các dòng), dòng cao 24 px, nhãn bên trái, nút bên phải. Dòng nhiều lựa chọn là `pick_row`: hiện lựa chọn đang dùng và mũi tên, bấm thì mở danh sách thả xuống (`Setting::Menu(id)`, `App::menu`, vẽ sau cùng bằng `draw_menu` để nằm đè lên các dòng dưới; không đủ chỗ thì mở lên trên hoặc dồn sát đáy). Bấm ra ngoài danh sách (`Setting::MenuClose`), chọn một mục, đổi trang hay đổi tab đều đóng nó. `ISLAND_OPEN=8,<trang>,<id+1>` mở sẵn một danh sách để chụp.
+   - Trang chia bốn: **Chung** (ngôn ngữ, mở bảng bằng bấm hay rê chuột, mép trên / taskbar, đặt ở trái / giữa / phải, công tắc, phiên bản) **Giao diện** (chủ đề, kiểu dáng, kích thước, thu gọn khi nghỉ, mắt, màu mắt, tính cách, thanh tab) và **Màn hình** (quay video: vùng, fps, tiếng máy / mic; dòng phím tắt Copy chữ; ghi chú "chữ sẽ mất dấu" chỉ hiện khi thiếu Tesseract) và **Nút** (`keys.rs`):
      - Phím tắt Hỏi nhanh / Copy chữ: bấm vào thì mig lấy bàn phím (như ô Hỏi), gỡ cả hai phím tắt cho tới khi xong, đọc `WM_KEYDOWN` / `WM_SYSKEYDOWN` cùng trạng thái Ctrl / Alt / Shift / Win (`keys::from_press`: phải có Ctrl, Alt hoặc Win, trừ phím F). Esc huỷ, Backspace / Delete tắt. Tổ hợp mới được `RegisterHotKey` thử ngay; trùng phím kia hoặc app khác giữ thì báo đỏ 3 giây, giữ phím cũ. Mất focus là huỷ. Lưu `HotkeyAsk` / `HotkeyText` dạng `mods,vk` (vk 0 = tắt).
-     - Bấm vào island khi thu gọn: bấm trái / giữa / phải (`WM_LBUTTONUP` / `WM_MBUTTONUP` / `WM_RBUTTONUP`) mỗi cái chọn một việc trong `keys::ACTIONS` (mở bảng, phát / dừng, bài tiếp, Hỏi nhanh, Copy chữ, chụp màn hình, tắt mic, không làm gì). Bấm vào nhãn thì sang việc kế tiếp, bấm phần ba bên trái thì lùi lại. Lưu `IslandClick` / `IslandMiddle` / `IslandRight`. Luôn có ít nhất một cú mở bảng: `cycle_action` bỏ qua lựa chọn làm mất cú cuối cùng, file cài đặt không có cú nào thì bấm trái trở lại Mở bảng. Lúc chờ phím tắt, vòng lặp không thu lại bàn phím dù đang ở tab Cài đặt. Các cú bấm đặc biệt (dừng quay, tắt chuông báo thức, nút nhạc, tắt mic khi gọi) vẫn được ưu tiên.
+     - Bấm vào island khi thu gọn: bấm trái / giữa / phải (`WM_LBUTTONUP` / `WM_MBUTTONUP` / `WM_RBUTTONUP`) mỗi cái chọn một việc trong `keys::ACTIONS` (mở bảng, phát / dừng, bài tiếp, Hỏi nhanh, Copy chữ, chụp màn hình, tắt mic, không làm gì). Chọn trong danh sách thả xuống (`Setting::GestureSet`). Lưu `IslandClick` / `IslandMiddle` / `IslandRight`. Luôn có ít nhất một cú mở bảng: danh sách làm mờ việc làm mất cú cuối cùng và `keys::set_action` từ chối nó, file cài đặt không có cú nào thì bấm trái trở lại Mở bảng. Lúc chờ phím tắt, vòng lặp không thu lại bàn phím dù đang ở tab Cài đặt. Các cú bấm đặc biệt (dừng quay, tắt chuông báo thức, nút nhạc, tắt mic khi gọi) vẫn được ưu tiên.
      - Nút ở tab Điều khiển: hàng chip như Thanh tab (bấm ẩn / hiện, kéo đổi chỗ, `chip_drag` dùng chung), nút Mặc định.
    - Chủ đề (`Theme`, 6 bảng màu trong `theme.rs`): canvas thay đúng các màu gốc (đen → nền, trắng → chữ, `CARD_BG` → thẻ, xanh `GREEN` → màu nhấn) ngay lúc vẽ, nên mọi trang theo chủ đề mà không phải sửa từng lệnh vẽ. Màu lệch một đơn vị (`draw::SHADOW`, mã QR) không bị đổi. Khi island hoà vào taskbar tối thì chỉ màu nhấn đổi (`set_neutral`).
    - Kiểu dáng (`Skin`, chỉ ở mép trên): Notch, Đảo nổi (bo tròn, cách mép 7 px), Thẻ (góc 8 px, không loe), Viền sáng (notch + viền màu nhấn vẽ 3 lớp).
-   - Kiểu mắt (nhộng, tròn, vuông, mèo, tắt), 5 màu mắt và ba tốc độ (chớp, hay chớp, nhìn theo chuột); chủ đề Sáng tô đậm màu mắt (`theme::eye_color`).
+   - Kiểu mắt (nhộng, tròn, vuông, mèo, tắt), 5 màu mắt và dòng Tính cách đặt cùng lúc ba tốc độ (chớp, hay chớp, nhìn theo chuột): Điềm tĩnh = cả ba mức 0, Bình thường = 1, Lanh lợi = 2 (`Setting::EyeMood`); ba mức khác nhau (file cài đặt cũ) thì hiện "Tuỳ chỉnh"; chủ đề Sáng tô đậm màu mắt (`theme::eye_color`).
    - Phiên bản: số bản đang chạy, hoặc nút xanh "Tải bản vX" khi `update.rs` thấy bản mới.
    - Trang này và menu khay cùng gọi `apply_setting`, nên đổi ở đâu cũng giống nhau. Chọn màn hình vẫn ở menu khay.
 
@@ -134,7 +136,7 @@ Các trang:
 
 Hầu hết các mục này cũng có trong trang **Cài đặt** (nút bánh răng trong island), kèm thêm kích thước, vị trí Trái / Giữa / Phải, khoá vị trí và notch gọn. Riêng chọn màn hình chỉ có ở menu khay.
 
-Cài đặt lưu ở file `%APPDATA%\mig\settings.ini` (dòng `Tên=giá trị`, `reg.rs`; biến môi trường `ISLAND_SETTINGS` trỏ sang file khác để thử). Lần chạy đầu không có file thì chép mọi giá trị trong `HKCU\Software\RustDynamicIsland` của bản cũ sang. Bộ cài không chứa cài đặt nào của máy build, người mới cài nhận giá trị mặc định. Mục khởi động cùng Windows tên `mig` trong khoá Run; lần chạy đầu sau khi đổi tên, app chuyển mục cũ `Dynamic Island` sang tên mới.
+Cài đặt lưu ở file `%APPDATA%\mig\settings.ini` (dòng `Tên=giá trị`, `reg.rs`; biến môi trường `ISLAND_SETTINGS` trỏ sang file khác để thử). Lần chạy đầu không có file thì chép mọi giá trị trong `HKCU\Software\RustDynamicIsland` của bản cũ sang; chỉ khi file thật sự chưa có, đọc lỗi (bị khoá…) thì không bao giờ ghi đè. File đọc kiểu lossy UTF-8, bỏ BOM. Bộ cài không chứa cài đặt nào của máy build, người mới cài nhận giá trị mặc định. Mục khởi động cùng Windows tên `mig` trong khoá Run; lần chạy đầu sau khi đổi tên, app chuyển mục cũ `Dynamic Island` sang tên mới.
 
 ## 4. Quyền riêng tư và mạng
 
@@ -190,7 +192,7 @@ Chữ đã ghim trong clipboard được lưu trong file cài đặt trên máy 
   - vị trí nút taskbar (UI Automation, quét lại khi có hoạt động mới);
   - kiểm tra bản mới (GitHub, lúc mở app và mỗi 12 giờ);
   - server remote: `std::net` + `tungstenite`, QR bằng `qrcodegen`.
-- **Tự mở lại (`guard.rs`):** `mig.exe` không có tham số chỉ là tiến trình trông chừng: nó chạy `mig.exe --island` làm tiến trình con trong một Job object (`KILL_ON_JOB_CLOSE`, tắt cái trông chừng là island tắt theo) và chờ. Island thoát với mã 0 (Thoát ở menu khay, hoặc đã có một island khác) thì cái trông chừng thoát theo; mã khác thì sau 1 giây chạy lại, quá 3 lần trong 60 giây thì thôi. Panic được ghi vào `%APPDATA%\mig\crash.log` (giữ khoảng 64 KB gần nhất) rồi thoát ngay với mã 3, không đi qua Windows Error Reporting.
+- **Tự mở lại (`guard.rs`):** `mig.exe` không có tham số chỉ là tiến trình trông chừng: nó chạy `mig.exe --island` làm tiến trình con trong một Job object (`KILL_ON_JOB_CLOSE`, tắt cái trông chừng là island tắt theo) và chờ. Island thoát với mã 0 (Thoát ở menu khay, hoặc đã có một island khác) thì cái trông chừng thoát theo; mã khác thì sau 1 giây chạy lại, quá 3 lần trong 60 giây thì thôi. Panic được ghi vào `%APPDATA%\mig\crash.log` (giữ khoảng 64 KB gần nhất) rồi thoát ngay với mã 3, không đi qua Windows Error Reporting. Công tắc Cài đặt → Chung "Tự mở lại khi bị lỗi" (`AutoRestart`, mặc định bật) tắt hẳn tiến trình trông chừng: island chạy ngay trong `mig.exe`. Đổi công tắc thì `guard::restart` chạy một mig mới với `--after <pid>` (cờ `CREATE_BREAKAWAY_FROM_JOB`, job cho phép `BREAKAWAY_OK`, nên nó sống sót khi tiến trình trông chừng cũ tắt), island cũ thoát mã 0, mig mới chờ nó đi hẳn (`wait_for_previous`, tối đa 10 giây) rồi mới chạy. Biến debug `ISLAND_FLIP=1` đổi công tắc sau 3 giây để thử đường này.
 - **Tiết kiệm pin (`sys::power_saving`, xem lại mỗi 2 giây):** khi chạy pin (`ACLineStatus` 0) hoặc bật Battery saver (`SystemStatusFlag` 1), vòng lặp khung hình gọi thêm `DwmFlush` cho tới khi đủ ~15,5 ms (vẫn khớp vsync, ~60 fps trên màn 120–180 Hz), sóng nhạc 20 fps thay vì 30, lúc nghỉ thức dậy mỗi 120 ms thay vì 60.
 - **Giao tiếp giữa các luồng:** các luồng gửi sự kiện qua kênh, rồi `PostMessage` đánh thức luồng giao diện.
 
@@ -207,7 +209,8 @@ Chữ đã ghim trong clipboard được lưu trong file cài đặt trên máy 
 | `src/notify.rs` | Thông báo Windows |
 | `src/weather.rs` | Thời tiết Open-Meteo, định vị Windows + Nominatim |
 | `src/net.rs` | HTTP GET qua WinHTTP |
-| `src/clip.rs` | Đọc / ghi clipboard |
+| `src/clip.rs` | Đọc / ghi clipboard; `dib_rgba` lấy cả ảnh trong clipboard để đổi định dạng |
+| `src/convert.rs` | Đổi định dạng ảnh: đọc bằng Windows Imaging (xoay theo EXIF, màu sRGB), ghi PNG / JPG bằng Windows, WEBP bằng libwebp (crate `webp`); kích thước Gốc / 50% / 1920 / 1280, chất lượng 92 / 80 / 62; không ghi đè. Bảng chọn là `panel::conv_sheet`, mở từ nút Đổi trên kệ, Lưu ở Clipboard, khi thả toàn ảnh vào island (`shelf::take_dropped`), hoặc từ Explorer: `mig.exe --convert <file>` tìm cửa sổ island (`FindWindowW`, chưa có thì chạy mig rồi chờ tối đa 8 giây) và gửi đường dẫn bằng `WM_COPYDATA`; nhiều file gộp vào một bảng. Mục chuột phải nằm ở `HKCU\Software\Classes\SystemFileAssociations\{image,.webp,.heic,.heif,.avif}\shell\mig.convert` (`reg::register_convert_menu`, ghi lại lúc mở app và khi đổi ngôn ngữ; bản build trong `target\` không ghi; bộ cài xoá khi gỡ) |
 | `src/shelf.rs` | Kệ file (kéo thả vào / ra); kéo mục clipboard ra (`drag_clipboard`, dùng `OleGetClipboard`) |
 | `src/controls.rs` | Độ sáng, chế độ tối, chụp màn hình |
 | `src/lyrics.rs` | Lời bài hát theo thời gian (LRCLIB); hiệu ứng cuộn dòng nằm ở `main.rs` (`lyric_lines`, `LYRIC_ROLL` 0,45 s, ease-out) và `panel.rs` (`LyricView`) |
@@ -222,7 +225,18 @@ Chữ đã ghim trong clipboard được lưu trong file cài đặt trên máy 
 | `src/bt.rs` | Pin thiết bị Bluetooth |
 | `src/monitors.rs` | Chọn màn hình cho island |
 | `src/taskbar.rs` | Vị trí các nút trên taskbar (UI Automation) |
-| `src/eyes.rs` | Đôi mắt: kiểu, màu, đường cong chớp, tâm trạng |
+| `src/eyes.rs` | Đôi mắt: kiểu, màu, đường cong chớp, tâm trạng; biểu cảm `Mood::Wave` (^ ^ + bàn tay vẫy), `Wink`, `Love` (tim đập), `Eyes.t` là thời gian từ lúc bắt đầu biểu cảm |
+| `panel.rs` `music_wide` / `lyric_column` | Tab Chính khi có nhạc: island mở rộng `MUSIC_WIDE` 500×200 (thay `SQUARE`; không có hàng chữ Chính / Thời tiết, bấm ô thời tiết là `Hit::Tab(T_WEATHER)`), cửa sổ rộng `WIN_W` 600. Trái: bìa, tên, sóng nhạc (`Ctx.accent`), giờ, thời tiết, thanh tiến trình, nút tua / trước / phát (tròn trắng) / sau. Phải: lời ba tầng (cũ 13 px mờ, đang hát 17 px tối đa 2 dòng, sau 13 px mờ), cuộn theo `LyricView.p`; dưới cùng chữ LRCLIB và âm lượng |
+| `panel.rs` `preview_card` | Xem trước cài đặt: `preview_of` đổi ô đang rê (`Hit::Set`) thành `Setting` (dòng có danh sách → giá trị hiện tại theo id dòng), `preview_text` một câu giải thích, `preview_scene` vẽ cảnh nhỏ 104×60 (màn hình giả + notch mini, `mini_notch` / `mini_eyes` / `mini_cursor`, `eyes::draw_as` để vẽ kiểu / màu mắt chưa chọn). Thẻ 120 px nằm bên trái bảng ngang dòng đang rê (bên phải nếu island đặt bên trái), mờ dần theo `hv` |
+| Taskbar trong suốt | `tb_card()` chỉ còn đúng với taskbar sáng không trong suốt; TranslucentTB (`tb_clear`) dùng nhánh đứng trên taskbar (`standing_path`, thân màu `CARD_BG`, không có dải màu taskbar `taskbar_band`, không có seam), `tb_standing()` đưa sóng lên mép trên. `WIN_H` 432 để bảng vuông + taskbar + sóng vừa cửa sổ. Debug `ISLAND_OPEN` đọc màu taskbar trước khi mở (lúc mở và hiện khi chụp thì không đọc) |
+| Trang Cài đặt → Nhạc | `panel::music_page` (`Setting::Page(4)`; `text_tabs` thu khoảng cách còn 15 khi có 5 trang). Dòng: Sóng nhạc (menu id 14, chuyển từ Giao diện), Hiệu ứng nhạc (15, `MusicFx`), Màu (16, `FxColor`: 0 ảnh bìa, 1 chủ đề), công tắc `MusicOnly` (mặc định bật), Nền island (17, `Backdrop`) và nút Chọn ảnh… (`Setting::BackdropPick` → `pick_picture`, `IFileOpenDialog` trên luồng riêng, đường dẫn về qua channel `pick_rx`, lưu `BackdropFile`). `Ctx.music: MusicPrefs`. Thẻ xem trước vẽ hiệu ứng thật (`fx::draw`) và nền thật (`backdrop::get`) trên notch nhỏ |
+| `src/fx.rs` | Hiệu ứng nhạc: 1 viền neon, 2 nhịp thở, 3 cột EQ, 4 cực quang, 5 lấp lánh, 6 nhịp tim, 7 đèn chạy. `Frame` (đường viền island, hộp, mép nhạc + hướng như sóng, màu, `t`, `level`, `beat`). `Meter`: độ to làm mượt + đoán nhịp (đỉnh > 1,35 × trung bình, cách nhau ≥ 0,28 s). Bật cùng điều kiện với sóng (`step_liquid` đặt `fx_on`, trả 1 → 30 fps). Vẽ sau sóng, trước nội dung. Màu: `music_accent` (bìa album hoặc `theme::map(BASE_ACCENT)`), cũng dùng cho sóng và `Ctx.accent`. `cargo test --release bench_cost -- --ignored --nocapture` đo giá từng hiệu ứng |
+| `src/backdrop.rs` | Nền island: 1 màu ảnh bìa (`tint`), 2 ảnh bìa mờ (3 lần box blur), 3–7 cảnh vẽ bằng tiny-skia (hoàng hôn, núi đêm, biển chiều, rừng sương, cực quang; gradient, đồi = tổng sin, sao LCG), 8 ảnh của bạn (`convert::load_rgba`, lấy mẫu trung bình vùng, cắt cho vừa). Ảnh nhỏ 200×120 (ảnh của bạn 400×240), làm tối 10–40 %, cache theo khoá trong `thread_local`. `main.rs` ghi lại đường viền thân island (`body`) ở mọi nhánh vẽ rồi tô nền lên (`paint_backdrop`): hình đứng yên 2 khung thì cắt thành sprite (`Canvas::pixmap_sprite`) và chép tay (`Canvas::stamp`, 0,03–0,09 ms thay vì 0,5–2,2 ms). Có nền thì `theme::set_neutral` để chữ trắng |
+| Chỉ nhạc từ app nghe nhạc | `sys::MUSIC_ONLY` + `sys::session()`: khi bật, phiên hiện tại của GSMTC chỉ được dùng nếu `SourceAppUserModelId` là app nhạc (`is_music_app`: không chứa chrome / msedge / firefox (id `308046B0AF4A39CB`) / opera / brave / vivaldi…, trừ web app có `_crx_`) và đang phát; không thì lấy app nhạc đang phát đầu tiên trong `GetSessions`, rồi app nhạc đầu tiên. `media`, `send_cmd`, `cover_for` đều dùng `session()` |
+| Bấm lời để tua | `lyric_now` ghi `lyr_times` (giờ bắt đầu câu cũ / đang hát / tiếp theo); `LyricView.jump` khi có giờ; `lyric_column` thêm `Hit::LyricJump(-1/0/1)` (khi cuộn xong) có nền sáng khi rê; bấm → `MediaCmd::Seek` |
+| Chỉ vẽ các hàng cần | `rows` / `rows_now`: mỗi khung chỉ `Canvas::clear_rows` và `present` các hàng điểm ảnh island chạm tới (mở: cả cửa sổ; taskbar: từ `y - 40`; mép trên: tới `y + h + 40`) gộp với hàng của khung trước (để xoá dấu cũ). `canvas.resize` thì đặt lại toàn bộ |
+| Ẩn bài hát | `Hit::MusicHide(bool)`, `HideMusic` trong file cài đặt. Trong `tick`, khi ẩn thì `info.media = None` (viên thuốc, sóng, bảng rộng đều coi như không có nhạc); `music_masked` → `Ctx.music_hidden` để tab Chính hiện "Đang ẩn bài hát" + nút Hiện |
+| `src/wave.rs` | Viền chất lỏng khi phát nhạc: 72 lò xo dọc mép (`Liquid::step`, kéo về đích + kéo theo hàng xóm + giảm chấn, 4 bước con), đích = sóng theo độ to (`audio::peak()`, `IAudioMeterInformation`) + một giọt Gauss dưới con trỏ (trong 90 px), hai đầu cố định dưới góc bo; `accent()` lấy màu rực nhất của bìa album. `main.rs`: `step_liquid` (Cài đặt → Giao diện → Sóng nhạc: 0 Tắt / 1 Ít / 2 Vừa / 3 Nhiều, `LiquidLevel` trong file cài đặt, mặc định 2, bản cũ có `Liquid=0` thì thành Tắt; `wave::shape(level)` cho độ sâu, mật độ sóng nhỏ và giọt; bật khi nhạc phát, view Pill hoặc Square, mọi tab, cả taskbar; trả 1 = chỉ gợn → `Motion::Bars` 30 fps, 2 = chuột đang kéo giọt → `Motion::Shape`), `liquid_edge` (viên thuốc trong taskbar: mép trên hướng lên, còn lại mép dưới hướng xuống; đổi hướng thì `reset`), vẽ ánh màu + giọt + viền (`Canvas::polyline`) ngay sau thân island. Dải gợn: biên độ 3,4 + 7 × độ to, sóng mịn × sóng rộng + giọt nhọn (`sin^10`) trôi dọc |
 | `src/ask.rs` | Hỏi nhanh: phép tính, đổi tiền, dịch (Google), tìm kiếm web |
 | `src/remind.rs` | Báo thức, nhắc nghỉ mắt, việc cần làm |
 | `src/update.rs` | Kiểm tra bản mới (GitHub releases) |
@@ -248,11 +262,14 @@ Biến môi trường để debug:
 | `ISLAND_LOG=<file>` | Ghi log |
 | `ISLAND_FRAMELOG=<file>` | Ghi thời gian từng khung hình khi animation |
 | `ISLAND_SNAP=<file.png>` | Lưu ảnh những gì island đang hiện; có `{n}` trong tên thì lưu từng khung hình đánh số (xem chuyển động) |
-| `ISLAND_OPEN=<tab>[,<trang>]` | Mở sẵn bảng ở tab đó lúc chạy (8,1 là Cài đặt → Giao diện), dùng kèm `ISLAND_SNAP` |
-| `ISLAND_LYRICS_DEMO=1` | Lời bài hát giả, đổi câu mỗi 2 giây (xem hiệu ứng cuộn dòng) |
+| `ISLAND_OPEN=<tab>[,<trang>][,<id+1>]` | Mở sẵn bảng ở tab đó lúc chạy (8,1 là Cài đặt → Giao diện; số thứ ba mở danh sách thả xuống của dòng có id đó, ví dụ 8,3,31 là Bấm vào island), dùng kèm `ISLAND_SNAP` |
+| `ISLAND_LYRICS_DEMO=1` | Lời bài hát giả, đổi câu mỗi 2 giây (xem hiệu ứng cuộn dòng), câu thứ i có giờ giả 2·i giây để thử bấm lời để tua; không có nhạc đang phát thì giả một bài bìa tím |
+| `ISLAND_DEMO_CURSOR=1` | Kèm `ISLAND_LYRICS_DEMO`: một con trỏ giả quét ngang để xem giọt chất lỏng (tốn gấp đôi CPU nên không bật sẵn) |
+| `ISLAND_PROF=1` | Ghi vào `ISLAND_LOG` thời gian vẽ (`render`) và chép ra (`present`) trung bình mỗi 120 khung hình |
 | `ISLAND_REC=<giây>[,x,y,w,h]` hoặc `ISLAND_REC=pick` | Quay màn hình ngay rồi tự dừng, hoặc mở khung chọn vùng |
 | `ISLAND_OCR=x,y,w,h` | Đọc chữ ngay ở vùng đó (toạ độ màn hình), không cần kéo chọn |
 | `ISLAND_OCR_DUMP=<file.bmp>` | Lưu ảnh đã làm rõ đưa vào OCR |
+| `ISLAND_FLIP=1` | Đổi công tắc "Tự mở lại khi bị lỗi" sau 3 giây, như bấm trong Cài đặt (mig tự khởi động lại) |
 | `ISLAND_CRASH=1` | Cố tình gây lỗi sau 3 giây, để thử crash.log và tự mở lại (dùng kèm `ISLAND_SETTINGS` để crash.log nằm chỗ khác) |
 | `ISLAND_SETTINGS=<file>` | Dùng file cài đặt khác thay cho `%APPDATA%\mig\settings.ini` (để thử như máy mới cài) |
 

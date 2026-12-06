@@ -46,8 +46,12 @@ impl Canvas {
         self.pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
     }
 
-    pub fn clear(&mut self) {
-        self.pm.fill(Color::TRANSPARENT);
+    /// Clear only pixel rows r0..r1 (the rest is already clear).
+    pub fn clear_rows(&mut self, r0: usize, r1: usize) {
+        let row = self.pm.width() as usize * 4;
+        let h = self.pm.height() as usize;
+        let (r0, r1) = (r0.min(h), r1.min(h));
+        self.pm.data_mut()[r0 * row..r1 * row].fill(0);
     }
 
     pub fn fill(&mut self, path: Option<Path>, c: Rgb, a: f32) {
@@ -183,14 +187,104 @@ impl Canvas {
         self.fill(PathBuilder::from_circle(cx, cy, r), c, a);
     }
 
-    pub fn poly(&mut self, pts: &[(f32, f32)], c: Rgb, a: f32) {
-        let mut pb = PathBuilder::new();
-        pb.move_to(pts[0].0, pts[0].1);
+    /// A line through `pts`, `width` thick, with round joins.
+    pub fn polyline(&mut self, pts: &[(f32, f32)], width: f32, c: Rgb, a: f32) {
+        let mut pb = tiny_skia::PathBuilder::new();
+        let Some(first) = pts.first() else { return };
+        pb.move_to(first.0, first.1);
         for p in &pts[1..] {
             pb.line_to(p.0, p.1);
         }
-        pb.close();
-        self.fill(pb.finish(), c, a);
+        let Some(path) = pb.finish() else { return };
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
+        paint.anti_alias = true;
+        let stroke = tiny_skia::Stroke { width: width * self.scale, line_join: tiny_skia::LineJoin::Round, line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+        let s = self.scale;
+        self.pm.stroke_path(&path, &paint, &stroke, Transform::from_scale(s, s), None);
+    }
+
+    pub fn poly(&mut self, pts: &[(f32, f32)], c: Rgb, a: f32) {
+        self.fill(poly_path(pts), c, a);
+    }
+
+    /// `fill_pixmap` made once into a sprite: the picture cut to the shape, in pixels, with
+    /// where it goes. Stamping it (`stamp`) costs a fraction of filling with the picture.
+    pub fn pixmap_sprite(&self, path: &Path, img: &Pixmap, (x, y, w, h): (f32, f32, f32, f32)) -> Option<(Pixmap, i32, i32)> {
+        let s = self.scale;
+        let b = path.bounds();
+        let (px0, py0) = ((b.left() * s).floor() as i32 - 1, (b.top() * s).floor() as i32 - 1);
+        let (pw, ph) = ((b.right() * s).ceil() as i32 - px0 + 2, (b.bottom() * s).ceil() as i32 - py0 + 2);
+        let mut sp = Pixmap::new(pw.max(1) as u32, ph.max(1) as u32)?;
+        let (iw, ih) = (img.width() as f32, img.height() as f32);
+        let k = (w / iw).max(h / ih);
+        let (ox, oy) = (x + (w - iw * k) / 2.0, y + (h - ih * k) / 2.0);
+        let mut paint = Paint::default();
+        paint.shader = tiny_skia::Pattern::new(img.as_ref(), SpreadMode::Pad, tiny_skia::FilterQuality::Bilinear, 1.0, Transform::from_row(k, 0.0, 0.0, k, ox, oy));
+        paint.anti_alias = true;
+        sp.fill_path(path, &paint, FillRule::Winding, Transform::from_row(s, 0.0, 0.0, s, -px0 as f32, -py0 as f32), None);
+        Some((sp, px0, py0))
+    }
+
+    /// Draw a sprite from `pixmap_sprite` at its pixel spot.
+    pub fn stamp(&mut self, sp: &Pixmap, px: i32, py: i32) {
+        // source-over by hand: most pixels are opaque (a plain copy), only the edge blends
+        let (dw, dh) = (self.pm.width() as i32, self.pm.height() as i32);
+        let (sw, sh) = (sp.width() as i32, sp.height() as i32);
+        let (x0, x1) = (px.max(0), (px + sw).min(dw));
+        if x0 >= x1 {
+            return;
+        }
+        let src = sp.data();
+        let dst = self.pm.data_mut();
+        for y in py.max(0)..(py + sh).min(dh) {
+            let so = (((y - py) * sw + (x0 - px)) * 4) as usize;
+            let d0 = ((y * dw + x0) * 4) as usize;
+            let n = ((x1 - x0) * 4) as usize;
+            let (s_row, d_row) = (&src[so..so + n], &mut dst[d0..d0 + n]);
+            for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+                match s[3] {
+                    0 => {}
+                    255 => d.copy_from_slice(s),
+                    a => {
+                        let k = 255 - a as u32;
+                        for i in 0..4 {
+                            d[i] = (s[i] as u32 + (d[i] as u32 * k + 127) / 255) as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stroke `path` in one color.
+    pub fn stroke(&mut self, path: &Path, width: f32, c: Rgb, a: f32) {
+        let c = crate::theme::map(c);
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
+        paint.anti_alias = true;
+        let stroke = Stroke { width, ..Default::default() };
+        self.pm.stroke_path(path, &paint, &stroke, Transform::from_scale(self.scale, self.scale), None);
+    }
+
+    /// Fill `path` with a picture stretched to cover the box (x, y, w, h), cropped to keep its shape.
+    pub fn fill_pixmap(&mut self, path: Option<Path>, img: &Pixmap, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
+        let Some(path) = path else { return };
+        let (iw, ih) = (img.width() as f32, img.height() as f32);
+        let k = (w / iw).max(h / ih);
+        let (ox, oy) = (x + (w - iw * k) / 2.0, y + (h - ih * k) / 2.0);
+        let shader = tiny_skia::Pattern::new(
+            img.as_ref(),
+            SpreadMode::Pad,
+            tiny_skia::FilterQuality::Bilinear,
+            a.clamp(0.0, 1.0),
+            Transform::from_row(k, 0.0, 0.0, k, ox, oy),
+        );
+        let mut paint = Paint::default();
+        paint.shader = shader;
+        paint.anti_alias = true;
+        let t = Transform::from_scale(self.scale, self.scale);
+        self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
     }
 
     /// The font (0 = main, 1.. = fallback) and glyph for `ch`; None for invisible joiners
@@ -462,6 +556,18 @@ fn blit(pm: &mut Pixmap, cache: &GlyphCache, fkey: u8, font: &FontVec, glyphs: V
         }
     }
 }
+/// A closed polygon through `pts`.
+pub fn poly_path(pts: &[(f32, f32)]) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    let first = pts.first()?;
+    pb.move_to(first.0, first.1);
+    for p in &pts[1..] {
+        pb.line_to(p.0, p.1);
+    }
+    pb.close();
+    pb.finish()
+}
+
 pub fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     if w <= 0.0 || h <= 0.0 {
         return None;
