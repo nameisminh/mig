@@ -1,0 +1,277 @@
+//! What the user set up for keys and clicks: the two global hotkeys (Ask, Copy text), what a
+//! click / middle click / right click on the closed island does, and which buttons the Controls
+//! tab shows in which order. All of it lives in settings.ini.
+
+use std::sync::Mutex;
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyNameTextW, GetKeyState, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+    MapVirtualKeyW, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_F1, VK_F24, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+
+use crate::i18n::tr;
+use crate::reg;
+
+// ---------------------------------------------------------------- hotkeys
+
+/// Hotkey slots; RegisterHotKey's id is the slot + 1.
+pub const HK_ASK: usize = 0;
+pub const HK_TEXT: usize = 1;
+pub const HOTKEYS: usize = 2;
+
+/// A key with its modifiers (MOD_* bits); vk 0 = no hotkey.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Hotkey {
+    pub mods: u32,
+    pub vk: u32,
+}
+
+impl Hotkey {
+    pub const OFF: Hotkey = Hotkey { mods: 0, vk: 0 };
+}
+
+const DEFAULT: [Hotkey; HOTKEYS] = [
+    // not Ctrl + Alt + Space: the Claude app holds that one
+    Hotkey { mods: MOD_CONTROL.0 | MOD_ALT.0, vk: b'M' as u32 },
+    Hotkey { mods: MOD_CONTROL.0 | MOD_ALT.0, vk: b'T' as u32 },
+];
+const KEY_NAME: [&str; HOTKEYS] = ["HotkeyAsk", "HotkeyText"];
+
+static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
+
+/// The hotkey in a slot, saved as "mods,vk".
+pub fn hotkey(slot: usize) -> Hotkey {
+    let mut cell = HOTKEY.lock().unwrap();
+    let all = cell.get_or_insert_with(|| {
+        std::array::from_fn(|i| {
+            reg::get_string(KEY_NAME[i])
+                .and_then(|s| {
+                    let (m, v) = s.split_once(',')?;
+                    Some(Hotkey { mods: m.trim().parse().ok()?, vk: v.trim().parse().ok()? })
+                })
+                .unwrap_or(DEFAULT[i])
+        })
+    });
+    all[slot]
+}
+
+pub fn save_hotkey(slot: usize, hk: Hotkey) {
+    hotkey(slot);
+    if let Some(all) = HOTKEY.lock().unwrap().as_mut() {
+        all[slot] = hk;
+    }
+    reg::set_string(KEY_NAME[slot], &format!("{},{}", hk.mods, hk.vk));
+}
+
+/// Register a slot's hotkey with Windows (dropping whatever it had); false if another app holds it.
+/// A registered hotkey, not a keyboard hook: nothing for anti-cheat to object to.
+pub fn register(hwnd: HWND, slot: usize, hk: Hotkey) -> bool {
+    let id = slot as i32 + 1;
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), id);
+        hk.vk == 0 || RegisterHotKey(Some(hwnd), id, HOT_KEY_MODIFIERS(hk.mods) | MOD_NOREPEAT, hk.vk).is_ok()
+    }
+}
+
+pub fn unregister(hwnd: HWND, slot: usize) {
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), slot as i32 + 1);
+    }
+}
+
+/// "Ctrl + Alt + T"; "Off" for none.
+pub fn name(hk: Hotkey) -> String {
+    if hk.vk == 0 {
+        return tr("Off", "Tắt").to_string();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for (bit, n) in [(MOD_CONTROL.0, "Ctrl"), (MOD_ALT.0, "Alt"), (MOD_SHIFT.0, "Shift"), (MOD_WIN.0, "Win")] {
+        if hk.mods & bit != 0 {
+            parts.push(n.into());
+        }
+    }
+    parts.push(key_name(hk.vk));
+    parts.join(" + ")
+}
+
+fn key_name(vk: u32) -> String {
+    match vk {
+        0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
+        v if (VK_F1.0 as u32..=VK_F24.0 as u32).contains(&v) => format!("F{}", v - VK_F1.0 as u32 + 1),
+        _ => unsafe {
+            let mut sc = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+            // keys of the navigation block share scan codes with the number pad: mark them extended
+            if matches!(vk, 0x21..=0x28 | 0x2D | 0x2E) {
+                sc |= 0x100;
+            }
+            let mut buf = [0u16; 32];
+            let n = GetKeyNameTextW((sc << 16) as i32, &mut buf);
+            if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { format!("#{vk}") }
+        },
+    }
+}
+
+/// The key just pressed (vk) with the modifiers held now, as a hotkey: None for a modifier alone,
+/// or for a plain key without Ctrl / Alt / Win (that would steal typing), F-keys aside.
+pub fn from_press(vk: u32) -> Option<Hotkey> {
+    let modifier = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL,
+        windows::Win32::UI::Input::KeyboardAndMouse::VK_RCONTROL, windows::Win32::UI::Input::KeyboardAndMouse::VK_LMENU,
+        windows::Win32::UI::Input::KeyboardAndMouse::VK_RMENU, windows::Win32::UI::Input::KeyboardAndMouse::VK_LSHIFT,
+        windows::Win32::UI::Input::KeyboardAndMouse::VK_RSHIFT];
+    if modifier.iter().any(|m| m.0 as u32 == vk) {
+        return None;
+    }
+    let down = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+    let mut mods = 0;
+    if down(VK_CONTROL) {
+        mods |= MOD_CONTROL.0;
+    }
+    if down(VK_MENU) {
+        mods |= MOD_ALT.0;
+    }
+    if down(VK_SHIFT) {
+        mods |= MOD_SHIFT.0;
+    }
+    if down(VK_LWIN) || down(VK_RWIN) {
+        mods |= MOD_WIN.0;
+    }
+    let fkey = (VK_F1.0 as u32..=VK_F24.0 as u32).contains(&vk);
+    (fkey || mods & (MOD_CONTROL.0 | MOD_ALT.0 | MOD_WIN.0) != 0).then_some(Hotkey { mods, vk })
+}
+
+// ---------------------------------------------------------------- clicks on the island
+
+/// Ways to click the closed island.
+pub const CLICK: usize = 0;
+pub const MIDDLE: usize = 1;
+pub const RIGHT: usize = 2;
+pub const GESTURES: usize = 3;
+
+/// What a click can do.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    Open,
+    PlayPause,
+    NextTrack,
+    Ask,
+    CopyText,
+    Screenshot,
+    MicMute,
+    Nothing,
+}
+
+pub const ACTIONS: [Action; 8] =
+    [Action::Open, Action::PlayPause, Action::NextTrack, Action::Ask, Action::CopyText, Action::Screenshot, Action::MicMute, Action::Nothing];
+
+impl Action {
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Open => tr("Open panel", "Mở bảng"),
+            Action::PlayPause => tr("Play / pause", "Phát / dừng nhạc"),
+            Action::NextTrack => tr("Next track", "Bài tiếp"),
+            Action::Ask => tr("Quick ask", "Hỏi nhanh"),
+            Action::CopyText => tr("Copy text", "Copy chữ"),
+            Action::Screenshot => tr("Screenshot", "Chụp màn hình"),
+            Action::MicMute => tr("Mute mic", "Tắt / bật mic"),
+            Action::Nothing => tr("Nothing", "Không làm gì"),
+        }
+    }
+}
+
+const GESTURE_KEY: [&str; GESTURES] = ["IslandClick", "IslandMiddle", "IslandRight"];
+const GESTURE_DEFAULT: [Action; GESTURES] = [Action::Open, Action::Nothing, Action::Nothing];
+
+static GESTURE: Mutex<Option<[Action; GESTURES]>> = Mutex::new(None);
+
+pub fn gesture_name(g: usize) -> &'static str {
+    match g {
+        CLICK => tr("Click", "Bấm"),
+        MIDDLE => tr("Middle click", "Bấm chuột giữa"),
+        _ => tr("Right click", "Bấm chuột phải"),
+    }
+}
+
+/// What gesture `g` on the closed island does.
+pub fn action(g: usize) -> Action {
+    let mut cell = GESTURE.lock().unwrap();
+    let all = cell.get_or_insert_with(|| {
+        let mut all: [Action; GESTURES] = std::array::from_fn(|i| {
+            reg::get_dword(reg::SETTINGS, GESTURE_KEY[i])
+                .and_then(|n| ACTIONS.get(n as usize).copied())
+                .unwrap_or(GESTURE_DEFAULT[i])
+        });
+        // no click opening the panel locks the user out: the plain click opens it again
+        if !all.contains(&Action::Open) {
+            all[CLICK] = Action::Open;
+            reg::set_dword(reg::SETTINGS, GESTURE_KEY[CLICK], 0);
+        }
+        all
+    });
+    all[g]
+}
+
+/// The next action for gesture `g` (a tap on its chip goes round the list).
+/// One click always keeps opening the panel: a choice that would leave none skips past.
+pub fn cycle_action(g: usize, back: bool) {
+    let n = ACTIONS.len();
+    let others_open = (0..GESTURES).any(|o| o != g && action(o) == Action::Open);
+    let mut next = ACTIONS.iter().position(|a| *a == action(g)).unwrap_or(0);
+    loop {
+        next = if back { (next + n - 1) % n } else { (next + 1) % n };
+        if others_open || ACTIONS[next] == Action::Open {
+            break;
+        }
+    }
+    reg::set_dword(reg::SETTINGS, GESTURE_KEY[g], next as u32);
+    if let Some(all) = GESTURE.lock().unwrap().as_mut() {
+        all[g] = ACTIONS[next];
+    }
+}
+
+// ---------------------------------------------------------------- Controls tab buttons
+
+/// Buttons of the Controls tab, by id: volume, brightness, mic, dark mode, screenshot, record,
+/// taskbar / top edge, Pomodoro, copy text.
+pub const CONTROLS: usize = 9;
+
+/// The user's order of the Controls buttons, saved as "0,1,...,8"; anything that isn't every
+/// button once is the default order.
+pub fn control_order() -> [u8; CONTROLS] {
+    let mut order: [u8; CONTROLS] = std::array::from_fn(|i| i as u8);
+    if let Some(s) = reg::get_string("ControlOrder") {
+        let v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        let mut seen = v.clone();
+        seen.sort();
+        if seen == order {
+            order.copy_from_slice(&v);
+        }
+    }
+    order
+}
+
+pub fn save_control_order(order: &[u8; CONTROLS]) {
+    let s: Vec<String> = order.iter().map(|g| g.to_string()).collect();
+    reg::set_string("ControlOrder", &s.join(","));
+}
+
+/// Hidden Controls buttons, a bit each.
+pub fn control_hidden() -> u16 {
+    reg::get_dword(reg::SETTINGS, "ControlHidden").unwrap_or(0) as u16
+}
+
+pub fn save_control_hidden(bits: u16) {
+    reg::set_dword(reg::SETTINGS, "ControlHidden", bits as u32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_names() {
+        assert_eq!(name(DEFAULT[HK_TEXT]).replace("Tắt", "Off"), "Ctrl + Alt + T");
+        assert_eq!(name(Hotkey { mods: MOD_SHIFT.0 | MOD_WIN.0, vk: VK_F1.0 as u32 + 4 }), "Shift + Win + F5");
+        assert_eq!(name(Hotkey { mods: MOD_ALT.0, vk: b'7' as u32 }), "Alt + 7");
+    }
+}

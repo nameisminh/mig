@@ -23,6 +23,43 @@ pub const T_SETTINGS: u8 = 8;
 /// size setting choices, percent
 pub const SIZES: [u32; 4] = [100, 115, 130, 150];
 
+/// Tab-bar buttons. A group holds one page or two (switched at the top of the page); the gear
+/// (settings) always comes last and is not one of these. Users can hide and reorder groups.
+pub const GROUPS: usize = 5;
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO]];
+const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?")];
+/// the gear, as a group number
+pub const G_SETTINGS: u8 = GROUPS as u8;
+/// height of the page switch above a two-page group
+const SUB_H: f32 = 30.0;
+
+/// The tab-bar group a page belongs to.
+pub fn group_of(page: u8) -> u8 {
+    G_PAGES.iter().position(|p| p.contains(&page)).map_or(G_SETTINGS, |g| g as u8)
+}
+
+fn page_name(page: u8) -> &'static str {
+    match page {
+        T_HOME => tr("Home", "Chính"),
+        T_WEATHER => tr("Weather", "Thời tiết"),
+        T_CLIP => tr("Clipboard", "Clipboard"),
+        T_SHELF => tr("Files", "Kệ file"),
+        T_ASK => tr("Ask", "Hỏi nhanh"),
+        T_TODO => tr("Reminders", "Nhắc việc"),
+        _ => "",
+    }
+}
+
+fn group_name(g: u8) -> &'static str {
+    match g {
+        0 => tr("Home & weather", "Chính & thời tiết"),
+        1 => tr("Controls", "Điều khiển"),
+        2 => tr("Clipboard & files", "Clipboard & kệ file"),
+        3 => tr("Phone", "Điện thoại"),
+        _ => tr("Ask & reminders", "Hỏi & nhắc việc"),
+    }
+}
+
 const PAD: f32 = 22.0;
 const TOP_BAR: f32 = 60.0;
 
@@ -39,6 +76,7 @@ const IC_MIC: char = '\u{E720}';
 const IC_MIC_OFF: char = '\u{EC54}';
 const IC_CAMERA: char = '\u{E722}';
 const IC_RECORD: char = '\u{E7C8}';
+const IC_OCR: char = '\u{E8C8}'; // copy
 const IC_VOL: char = '\u{E767}';
 const IC_MUTE: char = '\u{E74F}';
 const IC_X: char = '\u{E711}';
@@ -50,12 +88,26 @@ const IC_GEAR: char = '\u{E713}';
 const IC_PIN: char = '\u{E718}';
 const IC_PINNED: char = '\u{E840}';
 /// clipboard kinds: text (blue), pinned (pink); images use GREEN
+/// The QR code stays black on white whatever the theme (one step off the base colors, so the
+/// theme leaves them alone): scanners read inverted codes badly.
+const QR_LIGHT: Rgb = [255, 255, 254];
+const QR_DARK: Rgb = [0, 0, 1];
 const CLIP_TEXT: Rgb = [77, 148, 255];
 const CLIP_PIN: Rgb = [255, 110, 170];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
+    /// a page (the switch at the top of a two-page group)
     Tab(u8),
+    /// a tab-bar button (G_SETTINGS = the gear)
+    Group(u8),
+    /// settings: a tab-bar button in the customize row (tap: hide / show, drag: reorder)
+    TabChip(u8),
+    /// settings: a Controls-tab button in the customize row (by keys::CONTROLS id; tap: hide /
+    /// show, drag: reorder)
+    CtrlChip(u8),
+    /// jump back (false) / ahead (true) in the track
+    Skip(bool),
     Media(MediaCmd),
     Volume,
     /// the progress bar on the home tab: drag or click to jump
@@ -68,15 +120,27 @@ pub enum Hit {
     Dark,
     Shot,
     Record,
+    /// copy the text inside a region of the screen (OCR)
+    Ocr,
+    /// recording settings: the computer-sound (false) or mic (true) volume slider
+    RecVol(bool),
+    /// recording settings: open the folder videos are saved in
+    RecFolder,
     Clip(usize),
     /// pin / unpin a clip
     ClipPin(usize),
     ClipClear,
     Shelf(u32),
     ShelfDel(u32),
+    /// send this shelf file to the phone that has mig open
+    ShelfPhone(u32),
+    /// the phone question on the island: Accept (true) or Decline
+    Offer(bool),
     /// empty the shelf
     ShelfClear,
     Phone,
+    /// phone remote: replace the key (unpairs every phone)
+    PhoneKey,
     CallMute,
     /// the Ask box: click to type
     AskField,
@@ -90,6 +154,8 @@ pub enum Hit {
     /// ticking / deleting a to-do
     AlarmToggle,
     AlarmStep(bool),
+    /// the alarm's name: click to rename it
+    AlarmLabel,
     Break(u32),
     TodoField,
     TodoToggle(usize),
@@ -110,6 +176,8 @@ pub enum Setting {
     Capture,
     EyeStyle(usize),
     EyeColor(usize),
+    /// eye speeds: (which, choice) as in eyes::speed
+    EyeSpeed(usize, usize),
     /// index into SIZES
     Size(usize),
     Minimal,
@@ -117,11 +185,35 @@ pub enum Setting {
     DragLock,
     /// 0 = left, 1 = center, 2 = right
     Align(usize),
+    /// index into theme::THEMES
+    Theme(usize),
+    /// one of the theme::SKIN_* shapes
+    Skin(usize),
+    /// settings sub-page: 0 = general, 1 = look
+    Page(u8),
+    /// true = open the island and switch tabs by hovering, false = by clicking
+    HoverMode(bool),
+    /// recording: pick a region first (false: whole screen)
+    RecRegion(bool),
+    /// recording: index into record::FPS
+    RecFps(usize),
+    /// recording: the computer's sound on / off
+    RecSys,
+    /// recording: the microphone on / off
+    RecMic,
+    /// buttons: wait for a key press to become this hotkey slot (keys::HK_*)
+    Hotkey(usize),
+    /// buttons: the next (false) or previous (true) action of a click on the island (keys::CLICK..)
+    Gesture(usize, bool),
+    /// buttons: every Controls button back, in the first order
+    ControlsReset,
+    /// phone: ask before taking files from it
+    PhoneAsk,
 }
 
 impl Hit {
     pub fn is_slider(self) -> bool {
-        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek)
+        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_))
     }
 }
 
@@ -156,7 +248,7 @@ pub struct Ctx<'a> {
     pub info: &'a SysInfo,
     pub tab: u8,
     pub hover: Option<Hit>,
-    pub lyric: Option<(String, String)>,
+    pub lyric: Option<LyricView>,
     pub weather: Option<weather::Weather>,
     pub audio: audio::State,
     pub volume: f32,
@@ -182,6 +274,10 @@ pub struct Ctx<'a> {
     pub break_every: u32,
     pub todos: &'a [crate::remind::Todo],
     pub todo: (&'a str, bool),
+    /// the alarm's name, and whether it is being typed (renamed)
+    pub alarm_name: (String, bool),
+    /// hover highlights fading in / out: (hit, 0..1)
+    pub fx: &'a [(Hit, f32)],
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
@@ -192,10 +288,37 @@ pub struct Ctx<'a> {
     pub tab_anim: (u8, f32),
     /// the preset position the island sits at (left, center, right), and the drag lock
     pub place: (Option<usize>, bool),
+    /// settings: 0 = general, 1 = look (theme, skin, eyes)
+    pub settings_page: u8,
+    /// settings: open / switch tabs by hovering instead of clicking
+    pub hover_mode: bool,
+    /// screen recording: seconds so far if one runs, and its settings
+    pub rec: (Option<u64>, crate::record::Prefs),
+    /// copy text: whether Windows reads Vietnamese (it has no such OCR pack today)
+    pub ocr_vi: bool,
+    /// tab bar: group order, hidden groups (bit per group), the chip being dragged in settings
+    pub tabs: ([u8; GROUPS], u8, Option<u8>),
+    /// Controls tab: button order, hidden buttons (bit per button), the chip being dragged
+    pub ctrls: ([u8; crate::keys::CONTROLS], u16, Option<u8>),
+    /// the hotkeys, the slot waiting for a key press, a slot whose new keys another app holds
+    pub hotkeys: [crate::keys::Hotkey; crate::keys::HOTKEYS],
+    pub hk_edit: Option<usize>,
+    pub hk_fail: Option<usize>,
     pub shelf: Vec<shelf::Item>,
     pub phone: Option<Arc<remote::Info>>,
     pub clients: usize,
     pub scale: f32,
+}
+
+impl Ctx<'_> {
+    /// How lit the hover highlight of `h` is, 0..1 (it fades in and out).
+    pub fn hv(&self, h: Hit) -> f32 {
+        self.fx.iter().find(|f| f.0 == h).map_or(0.0, |f| f.1)
+    }
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 /// Icon from the Segoe icon font, or a fallback letter if the font is missing.
@@ -206,35 +329,71 @@ fn ic(c: &mut Canvas, code: char, fallback: &str, x: f32, y: f32, px: f32, col: 
 }
 
 pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    // tab bar
-    let icons = [(IC_HOME, "H"), (IC_SUN, "W"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_FOLDER, "F"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (crate::remind::IC_TODO, "T"), (IC_GEAR, "*")];
-    let (bx, bw) = (x + PAD, w - 2.0 * PAD);
-    let tw = bw / TABS as f32;
+    // tab bar: the shown groups in the user's order, then the gear
+    let (order, hidden, _) = cx.tabs;
+    let mut bar: Vec<u8> = order.iter().copied().filter(|g| hidden & (1 << g) == 0).collect();
+    bar.push(G_SETTINGS);
+    let n = bar.len() as f32;
+    let tw = ((w - 2.0 * PAD) / n).min(60.0);
+    let bx = x + w / 2.0 - tw * n / 2.0;
     let ty = y + 16.0;
+    let slot = |page: u8| bar.iter().position(|g| *g == group_of(page)).map(|i| i as f32);
     // a tab change: the highlight slides from the old tab, the page eases in from that side
     let (from, k) = cx.tab_anim;
     let e = ease_out(k);
-    let at = from as f32 + (cx.tab as f32 - from as f32) * e;
-    // the pill stretches a little toward where it is going, like it is being pulled
-    let stretch = (1.0 - (2.0 * k - 1.0).powi(2)).max(0.0) * tw * 0.35;
-    let hx = bx + tw * at + 4.0 - if cx.tab < from { stretch } else { 0.0 };
-    c.rrect(hx, ty, tw - 8.0 + stretch, 30.0, 15.0, WHITE, a * 0.16);
-    for (i, (code, fb)) in icons.iter().enumerate() {
+    let (s_from, s_to) = (slot(from), slot(cx.tab));
+    if let Some(to) = s_to {
+        let fr = s_from.unwrap_or(to);
+        let at = fr + (to - fr) * e;
+        // the pill stretches a little toward where it is going, like it is being pulled
+        let stretch = if fr != to { (1.0 - (2.0 * k - 1.0).powi(2)).max(0.0) * tw * 0.35 } else { 0.0 };
+        let hx = bx + tw * at + 4.0 - if to < fr { stretch } else { 0.0 };
+        c.rrect(hx, ty, tw - 8.0 + stretch, 30.0, 15.0, WHITE, a * 0.16);
+    }
+    let at = s_from.zip(s_to).map_or(s_to.unwrap_or(-9.0), |(f, t)| f + (t - f) * e);
+    for (i, g) in bar.iter().enumerate() {
         let tx = bx + tw * i as f32;
-        let sel = cx.tab == i as u8;
-        let hov = cx.hover == Some(Hit::Tab(i as u8));
-        if hov && !sel {
-            c.rrect(tx + 4.0, ty, tw - 8.0, 30.0, 15.0, WHITE, a * 0.08);
+        let sel = group_of(cx.tab) == *g;
+        let hov = cx.hv(Hit::Group(*g));
+        if hov > 0.0 && !sel {
+            c.rrect(tx + 4.0, ty, tw - 8.0, 30.0, 15.0, WHITE, a * 0.08 * hov);
         }
+        let (code, fb) = if *g == G_SETTINGS { (IC_GEAR, "*") } else { G_ICONS[*g as usize] };
         // icons brighten as the highlight reaches them
         let near = (1.0 - (at - i as f32).abs()).clamp(0.0, 1.0);
-        ic(c, *code, fb, tx + tw / 2.0, ty + 15.0, 15.0, WHITE, a * (0.55 + 0.45 * near));
-        hits.add(tx, ty - 4.0, tw, 38.0, Hit::Tab(i as u8));
+        ic(c, code, fb, tx + tw / 2.0, ty + 15.0, 15.0, WHITE, a * (0.55 + 0.45 * near));
+        hits.add(tx, ty - 4.0, tw, 38.0, Hit::Group(*g));
     }
     let dir = (cx.tab as f32 - from as f32).signum();
     let shift = dir * (1.0 - e) * 22.0;
-    let a = a * (0.15 + 0.85 * e);
-    let area = (x + PAD + shift, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
+    let a_page = a * (0.15 + 0.85 * e);
+    let mut area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
+    // a two-page group: a switch between its pages on top
+    let g = group_of(cx.tab);
+    if let Some(pages) = G_PAGES.get(g as usize).filter(|p| p.len() > 1) {
+        let seg_w = 96.0;
+        let total = seg_w * pages.len() as f32;
+        let (x0, mid) = (x + w / 2.0 - total / 2.0, area.1 + 9.0);
+        let sh = 22.0;
+        c.rrect(x0, mid - sh / 2.0, total, sh, sh / 2.0, WHITE, a * 0.08);
+        for (i, p) in pages.iter().enumerate() {
+            let sx = x0 + seg_w * i as f32;
+            let on = *p == cx.tab;
+            if on {
+                c.rrect(sx + 2.0, mid - sh / 2.0 + 2.0, seg_w - 4.0, sh - 4.0, (sh - 4.0) / 2.0, WHITE, a * 0.92);
+            } else if cx.hv(Hit::Tab(*p)) > 0.0 {
+                c.rrect(sx + 2.0, mid - sh / 2.0 + 2.0, seg_w - 4.0, sh - 4.0, (sh - 4.0) / 2.0, WHITE, a * 0.14 * cx.hv(Hit::Tab(*p)));
+            }
+            c.text(page_name(*p), sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
+            if !on {
+                hits.add(sx, mid - sh / 2.0 - 4.0, seg_w, sh + 8.0, Hit::Tab(*p));
+            }
+        }
+        area.1 += SUB_H;
+        area.3 -= SUB_H;
+    }
+    area.0 += shift;
+    let a = a_page;
     match cx.tab {
         T_WEATHER => weather_tab(c, cx, area, a),
         T_CONTROLS => controls_tab(c, cx, area, a, hits),
@@ -295,11 +454,21 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
     let artist = c.fit(&m.artist, 13.0, x + w - tx);
     c.text(&title, tx, y + 68.0, 17.0, 0.0, 0.0, WHITE, a);
     c.text(&artist, tx, y + 92.0, 13.0, 0.0, 0.0, WHITE, a * 0.6);
-    if let Some((cur, next)) = &cx.lyric {
-        let cur = c.fit(cur, 14.0, w);
-        let next = c.fit(next, 12.0, w);
-        c.text(&cur, x, y + 118.0, 14.0, 0.0, 0.0, GREEN, a * 0.95);
-        c.text(&next, x, y + 139.0, 12.0, 0.0, 0.0, WHITE, a * 0.4);
+    if let Some(l) = &cx.lyric {
+        // lines roll up like a music app's lyrics: the sung line leaves upward, the next one
+        // rises into its place (growing, turning green), and a new next line comes up from below
+        let p = l.p;
+        let (top, low) = (y + 118.0, y + 139.0);
+        if p < 1.0 && !l.old.is_empty() {
+            let size = 14.0;
+            let old = c.fit(&l.old, size, w);
+            c.text(&old, x, top - 12.0 * p, size, 0.0, 0.0, GREEN, a * 0.95 * (1.0 - p) * (1.0 - p));
+        }
+        let size = 12.0 + 2.0 * p;
+        let cur = c.fit(&l.cur, 14.0, w); // cut at its final size, so the "…" stays put while it grows
+        c.text(&cur, x, low + (top - low) * p, size, 0.0, 0.0, mix_rgb(WHITE, GREEN, p), a * mix(0.4, 0.95, p));
+        let next = c.fit(&l.next, 12.0, w);
+        c.text(&next, x, low + 14.0 * (1.0 - p), 12.0, 0.0, 0.0, WHITE, a * 0.4 * p);
     }
     if m.duration > 0.0 {
         // while dragging, show where it will jump to
@@ -321,21 +490,41 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f3
     let cy = y + 222.0;
     // volume right in the music page: speaker to mute, slider to set
     let muted = cx.audio.muted;
-    let (vx, vw) = (x + w - 104.0, 76.0);
+    let (vx, vw) = (x + w - 84.0, 56.0);
     slider(c, cx, vx, cy, vw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
     let sx = x + w - 12.0;
-    if cx.hover == Some(Hit::VolumeMute) {
-        c.circle(sx, cy, 15.0, WHITE, a * 0.12);
+    if cx.hv(Hit::VolumeMute) > 0.0 {
+        c.circle(sx, cy, 15.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
     }
     ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", sx, cy, 15.0, if muted { RED } else { WHITE }, a * 0.85);
     hits.add(sx - 16.0, cy - 16.0, 32.0, 32.0, Hit::VolumeMute);
-    let mid = x + (w - 112.0) / 2.0;
-    for (cmd, bx) in [(MediaCmd::Prev, mid - 58.0), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + 58.0)] {
-        if cx.hover == Some(Hit::Media(cmd)) {
-            c.circle(bx, cy, 22.0, WHITE, a * 0.15);
+    // ⏪ 10 s · ⏮ · ⏯ · ⏭ · 10 s ⏩
+    let mid = x + (w - 92.0) / 2.0;
+    let gap = 42.0;
+    for (ahead, bx) in [(false, mid - 2.0 * gap), (true, mid + 2.0 * gap)] {
+        let hit = Hit::Skip(ahead);
+        if cx.hv(hit) > 0.0 {
+            c.circle(bx, cy, 18.0, WHITE, a * 0.15 * cx.hv(hit));
         }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 1.0);
-        hits.add(bx - 24.0, cy - 24.0, 48.0, 48.0, Hit::Media(cmd));
+        skip_icon(c, bx, cy - 3.0, ahead, a * 0.8);
+        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.6);
+        hits.add(bx - 20.0, cy - 22.0, 40.0, 44.0, hit);
+    }
+    for (cmd, bx) in [(MediaCmd::Prev, mid - gap), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + gap)] {
+        if cx.hv(Hit::Media(cmd)) > 0.0 {
+            c.circle(bx, cy, 20.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
+        }
+        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
+        hits.add(bx - 21.0, cy - 22.0, 42.0, 44.0, Hit::Media(cmd));
+    }
+}
+
+/// Two small triangles pointing back (rewind) or ahead (fast forward).
+fn skip_icon(c: &mut Canvas, x: f32, y: f32, ahead: bool, a: f32) {
+    let d = if ahead { 1.0 } else { -1.0 };
+    for off in [-4.5, 4.5] {
+        let bx = x + off;
+        c.poly(&[(bx - 4.5 * d, y - 5.0), (bx - 4.5 * d, y + 5.0), (bx + 4.5 * d, y)], WHITE, a);
     }
 }
 
@@ -401,8 +590,8 @@ fn days_in_month(y: u16, m: u16) -> u16 {
 // ---------------------------------------------------------------- quick controls
 
 fn slider(c: &mut Canvas, cx: &Ctx, x: f32, y: f32, w: f32, v: f32, hit: Hit, a: f32, hits: &mut Hits) {
-    let hov = cx.hover == Some(hit);
-    let th = if hov { 8.0 } else { 6.0 };
+    let hov = cx.hv(hit);
+    let th = mix(6.0, 8.0, hov);
     c.rrect(x, y - th / 2.0, w, th, th / 2.0, WHITE, a * 0.2);
     if v > 0.0 {
         c.rrect(x, y - th / 2.0, (w * v).max(th), th, th / 2.0, WHITE, a);
@@ -420,8 +609,8 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     let vol_label = if muted { tr("Muted", "Tắt tiếng").to_string() } else { pct(cx.volume) };
     let bright_label = cx.bright.map(pct).unwrap_or_else(|| tr("Brightness", "Độ sáng").into());
 
-    // a grid of round buttons, 4 per row; free cells are room for more controls
-    let btns: [(Hit, char, &str, String, bool, Rgb); 8] = [
+    // a grid of round buttons, 4 per row, in the user's order (Settings → Buttons); by keys::CONTROLS id
+    let btns: [(Hit, char, &str, String, bool, Rgb); crate::keys::CONTROLS] = [
         (Hit::VolumeBtn, if muted { IC_MUTE } else { IC_VOL }, "V", vol_label, cx.slider == Some(Hit::Volume), WHITE),
         (Hit::BrightBtn, IC_SUN, "B", bright_label, cx.slider == Some(Hit::Bright), WHITE),
         (
@@ -434,7 +623,14 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         ),
         (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối").into(), cx.dark, [94, 92, 230]),
         (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp").into(), false, WHITE),
-        (Hit::Record, IC_RECORD, "R", tr("Record", "Quay").into(), false, WHITE),
+        (
+            Hit::Record,
+            IC_RECORD,
+            "R",
+            cx.rec.0.map_or_else(|| tr("Record", "Quay").to_string(), |s| format!("{}:{:02}", s / 60, s % 60)),
+            cx.rec.0.is_some(),
+            RED,
+        ),
         // names the mode it switches to
         (Hit::Dock, IC_TASKBAR, "T", if cx.taskbar { tr("Top edge", "Mép trên") } else { "Taskbar" }.into(), false, WHITE),
         (
@@ -445,20 +641,29 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
             cx.timer.is_some(),
             if cx.timer.is_some_and(|t| !t.1) { GREEN } else { [255, 159, 10] },
         ),
+        (Hit::Ocr, IC_OCR, "A", tr("Copy text", "Copy chữ").into(), false, WHITE),
     ];
     let size = 56.0;
     let col_w = w / 4.0;
-    for (i, (hit, code, fb, label, on, col)) in btns.iter().enumerate() {
+    let (order, hidden, _) = cx.ctrls;
+    let visible: Vec<_> = order.iter().filter(|id| hidden & (1 << **id) == 0).map(|id| &btns[*id as usize]).collect();
+    if visible.is_empty() {
+        let t = tr("Every button is hidden: Settings → Buttons", "Mọi nút đang ẩn: bật lại ở Cài đặt → Nút");
+        c.text(t, x + w / 2.0, y + 60.0, 12.5, 0.5, 0.5, WHITE, a * 0.45);
+    }
+    // an open slider takes the bottom, where the third row would be
+    let shown = if cx.slider.is_some() { 8 } else { visible.len() };
+    for (i, (hit, code, fb, label, on, col)) in visible.into_iter().enumerate().take(shown) {
         let (r, k) = (i / 4, i % 4);
         let bx = x + col_w * k as f32 + (col_w - size) / 2.0;
         let by = y + 4.0 + r as f32 * 88.0;
-        let hov = cx.hover == Some(*hit);
+        let hov = cx.hv(*hit);
         let bg = if *on { *col } else { WHITE };
-        let alpha = if *on { 0.95 } else if hov { 0.22 } else { 0.13 };
+        let alpha = if *on { 0.95 } else { mix(0.13, 0.22, hov) };
         c.rrect(bx, by, size, size, 18.0, bg, a * alpha);
         let fg = if *on && *col == WHITE { BLACK } else { WHITE };
         let fg = match hit {
-            Hit::Record => RED,
+            Hit::Record if cx.rec.0.is_none() => RED,
             Hit::VolumeBtn if muted => RED,
             _ => fg,
         };
@@ -481,8 +686,8 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     let (sx, sw) = (x + 48.0, w - 48.0 - 58.0);
     match open {
         Hit::Volume => {
-            if cx.hover == Some(Hit::VolumeMute) {
-                c.circle(ix, mid, 16.0, WHITE, a * 0.12);
+            if cx.hv(Hit::VolumeMute) > 0.0 {
+                c.circle(ix, mid, 16.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
             }
             ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", ix, mid, 16.0, if muted { RED } else { WHITE }, a);
             hits.add(ix - 18.0, sy, 36.0, sh, Hit::VolumeMute);
@@ -517,8 +722,8 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     }
     let clear = tr("Clear", "Xoá hết");
     let cw = c.text_width(clear, 12.0) + 26.0;
-    let hov = cx.hover == Some(Hit::ClipClear);
-    c.rrect(x + w - cw, y - 3.0, cw, 22.0, 11.0, WHITE, a * if hov { 0.2 } else { 0.1 });
+    let hov = cx.hv(Hit::ClipClear);
+    c.rrect(x + w - cw, y - 3.0, cw, 22.0, 11.0, WHITE, a * mix(0.1, 0.2, hov));
     ic(c, IC_TRASH, "", x + w - cw + 11.0, y + 8.0, 10.0, WHITE, a * 0.8);
     c.text(clear, x + w - 8.0, y + 8.0, 12.0, 1.0, 0.5, WHITE, a * 0.8);
     hits.add(x + w - cw, y - 3.0, cw, 22.0, Hit::ClipClear);
@@ -527,7 +732,7 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     for (i, it) in cx.clips.iter().enumerate().take(crate::clip::MAX_ITEMS) {
         let ry = y + 26.0 + i as f32 * (row + 2.0);
         let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) if j == i);
-        c.rrect(x, ry, w, row, 9.0, WHITE, a * if hov { 0.16 } else { 0.07 });
+        c.rrect(x, ry, w, row, 9.0, WHITE, a * mix(0.07, 0.16, cx.hv(Hit::Clip(i)).max(cx.hv(Hit::ClipPin(i)))));
         // held down: the row fills up until it pastes
         if let Some((j, k)) = cx.hold {
             if j == i && k > 0.0 {
@@ -569,9 +774,25 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         }
     }
     if cx.clips.len() > 1 && cx.hold.is_none() {
-        let hint = tr("Hold to paste right away", "Nhấn giữ để dán ngay");
+        let hint = tr("Hold to paste right away, or drag it out", "Nhấn giữ để dán ngay, hoặc kéo ra ngoài");
         c.text(hint, x + w / 2.0, y + h - 6.0, 11.0, 0.5, 0.5, WHITE, a * 0.35);
     }
+}
+
+/// The lyrics as drawn: the line just sung, the current one, the next one, and how far the
+/// roll from the old line to the current one has gone (0..1, 1 = settled).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LyricView {
+    pub old: String,
+    pub cur: String,
+    pub next: String,
+    pub p: f32,
+}
+
+/// Blend two colors, t = 0 gives `a`, t = 1 gives `b`.
+pub fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
 }
 
 fn ease_out(t: f32) -> f32 {
@@ -595,9 +816,9 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         let (r, k) = (i / 4, i % 4);
         let tx = x + col * k as f32;
         let ty = y + 4.0 + r as f32 * 104.0;
-        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) if id == it.id);
-        if hov {
-            c.rrect(tx + 2.0, ty - 2.0, col - 4.0, 98.0, 14.0, WHITE, a * 0.08);
+        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) | Some(Hit::ShelfPhone(id)) if id == it.id);
+        if hov || cx.hv(Hit::Shelf(it.id)) > 0.0 {
+            c.rrect(tx + 2.0, ty - 2.0, col - 4.0, 98.0, 14.0, WHITE, a * 0.08 * cx.hv(Hit::Shelf(it.id)).max(cx.hv(Hit::ShelfDel(it.id))));
         }
         // document shape with the extension on it
         let (dx, dw, dh) = (tx + col / 2.0 - 22.0, 44.0, 54.0);
@@ -617,17 +838,29 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.circle(qx, qy, 9.0, [60, 60, 64], a);
             ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
             hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(it.id));
+            // a phone with mig open: send it there
+            if cx.clients > 0 {
+                let (px, py) = (dx, ty + 6.0);
+                let lit = cx.hover == Some(Hit::ShelfPhone(it.id));
+                c.circle(px, py, 11.0, [10, 132, 255], a * if lit { 1.0 } else { 0.85 });
+                ic(c, IC_PHONE, "P", px, py, 10.0, WHITE, a);
+                hits.add(px - 12.0, py - 12.0, 24.0, 24.0, Hit::ShelfPhone(it.id));
+            }
         }
     }
-    let s = tr("Drag a file out to use it · phone can download", "Kéo file ra để dùng · điện thoại tải được");
+    let s = if cx.clients > 0 {
+        tr("Drag a file out · the blue button sends it to the phone", "Kéo file ra để dùng · nút xanh gửi sang điện thoại")
+    } else {
+        tr("Drag a file out to use it · phone can download", "Kéo file ra để dùng · điện thoại tải được")
+    };
     let s = c.fit(s, 11.0, w - 84.0);
     c.text(&s, x, y + h - 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
     // clear the whole shelf in one tap
     let label = tr("Clear all", "Xoá hết");
     let bw = c.text_width(label, 11.0) + 20.0;
     let (bx, by) = (x + w - bw, y + h - 21.0);
-    let hov = cx.hover == Some(Hit::ShelfClear);
-    c.rrect(bx, by, bw, 22.0, 11.0, RED, a * if hov { 0.36 } else { 0.22 });
+    let hov = cx.hv(Hit::ShelfClear);
+    c.rrect(bx, by, bw, 22.0, 11.0, RED, a * mix(0.22, 0.36, hov));
     c.text(label, bx + bw / 2.0, by + 11.0, 11.0, 0.5, 0.5, [255, 140, 130], a);
     hits.add(bx, by, bw, 22.0, Hit::ShelfClear);
 }
@@ -660,8 +893,8 @@ pub fn size_text(b: u64) -> String {
 // ---------------------------------------------------------------- phone remote
 
 fn button(c: &mut Canvas, cx: &Ctx, label: &str, x: f32, y: f32, w: f32, h: f32, hit: Hit, primary: bool, a: f32, hits: &mut Hits) {
-    let hov = cx.hover == Some(hit);
-    let (bg, al, fg) = if primary { (WHITE, if hov { 0.85 } else { 1.0 }, BLACK) } else { (WHITE, if hov { 0.22 } else { 0.13 }, WHITE) };
+    let hov = cx.hv(hit);
+    let (bg, al, fg) = if primary { (WHITE, mix(1.0, 0.85, hov), BLACK) } else { (WHITE, mix(0.13, 0.22, hov), WHITE) };
     c.rrect(x, y, w, h, h / 2.0, bg, a * al);
     c.text(label, x + w / 2.0, y + h / 2.0, 13.0, 0.5, 0.5, fg, a);
     hits.add(x, y, w, h, hit);
@@ -684,7 +917,7 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     };
     // QR on a white card; snap module size to whole device pixels so it stays crisp
     let card = 162.0;
-    c.rrect(x, y + 2.0, card, card, 14.0, WHITE, a);
+    c.rrect(x, y + 2.0, card, card, 14.0, QR_LIGHT, a);
     if info.qr_size > 0 {
         let n = info.qr_size as f32;
         let m = ((card - 20.0) * cx.scale / n).floor().max(1.0) / cx.scale;
@@ -692,7 +925,7 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         for (i, dark) in info.qr.iter().enumerate() {
             if *dark {
                 let (qx, qy) = ((i % info.qr_size) as f32, (i / info.qr_size) as f32);
-                c.rect(x + off + qx * m, y + 2.0 + off + qy * m, m, m, BLACK, a);
+                c.rect(x + off + qx * m, y + 2.0 + off + qy * m, m, m, QR_DARK, a);
             }
         }
     }
@@ -713,26 +946,37 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     let host = c.fit(&host, 10.0, tw);
     c.text(&host, tx, y + 112.0, 10.0, 0.0, 0.0, WHITE, a * 0.4);
     let _ = CAM_GREEN;
-    button(c, cx, tr("Turn off", "Tắt"), tx, y + card - 36.0, tw, 34.0, Hit::Phone, false, a, hits);
-    let note = tr("Shelf files show up on the phone", "File trên kệ sẽ hiện trên điện thoại");
-    let note = c.fit(note, 11.0, w);
-    c.text(&note, x, y + h - 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+    let bw = (tw - 8.0) / 2.0;
+    button(c, cx, tr("New code", "Mã mới"), tx, y + card - 36.0, bw, 34.0, Hit::PhoneKey, false, a, hits);
+    button(c, cx, tr("Turn off", "Tắt"), tx + bw + 8.0, y + card - 36.0, bw, 34.0, Hit::Phone, false, a, hits);
+    // files from the phone: ask first (like LocalSend), saved in Downloads\mig
+    let mid = y + h - 13.0;
+    let ask = crate::remote::ask_first();
+    let label = tr("Ask before receiving files", "Hỏi trước khi nhận file");
+    c.text(label, x, mid - 1.0, 12.0, 0.0, 0.5, WHITE, a * 0.85);
+    let lw = c.text_width(label, 12.0);
+    let note = c.fit(tr("· to Downloads\\mig", "· vào Downloads\\mig"), 11.0, w - lw - 60.0);
+    c.text(&note, x + lw + 6.0, mid - 1.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+    switch(c, cx, x + w, mid, ask, Setting::PhoneAsk, a, hits);
 }
 
 // ---------------------------------------------------------------- call pill
 
 /// Collapsed island while the microphone is in use: mic button (mute) + call timer.
-pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+pub fn draw_call(c: &mut Canvas, cx: &Ctx, secs: u64, eyes: Option<crate::eyes::Eyes>, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let cy = y + h / 2.0;
     let muted = cx.audio.mic_muted == Some(true);
     let (mx, col) = (x + 22.0, if muted { RED } else { MIC_ORANGE });
-    if cx.hover == Some(Hit::CallMute) {
-        c.circle(mx, cy, 13.0, WHITE, a * 0.15);
+    if cx.hv(Hit::CallMute) > 0.0 {
+        c.circle(mx, cy, 13.0, WHITE, a * 0.15 * cx.hv(Hit::CallMute));
     }
     ic(c, if muted { IC_MIC_OFF } else { IC_MIC }, "M", mx, cy, 13.0, col, a);
     hits.add(x, y, 44.0, h, Hit::CallMute);
     let label = if muted { tr("Muted", "Đã tắt mic") } else { tr("Mic on", "Mic đang bật") };
     c.text(label, x + 42.0, cy, 12.0, 0.0, 0.5, WHITE, a * 0.6);
+    if let Some(e) = eyes {
+        crate::eyes::draw(c, e, x + w - 72.0, cy, a);
+    }
     let t = format!("{}:{:02}", secs / 60, secs % 60);
     c.text(&t, x + w - 18.0, cy, 13.0, 1.0, 0.5, col, a);
 }
@@ -758,8 +1002,8 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
     let (text, answer, focus) = cx.ask;
     // the input box
     let (fh, fy) = (40.0, y + 2.0);
-    let hov = cx.hover == Some(Hit::AskField);
-    c.rrect(x, fy, w, fh, fh / 2.0, WHITE, a * if focus { 0.16 } else if hov { 0.12 } else { 0.08 });
+    let hov = cx.hv(Hit::AskField);
+    c.rrect(x, fy, w, fh, fh / 2.0, WHITE, a * if focus { 0.16 } else { mix(0.08, 0.12, hov) });
     ic(c, IC_SEARCH, "?", x + 22.0, fy + fh / 2.0, 14.0, WHITE, a * 0.6);
     let tx = x + 42.0;
     if text.is_empty() && !focus {
@@ -783,21 +1027,54 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
     }
     hits.add(x, fy, w, fh, Hit::AskField);
 
-    // the answer
+    // the answer: one big line, or a long one (a translation) wrapped smaller, in place of the tips
+    let long = !answer.is_empty() && c.text_width(answer, 20.0) > w - 8.0;
+    if long {
+        for (i, line) in wrap(c, answer, 14.0, w - 8.0, 7).iter().enumerate() {
+            c.text(line, x + 4.0, fy + fh + 24.0 + i as f32 * 21.0, 14.0, 0.0, 0.5, WHITE, a);
+        }
+        return;
+    }
     if !answer.is_empty() {
-        let ans = c.fit(answer, 20.0, w);
-        c.text(&ans, x + 4.0, fy + fh + 30.0, 20.0, 0.0, 0.5, WHITE, a);
+        c.text(answer, x + 4.0, fy + fh + 30.0, 20.0, 0.0, 0.5, WHITE, a);
     }
     // what it can do
     let tips = [
         tr("Time and date: \"what time\", \"today\"", "Ngày giờ: \"mấy giờ\", \"hôm nay\""),
         tr("Math: 12*7, (3+4)^2, 15% of 200", "Tính toán: 12*7, (3+4)^2, 15% của 200"),
         tr("Currency: 100 usd, 50k vnd to usd", "Tiền tệ: 100 usd, 50k vnd sang usd"),
+        tr("Translate: \"translate hello\" (alone: the clipboard)", "Dịch: \"dịch hello\" (chỉ \"dịch\": chữ trong clipboard)"),
         tr("Anything else: Enter searches the web", "Câu khác: Enter để tìm trên web"),
     ];
-    for (i, t) in tips.iter().enumerate() {
+    let hk = cx.hotkeys[crate::keys::HK_ASK];
+    let anywhere = (hk.vk != 0).then(|| format!("{} {}", tr("From anywhere:", "Mở từ bất cứ đâu:"), crate::keys::name(hk)));
+    for (i, t) in tips.iter().copied().chain(anywhere.as_deref()).enumerate() {
         c.text(t, x + 4.0, fy + fh + 74.0 + i as f32 * 22.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
     }
+}
+
+/// Break `s` into at most `max` lines of width `w` at spaces (a last line that does not fit
+/// ends with "…").
+fn wrap(c: &Canvas, s: &str, px: f32, w: f32, max: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in s.split_whitespace() {
+        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if c.text_width(&next, px) <= w || cur.is_empty() {
+            cur = next;
+        } else {
+            lines.push(std::mem::replace(&mut cur, word.to_string()));
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    if lines.len() > max {
+        let rest = lines[max - 1..].join(" ");
+        lines.truncate(max - 1);
+        lines.push(c.fit(&format!("{rest} …"), px, w));
+    }
+    lines.into_iter().map(|l| c.fit(&l, px, w)).collect()
 }
 
 // ---------------------------------------------------------------- settings
@@ -810,6 +1087,22 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
     let mut ry = y + 2.0;
     let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
 
+    let pages = [
+        (tr("General", "Chung"), Setting::Page(0)),
+        (tr("Look", "Giao diện"), Setting::Page(1)),
+        (tr("Screen", "Màn hình"), Setting::Page(2)),
+        (tr("Buttons", "Nút"), Setting::Page(3)),
+    ];
+    segments(c, cx, x + w / 2.0 + 150.0, ry + row_h / 2.0, 75.0, &pages, Setting::Page(cx.settings_page), a, hits);
+    ry += row_h + 6.0;
+
+    match cx.settings_page {
+        1 => return look_page(c, cx, (x, ry, w), a, hits),
+        2 => return rec_page(c, cx, (x, ry, w), a, hits),
+        3 => return buttons_page(c, cx, (x, ry, w), a, hits),
+        _ => {}
+    }
+
     label(c, tr("Language", "Ngôn ngữ"), ry);
     segments(c, cx, right, ry + row_h / 2.0, 62.0, &[("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))], Setting::Lang(vi), a, hits);
     ry += row_h;
@@ -819,6 +1112,12 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
     let sizes: Vec<(&str, Setting)> = sizes.iter().map(|(t, s)| (t.as_str(), *s)).collect();
     let chosen = SIZES.iter().position(|p| *p == cx.ui.0).unwrap_or(1);
     segments(c, cx, right, ry + row_h / 2.0, 48.0, &sizes, Setting::Size(chosen), a, hits);
+    ry += row_h;
+
+    // how the island opens and tabs switch: a click, or resting the cursor on it
+    label(c, tr("Open & switch tabs", "Mở bảng, đổi tab"), ry);
+    let modes = [(tr("Click", "Bấm"), Setting::HoverMode(false)), (tr("Hover", "Rê chuột"), Setting::HoverMode(true))];
+    segments(c, cx, right, ry + row_h / 2.0, 72.0, &modes, Setting::HoverMode(cx.hover_mode), a, hits);
     ry += row_h;
 
     label(c, tr("Position", "Vị trí"), ry);
@@ -841,20 +1140,14 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
         ry += row_h;
     }
 
-    label(c, tr("Eyes", "Mắt"), ry);
-    let names = crate::eyes::style_names();
-    let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
-    segments(c, cx, right, ry + row_h / 2.0, 60.0, &styles, Setting::EyeStyle(crate::eyes::style()), a, hits);
-    ry += row_h;
-
     label(c, tr("Version", "Phiên bản"), ry);
     let mid_v = ry + row_h / 2.0;
     match &cx.update {
         Some(v) => {
             let t = format!("{} v{v}", tr("Get", "Tải bản"));
             let bw = c.text_width(&t, 11.0) + 22.0;
-            let hov = cx.hover == Some(Hit::Update);
-            c.rrect(right - bw, mid_v - 11.0, bw, 22.0, 11.0, GREEN, a * if hov { 1.0 } else { 0.85 });
+            let hov = cx.hv(Hit::Update);
+            c.rrect(right - bw, mid_v - 11.0, bw, 22.0, 11.0, GREEN, a * mix(0.85, 1.0, hov));
             c.text(&t, right - bw / 2.0, mid_v, 11.0, 0.5, 0.5, BLACK, a);
             hits.add(right - bw, mid_v - 13.0, bw, 26.0, Hit::Update);
         }
@@ -863,7 +1156,250 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
             c.text(&t, right, mid_v, 11.5, 1.0, 0.5, WHITE, a * 0.55);
         }
     }
+}
+
+/// Settings, "Screen" page: recording (area, frame rate, the two sound sources with their
+/// volumes), then copying text off the screen.
+fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    let p = cx.rec.1;
+    let row_h = 25.0;
+    let right = x + w;
+    let label = |c: &mut Canvas, text: &str, ry: f32, al: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * al);
+
+    label(c, tr("Area", "Vùng quay"), ry, 0.8);
+    let areas = [(tr("Whole screen", "Cả màn hình"), Setting::RecRegion(false)), (tr("Pick a region", "Chọn vùng"), Setting::RecRegion(true))];
+    segments(c, cx, right, ry + row_h / 2.0, 86.0, &areas, Setting::RecRegion(p.region), a, hits);
     ry += row_h;
+
+    label(c, tr("Frame rate", "Khung hình"), ry, 0.8);
+    let names: Vec<String> = crate::record::FPS.iter().map(|f| format!("{f} fps")).collect();
+    let rates: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::RecFps(i))).collect();
+    segments(c, cx, right, ry + row_h / 2.0, 50.0, &rates, Setting::RecFps(p.fps), a, hits);
+    ry += row_h + 6.0;
+
+    // each sound source: a switch, then its volume
+    for (name, on, set, vol, mic) in [
+        (tr("Computer sound", "Tiếng máy"), p.sys, Setting::RecSys, p.sys_vol, false),
+        (tr("Microphone", "Mic"), p.mic, Setting::RecMic, p.mic_vol, true),
+    ] {
+        label(c, name, ry, 0.8);
+        switch(c, cx, right, ry + row_h / 2.0, on, set, a, hits);
+        ry += row_h;
+        let al = if on { 1.0 } else { 0.4 };
+        c.text(tr("Volume", "Âm lượng"), x + 14.0, ry + row_h / 2.0, 11.5, 0.0, 0.5, WHITE, a * 0.55 * al);
+        let (sx, sw) = (x + 96.0, w - 96.0 - 46.0);
+        slider(c, cx, sx, ry + row_h / 2.0, sw, vol, Hit::RecVol(mic), a * al, hits);
+        c.text(&pct(vol), right, ry + row_h / 2.0, 11.5, 1.0, 0.5, WHITE, a * 0.7 * al);
+        ry += row_h + 6.0;
+    }
+
+    // where videos go
+    label(c, tr("Saved to Videos\\mig", "Lưu vào Videos\\mig"), ry, 0.6);
+    let t = tr("Open folder", "Mở thư mục");
+    let bw = c.text_width(t, 11.0) + 24.0;
+    button_small(c, cx, t, right - bw, ry + row_h / 2.0 - 11.0, bw, Hit::RecFolder, a, hits);
+    ry += row_h + 6.0;
+
+    // copy text (OCR), on this PC: the bundled Tesseract keeps Vietnamese accents, Windows' own OCR does not
+    label(c, tr("Copy text", "Copy chữ"), ry, 0.8);
+    let keys = crate::keys::name(cx.hotkeys[crate::keys::HK_TEXT]);
+    c.text(&keys, right, ry + row_h / 2.0, 11.5, 1.0, 0.5, WHITE, a * 0.6);
+    ry += row_h;
+    let note = if cx.ocr_vi {
+        tr("Reads the text on screen, on this PC", "Đọc chữ trên màn hình, ngay trên máy")
+    } else {
+        tr("Windows' OCR has no Vietnamese: accents are dropped", "OCR của Windows chưa có tiếng Việt: chữ sẽ mất dấu")
+    };
+    c.text(note, x + 2.0, ry + 6.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
+}
+
+/// Controls-tab buttons by keys::CONTROLS id: icon (fallback letter) for the customize row.
+const CTRL_ICONS: [(char, &str); crate::keys::CONTROLS] = [
+    (IC_VOL, "V"),
+    (IC_SUN, "B"),
+    (IC_MIC, "M"),
+    (IC_MOON, "D"),
+    (IC_CAMERA, "S"),
+    (IC_RECORD, "R"),
+    (IC_TASKBAR, "T"),
+    (IC_TIMER, "P"),
+    (IC_OCR, "A"),
+];
+
+fn ctrl_name(id: u8) -> &'static str {
+    match id {
+        0 => tr("Volume", "Âm lượng"),
+        1 => tr("Brightness", "Độ sáng"),
+        2 => tr("Mute mic", "Tắt mic"),
+        3 => tr("Dark mode", "Chế độ tối"),
+        4 => tr("Screenshot", "Chụp màn hình"),
+        5 => tr("Record screen", "Quay màn hình"),
+        6 => tr("Top edge / taskbar", "Mép trên / taskbar"),
+        7 => "Pomodoro",
+        _ => tr("Copy text", "Copy chữ"),
+    }
+}
+
+/// Settings, "Buttons" page: the two hotkeys, what clicks on the closed island do, and which
+/// buttons the Controls tab shows.
+fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::keys;
+    let row_h = 23.0;
+    let right = x + w;
+    let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
+    let section = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + 7.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
+    // a rounded value on the right: `lit` while it waits for something
+    let chip = |c: &mut Canvas, hits: &mut Hits, text: &str, ry: f32, set: Setting, lit: bool, warn: bool| {
+        let mid = ry + row_h / 2.0;
+        let cw = (c.text_width(text, 11.0) + 26.0).max(110.0);
+        let hov = cx.hv(Hit::Set(set));
+        if lit {
+            c.rrect(right - cw, mid - 11.0, cw, 22.0, 11.0, crate::theme::BASE_ACCENT, a * 0.9);
+        } else {
+            c.rrect(right - cw, mid - 11.0, cw, 22.0, 11.0, WHITE, a * mix(0.1, 0.2, hov));
+        }
+        let col = if warn { RED } else if lit { BLACK } else { WHITE };
+        c.text(text, right - cw / 2.0, mid, 11.0, 0.5, 0.5, col, a * if lit { 1.0 } else { 0.85 });
+        hits.add(right - cw, mid - 13.0, cw, 26.0, Hit::Set(set));
+        cw
+    };
+
+    // ---- hotkeys
+    section(c, tr("HOTKEYS (FROM ANYWHERE)", "PHÍM TẮT (DÙNG Ở BẤT CỨ ĐÂU)"), ry);
+    ry += 16.0;
+    for (slot, name) in [(keys::HK_ASK, tr("Quick ask", "Hỏi nhanh")), (keys::HK_TEXT, tr("Copy text", "Copy chữ"))] {
+        label(c, name, ry);
+        let editing = cx.hk_edit == Some(slot);
+        let failed = cx.hk_fail == Some(slot);
+        let text = if editing {
+            tr("Press the keys…", "Nhấn tổ hợp phím…").to_string()
+        } else if failed {
+            tr("Taken by another app", "App khác đang dùng").to_string()
+        } else {
+            keys::name(cx.hotkeys[slot])
+        };
+        chip(c, hits, &text, ry, Setting::Hotkey(slot), editing, failed);
+        ry += row_h + 2.0;
+    }
+    let hint = if cx.hk_edit.is_some() {
+        tr("Ctrl / Alt / Win + a key, or an F-key · Esc: cancel · Delete: off", "Ctrl / Alt / Win + một phím, hoặc phím F · Esc: huỷ · Delete: tắt")
+    } else {
+        tr("Click a hotkey to change it", "Bấm vào phím tắt để đổi")
+    };
+    c.text(hint, right, ry + 4.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+    ry += 16.0;
+
+    // ---- clicks on the closed island
+    section(c, tr("CLICKS ON THE ISLAND", "BẤM VÀO ISLAND (KHI THU GỌN)"), ry);
+    ry += 16.0;
+    for g in 0..keys::GESTURES {
+        label(c, keys::gesture_name(g), ry);
+        let act = keys::action(g).name();
+        let text = format!("‹   {act}   ›");
+        let cw = chip(c, hits, &text, ry, Setting::Gesture(g, false), false, false);
+        // the left third of the chip goes back
+        hits.add(right - cw, ry + row_h / 2.0 - 13.0, cw / 3.0, 26.0, Hit::Set(Setting::Gesture(g, true)));
+        ry += row_h + 2.0;
+    }
+    // one click always opens the panel (keys::cycle_action keeps it so)
+    let openers = (0..keys::GESTURES).filter(|g| keys::action(*g) == keys::Action::Open).count();
+    let hint = if openers == 1 {
+        tr("One click must open the panel: set another to \"Open panel\" first", "Phải có một cú bấm mở bảng: đặt cú khác là \"Mở bảng\" trước")
+    } else {
+        tr("Click the box: next · its left end: back", "Bấm vào ô để đổi · bấm đầu trái để lùi")
+    };
+    c.text(hint, right, ry + 4.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+    ry += 18.0;
+
+    // ---- Controls tab buttons: tap to hide / show, drag to move
+    let (order, hidden, dragging) = cx.ctrls;
+    section(c, tr("CONTROLS TAB BUTTONS", "NÚT Ở TAB ĐIỀU KHIỂN"), ry);
+    let t = tr("Reset", "Mặc định");
+    let bw = c.text_width(t, 11.0) + 22.0;
+    button_small(c, cx, t, right - bw, ry - 4.0, bw, Hit::Set(Setting::ControlsReset), a, hits);
+    ry += 24.0;
+    let mid = ry + 15.0;
+    let n = keys::CONTROLS;
+    // as wide as fits: the row spans the page
+    let step = (w / n as f32).min(38.0);
+    let cw = step - 4.0;
+    for (i, id) in order.iter().enumerate() {
+        let dx = right - step / 2.0 - (n - 1 - i) as f32 * step;
+        let off = hidden & (1 << id) != 0;
+        let hit = Hit::CtrlChip(*id);
+        let held = dragging == Some(*id);
+        let bg = if held { 0.32 } else if cx.hover == Some(hit) { 0.2 } else if off { 0.05 } else { 0.12 };
+        c.rrect(dx - cw / 2.0, mid - 15.0, cw, 30.0, 10.0, WHITE, a * bg);
+        let (code, fb) = CTRL_ICONS[*id as usize];
+        ic(c, code, fb, dx, mid, 14.0, WHITE, a * if off { 0.3 } else { 0.9 });
+        if off {
+            c.poly(&[(dx - 10.0, mid + 8.5), (dx + 8.5, mid - 10.0), (dx + 10.0, mid - 8.5), (dx - 8.5, mid + 10.0)], WHITE, a * 0.55);
+        }
+        hits.add(dx - cw / 2.0 - 2.0, mid - 17.0, cw + 4.0, 34.0, hit);
+    }
+    let hint = match cx.hover {
+        Some(Hit::CtrlChip(id)) => ctrl_name(id).to_string(),
+        _ => tr("Tap to hide or show · drag to move", "Bấm để ẩn / hiện · kéo để đổi chỗ").to_string(),
+    };
+    c.text(&hint, right, mid + 26.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+}
+
+/// A small rounded text button.
+fn button_small(c: &mut Canvas, cx: &Ctx, label: &str, x: f32, y: f32, w: f32, hit: Hit, a: f32, hits: &mut Hits) {
+    let hov = cx.hv(hit);
+    c.rrect(x, y, w, 22.0, 11.0, WHITE, a * mix(0.1, 0.2, hov));
+    c.text(label, x + w / 2.0, y + 11.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
+    hits.add(x, y - 4.0, w, 30.0, hit);
+}
+
+/// Settings, "Look" page: theme, skin, eyes.
+fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::theme;
+    let row_h = 23.0;
+    let right = x + w;
+    let label = |c: &mut Canvas, text: &str, ry: f32| c.text(text, x + 2.0, ry + row_h / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.8);
+    // swatches show the real colors, so dodge the base colors the canvas would remap
+    let raw = |col: Rgb| if [theme::BASE_BG, theme::BASE_FG, theme::BASE_CARD, theme::BASE_ACCENT].contains(&col) {
+        [col[0], col[1], col[2] ^ 1]
+    } else {
+        col
+    };
+
+    label(c, tr("Theme", "Chủ đề"), ry);
+    c.text(theme::theme_names()[theme::theme()], x + 2.0, ry + row_h + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    let mid = ry + row_h / 2.0 + 6.0;
+    let n = theme::THEMES.len();
+    for (i, p) in theme::THEMES.iter().enumerate() {
+        let dx = right - 13.0 - (n - 1 - i) as f32 * 32.0;
+        let set = Setting::Theme(i);
+        if theme::theme() == i {
+            c.circle(dx, mid, 13.5, WHITE, a * 0.9);
+            c.circle(dx, mid, 11.5, BLACK, a);
+        } else if cx.hv(Hit::Set(set)) > 0.0 {
+            c.circle(dx, mid, 13.5, WHITE, a * 0.25 * cx.hv(Hit::Set(set)));
+        }
+        c.circle(dx, mid, 10.0, raw(p.bg), a);
+        c.circle(dx, mid, 10.0 - 1.0, raw(p.card), a * 0.6);
+        c.circle(dx, mid, 4.0, raw(p.accent), a);
+        hits.add(dx - 15.0, mid - 15.0, 30.0, 30.0, Hit::Set(set));
+    }
+    ry += row_h + 16.0;
+
+    label(c, tr("Shape", "Kiểu dáng"), ry);
+    let names = theme::skin_names();
+    let skins: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::Skin(i))).collect();
+    segments(c, cx, right, ry + row_h / 2.0, 58.0, &skins, Setting::Skin(theme::skin()), a, hits);
+    ry += row_h;
+    if cx.taskbar {
+        c.text(tr("Shapes apply at the top edge", "Kiểu dáng chỉ dùng khi ở mép trên"), right, ry + 6.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
+    }
+    ry += 14.0;
+
+    label(c, tr("Eyes", "Mắt"), ry);
+    let names = crate::eyes::style_names();
+    let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
+    segments(c, cx, right, ry + row_h / 2.0, 52.0, &styles, Setting::EyeStyle(crate::eyes::style()), a, hits);
+    ry += row_h + 4.0;
 
     label(c, tr("Eye color", "Màu mắt"), ry);
     let mid = ry + row_h / 2.0;
@@ -874,12 +1410,52 @@ fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
         if crate::eyes::color() == i {
             c.circle(dx, mid, 11.5, WHITE, a * 0.9);
             c.circle(dx, mid, 9.5, BLACK, a);
-        } else if cx.hover == Some(Hit::Set(set)) {
-            c.circle(dx, mid, 11.5, WHITE, a * 0.25);
+        } else if cx.hv(Hit::Set(set)) > 0.0 {
+            c.circle(dx, mid, 11.5, WHITE, a * 0.25 * cx.hv(Hit::Set(set)));
         }
-        c.circle(dx, mid, 8.0, *col, a);
+        c.circle(dx, mid, 8.0, crate::theme::eye_color(*col), a);
         hits.add(dx - 14.0, mid - 14.0, 28.0, 28.0, Hit::Set(set));
     }
+    ry += row_h + 4.0;
+
+    // how fast a blink is, how often, how quickly they follow the cursor
+    let rows = [tr("Blink speed", "Tốc độ chớp"), tr("Blinks", "Hay chớp"), tr("Follow cursor", "Nhìn theo chuột")];
+    for (which, name) in rows.iter().enumerate() {
+        label(c, name, ry);
+        let names = crate::eyes::speed_names(which);
+        let items: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeSpeed(which, i))).collect();
+        let now = Setting::EyeSpeed(which, crate::eyes::speed(which));
+        segments(c, cx, right, ry + row_h / 2.0, 56.0, &items, now, a, hits);
+        ry += row_h + 4.0;
+    }
+    ry += 6.0;
+
+    // the tab bar: tap a button to hide / show it, drag it to move it
+    let (order, hidden, dragging) = cx.tabs;
+    label(c, tr("Tab bar", "Thanh tab"), ry);
+    let mid = ry + row_h / 2.0;
+    let cw = 38.0;
+    for (i, g) in order.iter().enumerate() {
+        let dx = right - cw / 2.0 - (GROUPS - 1 - i) as f32 * (cw + 4.0);
+        let off = hidden & (1 << g) != 0;
+        let hit = Hit::TabChip(*g);
+        let held = dragging == Some(*g);
+        let bg = if held { 0.32 } else if cx.hover == Some(hit) { 0.2 } else if off { 0.05 } else { 0.12 };
+        c.rrect(dx - cw / 2.0, mid - 15.0, cw, 30.0, 10.0, WHITE, a * bg);
+        let (code, fb) = G_ICONS[*g as usize];
+        ic(c, code, fb, dx, mid, 15.0, WHITE, a * if off { 0.3 } else { 0.9 });
+        if off {
+            // struck through: hidden from the bar
+            c.poly(&[(dx - 11.0, mid + 9.5), (dx + 9.5, mid - 11.0), (dx + 11.0, mid - 9.5), (dx - 9.5, mid + 11.0)], WHITE, a * 0.55);
+        }
+        hits.add(dx - cw / 2.0 - 2.0, mid - 17.0, cw + 4.0, 34.0, hit);
+    }
+    // name of the button under the cursor, else how it works
+    let hint = match cx.hover {
+        Some(Hit::TabChip(g)) => group_name(g).to_string(),
+        _ => tr("Tap to hide or show · drag to move", "Bấm để ẩn / hiện · kéo để đổi chỗ").to_string(),
+    };
+    c.text(&hint, right, ry + row_h + 12.0, 10.5, 1.0, 0.5, WHITE, a * 0.45);
 }
 
 /// A row of choices ending at `right`, each `seg_w` wide; `chosen` is filled.
@@ -893,8 +1469,8 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
         let on = *set == chosen;
         if on {
             c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.92);
-        } else if cx.hover == Some(Hit::Set(*set)) {
-            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.14);
+        } else if cx.hv(Hit::Set(*set)) > 0.0 {
+            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.14 * cx.hv(Hit::Set(*set)));
         }
         let t = c.fit(text, 11.0, seg_w - 8.0);
         c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
@@ -908,11 +1484,11 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
 fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting, a: f32, hits: &mut Hits) {
     let (w, h) = (38.0, 22.0);
     let x0 = right - w;
-    let hov = cx.hover == Some(Hit::Set(set));
+    let hov = cx.hv(Hit::Set(set));
     if on {
         c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a);
     } else {
-        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * if hov { 0.28 } else { 0.18 });
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * mix(0.18, 0.28, hov));
     }
     let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
     c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
@@ -929,12 +1505,29 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let col = if on { crate::TIMER_FOCUS } else { WHITE };
     ic(c, crate::remind::IC_ALARM, "A", x + 9.0, mid, 15.0, col, a * if on { 1.0 } else { 0.5 });
     c.text(tr("Alarm", "Báo thức"), x + 26.0, mid - 7.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
-    c.text(crate::remind::alarm_label(), x + 26.0, mid + 8.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    // the alarm's name: click to rename it, Enter to keep
+    let (name, typing) = &cx.alarm_name;
+    let nx = x + 26.0;
+    let room = right - 38.0 - 14.0 - 22.0 - 52.0 - 22.0 - nx - 8.0;
+    let shown = if *typing { name.clone() } else { c.fit(name, 11.0, room) };
+    let nw = c.text_width(&shown, 11.0);
+    let hov = cx.hv(Hit::AlarmLabel);
+    if *typing || hov > 0.0 {
+        c.rrect(nx - 4.0, mid + 1.0, (nw + 8.0).max(40.0).min(room + 8.0), 15.0, 5.0, WHITE, a * if *typing { 0.14 } else { 0.08 * hov });
+    }
+    c.text(&shown, nx, mid + 8.0, 11.0, 0.0, 0.5, WHITE, a * if *typing { 0.95 } else { 0.5 });
+    if *typing {
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if blink {
+            c.rrect(nx + nw + 1.5, mid + 2.5, 1.4, 11.0, 0.7, WHITE, a * 0.9);
+        }
+    }
+    hits.add(nx - 4.0, mid - 14.0, room + 8.0, 30.0, Hit::AlarmLabel);
     toggle(c, cx, right, mid, on, Hit::AlarmToggle, a, hits);
     let tx = right - 38.0 - 14.0 - 22.0 - 52.0 - 22.0;
     for (up, bx) in [(false, tx + 11.0), (true, tx + 22.0 + 52.0 + 11.0)] {
-        let hov = cx.hover == Some(Hit::AlarmStep(up));
-        c.circle(bx, mid, 11.0, WHITE, a * if hov { 0.24 } else { 0.12 });
+        let hov = cx.hv(Hit::AlarmStep(up));
+        c.circle(bx, mid, 11.0, WHITE, a * mix(0.12, 0.24, hov));
         // minus / plus drawn as bars
         c.rrect(bx - 5.0, mid - 1.0, 10.0, 2.0, 1.0, WHITE, a);
         if up {
@@ -958,8 +1551,8 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         let t = if *m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m}'") };
         if chosen {
             c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92);
-        } else if cx.hover == Some(Hit::Break(*m)) {
-            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.14);
+        } else if cx.hv(Hit::Break(*m)) > 0.0 {
+            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.14 * cx.hv(Hit::Break(*m)));
         }
         c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if chosen { BLACK } else { WHITE }, a * if chosen { 1.0 } else { 0.75 });
         hits.add(sx, mid - 13.0, seg_w, 26.0, Hit::Break(*m));
@@ -969,8 +1562,8 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     // the to-do box
     let (text, focus) = cx.todo;
     let (fh, fy) = (32.0, y + 76.0);
-    let hov = cx.hover == Some(Hit::TodoField);
-    c.rrect(x, fy, w, fh, fh / 2.0, WHITE, a * if focus { 0.16 } else if hov { 0.12 } else { 0.08 });
+    let hov = cx.hv(Hit::TodoField);
+    c.rrect(x, fy, w, fh, fh / 2.0, WHITE, a * if focus { 0.16 } else { mix(0.08, 0.12, hov) });
     let tx = x + 16.0;
     if text.is_empty() && !focus {
         c.text(tr("Add a to-do, then Enter", "Thêm việc cần làm rồi Enter"), tx, fy + fh / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.45);
@@ -1004,8 +1597,8 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         let ry = top + k as f32 * row;
         let mid = ry + row / 2.0;
         let hov = matches!(cx.hover, Some(Hit::TodoToggle(j)) | Some(Hit::TodoDel(j)) if j == i);
-        if hov {
-            c.rrect(x - 4.0, ry + 1.0, w + 8.0, row - 2.0, 8.0, WHITE, a * 0.06);
+        if hov || cx.hv(Hit::TodoToggle(i)) > 0.0 {
+            c.rrect(x - 4.0, ry + 1.0, w + 8.0, row - 2.0, 8.0, WHITE, a * 0.06 * cx.hv(Hit::TodoToggle(i)).max(cx.hv(Hit::TodoDel(i))));
         }
         // the tick circle
         if t.done {
@@ -1042,11 +1635,11 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
 fn toggle(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32, hits: &mut Hits) {
     let (w, h) = (38.0, 22.0);
     let x0 = right - w;
-    let hov = cx.hover == Some(hit);
+    let hov = cx.hv(hit);
     if on {
         c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a);
     } else {
-        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * if hov { 0.28 } else { 0.18 });
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * mix(0.18, 0.28, hov));
     }
     let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
     c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);

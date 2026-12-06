@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Gửi lên máy tính</string>
+
+    <string name="pair_title">Ghép với máy tính</string>
+    <string name="pair_steps">Trên máy tính: mở island, vào tab Điện thoại, bấm Bật, rồi quét mã QR hiện ra.\n\nĐiện thoại và máy tính phải chung mạng Wi-Fi.</string>
+    <string name="step1">Trên máy tính, mở island và vào tab Điện thoại</string>
+    <string name="step2">Bấm Bật: mã QR sẽ hiện ra</string>
+    <string name="step3">Quét mã ở đây một lần, mig sẽ nhớ máy</string>
+    <string name="same_wifi">Điện thoại và máy tính phải chung mạng Wi-Fi</string>
+    <string name="scan">Quét mã QR</string>
+    <string name="scan_prompt">Hướng camera vào mã QR trên island</string>
+    <string name="enter_addr">Nhập địa chỉ bằng tay</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Huỷ</string>
+    <string name="close">Đóng</string>
+    <string name="bad_qr">Đây không phải mã QR của mig. Hãy quét mã ở tab Điện thoại của island.</string>
+    <string name="key_changed">Máy tính đã đổi mã. Hãy quét lại mã QR.</string>
+
+    <string name="cant_reach">Không tới được máy tính</string>
+    <string name="cant_reach_hint">Remote điện thoại trên island đã bật chưa, và điện thoại có chung Wi-Fi với máy không?</string>
+    <string name="retry">Thử lại</string>
+    <string name="rescan">Quét lại</string>
+
+    <string name="downloading">Đang tải %1$s</string>
+    <string name="need_storage">mig cần quyền bộ nhớ để lưu file tải về</string>
+
+    <string name="sending_title">Gửi lên máy tính</string>
+    <string name="sending">Đang gửi %1$d / %2$d</string>
+    <string name="sent">Đã gửi ✓ (%1$d)</string>
+    <string name="send_failed">Không gửi được. Máy tính có đang bật và chung Wi-Fi không?</string>
+    <string name="too_big">File quá lớn (tối đa 4 GB)</string>
+    <string name="not_paired">mig chưa ghép với máy tính nào.</string>
+    <string name="open_app">Mở mig</string>
+    <string name="nothing_to_send">Không có gì để gửi.</string>
+    <string name="finding">Đang tìm máy tính…</string>
+    <string name="finding_hint">Máy tính có thể vừa đổi địa chỉ trong Wi-Fi, mig đang tìm lại.</string>
+    <string name="found_again">Đã tìm lại máy tính (%1$s)</string>
+    <string name="copy_title">Chép vào máy tính</string>
+    <string name="copied">Đã chép vào clipboard máy ✓</string>
+    <string name="waiting_ok">Chờ máy tính bấm Nhận…</string>
+    <string name="declined">Máy tính đã từ chối.</string>
+
+    <string name="update_title">Có bản mig mới: %1$s</string>
+    <string name="update_text">Cập nhật để có tính năng mới và bản sửa lỗi.</string>
+    <string name="update_now">Cập nhật</string>
+    <string name="later">Để sau</string>
+</resources>

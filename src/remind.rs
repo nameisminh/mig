@@ -1,5 +1,5 @@
-//! Reminders: a daily alarm (23:00 "brush your teeth" out of the box), a break reminder
-//! every so many minutes of use, and a short to-do list. All kept in the registry.
+//! Reminders: a daily alarm (off out of the box; its time and name are the user's), a break
+//! reminder every so many minutes of use, and a short to-do list. All kept in the settings file.
 
 use crate::reg;
 
@@ -15,7 +15,6 @@ pub const MAX_TODOS: usize = 30;
 pub const IC_ALARM: char = '\u{E823}';
 pub const IC_EYE: char = '\u{E7B3}';
 pub const IC_UPDATE: char = '\u{E896}';
-pub const IC_TODO: char = '\u{E762}';
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Todo {
@@ -23,10 +22,10 @@ pub struct Todo {
     pub done: bool,
 }
 
-/// The alarm: on, and minutes after midnight. Default: on, 23:00.
+/// The alarm: on, and minutes after midnight. Default: off, 07:00.
 pub fn alarm() -> (bool, u32) {
-    let on = reg::get_bool("AlarmOn", true);
-    let at = reg::get_dword(reg::SETTINGS, "AlarmTime").unwrap_or(23 * 60) % (24 * 60);
+    let on = reg::get_bool("AlarmOn", false);
+    let at = reg::get_dword(reg::SETTINGS, "AlarmTime").unwrap_or(7 * 60) % (24 * 60);
     (on, at)
 }
 
@@ -66,8 +65,15 @@ pub fn save_todos(list: &[Todo]) {
     reg::set_string("Todos", &s.join("\n"));
 }
 
-pub fn alarm_label() -> &'static str {
-    crate::i18n::tr("Brush your teeth", "Đánh răng")
+/// What the alarm is for, as the user named it (click the name on the reminders tab to change it).
+pub fn alarm_label() -> String {
+    reg::get_string("AlarmLabel")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::i18n::tr("Alarm", "Báo thức").into())
+}
+
+pub fn save_alarm_label(s: &str) {
+    reg::set_string("AlarmLabel", s.trim());
 }
 
 pub fn stop_hint() -> &'static str {
@@ -91,20 +97,42 @@ pub fn hhmm(minutes: u32) -> String {
     format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60)
 }
 
-/// Start (looping) or stop the alarm sound.
+/// When the next soft chime of the ringing alarm is due (None: not ringing).
+static NEXT_CHIME: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// A gentle alarm: one soft chime every few seconds, not a loud loop.
+const CHIME_EVERY: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Start or stop the alarm sound.
 pub fn ring(on: bool) {
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT};
+    *NEXT_CHIME.lock().unwrap() = on.then(std::time::Instant::now);
+    if on {
+        ring_tick();
+    } else {
+        unsafe {
+            let _ = windows::Win32::Media::Audio::PlaySoundW(windows::core::PCWSTR::null(), None, Default::default());
+        }
+    }
+}
+
+/// While ringing: play the next chime when it is due. Call it every frame or so.
+pub fn ring_tick() {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
     use windows::core::HSTRING;
+    let mut next = NEXT_CHIME.lock().unwrap();
+    let now = std::time::Instant::now();
+    if !next.is_some_and(|t| now >= t) {
+        return;
+    }
+    *next = Some(now + CHIME_EVERY);
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     unsafe {
-        if on {
-            let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-            let file = HSTRING::from(format!("{windir}\\Media\\Alarm01.wav"));
-            if !PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT).as_bool() {
-                // no alarm sound on this machine: the system's notification sound once
-                let _ = PlaySoundW(&HSTRING::from("SystemNotification"), None, windows::Win32::Media::Audio::SND_ALIAS | SND_ASYNC);
-            }
-        } else {
-            let _ = PlaySoundW(windows::core::PCWSTR::null(), None, Default::default());
+        // the softest of the built-in sounds first
+        let played = ["Windows Notify Calendar.wav", "chimes.wav", "Windows Notify System Generic.wav"].iter().any(|f| {
+            let file = HSTRING::from(format!("{windir}\\Media\\{f}"));
+            PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT).as_bool()
+        });
+        if !played {
+            let _ = PlaySoundW(&HSTRING::from("SystemNotification"), None, SND_ALIAS | SND_ASYNC);
         }
     }
 }

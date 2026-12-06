@@ -11,19 +11,25 @@ mod controls;
 mod draw;
 mod eyes;
 mod events;
+mod guard;
 mod i18n;
 mod input;
+mod keys;
 mod lyrics;
 mod monitors;
 mod net;
 mod notify;
+mod ocr;
 mod panel;
+mod record;
 mod reg;
 mod remind;
 mod remote;
+mod select;
 mod shelf;
 mod sys;
 mod taskbar;
+mod theme;
 mod tray;
 mod update;
 mod weather;
@@ -35,7 +41,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use draw::{BLACK, Canvas, Rgb, WHITE};
-use eyes::{Eyes, Mood, BLINK};
+use eyes::{Eyes, Mood};
 use events::Event;
 use i18n::tr;
 use panel::{Hit, Hits};
@@ -45,7 +51,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
     BitBlt, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, SRCCOPY,
-    MONITORINFO, MonitorFromWindow, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
+    MONITORINFO, MonitorFromRect, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
@@ -65,9 +71,11 @@ use windows::core::{HSTRING, w};
 // Window canvas (logical px) big enough for the largest state.
 const WIN_W: f32 = 390.0;
 const WIN_H: f32 = 400.0; // room for the open square floating above the taskbar
+const LYRIC_ROLL: f32 = 0.45; // seconds a lyric line takes to roll into place
 const FLOAT_GAP: f32 = 10.0; // taskbar mode: space between a floating card and the taskbar
 const CARD_RADIUS: f32 = 22.0; // taskbar mode: corners of floating cards
 const TOP: f32 = 0.0; // top edge mode: the island hangs from the screen edge as a notch
+const SKIN_GAP: f32 = 7.0; // "floating" skin: the island sits this far below the edge
 
 const PILL_H: f32 = 34.0;
 const PILL_IDLE_W: f32 = 120.0;
@@ -89,9 +97,11 @@ const PILL_LINE_MAX: f32 = 360.0;
 const FOCUS: Duration = Duration::from_secs(25 * 60);
 const BREAK: Duration = Duration::from_secs(5 * 60);
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
-const SQUARE: (f32, f32) = (340.0, 330.0);
+const SQUARE: (f32, f32) = (340.0, 358.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
+/// on battery / Battery saver: animation frames at least this far apart (~60 fps)
+const SAVER_FRAME_US: u64 = 15_500;
 
 
 const GREEN: Rgb = [120, 220, 140];
@@ -99,6 +109,10 @@ const CARD_BG: Rgb = [22, 22, 26]; // taskbar mode: floating cards, a touch ligh
 const MIC_ORANGE: Rgb = [255, 159, 10];
 const CAM_GREEN: Rgb = [48, 209, 88];
 const RED: Rgb = [255, 69, 58];
+/// the phone (its questions on the island)
+const BLUE: Rgb = [10, 132, 255];
+/// Segoe "video" icon
+const IC_VIDEO: char = '\u{E714}';
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DEVICECHANGE: u32 = 0x0219;
@@ -134,6 +148,10 @@ enum Act {
     Info { icon: char, label: String, state: String, on: bool },
     /// the daily alarm, ringing until clicked
     Alarm { label: String, time: String },
+    /// a screen recording is running: seconds so far (click to stop)
+    Rec { secs: u64 },
+    /// the phone wants to send files: Accept / Decline (remote::answer)
+    Offer { id: u32, name: String, count: usize, size: u64 },
 }
 
 impl Act {
@@ -145,7 +163,9 @@ impl Act {
             Act::Key { .. } => (250.0, 40.0),
             Act::Notif { .. } => (370.0, 76.0),
             Act::Info { .. } => (290.0, 40.0),
-            Act::Alarm { .. } => (330.0, 44.0),
+            Act::Alarm { .. } => (370.0, 44.0),
+            Act::Rec { .. } => (250.0, 40.0),
+            Act::Offer { .. } => (370.0, 44.0), // WIN_W is 390
         }
     }
     fn duration(&self) -> Duration {
@@ -153,6 +173,8 @@ impl Act {
             Act::Volume { .. } => 1600,
             Act::Notif { .. } => 4500,
             Act::Alarm { .. } => remind::RING_SECS * 1000,
+            Act::Rec { .. } => 24 * 3600 * 1000,
+            Act::Offer { .. } => remote::OFFER_SECS * 1000,
             _ => 2200,
         })
     }
@@ -165,6 +187,8 @@ impl Act {
             Act::Notif { .. } => 4,
             Act::Info { .. } => 5,
             Act::Alarm { .. } => 6,
+            Act::Rec { .. } => 7,
+            Act::Offer { .. } => 8,
         }
     }
 }
@@ -248,16 +272,28 @@ struct App {
     switch: Option<bool>, // mode switch in progress: Some(taskbar?) until it has slid out
     nudge: Spring, // taskbar mode: sideways shift (logical px) that keeps a wide activity off the taskbar buttons
     nudge_px: i32, // the shift applied to the window, physical px
+    /// Where the window starts inside the canvas (physical px): present() trims the window to
+    /// what is drawn, so screenshot tools (ShareX) snap to the island, not a big clear box.
+    crop: std::cell::Cell<(i32, i32)>,
     home: (i32, i32), // window position place() picked, before the shift
     mon_rect: RECT,
     tb_color: Option<Rgb>, // taskbar mode: the taskbar color the island blends into
     tb_light: bool,        // ... and it is a light one: dark content, floating panel card
+    tb_clear: bool,        // ... or a see-through one (TranslucentTB): the wallpaper shows, so the panel floats
     tb_sampled: Instant,
     ui_scale: f32, // size setting: 1.0 .. 1.5 on top of the display scale
     minimal: bool, // minimal notch: only the eyes while idle
     drag_lock: bool, // the island can't be dragged sideways (pull-down to open still works)
+    settings_page: u8, // settings: 0 = general, 1 = look
+    tab_order: [u8; panel::GROUPS], // tab-bar groups in the user's order
+    tab_hidden: u8, // hidden groups, a bit each
+    chip_drag: Option<(Hit, f32, bool)>, // settings: dragging a tab / Controls chip (chip, start x, moved)
+    ctrl_order: [u8; keys::CONTROLS],   // Controls tab buttons in the user's order
+    ctrl_hidden: u16,                   // hidden Controls buttons, a bit each
+    hk_edit: Option<usize>,             // settings: the hotkey slot waiting for a new key press
+    hk_fail: Option<(usize, Instant)>,  // a hotkey another app holds: shown for a moment
+    last_page: [u8; panel::GROUPS], // the page last shown in each group
     line_w: Option<f32>, // pill width that fits the current lyric line
-    tab_hover: Option<(u8, Instant)>, // cursor resting on a tab icon since: switches to it
     alarm: (bool, u32), // daily alarm: on, minutes after midnight
     alarm_fired: (u16, u16, u16), // the day it last rang
     ringing: bool, // the alarm sound is playing
@@ -265,6 +301,9 @@ struct App {
     break_since: Instant, // last break (or reminder)
     todos: Vec<remind::Todo>,
     todo_text: String, // the to-do being typed
+    alarm_text: String, // the alarm's new name being typed
+    hover_fx: Vec<(Hit, f32)>, // hover highlights fading in / out, 0..1
+    label_edit: bool,   // typing goes to the alarm's name
     capture: bool, // shown in screenshots, recordings and screen sharing (off: excluded)
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
@@ -273,9 +312,19 @@ struct App {
     happy_until: Instant, // smiling eyes after an activity
     eye_mood: Mood,
     eye_charging: bool,
-    hover_since: Option<Instant>, // cursor resting on the closed island since
-    ctrl_on: bool,                // showing media buttons on the closed island
+    ctrl_on: bool, // media buttons on the closed island: off (hovering shows nothing, clicking opens)
+    rec_prefs: record::Prefs, // screen recording settings
+    pick_mon: RECT,           // the monitor a region is being picked on
+    ocr_vi: bool,             // copy text: Windows reads Vietnamese (no OCR pack for it today)
+    rec_at: Option<(Instant, Option<(i32, i32, i32, i32)>)>, // a recording about to start, and its area
+    hover_mode: bool, // settings: open the island and switch tabs by hovering (off: by clicking)
+    hover_since: Option<Instant>, // hover mode: cursor resting on the closed island since
+    hover_opened: bool, // hover mode: opened by hovering, not clicked since: folds back when left
+    hover_left: Option<Instant>, // ... the cursor off it since
+    tab_hover: Option<(u8, Instant)>, // hover mode: cursor resting on a tab icon since
     tb_line: Option<String>,      // taskbar mode while playing: lyric line or title
+    lyr_at: (usize, String, Instant), // the lyric line shown (index, text) and when it came in
+    lyr_old: String,                  // the line before it, rolling away
     timer: Option<(Instant, Duration, bool)>, // Pomodoro: ends at, length, focus round
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
@@ -283,7 +332,6 @@ struct App {
     pulled: bool,                      // the island was just pulled open: ignore that release
     wheel_acc: i32,                    // Shift+wheel: delta collected toward one track skip
     wheel_vol: Option<(f32, Instant)>, // volume set by the wheel, and when
-    pill_hover: bool, // taskbar mode: cursor on the closed island (taskbar-button highlight)
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
     fs_checked: Instant,
@@ -319,7 +367,8 @@ impl App {
             // and float above the taskbar
             ((WIN_W - w) / 2.0, self.pill_bottom() - self.lift.pos - h + self.drop.pos, w, h)
         } else {
-            ((WIN_W - w) / 2.0, TOP - self.drop.pos, w, h)
+            let gap = if theme::skin() == theme::SKIN_FLOAT { SKIN_GAP } else { 0.0 };
+            ((WIN_W - w) / 2.0, TOP + gap - self.drop.pos, w, h)
         }
     }
 
@@ -357,6 +406,14 @@ impl App {
         };
         self.press = Some((r.hit, m));
         self.press_at = Instant::now();
+        // a click inside an island opened by hovering keeps it open after the cursor leaves
+        if self.open {
+            self.hover_opened = false;
+        }
+        if matches!(r.hit, Hit::TabChip(_) | Hit::CtrlChip(_)) {
+            self.chip_drag = Some((r.hit, m.0, false));
+            unsafe { SetCapture(self.hwnd) };
+        }
         if r.hit.is_slider() {
             self.dragging = Some(r.hit);
             unsafe {
@@ -379,6 +436,14 @@ impl App {
             }
             Hit::Bright => controls::set_brightness(v),
             Hit::Seek => self.seek_drag = Some(v),
+            Hit::RecVol(mic) => {
+                if mic {
+                    self.rec_prefs.mic_vol = v;
+                } else {
+                    self.rec_prefs.sys_vol = v;
+                }
+                record::set_volumes(&self.rec_prefs);
+            }
             _ => {}
         }
         self.dirty = true;
@@ -405,6 +470,19 @@ impl App {
             return;
         }
         self.ask_focus = false;
+        // waiting for a new hotkey ends with the focus: the hotkeys work again
+        if self.hk_edit.take().is_some() {
+            for s in 0..keys::HOTKEYS {
+                let hk = keys::hotkey(s);
+                if !keys::register(self.hwnd, s, hk) {
+                    events::log(&format!("hotkey: {} is taken by another app", keys::name(hk)));
+                }
+            }
+        }
+        // renaming the alarm ends with the focus: keep what was typed (empty keeps the old name)
+        if std::mem::take(&mut self.label_edit) && !self.alarm_text.trim().is_empty() {
+            remind::save_alarm_label(&self.alarm_text);
+        }
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
@@ -414,7 +492,7 @@ impl App {
 
     /// A typed character for the Ask box.
     fn on_char(&mut self, ch: u32) {
-        if !self.ask_focus {
+        if !self.ask_focus || self.hk_edit.is_some() {
             return;
         }
         match ch {
@@ -422,9 +500,17 @@ impl App {
                 self.field().pop();
             }
             0x0D => {
-                if self.tab == panel::T_TODO { self.todo_submit() } else { self.ask_submit() }
+                if self.label_edit {
+                    self.ask_blur(); // saves the alarm's new name
+                } else if self.tab == panel::T_TODO {
+                    self.todo_submit()
+                } else {
+                    self.ask_submit()
+                }
             }
             0x1B => {
+                // Esc while renaming the alarm: keep the old name
+                self.label_edit = false;
                 self.field().clear();
                 self.ask_answer.clear();
                 self.ask_blur();
@@ -453,7 +539,7 @@ impl App {
         let info = self.info.lock().unwrap().clone();
         match ask::reply(&self.ask_text, &info.clock, info.ymd) {
             ask::Reply::Text(t) => self.ask_answer = t,
-            ask::Reply::Pending => self.ask_answer = tr("Looking up rates…", "Đang lấy tỷ giá…").into(),
+            ask::Reply::Pending(wait) => self.ask_answer = wait.into(),
             ask::Reply::Web => {
                 ask::search_web(&self.ask_text);
                 self.ask_answer = tr("Opened a web search", "Đã mở tìm kiếm trên trình duyệt").into();
@@ -516,12 +602,44 @@ impl App {
             self.slide(m);
             return;
         }
+        // dragging a chip in settings (tab bar or Controls buttons): it swaps places with the
+        // chip of its row it is moved onto
+        if let Some((chip, x0, moved)) = self.chip_drag {
+            if !moved && (m.0 - x0).abs() < 6.0 {
+                return;
+            }
+            self.chip_drag = Some((chip, x0, true));
+            let over = self.hits.0.iter().find_map(|r| {
+                let same_row = std::mem::discriminant(&r.hit) == std::mem::discriminant(&chip);
+                (same_row && r.hit != chip && m.0 >= r.x && m.0 < r.x + r.w && (m.1 - (r.y + r.h / 2.0)).abs() < 40.0).then_some(r.hit)
+            });
+            let swap = |order: &mut [u8], a: u8, b: u8| {
+                if let (Some(i), Some(j)) = (order.iter().position(|x| *x == a), order.iter().position(|x| *x == b)) {
+                    order.swap(i, j);
+                }
+            };
+            match (chip, over) {
+                (Hit::TabChip(g), Some(Hit::TabChip(o))) => swap(&mut self.tab_order, g, o),
+                (Hit::CtrlChip(g), Some(Hit::CtrlChip(o))) => swap(&mut self.ctrl_order, g, o),
+                _ => {}
+            }
+            return;
+        }
         // pressing on a shelf file and moving starts dragging it out of the island
         if let Some((Hit::Shelf(id), p)) = self.press {
             if (m.0 - p.0).abs() + (m.1 - p.1).abs() > 6.0 && sys::left_down() {
                 self.press = None;
                 if let Some(item) = shelf::get(id) {
                     shelf::drag_out(&item.path);
+                }
+            }
+        }
+        // ... and on a clipboard row: it goes on the clipboard and is dragged out from there
+        if let Some((Hit::Clip(i), p)) = self.press {
+            if (m.0 - p.0).abs() + (m.1 - p.1).abs() > 6.0 && sys::left_down() {
+                self.press = None;
+                if self.copy_clip(i) {
+                    shelf::drag_clipboard();
                 }
             }
         }
@@ -540,6 +658,28 @@ impl App {
                 return; // a drag, not a click: don't open
             }
         }
+        if let Some((chip, _, moved)) = self.chip_drag.take() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            match chip {
+                Hit::TabChip(_) if moved => save_tab_order(&self.tab_order),
+                Hit::TabChip(g) => {
+                    // a tap hides or shows that tab
+                    self.tab_hidden ^= 1 << g;
+                    reg::set_dword(reg::SETTINGS, "TabHidden", self.tab_hidden as u32);
+                }
+                Hit::CtrlChip(_) if moved => keys::save_control_order(&self.ctrl_order),
+                Hit::CtrlChip(g) => {
+                    self.ctrl_hidden ^= 1 << g;
+                    keys::save_control_hidden(self.ctrl_hidden);
+                }
+                _ => {}
+            }
+            self.press = None;
+            self.dirty = true;
+            return;
+        }
         if let Some(d) = self.dragging.take() {
             unsafe {
                 let _ = ReleaseCapture();
@@ -551,6 +691,9 @@ impl App {
                     let _ = self.cmd.send(MediaCmd::Seek(v as f64 * dur));
                 }
             }
+            if let Hit::RecVol(_) = d {
+                record::save(&self.rec_prefs);
+            }
             self.vol_drag = None;
             self.press = None;
             return;
@@ -560,6 +703,20 @@ impl App {
         self.dirty = true;
         if !self.open {
             if !self.contains(m, 0.0) {
+                return;
+            }
+            // the phone's question: only its two buttons do anything
+            if let Some((Act::Offer { id, .. }, _)) = &self.act {
+                let id = *id;
+                if let Some(Hit::Offer(yes)) = self.hovered().filter(|h| pressed == Some(*h)) {
+                    remote::answer(id, yes);
+                    self.act = None;
+                }
+                return;
+            }
+            // a click on the island while recording stops the recording
+            if matches!(self.act, Some((Act::Rec { .. }, _))) {
+                record::stop();
                 return;
             }
             // a click on the ringing alarm stops it
@@ -578,8 +735,7 @@ impl App {
                 audio::send(audio::Cmd::ToggleMicMute);
                 return;
             }
-            self.open = true;
-            self.act = None;
+            self.island_action(keys::action(keys::CLICK));
             return;
         }
         let hit = self.hovered();
@@ -595,6 +751,14 @@ impl App {
                 self.tab = t;
                 self.slider = None;
             }
+            Hit::Group(g) => self.go_group(g),
+            Hit::TabChip(_) | Hit::CtrlChip(_) => {}
+            Hit::Skip(ahead) => {
+                if let Some(m) = self.info.lock().unwrap().media.as_ref().filter(|m| m.duration > 0.0) {
+                    let to = (m.position_now() + if ahead { 10.0 } else { -10.0 }).clamp(0.0, m.duration - 1.0);
+                    let _ = self.cmd.send(MediaCmd::Seek(to));
+                }
+            }
             Hit::Dock => self.set_taskbar(!self.taskbar),
             Hit::Set(s) => self.apply_setting(s),
             Hit::ShelfClear => {
@@ -604,7 +768,15 @@ impl App {
             }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
-            Hit::TodoField => self.ask_focus_on(),
+            Hit::TodoField => {
+                self.label_edit = false;
+                self.ask_focus_on();
+            }
+            Hit::AlarmLabel => {
+                self.alarm_text = remind::alarm_label();
+                self.label_edit = true;
+                self.ask_focus_on();
+            }
             Hit::TodoToggle(i) => {
                 if let Some(t) = self.todos.get_mut(i) {
                     t.done = !t.done;
@@ -658,8 +830,21 @@ impl App {
             }
             Hit::Record => {
                 self.open = false;
-                controls::start_recording();
+                if record::since().is_some() {
+                    record::stop();
+                } else if self.rec_prefs.region {
+                    select::open(self.mon_rect, select::Purpose::Record);
+                } else {
+                    // let the panel fold away first
+                    self.rec_at = Some((Instant::now() + Duration::from_millis(350), None));
+                }
             }
+            Hit::RecFolder => record::open_folder(),
+            Hit::Ocr => {
+                self.open = false;
+                select::open(self.mon_rect, select::Purpose::Text);
+            }
+            Hit::RecVol(_) => {}
             Hit::ClipPin(i) => self.toggle_pin(i),
             Hit::Clip(i) => {
                 if self.copy_clip(i) {
@@ -675,6 +860,10 @@ impl App {
             Hit::ClipClear => self.clips.retain(|c| c.pinned),
             Hit::Shelf(_) => {}
             Hit::ShelfDel(id) => shelf::remove(id),
+            Hit::ShelfPhone(id) => {
+                remote::push(id);
+            }
+            Hit::Offer(_) => {}
             Hit::Phone => {
                 if remote::info().is_some() {
                     remote::stop();
@@ -688,6 +877,7 @@ impl App {
                     self.open = false;
                 }
             }
+            Hit::PhoneKey => remote::new_key(),
             Hit::Volume | Hit::Bright | Hit::Seek => {}
         }
     }
@@ -788,6 +978,216 @@ impl App {
             });
         }
     }
+    /// Ctrl + Alt + M from anywhere: open the island on the Ask page, ready to type.
+    /// Pressed again while typing there, it folds the island back. Ignored during games.
+    /// Moves each hover highlight toward on (under the cursor) or off. True while any moves.
+    fn step_hover_fx(&mut self, dt: f32) -> bool {
+        let target = if self.mouse.is_some() { self.hovered() } else { None };
+        if let Some(t) = target {
+            if !self.hover_fx.iter().any(|f| f.0 == t) {
+                self.hover_fx.push((t, 0.0));
+            }
+        }
+        let mut moving = false;
+        for f in &mut self.hover_fx {
+            let (goal, speed) = if Some(f.0) == target { (1.0, 1.0 / 0.09) } else { (0.0, 1.0 / 0.16) };
+            if f.1 != goal {
+                f.1 = if goal > f.1 { (f.1 + dt * speed).min(1.0) } else { (f.1 - dt * speed).max(0.0) };
+                moving = true;
+            }
+        }
+        self.hover_fx.retain(|f| f.1 > 0.0 || Some(f.0) == target);
+        moving
+    }
+
+    /// "Hover" mode (settings: open by hovering): resting the cursor on the closed island opens
+    /// it, and it folds back once the cursor has left (unless it was clicked); resting on a tab
+    /// icon switches to it.
+    fn step_hover_open(&mut self, down: bool) {
+        let calm = !self.open && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
+        if calm && !down && self.cursor_over(0.0) {
+            if self.hover_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(350) {
+                self.open = true;
+                self.hover_opened = true;
+                self.hover_since = None;
+                self.hover_left = None;
+                self.dirty = true;
+            }
+        } else {
+            self.hover_since = None;
+        }
+        if self.hover_opened {
+            let busy = self.ask_focus || self.dragging.is_some() || self.chip_drag.is_some();
+            if !self.open {
+                self.hover_opened = false;
+            } else if busy || self.cursor_over(10.0) {
+                self.hover_left = None;
+            } else if self.hover_left.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(450) {
+                self.open = false;
+                self.hover_opened = false;
+                self.hover_left = None;
+                self.dirty = true;
+            }
+        }
+        // resting on a tab icon switches to that page
+        match self.hovered() {
+            Some(Hit::Group(t)) if self.open && t != panel::group_of(self.tab) => match self.tab_hover {
+                Some((h, since)) if h == t => {
+                    if since.elapsed() > Duration::from_millis(260) {
+                        self.go_group(t);
+                        self.tab_hover = None;
+                        self.dirty = true;
+                    }
+                }
+                _ => self.tab_hover = Some((t, Instant::now())),
+            },
+            _ => self.tab_hover = None,
+        }
+    }
+
+    /// Starts a recording when its moment comes, and keeps the recording pill showing (with its
+    /// timer) while one runs.
+    fn step_recording(&mut self) {
+        if let Some((at, area)) = self.rec_at {
+            if Instant::now() >= at {
+                self.rec_at = None;
+                let mon = unsafe { MonitorFromRect(&self.mon_rect, MONITOR_DEFAULTTONEAREST) };
+                record::start(mon.0 as isize, area, self.rec_prefs);
+            }
+        }
+        match record::since() {
+            Some(t) => {
+                let secs = t.elapsed().as_secs();
+                let shown = matches!(self.act, Some((Act::Rec { secs: s }, _)) if s == secs);
+                if !shown && !matches!(self.act, Some((Act::Alarm { .. }, _))) {
+                    self.act = Some((Act::Rec { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
+                    self.dirty = true;
+                }
+            }
+            None => {
+                if matches!(self.act, Some((Act::Rec { .. }, _))) {
+                    self.act = None;
+                }
+            }
+        }
+    }
+
+    /// A tab-bar button: its group opens on the page last shown there.
+    fn go_group(&mut self, g: u8) {
+        self.tab = match panel::G_PAGES.get(g as usize) {
+            Some(pages) => {
+                let p = self.last_page[g as usize];
+                if pages.contains(&p) { p } else { pages[0] }
+            }
+            None => panel::T_SETTINGS,
+        };
+        self.slider = None;
+    }
+
+    fn on_hotkey(&mut self) {
+        if self.fs_hidden {
+            return;
+        }
+        self.dirty = true;
+        if self.open && self.tab == panel::T_ASK && self.ask_focus {
+            self.ask_blur();
+            self.open = false;
+            return;
+        }
+        self.user_hidden = false;
+        self.open = true;
+        self.tab = panel::T_ASK;
+        self.slider = None;
+        self.act = None;
+        self.ask_focus_on();
+    }
+
+    /// Ctrl + Alt + T or the Copy text button: drag around some text on screen to copy it.
+    fn pick_text(&mut self) {
+        if select::active() {
+            return;
+        }
+        self.open = false;
+        self.dirty = true;
+        self.pick_mon = self.mon_rect;
+        select::open(self.mon_rect, select::Purpose::Text);
+    }
+
+    /// What a click on the closed island does (set per mouse button in Settings → Buttons).
+    fn island_action(&mut self, act: keys::Action) {
+        use keys::Action;
+        self.dirty = true;
+        match act {
+            Action::Open => {
+                self.open = true;
+                self.act = None;
+            }
+            Action::PlayPause => {
+                let _ = self.cmd.send(MediaCmd::Toggle);
+            }
+            Action::NextTrack => {
+                let _ = self.cmd.send(MediaCmd::Next);
+            }
+            Action::Ask => self.on_hotkey(),
+            Action::CopyText => self.pick_text(),
+            Action::Screenshot => self.shot_at = Some(Instant::now() + Duration::from_millis(120)),
+            Action::MicMute => audio::send(audio::Cmd::ToggleMicMute),
+            Action::Nothing => {}
+        }
+    }
+
+    /// A middle or right click (`keys::MIDDLE` / `keys::RIGHT`) let go on the closed island.
+    fn on_other_click(&mut self, gesture: usize) {
+        if let Some(p) = self.local_cursor() {
+            self.mouse = Some(p);
+        }
+        let Some(m) = self.mouse else { return };
+        if self.open || !self.contains(m, 0.0) {
+            return;
+        }
+        self.island_action(keys::action(gesture));
+    }
+
+    /// Settings: wait for the next key press to become hotkey `slot` (a second tap cancels).
+    fn edit_hotkey(&mut self, slot: usize) {
+        if let Some(was) = self.hk_edit {
+            self.ask_blur(); // ends the wait, the old keys stay
+            if was == slot {
+                return;
+            }
+        }
+        // let the current keys through to us while waiting
+        for s in 0..keys::HOTKEYS {
+            keys::unregister(self.hwnd, s);
+        }
+        self.hk_edit = Some(slot);
+        self.hk_fail = None;
+        self.ask_focus_on();
+    }
+
+    /// A key pressed while the island has the keyboard. True if it was taken (a new hotkey).
+    fn on_key(&mut self, vk: u32) -> bool {
+        let Some(slot) = self.hk_edit else { return false };
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_ESCAPE};
+        self.dirty = true;
+        if vk == VK_ESCAPE.0 as u32 {
+            self.ask_blur();
+        } else if vk == VK_BACK.0 as u32 || vk == VK_DELETE.0 as u32 {
+            keys::save_hotkey(slot, keys::Hotkey::OFF);
+            self.ask_blur();
+        } else if let Some(hk) = keys::from_press(vk) {
+            let other = (0..keys::HOTKEYS).any(|s| s != slot && keys::hotkey(s) == hk);
+            // try it now: another app may already hold it
+            if !other && keys::register(self.hwnd, slot, hk) {
+                keys::save_hotkey(slot, hk);
+            } else {
+                self.hk_fail = Some((slot, Instant::now()));
+            }
+            self.ask_blur();
+        }
+        true
+    }
+
     fn on_shelf(&mut self, dropped: bool) {
         self.open = true;
         self.tab = panel::T_SHELF;
@@ -810,6 +1210,8 @@ impl App {
         }
         if self.ringing && !matches!(self.act, Some((Act::Alarm { .. }, _))) {
             self.stop_alarm();
+        } else if self.ringing {
+            remind::ring_tick();
         }
         if self.break_every > 0 {
             if sys::idle_secs() > 300 {
@@ -837,7 +1239,13 @@ impl App {
     }
 
     fn field(&mut self) -> &mut String {
-        if self.tab == panel::T_TODO { &mut self.todo_text } else { &mut self.ask_text }
+        if self.label_edit {
+            &mut self.alarm_text
+        } else if self.tab == panel::T_TODO {
+            &mut self.todo_text
+        } else {
+            &mut self.ask_text
+        }
     }
 
     fn todo_submit(&mut self) {
@@ -852,6 +1260,10 @@ impl App {
     fn show(&mut self, act: Act) {
         // a ringing alarm stays until it is dismissed
         if matches!(self.act, Some((Act::Alarm { .. }, _))) && !matches!(act, Act::Alarm { .. }) {
+            return;
+        }
+        // ... and a question from the phone waits for its answer (a volume change can't hide it)
+        if matches!(self.act, Some((Act::Offer { .. }, _))) && !matches!(act, Act::Alarm { .. } | Act::Offer { .. }) {
             return;
         }
         let until = Instant::now() + act.duration();
@@ -887,6 +1299,42 @@ impl App {
                     });
                 }
             }
+            Event::Received(name) => {
+                if !self.open {
+                    self.show(Act::Info {
+                        icon: '\u{E896}', // download
+                        label: tr("Received from phone", "Đã nhận từ điện thoại").into(),
+                        state: name,
+                        on: true,
+                    });
+                }
+            }
+            Event::Offer { id, name, count, size } => {
+                // an older question still up can't be answered any more
+                if let Some((Act::Offer { id: old, .. }, _)) = &self.act {
+                    remote::answer(*old, false);
+                    self.act = None;
+                }
+                self.open = false;
+                self.show(Act::Offer { id, name, count, size });
+            }
+            Event::OfferClosed(id) => {
+                if matches!(self.act, Some((Act::Offer { id: i, .. }, _)) if i == id) {
+                    self.act = None;
+                }
+            }
+            Event::PhoneText(text) => {
+                let ok = clip::write_text(self.hwnd, &text);
+                let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+                if !self.open {
+                    self.show(Act::Info {
+                        icon: '\u{E8C8}', // copy
+                        label: tr("Copied from phone", "Đã chép từ điện thoại").into(),
+                        state: if ok { first } else { tr("Failed", "Lỗi").into() },
+                        on: ok,
+                    });
+                }
+            }
             Event::Screenshot(ok) => self.show(Act::Info {
                 icon: '\u{E722}',
                 label: tr("Screenshot", "Ảnh chụp màn hình").into(),
@@ -900,6 +1348,43 @@ impl App {
                 on: false,
             }),
             Event::Redraw => {}
+            Event::RegionPicked(purpose, area) => match (purpose, area) {
+                (select::Purpose::Record, Some(a)) => self.rec_at = Some((Instant::now() + Duration::from_millis(120), Some(a))),
+                // the area is in the monitor's pixels; the screen grab wants the desktop's
+                (select::Purpose::Text, Some((x, y, w, h))) => {
+                    let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
+                    ocr::start(RECT { left: l, top: t, right: l + w, bottom: t + h });
+                }
+                _ => {}
+            },
+            Event::TextFound(text) => {
+                let state = match &text {
+                    Some(t) if !t.is_empty() && clip::write_text(self.hwnd, t) => {
+                        let first = t.lines().next().unwrap_or_default();
+                        let more = t.lines().count() - 1;
+                        if more > 0 { format!("{first} (+{more} {})", tr("lines", "dòng")) } else { first.to_string() }
+                    }
+                    Some(t) if t.is_empty() => tr("No text found", "Không thấy chữ nào").into(),
+                    _ => tr("Could not read the text", "Không đọc được chữ").into(),
+                };
+                self.show(Act::Info {
+                    icon: '\u{E8C8}',
+                    label: tr("Copy text", "Copy chữ").into(),
+                    on: text.as_ref().is_some_and(|t| !t.is_empty()),
+                    state,
+                });
+            }
+            Event::Recorded(path) => {
+                if self.act.as_ref().is_some_and(|a| matches!(a.0, Act::Rec { .. })) {
+                    self.act = None;
+                }
+                self.show(Act::Info {
+                    icon: IC_VIDEO,
+                    label: tr("Screen recording", "Quay màn hình").into(),
+                    state: if path.is_some() { tr("Saved to Videos", "Đã lưu vào Videos") } else { tr("Failed", "Lỗi") }.into(),
+                    on: path.is_some(),
+                });
+            }
         }
     }
 
@@ -978,7 +1463,7 @@ impl App {
     /// Taskbar mode: how far a floating card is raised above the pill's place.
     fn float_lift(&self) -> f32 {
         // blended into the taskbar the panel grows straight out of it; otherwise it floats
-        let gap = if self.tb_color.is_some() && !self.tb_light { 0.0 } else { FLOAT_GAP };
+        let gap = if self.tb_color.is_some() && !self.tb_card() { 0.0 } else { FLOAT_GAP };
         self.pill_bottom() - (WIN_H - self.tb_h - gap)
     }
 
@@ -1175,7 +1660,7 @@ impl App {
     fn eyes(&self) -> Eyes {
         let now = Instant::now();
         let blink = if now >= self.blink_at && matches!(self.eye_mood, Mood::Normal | Mood::Tired) {
-            eyes::blink_curve(now.saturating_duration_since(self.blink_at).as_secs_f32() / BLINK.as_secs_f32())
+            eyes::blink_curve(now.saturating_duration_since(self.blink_at).as_secs_f32() / eyes::blink_len().as_secs_f32())
         } else {
             0.0
         };
@@ -1202,27 +1687,25 @@ impl App {
             return false;
         }
         let (x, y, _, h) = self.shape();
-        let mut r = RECT::default();
-        unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
+        let (ox, oy) = self.origin();
         let s = self.canvas.scale;
         let target = sys::cursor_pos().map_or((0.0, 0.0), |(cx, cy)| {
-            let dx = (cx - r.left) as f32 / s - (x + 30.0);
-            let dy = (cy - r.top) as f32 / s - (y + h / 2.0);
+            let dx = (cx - ox) as f32 / s - (x + 30.0);
+            let dy = (cy - oy) as f32 / s - (y + h / 2.0);
             ((dx / 250.0).clamp(-1.0, 1.0), (dy / 150.0).clamp(-1.0, 1.0))
         });
-        let k = (dt * 12.0).min(1.0);
+        let k = (dt * eyes::follow_rate()).min(1.0);
         let old = self.eye_look;
         self.eye_look.0 += (target.0 - old.0) * k;
         self.eye_look.1 += (target.1 - old.1) * k;
         let moving = (self.eye_look.0 - target.0).abs() > 0.01 || (self.eye_look.1 - target.1).abs() > 0.01;
-        if now >= self.blink_at + BLINK {
-            // next blink in 2.5..6.5 s; now and then a quick double blink
+        if now >= self.blink_at + eyes::blink_len() {
+            // next blink after a while (how long: the "Blinks" setting); now and then a double blink
             let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-            let gap = if n % 5 == 0 { 320 } else { 2500 + n % 4000 };
-            self.blink_at = now + Duration::from_millis(gap as u64);
+            self.blink_at = now + eyes::blink_gap(n);
         }
         // wake a little early so the blink starts on its first frame
-        moving || (now + Duration::from_millis(80) >= self.blink_at && now < self.blink_at + BLINK)
+        moving || (now + Duration::from_millis(80) >= self.blink_at && now < self.blink_at + eyes::blink_len())
     }
 
     /// Taskbar mode: read the taskbar just below its top edge across the whole monitor; keep the
@@ -1238,13 +1721,23 @@ impl App {
         let col = median_rgb(&row[a..b]);
         // a light taskbar gets dark content on the closed island, and the floating card for the panel
         let light = col.is_some_and(|c| (c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32) / 10 >= 120);
-        if col != self.tb_color || light != self.tb_light || row != self.tb_row {
+        // a see-through taskbar (TranslucentTB clear / blur): the desktop just above runs on into it
+        let above = unsafe { read_row(r.left, r.bottom - (self.tb_h * s) as i32 - (3.0 * s) as i32, r.right - r.left) };
+        let clear = see_through(&row, above.as_deref().unwrap_or(&[]));
+        if col != self.tb_color || light != self.tb_light || clear != self.tb_clear || row != self.tb_row {
             self.dirty = true;
         }
         self.tb_color = col;
         self.tb_light = light;
+        self.tb_clear = clear;
         self.tb_row = row;
         self.tb_row_x0 = r.left;
+    }
+
+    /// Taskbar mode: the open panel is a floating card instead of growing out of the taskbar,
+    /// because the taskbar is light, or see-through so there is no surface to grow out of.
+    fn tb_card(&self) -> bool {
+        self.tb_light || self.tb_clear
     }
 
     /// The taskbar color under logical x of the window, from the last sampled row.
@@ -1275,22 +1768,22 @@ impl App {
         }
     }
 
+    /// The canvas' top-left corner on the screen (physical px). Not the window's: the window
+    /// is trimmed to what is drawn (see crop).
+    fn origin(&self) -> (i32, i32) {
+        (self.home.0 + self.nudge_px, self.home.1)
+    }
+
     /// The global cursor in this window's logical coordinates.
     fn local_cursor(&self) -> Option<(f32, f32)> {
-        let mut r = RECT::default();
-        unsafe { GetWindowRect(self.hwnd, &mut r).ok()? };
+        let (ox, oy) = self.origin();
         let s = self.canvas.scale;
-        sys::cursor_pos().map(|(x, y)| ((x - r.left) as f32 / s, (y - r.top) as f32 / s))
+        sys::cursor_pos().map(|(x, y)| ((x - ox) as f32 / s, (y - oy) as f32 / s))
     }
 
     /// Is the global cursor over the island (with `pad` logical px around it)?
     fn cursor_over(&self, pad: f32) -> bool {
-        let mut r = RECT::default();
-        unsafe { GetWindowRect(self.hwnd, &mut r).ok() };
-        let s = self.canvas.scale;
-        sys::cursor_pos()
-            .map(|(x, y)| ((x - r.left) as f32 / s, (y - r.top) as f32 / s))
-            .is_some_and(|p| self.contains(p, pad))
+        self.local_cursor().is_some_and(|p| self.contains(p, pad))
     }
 
     /// Hold Ctrl with the cursor on the closed island: it fades and lets clicks through to
@@ -1319,8 +1812,33 @@ impl App {
         });
     }
 
-    /// Ask for lyrics when the track changes; returns (current line, next line).
-    fn lyric_lines(&mut self, info: &SysInfo) -> Option<(String, String)> {
+    /// Ask for lyrics when the track changes; returns the old / current / next lines and how
+    /// far the roll between them has gone.
+    fn lyric_lines(&mut self, info: &SysInfo) -> Option<panel::LyricView> {
+        let (idx, cur, next) = self.lyric_now(info)?;
+        if (idx, &cur) != (self.lyr_at.0, &self.lyr_at.1) {
+            // a new line rolls in; on a fresh track nothing rolls away, the first line just rises
+            self.lyr_old = if self.lyr_at.0 == usize::MAX { String::new() } else { std::mem::take(&mut self.lyr_at.1) };
+            self.lyr_at = (idx, cur.clone(), Instant::now());
+            self.dirty = true;
+        }
+        Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p() })
+    }
+
+    /// How far the lyric roll has gone: eased 0..1 over LYRIC_ROLL.
+    fn lyric_p(&self) -> f32 {
+        let t = (self.lyr_at.2.elapsed().as_secs_f32() / LYRIC_ROLL).min(1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    /// The lyric line playing now: (index, text, next text). Index usize::MAX - 1 before the first line.
+    fn lyric_now(&mut self, info: &SysInfo) -> Option<(usize, String, String)> {
+        // Debug: env ISLAND_LYRICS_DEMO=1 makes up a line every 2 s (to watch the roll)
+        if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
+            let i = (self.start.elapsed().as_secs() / 2) as usize;
+            let line = |i: usize| format!("Dòng lời thứ {} của bài hát đang phát", i + 1);
+            return Some((i, line(i), line(i + 1)));
+        }
         let m = info.media.as_ref()?;
         let key = format!("{}\u{1}{}", m.title, m.artist);
         if key != self.lyrics_key {
@@ -1333,15 +1851,19 @@ impl App {
             });
         }
         let guard = self.lyrics.lock().unwrap();
-        let l = guard.as_ref().filter(|l| l.key == key)?;
+        let Some(l) = guard.as_ref().filter(|l| l.key == key) else {
+            drop(guard);
+            self.lyr_at = (usize::MAX, String::new(), Instant::now());
+            return None;
+        };
         let pos = m.position_now();
         match lyrics::line_at(&l.lines, pos) {
             Some(i) => {
                 let cur = l.lines[i].1.clone();
                 let next = l.lines.get(i + 1).map(|x| x.1.clone()).unwrap_or_default();
-                Some((if cur.is_empty() { "♪".into() } else { cur }, next))
+                Some((i, if cur.is_empty() { "♪".into() } else { cur }, next))
             }
-            None => Some(("♪".into(), l.lines.first().map(|x| x.1.clone()).unwrap_or_default())),
+            None => Some((usize::MAX - 1, "♪".into(), l.lines.first().map(|x| x.1.clone()).unwrap_or_default())),
         }
         .filter(|_| !l.lines.is_empty())
     }
@@ -1362,8 +1884,11 @@ impl App {
         }
         self.set_shown(!self.user_hidden && !self.fs_hidden && self.shot_at.is_none());
         self.update_peek();
+        // debug: ISLAND_CRASH=1 panics 3 s in, to try the crash log and the restart
+        if std::env::var_os("ISLAND_CRASH").is_some() && self.start.elapsed() > Duration::from_secs(3) {
+            panic!("ISLAND_CRASH test");
+        }
         self.step_hold();
-        self.pill_hover = !self.open && self.cursor_over(0.0);
         self.set_click_through(self.peek);
         if !self.shown {
             self.open = false;
@@ -1374,10 +1899,16 @@ impl App {
             self.act = None;
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
-        if self.ask_focus && (!self.open || (self.tab != panel::T_ASK && self.tab != panel::T_TODO)) {
+        // (waiting for a new hotkey on the settings page holds the keyboard too)
+        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
+        if self.ask_focus && (!self.open || !typing_tab) {
             self.ask_blur();
         }
-        if let Some(r) = ask::take_result() {
+        if let Some((r, copy)) = ask::take_result() {
+            // a translation also goes on the clipboard, ready to paste
+            if copy {
+                clip::write_text(self.hwnd, &r);
+            }
             self.ask_answer = r;
             self.dirty = true;
         }
@@ -1395,20 +1926,10 @@ impl App {
             (false, Some(_)) => self.mic_since = None,
             _ => {}
         }
-        // resting the cursor on the island with media around brings up its buttons
-        let calm = !self.open && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
-        // once up, the buttons stay until the cursor is clearly off the island (no flicker at its edge)
-        let over = if self.hover_since.is_some() { !self.open && self.cursor_over(8.0) } else { self.pill_hover };
-        if over && calm && info.media.is_some() {
-            self.hover_since.get_or_insert_with(Instant::now);
-        } else {
-            self.hover_since = None;
-        }
-        self.ctrl_on = self.hover_since.is_some_and(|t| t.elapsed() > Duration::from_millis(350));
         let playing_now = info.media.as_ref().is_some_and(|m| m.playing);
         // the current lyric line rides in the pill (taskbar: the title when there is none)
         self.tb_line = if playing_now && !self.ctrl_on {
-            let lyric = self.lyric_lines(&info).map(|l| l.0).filter(|l| l != "\u{266a}");
+            let lyric = self.lyric_lines(&info).map(|l| l.cur).filter(|l| l != "\u{266a}");
             let m = info.media.as_ref().unwrap();
             if self.taskbar {
                 Some(lyric.unwrap_or_else(|| if m.artist.is_empty() { m.title.clone() } else { format!("{} \u{2014} {}", m.title, m.artist) }))
@@ -1420,27 +1941,19 @@ impl App {
         };
         // the pill fits each line; with the buttons up it keeps the width it had
         if let Some(l) = &self.tb_line {
-            self.line_w = Some((42.0 + self.canvas.text_width(l, 13.0) + 50.0).clamp(PILL_LINE_MIN, PILL_LINE_MAX));
+            let eyes_w = if eyes::off() { 0.0 } else { 30.0 };
+            self.line_w = Some((42.0 + self.canvas.text_width(l, 13.0) + 50.0 + eyes_w).clamp(PILL_LINE_MIN, PILL_LINE_MAX + eyes_w));
         } else if !self.ctrl_on || !playing_now {
             self.line_w = None;
         }
-        // resting on a tab icon switches to that page
-        if self.open {
-            match self.hovered() {
-                Some(Hit::Tab(t)) if t != self.tab => match self.tab_hover {
-                    Some((h, since)) if h == t => {
-                        if since.elapsed() > Duration::from_millis(260) {
-                            self.tab = t;
-                            self.slider = None;
-                            self.tab_hover = None;
-                            self.dirty = true;
-                        }
-                    }
-                    _ => self.tab_hover = Some((t, Instant::now())),
-                },
-                _ => self.tab_hover = None,
-            }
+        if self.hover_mode {
+            self.step_hover_open(down);
+        } else {
+            self.hover_since = None;
+            self.hover_opened = false;
+            self.tab_hover = None;
         }
+        self.step_recording();
         self.step_timer();
         self.step_reminders(&info);
         let dots = info.mic as u8 + info.cam as u8;
@@ -1522,11 +2035,9 @@ impl App {
         }
         let px = (self.nudge.pos * self.canvas.scale).round() as i32;
         if px != self.nudge_px {
+            // the window moves with the next present()
             self.nudge_px = px;
-            unsafe {
-                let _ = SetWindowPos(self.hwnd, None, self.home.0 + px, self.home.1, 0, 0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            }
+            self.dirty = true;
         }
 
         // Content: old content fades out fast, the new one fades in once the shape is close.
@@ -1544,16 +2055,24 @@ impl App {
             self.tab_from = if self.open && self.view == View::Square { self.tab_shown } else { self.tab };
             self.tab_shown = self.tab;
             self.tab_at = Instant::now();
+            if let Some(p) = self.last_page.get_mut(panel::group_of(self.tab) as usize) {
+                *p = self.tab;
+            }
         }
         let tab_moving = self.tab_progress() < 1.0;
         if tab_moving {
             self.dirty = true;
         }
-        let animating = !settled || fading || tab_moving;
+        // hover highlights fade in and out instead of switching at once
+        let fx_moving = self.step_hover_fx(dt);
+        if fx_moving {
+            self.dirty = true;
+        }
+        let animating = !settled || fading || tab_moving || fx_moving;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
-        let eyes_on = self.view == View::Pill && !playing && !eyes::off();
+        let eyes_on = matches!(self.view, View::Pill | View::Call) && !eyes::off();
         let eyes_moving = eyes_on && self.step_eyes(dt, &info);
         let eyes_key = if eyes_on {
             let e = self.eyes();
@@ -1563,16 +2082,19 @@ impl App {
         };
         // taskbar mode: activity cards show a running countdown bar
         let bars_moving = (playing && self.view == View::Pill)
-            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some());
+            || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some())
+            // the ringing alarm's text runs sideways
+            || matches!(self.act, Some((Act::Alarm { .. }, _)));
+        // a lyric line rolling in: full frame rate, like the other animations
+        let lyric_rolling = playing && self.lyr_at.0 != usize::MAX && self.lyr_at.2.elapsed().as_secs_f32() < LYRIC_ROLL + 0.05;
 
         // Only redraw when something visible changed. The open panel and the small live views
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
         let live = matches!(self.view, View::Square | View::Call);
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
-            "{}|{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+            "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
             format!("{eyes_key}|{}|{:?}|{:?}|{}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some())),
-            self.pill_hover,
             self.w.pos,
             self.h.pos,
             self.lift.pos,
@@ -1588,7 +2110,7 @@ impl App {
             info.cam,
             i18n::is_vi(),
         );
-        if key != self.last_key || bars_moving || self.dirty || periodic {
+        if key != self.last_key || bars_moving || lyric_rolling || self.dirty || periodic {
             self.render(&info);
             self.present();
             snap(&self.canvas);
@@ -1597,7 +2119,7 @@ impl App {
             self.last_render = Instant::now();
         }
 
-        if animating || eyes_moving {
+        if animating || eyes_moving || lyric_rolling {
             Motion::Shape
         } else if bars_moving {
             Motion::Bars
@@ -1624,7 +2146,7 @@ impl App {
         // taskbar mode: colors of the taskbar under the panel's bottom edge, 2 px columns,
         // each band as tall as the panel's outline allows there (shorter under the curved feet)
         let mut band: Vec<(f32, f32, Rgb)> = Vec::new();
-        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_light {
+        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_card() {
             let f = 14.0 * k;
             let mut bx = x - f;
             while bx < x + w + f {
@@ -1642,8 +2164,10 @@ impl App {
             let c = &mut self.canvas;
             c.clear();
             let pill_r = (h / 2.0).min(SQUARE_RADIUS);
-            // a light taskbar blends only the closed island; its panel stays a dark floating card
-            let blend = if self.taskbar && !(self.tb_light && k > 0.0) { self.tb_color } else { None };
+            // a light or see-through taskbar blends only the closed island; its panel stays a dark floating card
+            let blend = if self.taskbar && !((self.tb_light || self.tb_clear) && k > 0.0) { self.tb_color } else { None };
+            // blending into the taskbar: keep its colors, only the accent follows the theme
+            theme::set_neutral(blend.is_some());
             if let Some(col) = blend {
                 // taskbar mode on a dark taskbar: the closed island is see-through (alpha just
                 // above 0 so it still takes clicks), so the live taskbar shows behind its content;
@@ -1659,7 +2183,7 @@ impl App {
                     for i in 1..=3 {
                         let g = i as f32 * 2.5;
                         let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
-                        c.fill(p, BLACK, 0.06 * k);
+                        c.fill(p, draw::SHADOW, 0.06 * k);
                     }
                     let body = draw::standing_path(x, y, w, jy, jy + TB_SEAM, r, f, true);
                     c.fill(body, col, 1.0);
@@ -1679,17 +2203,13 @@ impl App {
                 } else {
                     // switching edges: the dot turns solid so the slide stays visible
                     c.rrect(x, y, w, h, pill_r, BLACK, solid.max(CLEAR));
-                    if view == View::Pill && self.pill_hover {
-                        // like a taskbar button under the cursor
-                        c.rrect(x, y + 3.0, w, h - 6.0, (h - 6.0) / 2.0, WHITE, 0.07);
-                    }
                 }
             } else if k > 0.0 {
                 // taskbar mode: a card lifted off the taskbar, with a soft shadow and a hairline rim
                 let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
                 for i in 1..=5 {
                     let g = i as f32 * 2.0;
-                    c.rrect(x - g, y - g + 3.0, w + 2.0 * g, h + 2.0 * g, r + g, BLACK, 0.06 * k);
+                    c.rrect(x - g, y - g + 3.0, w + 2.0 * g, h + 2.0 * g, r + g, draw::SHADOW, 0.06 * k);
                 }
                 c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
@@ -1697,7 +2217,20 @@ impl App {
                 // top edge: a notch hanging from the screen edge, its sides curving into it;
                 // the bottom corners grow rounder as it opens
                 let r = (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0));
-                c.fill(draw::hanging_path(x, y, w, y + h, r, 10.0), BLACK, 1.0);
+                match theme::skin() {
+                    theme::SKIN_FLOAT => c.rrect(x, y, w, h, (h / 2.0).min(30.0), BLACK, 1.0),
+                    theme::SKIN_TAB => c.fill(draw::hanging_path(x, y, w, y + h, r.min(8.0), 0.0), BLACK, 1.0),
+                    skin => {
+                        c.fill(draw::hanging_path(x, y, w, y + h, r, 10.0), BLACK, 1.0);
+                        if skin == theme::SKIN_GLOW {
+                            // a rim in the accent color, fading in from the screen edge, with a soft halo
+                            for (width, alpha) in [(7.0, 0.07), (3.5, 0.16), (1.3, 0.85)] {
+                                let rim = draw::hanging_path(x + 0.5, y, w - 1.0, y + h - 0.5, r, 10.0);
+                                c.stroke_vgrad(rim, width, y + 2.0, GREEN, 0.0, y + h, GREEN, alpha);
+                            }
+                        }
+                    }
+                }
             } else {
                 c.rrect(x, y, w, h, pill_r, BLACK, 1.0);
             }
@@ -1713,10 +2246,14 @@ impl App {
         if a > 0.01 {
             match view {
                 View::Pill => {
-                    let playing = info.media.as_ref().is_some_and(|m| m.playing);
-                    let eyes = (!playing && !eyes::off()).then(|| self.eyes());
+                    let eyes = (!eyes::off()).then(|| self.eyes());
                     let timer = self.timer_left();
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), timer, minimal: self.minimal };
+                    // the old lyric line rolls away while the new one comes in (only when the pill shows a lyric)
+                    let lp = self.lyric_p();
+                    let roll = (self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) && !self.lyr_old.is_empty() && self.lyr_old != "\u{266a}")
+                        .then(|| (self.lyr_old.as_str(), lp))
+                        .filter(|r| r.1 < 1.0);
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, timer, minimal: self.minimal };
                     draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
                 }
                 View::Call | View::Square => {
@@ -1744,7 +2281,9 @@ impl App {
                         alarm: self.alarm,
                         break_every: self.break_every,
                         todos: &self.todos,
-                        todo: (&self.todo_text, self.ask_focus),
+                        todo: (&self.todo_text, self.ask_focus && !self.label_edit),
+                        fx: &self.hover_fx,
+                        alarm_name: if self.label_edit { (self.alarm_text.clone(), self.ask_focus) } else { (remind::alarm_label(), false) },
                         update: if self.tab == panel::T_SETTINGS { update::available().map(|u| u.0) } else { None },
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
@@ -1752,6 +2291,21 @@ impl App {
                         hold: self.clip_hold(),
                         tab_anim: (self.tab_from, self.tab_progress()),
                         place: (self.align_index(), self.drag_lock),
+                        settings_page: self.settings_page,
+                        hover_mode: self.hover_mode,
+                        rec: (record::since().map(|t| t.elapsed().as_secs()), self.rec_prefs),
+                        ocr_vi: self.ocr_vi,
+                        tabs: (self.tab_order, self.tab_hidden, self.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
+                            Hit::TabChip(g) => Some(g),
+                            _ => None,
+                        })),
+                        ctrls: (self.ctrl_order, self.ctrl_hidden, self.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
+                            Hit::CtrlChip(g) => Some(g),
+                            _ => None,
+                        })),
+                        hotkeys: std::array::from_fn(|i| keys::hotkey(i)),
+                        hk_edit: self.hk_edit,
+                        hk_fail: self.hk_fail.filter(|f| f.1.elapsed() < Duration::from_secs(3)).map(|f| f.0),
                         shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
                         phone: remote::info(),
                         clients: remote::clients(),
@@ -1760,7 +2314,8 @@ impl App {
                     if view == View::Call {
                         let secs = self.mic_since.map(|s| s.elapsed().as_secs()).unwrap_or(0);
                         let w2 = w - DOT_W * info.cam as u8 as f32;
-                        panel::draw_call(&mut self.canvas, &ctx, secs, (x, y, w2, h), a, &mut hits);
+                        let eyes = (!eyes::off()).then(|| self.eyes());
+                        panel::draw_call(&mut self.canvas, &ctx, secs, eyes, (x, y, w2, h), a, &mut hits);
                         draw_dots(&mut self.canvas, &SysInfo { mic: false, ..info.clone() }, x + w - 16.0, y + h / 2.0, a);
                     } else {
                         panel::draw(&mut self.canvas, &ctx, (x, y + slide, w, h), a, &mut hits);
@@ -1768,7 +2323,19 @@ impl App {
                 }
                 View::Act(_) => {
                     if let Some(act) = &act {
-                        draw_act(&mut self.canvas, act, (x, y + slide * 0.5, w, h), a);
+                        let r = (x, y + slide * 0.5, w, h);
+                        draw_act(&mut self.canvas, act, r, a);
+                        if let Act::Offer { .. } = act {
+                            let hov = self.hovered();
+                            for (yes, (bx, by, bw, bh)) in offer_buttons(r) {
+                                let lit = hov == Some(Hit::Offer(yes));
+                                let (fill, al) = if yes { (GREEN, if lit { 1.0 } else { 0.85 }) } else { (WHITE, if lit { 0.26 } else { 0.16 }) };
+                                self.canvas.rrect(bx, by, bw, bh, bh / 2.0, fill, a * al);
+                                let label = if yes { tr("Accept", "Nhận") } else { tr("Decline", "Từ chối") };
+                                self.canvas.text(label, bx + bw / 2.0, by + bh / 2.0, 12.5, 0.5, 0.5, if yes { BLACK } else { WHITE }, a);
+                                hits.add(bx, by, bw, bh, Hit::Offer(yes));
+                            }
+                        }
                     }
                 }
             }
@@ -1787,12 +2354,35 @@ impl App {
         let (w, h) = (pm.width() as i32, pm.height() as i32);
         let src = pm.data();
         let dst = unsafe { std::slice::from_raw_parts_mut(self.dib_bits, src.len()) };
-        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            d[0] = s[2];
-            d[1] = s[1];
-            d[2] = s[0];
-            d[3] = s[3];
+        // convert to BGRA and find the box around everything drawn (alpha > 0)
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, -1, -1);
+        let row = w as usize * 4;
+        for (y, (drow, srow)) in dst.chunks_exact_mut(row).zip(src.chunks_exact(row)).enumerate() {
+            let mut first = -1;
+            let mut last = -1;
+            for (x, (d, s)) in drow.chunks_exact_mut(4).zip(srow.chunks_exact(4)).enumerate() {
+                d[0] = s[2];
+                d[1] = s[1];
+                d[2] = s[0];
+                d[3] = s[3];
+                if s[3] != 0 {
+                    if first < 0 {
+                        first = x as i32;
+                    }
+                    last = x as i32;
+                }
+            }
+            if first >= 0 {
+                x0 = x0.min(first);
+                x1 = x1.max(last);
+                y0 = y0.min(y as i32);
+                y1 = y as i32;
+            }
         }
+        // nothing drawn (hidden): keep a 1 px clear window rather than none
+        let (x0, y0, cw, ch) = if x1 < 0 { (0, 0, 1, 1) } else { (x0, y0, x1 - x0 + 1, y1 - y0 + 1) };
+        self.crop.set((x0, y0));
+        let (ox, oy) = self.origin();
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
@@ -1804,10 +2394,10 @@ impl App {
             let _ = UpdateLayeredWindow(
                 self.hwnd,
                 Some(screen),
-                None,
-                Some(&SIZE { cx: w, cy: h }),
+                Some(&POINT { x: ox + x0, y: oy + y0 }),
+                Some(&SIZE { cx: cw, cy: ch }),
                 Some(self.dib_dc),
-                Some(&POINT { x: 0, y: 0 }),
+                Some(&POINT { x: x0, y: y0 }),
                 COLORREF(0),
                 Some(&blend),
                 ULW_ALPHA,
@@ -1845,6 +2435,12 @@ impl App {
                 eyes::set_color(i);
                 self.last_key.clear();
             }
+            Setting::EyeSpeed(which, v) => {
+                eyes::set_speed(which, v);
+                // a slower / faster blink rhythm starts from the next blink on
+                self.blink_at = Instant::now() + eyes::blink_gap(7);
+                self.last_key.clear();
+            }
             Setting::Size(i) => {
                 let pct = panel::SIZES[i];
                 self.ui_scale = pct as f32 / 100.0;
@@ -1860,6 +2456,44 @@ impl App {
                 reg::set_bool("DragLock", self.drag_lock);
             }
             Setting::Align(i) => self.align_to(i),
+            Setting::Theme(i) => {
+                theme::save_theme(i);
+                self.last_key.clear();
+            }
+            Setting::Skin(i) => {
+                theme::save_skin(i);
+                self.last_key.clear();
+            }
+            Setting::Page(p) => self.settings_page = p,
+            Setting::RecRegion(on) => {
+                self.rec_prefs.region = on;
+                record::save(&self.rec_prefs);
+            }
+            Setting::RecFps(i) => {
+                self.rec_prefs.fps = i;
+                record::save(&self.rec_prefs);
+            }
+            Setting::RecSys => {
+                self.rec_prefs.sys = !self.rec_prefs.sys;
+                record::save(&self.rec_prefs);
+            }
+            Setting::RecMic => {
+                self.rec_prefs.mic = !self.rec_prefs.mic;
+                record::save(&self.rec_prefs);
+            }
+            Setting::HoverMode(on) => {
+                self.hover_mode = on;
+                reg::set_bool("HoverMode", on);
+            }
+            Setting::Hotkey(slot) => self.edit_hotkey(slot),
+            Setting::Gesture(g, back) => keys::cycle_action(g, back),
+            Setting::PhoneAsk => remote::set_ask_first(!remote::ask_first()),
+            Setting::ControlsReset => {
+                self.ctrl_order = std::array::from_fn(|i| i as u8);
+                self.ctrl_hidden = 0;
+                keys::save_control_order(&self.ctrl_order);
+                keys::save_control_hidden(0);
+            }
         }
         self.dirty = true;
     }
@@ -1877,6 +2511,13 @@ impl App {
         };
         match tray::menu(self.hwnd, &st) {
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
+            // always a way in, even when no click on the island opens it any more
+            tray::CMD_SETTINGS => {
+                self.user_hidden = false;
+                self.open = true;
+                self.act = None;
+                self.go_group(panel::G_SETTINGS);
+            }
             tray::CMD_NOTIF => self.apply_setting(Setting::Notif),
             tray::CMD_LANG_EN => self.apply_setting(Setting::Lang(false)),
             tray::CMD_LANG_VI => self.apply_setting(Setting::Lang(true)),
@@ -1954,6 +2595,25 @@ unsafe fn read_row(x0: i32, y: i32, w: i32) -> Option<Vec<Rgb>> {
     }
 }
 
+/// Whether a taskbar row shows the wallpaper through it (TranslucentTB and the like) rather
+/// than a solid surface: it mostly matches the desktop row just above it, or it is not one
+/// even color. A solid taskbar (Windows' own, or TranslucentTB on opaque / normal) is.
+fn see_through(row: &[Rgb], above: &[Rgb]) -> bool {
+    let near = |a: &Rgb, b: &Rgb, d: i32| a.iter().zip(b).all(|(x, y)| (*x as i32 - *y as i32).abs() <= d);
+    if row.len() < 16 {
+        return false;
+    }
+    if above.len() == row.len() {
+        let same = row.iter().zip(above).filter(|(a, b)| near(a, b, 10)).count();
+        if same * 2 >= row.len() {
+            return true;
+        }
+    }
+    let Some(mid) = median_rgb(row) else { return false };
+    let even = row.iter().filter(|p| near(p, &mid, 12)).count();
+    even * 10 < row.len() * 8
+}
+
 /// Per-channel median, so a stray icon pixel does not tint the result.
 fn median_rgb(px: &[Rgb]) -> Option<Rgb> {
     if px.is_empty() {
@@ -1986,6 +2646,8 @@ struct PillOpts<'a> {
     hover: Option<Hit>,
     /// taskbar mode while playing: the lyric line (or title) to show with the cover
     line: Option<&'a str>,
+    /// the lyric line before it, still rolling away, and how far the roll has gone (0..1)
+    roll: Option<(&'a str, f32)>,
     /// Pomodoro: seconds left and whether it is a focus (not a break) round
     timer: Option<(u64, bool)>,
     /// minimal notch: the idle eyes alone, no clock
@@ -2043,12 +2705,32 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
                 }
                 x + 42.0
             };
-            let line = c.fit(o.line.unwrap_or_default(), 13.0, right - 44.0 - tx);
-            c.text(&line, tx, cy, 13.0, 0.0, 0.5, WHITE, a);
+            // the eyes sit between the lyric and the bars
+            let room = right - 44.0 - tx - if o.eyes.is_some() { 30.0 } else { 0.0 };
+            if let Some(e) = o.eyes {
+                eyes::draw(c, e, right - 58.0, cy, a);
+            }
+            let line = c.fit(o.line.unwrap_or_default(), 13.0, room);
+            match o.roll {
+                // the old line drifts up and out, the new one rises from below
+                Some((old, p)) => {
+                    let old = c.fit(old, 13.0, room);
+                    c.text(&old, tx, cy - 10.0 * p, 13.0, 0.0, 0.5, WHITE, a * (1.0 - p) * (1.0 - p));
+                    c.text(&line, tx, cy + 10.0 * (1.0 - p), 13.0, 0.0, 0.5, WHITE, a * p);
+                }
+                None => c.text(&line, tx, cy, 13.0, 0.0, 0.5, WHITE, a),
+            }
             bars(c, right - 36.0);
         }
         Some(_) => {
-            c.text(&clock, x + 20.0, cy, 14.0, 0.0, 0.5, clock_col, a);
+            // music: the eyes, the clock beside them, the bars on the right
+            match o.eyes {
+                Some(e) => {
+                    eyes::draw(c, e, x + 30.0, cy, a);
+                    c.text(&clock, x + 52.0, cy, 14.0, 0.0, 0.5, clock_col, a);
+                }
+                None => c.text(&clock, x + 20.0, cy, 14.0, 0.0, 0.5, clock_col, a),
+            }
             bars(c, right - 38.0);
         }
         None => match o.eyes {
@@ -2061,6 +2743,16 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
             None => c.text(&clock, (x + right) / 2.0, cy, 14.0, 0.5, 0.5, clock_col, a),
         },
     }
+}
+
+/// The phone question's Decline and Accept buttons, at the right end of the island.
+fn offer_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, f32)); 2] {
+    let bh = 28.0;
+    let by = y + (h - bh) / 2.0;
+    let yes_w = 58.0;
+    let no_w = 68.0;
+    let yes_x = x + w - 10.0 - yes_w;
+    [(false, (yes_x - 6.0 - no_w, by, no_w, bh)), (true, (yes_x, by, yes_w, bh))]
 }
 
 fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
@@ -2108,11 +2800,32 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             if !c.icon(remind::IC_ALARM, x + 28.0, cy, 16.0, TIMER_FOCUS, a) {
                 c.circle(x + 28.0, cy, 5.0, TIMER_FOCUS, a);
             }
-            let hint = remind::stop_hint();
-            let hw = c.text_width(hint, 12.0);
-            let head = c.fit(&format!("{time}   {label}"), 14.0, w - 56.0 - hw - 30.0);
-            c.text(&head, x + 54.0, cy, 14.0, 0.0, 0.5, WHITE, a);
-            c.text(hint, right, cy, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+            // the reminder runs across the island, gently, until it is clicked
+            let line = format!("{time}  ·  {label}  ·  {}", remind::stop_hint());
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 3_600_000) as f32 / 1000.0);
+            c.marquee(&line, x + 50.0, x + w - 14.0, cy, 14.0, t, 42.0, WHITE, a);
+        }
+        Act::Rec { secs } => {
+            // red dot, "Recording", the time; a click stops it
+            c.circle(x + 26.0, cy, 9.0, RED, a * 0.3);
+            c.circle(x + 26.0, cy, 5.5, RED, a);
+            c.text(record::label(), x + 44.0, cy, 13.0, 0.0, 0.5, WHITE, a);
+            c.text(&format!("{}:{:02}", secs / 60, secs % 60), right, cy, 13.0, 1.0, 0.5, RED, a);
+        }
+        Act::Offer { name, count, size, .. } => {
+            // phone icon, what it wants to send; the buttons are drawn (and hit) by the caller
+            c.circle(x + 26.0, cy, 15.0, BLUE, a * 0.25);
+            if !c.icon('\u{E8EA}', x + 26.0, cy, 15.0, BLUE, a) {
+                c.circle(x + 26.0, cy, 5.0, BLUE, a);
+            }
+            let room = offer_buttons((x, y, w, h))[0].1.0 - 10.0 - (x + 50.0);
+            let more = if *count > 1 { format!(" +{}", count - 1) } else { String::new() };
+            let mw = c.text_width(&more, 13.0);
+            let shown = c.fit(name, 13.0, room - mw);
+            c.text(&format!("{shown}{more}"), x + 50.0, cy - 8.0, 13.0, 0.0, 0.5, WHITE, a);
+            let sub = format!("{} · {}", tr("From your phone", "Từ điện thoại"), panel::size_text(*size));
+            let sub = c.fit(&sub, 11.0, room);
+            c.text(&sub, x + 50.0, cy + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
         }
         Act::Info { icon, label, state, on } => {
             if !c.icon(*icon, x + 28.0, cy, 17.0, WHITE, a) {
@@ -2351,15 +3064,37 @@ fn frame_log(moving: bool) {
     });
 }
 
+/// The tab-bar order saved as "0,1,2,3,4"; anything that isn't every group once is the default.
+fn load_tab_order() -> [u8; panel::GROUPS] {
+    let mut order: [u8; panel::GROUPS] = std::array::from_fn(|i| i as u8);
+    if let Some(s) = reg::get_string("TabOrder") {
+        let v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        let mut seen = v.clone();
+        seen.sort();
+        if seen == order {
+            order.copy_from_slice(&v);
+        }
+    }
+    order
+}
+
+fn save_tab_order(order: &[u8; panel::GROUPS]) {
+    let s: Vec<String> = order.iter().map(|g| g.to_string()).collect();
+    reg::set_string("TabOrder", &s.join(","));
+}
+
 /// Debug: with env ISLAND_SNAP=<file.png>, save what the island shows after every redraw
 /// (so the file always holds the last frame, also the one an animation settles on).
+/// A `{n}` in the name numbers the frames instead of overwriting one file.
 fn snap(c: &Canvas) {
     thread_local! {
         static PATH: Option<String> = std::env::var("ISLAND_SNAP").ok();
     }
     PATH.with(|p| {
         if let Some(path) = p {
-            let _ = c.pm.save_png(path);
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _ = c.pm.save_png(path.replace("{n}", &format!("{n:05}")));
         }
     });
 }
@@ -2407,8 +3142,10 @@ fn with_app(f: impl FnOnce(&mut App)) {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEMOVE => with_app(|a| {
-            let x = (lp.0 & 0xffff) as i16 as f32 / a.canvas.scale;
-            let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / a.canvas.scale;
+            // client coordinates start at the trimmed window's corner, not the canvas'
+            let (cx, cy) = a.crop.get();
+            let x = ((lp.0 & 0xffff) as i16 as i32 + cx) as f32 / a.canvas.scale;
+            let y = (((lp.0 >> 16) & 0xffff) as i16 as i32 + cy) as f32 / a.canvas.scale;
             if a.mouse.is_none() {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -2427,6 +3164,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
         }),
         WM_CHAR => with_app(|a| a.on_char(wp.0 as u32)),
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let mut taken = false;
+            with_app(|a| taken = a.on_key(wp.0 as u32));
+            if taken {
+                return LRESULT(0);
+            }
+        }
+        // Alt + a letter: the island has no menu for it, so no "ding"
+        WM_SYSCHAR => return LRESULT(0),
+        WM_MBUTTONUP => with_app(|a| a.on_other_click(keys::MIDDLE)),
+        WM_RBUTTONUP => with_app(|a| a.on_other_click(keys::RIGHT)),
+        WM_HOTKEY => with_app(|a| if wp.0 == 2 { a.pick_text() } else { a.on_hotkey() }),
         WM_KILLFOCUS => with_app(|a| a.ask_blur()),
         WM_MOUSEWHEEL => with_app(|a| a.on_wheel((wp.0 >> 16) as u16 as i16)),
         WM_LBUTTONDOWN => with_app(|a| a.on_down()),
@@ -2491,6 +3240,10 @@ fn main() -> windows::core::Result<()> {
         }
         return Ok(());
     }
+    // this process may only watch the island (and restart it after a crash)
+    if !guard::island_or_watch() {
+        return Ok(());
+    }
     unsafe {
         // one island at a time
         let _mutex = CreateMutexW(None, true, w!("Local\\RustDynamicIsland.SingleInstance"))?;
@@ -2541,6 +3294,7 @@ fn main() -> windows::core::Result<()> {
         audio::spawn();
         bt::spawn();
         eyes::load();
+        theme::load();
         reg::migrate_autostart();
         taskbar::spawn();
         update::spawn();
@@ -2600,17 +3354,27 @@ fn main() -> windows::core::Result<()> {
             switch: None,
             nudge: Spring::new(0.0),
             nudge_px: 0,
+            crop: std::cell::Cell::new((0, 0)),
             home: (0, 0),
             mon_rect: RECT::default(),
             tb_color: None,
             tb_light: false,
+            tb_clear: false,
             tb_sampled: Instant::now() - Duration::from_secs(10),
             capture: reg::get_bool("ShowInCapture", false),
             ui_scale: reg::get_dword(reg::SETTINGS, "UiScale").unwrap_or(115).clamp(100, 150) as f32 / 100.0,
             minimal: reg::get_bool("Minimal", false),
             drag_lock: reg::get_bool("DragLock", false),
+            settings_page: 0,
+            tab_order: load_tab_order(),
+            tab_hidden: reg::get_dword(reg::SETTINGS, "TabHidden").unwrap_or(0) as u8,
+            chip_drag: None,
+            ctrl_order: keys::control_order(),
+            ctrl_hidden: keys::control_hidden(),
+            hk_edit: None,
+            hk_fail: None,
+            last_page: panel::G_PAGES.map(|p| p[0]),
             line_w: None,
-            tab_hover: None,
             alarm: remind::alarm(),
             alarm_fired: (0, 0, 0),
             ringing: false,
@@ -2618,7 +3382,9 @@ fn main() -> windows::core::Result<()> {
             break_since: Instant::now(),
             todos: remind::todos(),
             todo_text: String::new(),
-            pill_hover: false,
+            alarm_text: String::new(),
+            hover_fx: Vec::new(),
+            label_edit: false,
             tb_row: Vec::new(),
             tb_row_x0: 0,
             eye_look: (0.0, 0.0),
@@ -2626,9 +3392,19 @@ fn main() -> windows::core::Result<()> {
             happy_until: Instant::now(),
             eye_mood: Mood::Normal,
             eye_charging: false,
-            hover_since: None,
             ctrl_on: false,
+            rec_prefs: record::prefs(),
+            pick_mon: RECT::default(),
+            ocr_vi: ocr::has_vietnamese(),
+            rec_at: None,
+            hover_mode: reg::get_bool("HoverMode", false),
+            hover_since: None,
+            hover_opened: false,
+            hover_left: None,
+            tab_hover: None,
             tb_line: None,
+            lyr_at: (usize::MAX, String::new(), Instant::now()),
+            lyr_old: String::new(),
             timer: None,
             wheel_acc: 0,
             pulled: false,
@@ -2660,14 +3436,54 @@ fn main() -> windows::core::Result<()> {
         with_app(|a| {
             a.canvas.scale = 0.0; // force place() to size everything for the real DPI
             a.place();
+            // Debug: env ISLAND_OPEN=<tab>[,<settings page>] opens the panel there (for screenshots)
+            if let Ok(v) = std::env::var("ISLAND_OPEN") {
+                let mut it = v.split(',').map(|n| n.trim().parse::<u8>().unwrap_or(0));
+                a.open = true;
+                a.tab = it.next().unwrap_or(0).min(panel::TABS - 1);
+                a.settings_page = it.next().unwrap_or(0);
+            }
+            // Debug: env ISLAND_REC=<seconds>[,x,y,w,h] records that long right away (for testing)
+            // Debug: env ISLAND_OCR=x,y,w,h copies the text in that screen area right away
+            if let Ok(v) = std::env::var("ISLAND_OCR") {
+                let n: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                if let [x, y, w, h] = n[..] {
+                    ocr::start(RECT { left: x, top: y, right: x + w, bottom: y + h });
+                }
+            }
+            if std::env::var("ISLAND_REC").is_ok_and(|v| v == "pick") {
+                a.rec_prefs.region = true;
+                let mut r = RECT::default();
+                let _ = GetWindowRect(GetDesktopWindow(), &mut r);
+                select::open(r, select::Purpose::Record);
+            } else if let Ok(v) = std::env::var("ISLAND_REC") {
+                let n: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                let secs = n.first().copied().unwrap_or(5).max(1) as u64;
+                let area = (n.len() >= 5).then(|| (n[1], n[2], n[3], n[4]));
+                a.rec_at = Some((Instant::now() + Duration::from_secs(1), area));
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(1 + secs));
+                    record::stop();
+                });
+            }
         });
         tray::add(hwnd);
+        // the Ask and Copy text hotkeys (Ctrl + Alt + M / T unless changed in settings)
+        for slot in 0..keys::HOTKEYS {
+            let hk = keys::hotkey(slot);
+            if !keys::register(hwnd, slot, hk) {
+                events::log(&format!("hotkey: {} is taken by another app", keys::name(hk)));
+            }
+        }
         shelf::register(hwnd);
+        // the phone remote comes back on if it was on (the mig phone app stays paired)
+        remote::resume();
         let _ = AddClipboardFormatListener(hwnd);
 
         // Frame loop: while moving, render once per display refresh (DwmFlush waits for vsync);
         // when still, sleep until input arrives or 60 ms pass (for clock / outside-click polling).
         let mut msg = MSG::default();
+        let mut last_frame = Instant::now();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -2679,21 +3495,50 @@ fn main() -> windows::core::Result<()> {
             let mut motion = Motion::Still;
             with_app(|a| motion = a.tick());
             frame_log(motion == Motion::Shape);
+            // on battery / Battery saver: ~60 fps animations, slower bars and idle polling
+            let saving = sys::power_saving();
             match motion {
                 // island resizing: one frame per display refresh
                 Motion::Shape => {
                     if DwmFlush().is_err() {
                         std::thread::sleep(Duration::from_millis(8));
                     }
+                    // a 120-180 Hz screen: skip refreshes so frames land ~16 ms apart, still on vsync
+                    while saving && last_frame.elapsed() < Duration::from_micros(SAVER_FRAME_US) {
+                        if DwmFlush().is_err() {
+                            break;
+                        }
+                    }
                 }
                 // only the music bars move: 30 fps is plenty, wake early on input
                 Motion::Bars => {
-                    MsgWaitForMultipleObjects(None, false, 33, QS_ALLINPUT);
+                    MsgWaitForMultipleObjects(None, false, if saving { 50 } else { 33 }, QS_ALLINPUT);
                 }
                 Motion::Still => {
-                    MsgWaitForMultipleObjects(None, false, IDLE_MS, QS_ALLINPUT);
+                    MsgWaitForMultipleObjects(None, false, if saving { IDLE_MS * 2 } else { IDLE_MS }, QS_ALLINPUT);
                 }
             }
+            last_frame = Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn see_through_taskbar() {
+        let solid = vec![[32u8, 32, 36]; 400];
+        let desk: Vec<Rgb> = (0..400).map(|i| [(i / 4) as u8, 20, 90]).collect();
+        // Windows' own taskbar: one color, unlike the desktop above it
+        assert!(!see_through(&solid, &desk));
+        // clear taskbar: the wallpaper runs on from the desktop
+        assert!(see_through(&desk, &desk));
+        // blurred wallpaper behind it: not one color, even if it differs from the row above
+        let blur: Vec<Rgb> = desk.iter().map(|p| [p[0] / 2 + 60, 10, 40]).collect();
+        assert!(see_through(&blur, &solid));
+        // a plain wallpaper the same color as nothing above (a window there): still solid
+        assert!(!see_through(&solid, &[]));
     }
 }

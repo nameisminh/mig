@@ -7,6 +7,8 @@ use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, Path, Path
 pub type Rgb = [u8; 3];
 pub const WHITE: Rgb = [255, 255, 255];
 pub const BLACK: Rgb = [0, 0, 0];
+/// Shadows stay black on every theme (one step off BLACK, so the theme leaves it alone).
+pub const SHADOW: Rgb = [0, 0, 1];
 
 pub struct Canvas {
     pub pm: Pixmap,
@@ -49,6 +51,7 @@ impl Canvas {
     }
 
     pub fn fill(&mut self, path: Option<Path>, c: Rgb, a: f32) {
+        let c = crate::theme::map(c);
         let Some(path) = path else { return };
         let mut paint = Paint::default();
         paint.set_color_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
@@ -123,6 +126,7 @@ impl Canvas {
 
     /// Fill `path` with a vertical gradient (see `vgrad`).
     pub fn fill_vgrad(&mut self, path: Option<Path>, y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) {
+        let (c0, c1) = (crate::theme::map(c0), crate::theme::map(c1));
         let (Some(path), Some(paint)) = (path, Self::vgrad(y0, c0, a0, y1, c1, a1)) else { return };
         let t = Transform::from_scale(self.scale, self.scale);
         self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
@@ -164,6 +168,7 @@ impl Canvas {
 
     /// Stroke `path` with a vertical gradient (see `vgrad`).
     pub fn stroke_vgrad(&mut self, path: Option<Path>, width: f32, y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) {
+        let (c0, c1) = (crate::theme::map(c0), crate::theme::map(c1));
         let (Some(path), Some(paint)) = (path, Self::vgrad(y0, c0, a0, y1, c1, a1)) else { return };
         let t = Transform::from_scale(self.scale, self.scale);
         let stroke = Stroke { width, ..Default::default() };
@@ -278,6 +283,7 @@ impl Canvas {
     /// Draw text. `ha`: 0 = left, 0.5 = center, 1 = right of `x`.
     /// `va`: 0 = `y` is the top of the line, 0.5 = `y` is its vertical center.
     pub fn text(&mut self, s: &str, x: f32, y: f32, px: f32, ha: f32, va: f32, c: Rgb, a: f32) {
+        let c = crate::theme::map(c);
         if a <= 0.01 {
             return;
         }
@@ -301,8 +307,47 @@ impl Canvas {
         }
     }
 
+    /// Text running sideways between `left` and `right`, looping: `t` is seconds, `speed` px/s.
+    /// Glyphs fade out near both ends instead of being cut.
+    pub fn marquee(&mut self, s: &str, left: f32, right: f32, y: f32, px: f32, t: f32, speed: f32, c: Rgb, a: f32) {
+        let c = crate::theme::map(c);
+        if a <= 0.01 {
+            return;
+        }
+        let scale = self.scale;
+        let ppx = px * scale;
+        let sf = self.font.as_scaled(PxScale::from(ppx));
+        let line_h = sf.ascent() - sf.descent();
+        let baseline = y * scale - line_h * 0.5 + sf.ascent();
+        let (laid, width) = self.layout(s, ppx);
+        let gap = 48.0 * scale;
+        let period = width + gap;
+        let (l, r) = (left * scale, right * scale);
+        let fade = 18.0 * scale;
+        let start = r - (t * speed * scale) % period;
+        // the copy entering from the right and the one before it leaving on the left
+        for copy in [start - period, start, start + period] {
+            for &(fi, id, gx) in &laid {
+                let gxp = copy + gx;
+                let adv = ppx * 0.6;
+                if gxp + adv < l || gxp > r {
+                    continue;
+                }
+                let mid = gxp + adv / 2.0;
+                let k = ((mid - l) / fade).min((r - mid) / fade).clamp(0.0, 1.0);
+                if k <= 0.02 {
+                    continue;
+                }
+                let font = if fi == 0 { &self.font } else { self.fallback[fi - 1].get().and_then(|f| f.as_ref()).unwrap_or(&self.font) };
+                let g = id.with_scale_and_position(ppx, point(gxp, baseline));
+                blit(&mut self.pm, &self.glyphs, fi as u8, font, vec![g], c, a * k);
+            }
+        }
+    }
+
     /// Draw one glyph of the Segoe icon font centered on (cx, cy). Returns false if unavailable.
     pub fn icon(&mut self, code: char, cx: f32, cy: f32, px: f32, c: Rgb, a: f32) -> bool {
+        let c = crate::theme::map(c);
         let Some(font) = &self.icons else { return false };
         if a <= 0.01 {
             return true;

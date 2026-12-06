@@ -1,0 +1,100 @@
+//! Keeps mig running: `mig.exe` starts a small watcher that runs the island as a child
+//! (`mig.exe --island`) and starts it again if it crashes. A panic is written to
+//! %APPDATA%\mig\crash.log first. Quitting from the tray exits with 0, which ends the watcher.
+
+use std::os::windows::io::AsRawHandle;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+
+/// the argument that marks the island process itself
+const ISLAND_ARG: &str = "--island";
+/// exit code of the island after a panic
+const PANIC_EXIT: i32 = 3;
+/// give up after this many crashes within RESTART_WINDOW (something is broken for good)
+const MAX_RESTARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+/// crash.log is cut back to its newest part past this size
+const LOG_MAX: usize = 64 * 1024;
+
+/// True in the island process (go on starting the island). In the watcher this runs the
+/// island until it quits normally, then returns false.
+pub fn island_or_watch() -> bool {
+    if std::env::args().any(|a| a == ISLAND_ARG) {
+        std::panic::set_hook(Box::new(|p| {
+            crash_log(&p.to_string().replace('\n', " "));
+            // leave right away: unwinding into a Win32 callback would abort through Windows
+            // Error Reporting, which holds the restart up for seconds
+            std::process::exit(PANIC_EXIT);
+        }));
+        return true;
+    }
+    let Ok(exe) = std::env::current_exe() else { return true };
+    let job = kill_with_me();
+    let mut crashes: Vec<Instant> = Vec::new();
+    loop {
+        let mut cmd = Command::new(&exe);
+        cmd.arg(ISLAND_ARG).args(std::env::args().skip(1));
+        let Ok(mut child) = cmd.spawn() else { return true }; // can't watch: run it here
+        if let Some(job) = job {
+            unsafe {
+                let _ = AssignProcessToJobObject(job, HANDLE(child.as_raw_handle()));
+            }
+        }
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        if code == 0 {
+            return false;
+        }
+        let now = Instant::now();
+        crashes.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
+        crashes.push(now);
+        if crashes.len() > MAX_RESTARTS {
+            crash_log(&format!("island exited with code {code:#x}; crashed too often, giving up"));
+            return false;
+        }
+        crash_log(&format!("island exited with code {code:#x}, starting it again"));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// A job that ends the island with the watcher (closing or killing the watcher kills both).
+fn kill_with_me() -> Option<HANDLE> {
+    unsafe {
+        let job = CreateJobObjectW(None, None).ok()?;
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const _,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .ok()?;
+        Some(job)
+    }
+}
+
+/// Append a timestamped line to %APPDATA%\mig\crash.log (next to settings.ini).
+pub fn crash_log(msg: &str) {
+    let path = crate::reg::settings_path().with_file_name("crash.log");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut old = std::fs::read_to_string(&path).unwrap_or_default();
+    if old.len() > LOG_MAX {
+        let mut cut = old.len() - LOG_MAX / 2;
+        while !old.is_char_boundary(cut) {
+            cut += 1;
+        }
+        old = old[cut..].to_string();
+    }
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let stamp = format!("{}-{:02}-{:02} {:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    let _ = std::fs::write(&path, format!("{old}{stamp}  v{}  {msg}\n", env!("CARGO_PKG_VERSION")));
+    crate::events::log(msg);
+}

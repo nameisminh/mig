@@ -1,4 +1,4 @@
-//! Registry helpers: app settings, "start with Windows", and mic/camera in-use detection.
+//! Settings (a file, see below), registry helpers: "start with Windows", and mic/camera in-use detection.
 
 use windows::Win32::Foundation::MAX_PATH;
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
@@ -20,6 +20,9 @@ pub fn get_bool(name: &str, default: bool) -> bool {
 
 /// Read a DWORD under HKCU.
 pub fn get_dword(key: &str, name: &str) -> Option<u32> {
+    if key == SETTINGS {
+        return store_get(name).and_then(|v| v.trim().parse().ok());
+    }
     let mut v = 0u32;
     let mut size = 4u32;
     let r = unsafe {
@@ -36,36 +39,14 @@ pub fn get_dword(key: &str, name: &str) -> Option<u32> {
     if r.is_ok() { Some(v) } else { None }
 }
 
-/// Read a string value under the app's settings key.
+/// Read a string setting.
 pub fn get_string(name: &str) -> Option<String> {
-    let key = HSTRING::from(SETTINGS);
-    let name = HSTRING::from(name);
-    unsafe {
-        let mut size = 0u32;
-        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut size)).ok().ok()?;
-        let mut buf = vec![0u16; size as usize / 2 + 1];
-        let mut size = (buf.len() * 2) as u32;
-        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size))
-            .ok()
-            .ok()?;
-        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..n]))
-    }
+    store_get(name)
 }
 
-/// Write a string value under the app's settings key.
+/// Write a string setting.
 pub fn set_string(name: &str, value: &str) {
-    let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
-    unsafe {
-        let _ = RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(SETTINGS),
-            &HSTRING::from(name),
-            REG_SZ.0,
-            Some(wide.as_ptr() as *const _),
-            (wide.len() * 2) as u32,
-        );
-    }
+    store_set(name, value.to_string());
 }
 
 pub fn set_bool(name: &str, value: bool) {
@@ -74,6 +55,9 @@ pub fn set_bool(name: &str, value: bool) {
 
 /// Write a DWORD under HKCU.
 pub fn set_dword(key: &str, name: &str, v: u32) {
+    if key == SETTINGS {
+        return store_set(name, v.to_string());
+    }
     unsafe {
         let _ = RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -251,7 +235,8 @@ fn scan(path: &str) -> bool {
             }
             i += 1;
             let sub = String::from_utf16_lossy(&name[..len as usize]);
-            if sub == "NonPackaged" {
+            // mig itself (recording with the mic) is not a call
+            if sub == "NonPackaged" || sub.to_lowercase().ends_with("#mig.exe") {
                 continue;
             }
             let start = qword(key, &sub, "LastUsedTimeStart").unwrap_or(0);
@@ -283,4 +268,144 @@ fn qword(key: HKEY, sub: &str, value: &str) -> Option<u64> {
         .ok()?;
     }
     Some(data)
+}
+
+// ---------------------------------------------------------------- settings file
+//
+// All of mig's own settings live in one text file, %APPDATA%\mig\settings.ini ("Name=value"
+// lines), so they are easy to find, back up or reset. The first run with this file copies
+// whatever an older version kept in the registry key, so nothing is lost.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+static STORE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
+
+/// %APPDATA%\mig\settings.ini (ISLAND_SETTINGS overrides it, for testing)
+pub fn settings_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("ISLAND_SETTINGS") {
+        return p.into();
+    }
+    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
+    std::path::Path::new(&base).join("mig").join("settings.ini")
+}
+
+fn escape(v: &str) -> String {
+    v.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t").replace('\r', "")
+}
+
+fn unescape(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut it = v.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            match it.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some(o) => out.push(o),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn with_store<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
+    let mut g = STORE.lock().unwrap();
+    let map = g.get_or_insert_with(|| match std::fs::read_to_string(settings_path()) {
+        Ok(text) => text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), unescape(v)))
+            .collect(),
+        Err(_) => {
+            let m = import_registry();
+            write_file(&m);
+            m
+        }
+    });
+    f(map)
+}
+
+fn write_file(m: &BTreeMap<String, String>) {
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut s = String::from("# mig settings. Edit while mig is closed; delete this file to reset.\n");
+    for (k, v) in m {
+        s.push_str(&format!("{k}={}\n", escape(v)));
+    }
+    // write beside it, then swap in, so a crash never leaves half a file
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, s).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+fn store_get(name: &str) -> Option<String> {
+    with_store(|m| m.get(name).cloned())
+}
+
+fn store_set(name: &str, v: String) {
+    with_store(|m| {
+        if m.get(name) != Some(&v) {
+            m.insert(name.to_string(), v);
+            write_file(m);
+        }
+    });
+}
+
+/// Every value an older mig kept under HKCU\Software\RustDynamicIsland.
+fn import_registry() -> BTreeMap<String, String> {
+    use windows::Win32::System::Registry::RegEnumValueW;
+    let mut out = BTreeMap::new();
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(SETTINGS), Some(0), KEY_READ, &mut key).is_err() {
+            return out;
+        }
+        let mut i = 0;
+        loop {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            let mut kind = 0u32;
+            let mut data = vec![0u8; 64 * 1024];
+            let mut size = data.len() as u32;
+            if RegEnumValueW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, Some(&mut kind as *mut u32), Some(data.as_mut_ptr()), Some(&mut size))
+                .is_err()
+            {
+                break;
+            }
+            i += 1;
+            let n = String::from_utf16_lossy(&name[..len as usize]);
+            let v = if kind == REG_DWORD.0 && size >= 4 {
+                u32::from_le_bytes([data[0], data[1], data[2], data[3]]).to_string()
+            } else if kind == REG_SZ.0 {
+                let w: Vec<u16> = data[..size as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+                String::from_utf16_lossy(&w[..end])
+            } else {
+                continue;
+            };
+            out.insert(n, v);
+        }
+        let _ = RegCloseKey(key);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_round_trip() {
+        let s = "0\tbuy milk\n1\tC:\\path\\x";
+        assert!(!escape(s).contains('\n'));
+        assert_eq!(unescape(&escape(s)), s);
+    }
 }

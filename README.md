@@ -1,23 +1,23 @@
 # mig
 
-> Bản **v0.14.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
+> Bản **v0.15.0**. Xem tổng quan đầy đủ (cách dùng, kiến trúc, giới hạn) trong [OVERVIEW.md](OVERVIEW.md), và các thay đổi qua từng bản trong [CHANGELOG.md](CHANGELOG.md).
 
 **mig** là một "Dynamic Island" kiểu iPhone cho **Windows**, viết bằng Rust. Nằm ở giữa mép trên màn hình, nhẹ (~40 MB RAM, gần như không tốn CPU khi nghỉ). Giao diện có **tiếng Anh và tiếng Việt** (đổi ở nút bánh răng ⚙ trong island, hoặc menu khay → Ngôn ngữ).
 
 ## Tính năng
 
 - **Thu gọn:** ở mép trên, island là một notch đen dính liền mép màn hình (hai góc trên cong lõm vào mép). Lúc nghỉ hiện đôi mắt phát sáng (chớp mắt, liếc theo chuột, cười "^ ^" sau mỗi thông báo) cạnh đồng hồ; khi đang phát nhạc thì hiện dòng lời bài hát (viên thuốc co giãn theo độ dài từng dòng), không có lời thì hiện đồng hồ và sóng nhạc. Đổi kiểu mắt (viên nhộng, tròn, vuông, tắt) và màu trong menu khay → Mắt. Mắt nhắm ngủ khi bạn rời máy hoặc khuya, lim dim khi pin yếu, sáng xanh khi đang sạc.
-- **Trên viên thuốc:** rê chuột khi có nhạc thì hiện nút ⏮ ⏯ ⏭; cuộn chuột để chỉnh âm lượng, giữ Shift khi cuộn để chuyển bài; kéo island ra khỏi mép để mở bảng.
-- **Bấm vào:** nở thành bảng có 8 tab và nút bánh răng ⚙ ở cuối thanh tab. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
-  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát kèm ảnh bìa album, thanh âm lượng cạnh nút nhạc, **lời bài hát chạy theo nhạc**, thanh tiến độ (kéo hoặc bấm để tua bài), nút ⏮ ⏯ ⏭.
+- **Trên viên thuốc:** bấm vào để mở bảng (hoặc chọn "Rê chuột" trong Cài đặt để chỉ cần đưa chuột lên là mở); cuộn chuột để chỉnh âm lượng, giữ Shift khi cuộn để chuyển bài; kéo island ra khỏi mép để mở bảng.
+- **Bấm vào:** nở thành bảng có 5 nút tab và nút bánh răng ⚙ ở cuối. Tab đôi (Chính + Thời tiết, Clipboard + Kệ file, Hỏi nhanh + Nhắc việc) có nút chuyển trang ở đầu bảng. Ẩn hoặc kéo đổi chỗ tab trong Cài đặt → Giao diện. Bấm lần nữa vào chỗ trống hoặc bấm ra ngoài thì thu lại.
+  - 🏠 **Chính:** giờ, ngày, % pin, bài đang phát kèm ảnh bìa album, thanh âm lượng cạnh nút nhạc, **lời bài hát chạy theo nhạc**, thanh tiến độ (kéo hoặc bấm để tua bài), nút lùi / tiến 10 giây và ⏮ ⏯ ⏭.
   - ☀️ **Thời tiết + lịch:** nhiệt độ, trời, cao/thấp trong ngày, lịch tháng (tuần bắt đầu từ thứ hai).
-  - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình (mở trình quay của Snipping Tool), hẹn giờ Pomodoro (25 phút tập trung, 5 phút nghỉ, viên thuốc đếm ngược).
-  - 📋 **Lịch sử clipboard:** 7 mục copy gần nhất, cả chữ lẫn ảnh (kèm hình nhỏ), mỗi loại một vạch màu. Bấm để copy lại, **nhấn giữ để dán thẳng** vào app đang mở, bấm icon ghim để giữ mục đó trên cùng (tối đa 5, chữ đã ghim được lưu lại khi tắt máy). Mục chưa ghim chỉ nằm trong RAM; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
+  - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình có tiếng (trình quay riêng, ra MP4 trong Videos\mig; cả màn hình hoặc chọn vùng, 15–60 fps, tiếng máy và mic bật tắt, chỉnh âm riêng; bấm island để dừng), **copy chữ trên màn hình** (Ctrl + Alt + T ở bất cứ đâu rồi kéo chọn vùng; đọc tiếng Việt có dấu đầy đủ và tiếng Anh bằng Tesseract đi kèm, chạy trên máy, không cần mạng), hẹn giờ Pomodoro (25 phút tập trung, 5 phút nghỉ, viên thuốc đếm ngược).
+  - 📋 **Lịch sử clipboard:** 7 mục copy gần nhất, cả chữ lẫn ảnh (kèm hình nhỏ), mỗi loại một vạch màu. Bấm để copy lại, **nhấn giữ để dán thẳng** vào app đang mở, **kéo ra** thả vào app khác, bấm icon ghim để giữ mục đó trên cùng (tối đa 5, chữ đã ghim được lưu lại khi tắt máy). Mục chưa ghim chỉ nằm trong RAM; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
   - 📁 **Kệ file:** kéo file thả vào island để để tạm, sau đó kéo ra chỗ khác (Explorer, Discord, trình duyệt…). Chỉ lưu đường dẫn, không copy file. Nút "Xoá hết" dọn kệ một lần.
   - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, và **tải được các file trên kệ**. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
-  - ⚙️ **Cài đặt:** kích thước island và chữ (100 / 115 / 130 / 150 %, mặc định 115 %), đổi ngôn ngữ (English / Tiếng Việt), vị trí (mép trên / taskbar, trái / giữa / phải), khoá vị trí, bật tắt thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình, notch gọn khi nghỉ (chỉ còn đôi mắt), kiểu mắt và màu mắt, ngay trong island không cần mở menu khay. Rê chuột lên một icon tab là chuyển sang trang đó.
-  - 🔍 **Hỏi nhanh:** gõ rồi Enter. Trả lời ngay giờ, ngày, phép tính ("(3+4)^2 * 15%", "15% của 200") và đổi tiền ("100 usd", "50k vnd sang yên"); câu khác thì mở tìm kiếm Google trong trình duyệt.
-  - ✅ **Nhắc việc:** báo thức hằng ngày, **bật sẵn lúc 23:00 "Đánh răng"** (đổ chuông, bấm island để tắt; chỉnh giờ bằng − / +, mỗi lần 5 phút), nhắc nghỉ mắt sau 30 / 45 / 60 phút dùng máy liền (tắt sẵn), và danh sách việc cần làm (gõ rồi Enter, bấm để đánh dấu xong, × để xoá; lưu lại khi tắt máy).
+  - ⚙️ **Cài đặt:** kích thước island và chữ (100 / 115 / 130 / 150 %, mặc định 115 %), đổi ngôn ngữ (English / Tiếng Việt), vị trí (mép trên / taskbar, trái / giữa / phải), khoá vị trí, bật tắt thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình, notch gọn khi nghỉ (chỉ còn đôi mắt); trang **Quay video** chọn vùng quay, fps và nguồn tiếng; trang **Giao diện** có 6 chủ đề màu (Cổ điển, Đêm xanh, Tím nho, Rừng, Hoàng hôn, Sáng), 4 kiểu dáng (Notch, Đảo nổi, Thẻ, Viền sáng), kiểu mắt và màu mắt; trang **Nút** đổi phím tắt, chọn bấm / bấm chuột giữa / bấm chuột phải vào island làm gì (mở bảng, phát / dừng nhạc, chụp màn hình, Copy chữ…) và ẩn / sắp xếp nút ở tab Điều khiển. Tất cả ngay trong island không cần mở menu khay. Bấm vào icon tab để chuyển trang (chế độ Rê chuột thì chỉ cần đưa chuột lên icon).
+  - 🔍 **Hỏi nhanh:** gõ rồi Enter. Trả lời ngay giờ, ngày, phép tính ("(3+4)^2 * 15%", "15% của 200") đổi tiền ("100 usd", "50k vnd sang yên") và **dịch Anh ↔ Việt** ("dịch hello"; chỉ gõ "dịch" thì dịch chữ trong clipboard, bản dịch tự vào clipboard); câu khác thì mở tìm kiếm Google trong trình duyệt. Bấm **Ctrl + Alt + M** ở bất cứ đâu để mở thẳng tab này (đổi được ở Cài đặt → Nút).
+  - ✅ **Nhắc việc:** báo thức hằng ngày (tắt sẵn; bấm vào tên để đặt tên, chỉnh giờ bằng − / +, mỗi lần 5 phút; khi tới giờ thì kêu chuông nhỏ và lời nhắc chạy ngang trên island, bấm island để tắt), nhắc nghỉ mắt sau 30 / 45 / 60 phút dùng máy liền (tắt sẵn), và danh sách việc cần làm (gõ rồi Enter, bấm để đánh dấu xong, × để xoá; lưu lại khi tắt máy).
 - **Báo bản mới:** island tự kiểm tra bản mới trên GitHub và báo một lần; trang Cài đặt hiện nút "Tải bản vX".
 - **Đang gọi (mic đang được dùng):** island hiện nút mic, bấm để tắt/bật mic, kèm đồng hồ đếm thời gian.
 - **Tự giãn ra khi có hoạt động:**
@@ -38,7 +38,8 @@
 - **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại.
 - **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn.
 - **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Đặt island trong taskbar, Hiện trong ảnh chụp và quay màn hình, Mắt (kiểu và màu), Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
-- Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
+- **Tự mở lại khi bị lỗi:** island tắt đột ngột thì mig mở lại ngay và ghi lý do vào `%APPDATA%\mig\crash.log`.
+- Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình; khi chạy pin hoặc bật Battery saver thì giảm còn khoảng 60 khung hình mỗi giây. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
 
 ## Quyền riêng tư
 
@@ -49,6 +50,7 @@ Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài kh
 - **Tìm kiếm (tab Hỏi):** câu hỏi không trả lời được tại chỗ được mở bằng Google trong trình duyệt, chỉ khi bạn bấm Enter.
 - **Thời tiết:** vị trí lấy từ dịch vụ định vị của Windows (nếu bạn bật Settings → Privacy & security → Location); toạ độ được gửi tới [open-meteo.com](https://open-meteo.com) để lấy thời tiết và tới [OpenStreetMap Nominatim](https://nominatim.openstreetmap.org) để biết tên phường / quận. Tắt định vị thì island đoán thành phố theo địa chỉ IP qua [ip-api.com](https://ip-api.com).
 - **Remote điện thoại:** chỉ chạy trong mạng nội bộ, không qua máy chủ nào.
+- **Dịch (tab Hỏi):** chữ cần dịch được gửi tới Google Dịch (translate.googleapis.com), chỉ khi bạn gõ "dịch …" rồi bấm Enter.
 - **Kiểm tra bản mới:** hỏi [api.github.com](https://api.github.com) bản phát hành mới nhất của mig, lúc mở app và mỗi 12 giờ. Không gửi gì về bạn.
 
 ## Cài đặt
@@ -92,21 +94,26 @@ cargo build --release
 | `src/tray.rs` | Icon khay và menu |
 | `src/reg.rs` | Cài đặt, khởi động cùng Windows, đọc trạng thái micro/camera |
 | `src/events.rs` | Sự kiện từ các luồng nền sang giao diện |
-| `src/panel.rs` | Bảng 8 tab, viên thuốc cuộc gọi |
+| `src/panel.rs` | Thanh tab và các trang, viên thuốc cuộc gọi |
 | `src/i18n.rs` | Chữ tiếng Anh / tiếng Việt |
+| `src/keys.rs` | Phím tắt, việc của cú bấm vào island, nút tab Điều khiển |
 | `src/lyrics.rs` | Lời bài hát (LRCLIB) |
 | `src/weather.rs` | Thời tiết (Open-Meteo), vị trí từ định vị Windows |
 | `src/net.rs` | HTTP GET qua WinHTTP |
 | `src/clip.rs` | Clipboard |
 | `src/shelf.rs` | Kệ file: kéo thả vào / ra |
-| `src/controls.rs` | Độ sáng, chế độ tối, chụp / quay màn hình |
+| `src/controls.rs` | Độ sáng, chế độ tối, chụp màn hình |
+| `src/record.rs` | Quay màn hình có tiếng, ra MP4 |
+| `src/select.rs` | Kéo chọn vùng (quay video, copy chữ) |
+| `src/ocr.rs` | Copy chữ trên màn hình (Tesseract tiếng Việt, dự phòng OCR của Windows) |
 | `src/remote.rs` | Web server cho điện thoại (trang, WebSocket, tải file) |
 | `src/input.rs` | Giả lập chuột / phím (SendInput) |
 | `src/bt.rs` | Pin thiết bị Bluetooth |
 | `src/monitors.rs` | Chọn màn hình cho island |
 | `src/taskbar.rs` | Vị trí các nút trên taskbar (UI Automation) |
 | `src/eyes.rs` | Đôi mắt: kiểu, màu, cú chớp, tâm trạng |
-| `src/ask.rs` | Hỏi nhanh: phép tính, đổi tiền, tìm kiếm |
+| `src/ask.rs` | Hỏi nhanh: phép tính, đổi tiền, dịch, tìm kiếm |
+| `src/guard.rs` | Tự mở lại island khi bị lỗi, ghi crash.log |
 | `src/remind.rs` | Báo thức, nhắc nghỉ mắt, danh sách việc |
 | `src/update.rs` | Kiểm tra bản mới trên GitHub |
 | `build.rs` | Gắn icon `assets/mig.ico` vào file exe |

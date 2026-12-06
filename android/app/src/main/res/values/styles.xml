@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Mig" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/top</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:colorAccent">#0A84FF</item>
+    </style>
+
+    <!-- the share sheet: a floating card, its background set in ShareActivity -->
+    <style name="Mig.Dialog" parent="@android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorAccent">#0A84FF</item>
+        <item name="android:windowCloseOnTouchOutside">false</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+    </style>
+    <color name="bg">#0B0B10</color>
+    <color name="top">#1C2747</color>
+</resources>

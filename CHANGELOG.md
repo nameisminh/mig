@@ -10,7 +10,118 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.14.0 · Mới nhất
+## Phiên bản 0.15.0 · Mới nhất
+
+**6 tháng 12, 2026**
+
+Đổi màu và kiểu dáng cho island, trình quay màn hình riêng có tiếng, copy chữ trên màn hình, app mig cho Android với gửi file hai chiều giữa điện thoại và máy (học từ LocalSend), thanh tab gọn hơn và tự sắp xếp được, báo thức nhẹ nhàng hơn, và mọi thứ mượt hơn.
+
+- **Mới · App mig cho Android**
+  Một app nhỏ (khoảng 0,2 MB) để dùng điện thoại với mig. Quét mã QR ở tab Điện thoại một lần là app nhớ máy, những lần sau mở ra là dùng được ngay: bàn di chuột, gõ chữ, phím, nút nhạc, tải file trên kệ về thư mục Download. Trong Thư viện ảnh, Zalo, Files… bấm **Chia sẻ → Gửi lên máy tính** để gửi ảnh, video hay file bất kỳ lên máy, gửi nhiều file cùng lúc được. Cách lấy app: quét QR bằng trình duyệt trên điện thoại, trang remote có link "Tải app mig cho Android" (bộ cài mig mang sẵn file `mig.apk`). Lần đầu cài, Android sẽ hỏi cho phép cài app từ trình duyệt. Chưa có bản cho iPhone.
+
+- **Mới · Gửi file từ điện thoại lên máy**
+  Trang remote trên điện thoại (cả trong trình duyệt lẫn trong app) có thêm nút **Chọn file…** ở mục "Gửi file lên máy", có hiện phần trăm. File lưu vào `Downloads\mig`, tự lên kệ của island, và island báo "Đã nhận từ điện thoại" kèm tên file. File trùng tên không ghi đè file cũ mà thành `ảnh (2).jpg`; tối đa 4 GB một file.
+
+- **Mới · Hỏi trước khi nhận file**
+  Giống LocalSend: khi điện thoại gửi file, island hiện tên file, số file và dung lượng kèm hai nút **Nhận** / **Từ chối**. Không bấm gì trong 1 phút thì coi như từ chối. Muốn nhận luôn không cần hỏi thì tắt công tắc "Hỏi trước khi nhận file" ở tab Điện thoại.
+
+- **Mới · Gửi file từ máy sang điện thoại**
+  Khi điện thoại đang mở mig, rê chuột lên một file trên kệ sẽ thấy nút điện thoại màu xanh. Bấm vào là file tự tải về điện thoại (trong thư mục Download) và hiện ở đầu trang remote.
+
+- **Mới · Gửi chữ và link vào clipboard máy**
+  Trong app, chọn một đoạn chữ hoặc một link rồi bấm **Chia sẻ → Gửi lên máy tính**: chữ vào thẳng clipboard của máy, island báo "Đã chép từ điện thoại". Ô gõ chữ trên trang remote cũng có thêm nút chép bên cạnh nút gửi, dùng khi muốn dán chứ không muốn gõ.
+
+- **Mới · App tự tìm lại máy**
+  Khi Wi-Fi cấp cho máy tính địa chỉ mới, app không bắt quét lại QR nữa mà tự tìm máy trong mạng (cách LocalSend làm), rồi nhớ địa chỉ mới. Máy nào không có đúng mã đã ghép thì không được nhận.
+
+- **Mới · App báo khi có bản mới**
+  Mỗi ngày app hỏi GitHub tối đa hai lần. Có bản mới thì hiện hộp báo kèm vài dòng có gì mới; bấm **Cập nhật** là app tải bản mới về và mở trình cài của Android. Cài đè lên bản cũ, không phải ghép máy lại. Lần đầu Android sẽ hỏi cho phép mig cài app.
+
+- **Mới · Mắt mèo, và mắt ở khắp nơi**
+  Thêm kiểu mắt **Mèo**: mắt hạnh nhân, khoé ngoài hơi xếch, con ngươi dọc đảo theo chuột và hẹp lại khi liếc sang bên. Đôi mắt giờ hiện cả lúc phát nhạc (cạnh đồng hồ, hoặc giữa lời bài hát và sóng nhạc ở taskbar), lúc đang dùng mic và lúc hẹn giờ, không chỉ lúc nghỉ. Cài đặt → Giao diện có ba hàng mới: **Tốc độ chớp** (chậm / vừa / nhanh), **Hay chớp** (ít / vừa / nhiều) và **Nhìn theo chuột** (chậm / vừa / nhanh). Ai đang để mắt "Tắt" thì vẫn tắt.
+
+- **Sửa lỗi · ShareX bắt đúng khung island**
+  Cửa sổ của island trước đây là một khung trong suốt to hơn nhiều so với phần nhìn thấy, nên công cụ chụp màn hình (ShareX, Snipping Tool…) bắt nhầm khung đó. Giờ cửa sổ luôn vừa khít phần đang hiện: viên thuốc lúc thu gọn, cả bảng lúc mở.
+
+- **Cải thiện · Giao diện điện thoại mới**
+  Trang remote (trong app lẫn trình duyệt) được làm lại: thẻ tối bo tròn, logo đôi mắt biết chớp, chấm xanh báo đã kết nối, bàn di chuột có lưới chấm và vệt sáng theo ngón tay, hai nút chuột như touchpad laptop, nút nhạc lớn ở giữa, thẻ gửi file có thanh tiến độ, file trên kệ có icon theo loại. Chạm vào nút thì điện thoại rung nhẹ. Trong app, màn ghép máy có hướng dẫn 3 bước, màn "Không tới được máy" và hộp "Gửi lên máy tính" cùng một kiểu.
+
+- **Sửa lỗi · App điện thoại**
+  Quét mã QR không còn văng ra. Đưa camera lại gần cũng quét được (trước chỉ quét được khi để xa). Chọn file trong app để gửi lên máy giờ gửi thật (trước đó chọn xong thì không có gì xảy ra).
+
+- **Cải thiện · Remote điện thoại nhớ mã và tự bật lại**
+  Mã trong QR không còn đổi mỗi lần bật remote, nên app trên điện thoại ghép một lần là xong. Nếu lúc tắt máy remote đang bật thì lần sau mig tự bật lại. Muốn ngắt mọi điện thoại đã ghép (kể cả link đã mở trong trình duyệt), bấm **Mã mới** ở tab Điện thoại rồi quét lại.
+
+- **Mới · Quay màn hình có tiếng, không cần Snipping Tool**
+  Nút Quay ở tab Điều khiển giờ dùng trình quay của chính mig, ghi ra file MP4 (H.264 + AAC) trong `Videos\mig`. Thu được tiếng máy và tiếng mic, mỗi nguồn bật tắt và chỉnh âm lượng riêng (chỉnh được cả lúc đang quay). Quay cả màn hình hoặc kéo chọn một vùng, chọn trước trong Cài đặt → Màn hình, cùng với tốc độ khung hình 15 / 24 / 30 / 60 fps. Lúc quay, island hiện chấm đỏ và thời gian; bấm vào island để dừng. Island không lọt vào video.
+
+- **Mới · Copy chữ trên màn hình**
+  Bấm Ctrl + Alt + T ở bất cứ đâu (hoặc nút Copy chữ ở tab Điều khiển), kéo chọn một vùng có chữ: chữ trong đó được copy vào clipboard, island báo dòng đầu và số dòng còn lại. Đọc **tiếng Việt có dấu đầy đủ** và cả tiếng Anh, chạy trên máy, không cần mạng (bộ cài kèm Tesseract với gói tiếng Việt, nên nặng thêm khoảng 35 MB). Chữ sáng trên nền tối cũng đọc được.
+
+- **Cải thiện · Thanh tab gọn còn 6 nút**
+  Các tab gần nhau được gộp lại, chuyển qua lại bằng nút trên đầu trang: Chính + Thời tiết, Clipboard + Kệ file, Hỏi nhanh + Nhắc việc. Mỗi nút nhớ trang bạn xem lần cuối.
+
+- **Cải thiện · Lời bài hát cuộn như app nghe nhạc**
+  Khi sang câu mới, lời bài hát cuộn lên mượt như Spotify hay YouTube Music: câu vừa hát trôi lên và mờ đi, câu kế tiếp lên thay, to dần và chuyển sang màu xanh, câu sau đó hiện dần từ dưới. Trên viên thuốc cũng vậy, câu cũ trôi lên và câu mới trồi lên thay vì đổi chữ cái rụp.
+
+- **Cải thiện · Hợp với TranslucentTB**
+  Khi taskbar trong suốt hoặc làm mờ (TranslucentTB và các app tương tự), bảng mở ở chế độ taskbar là một thẻ nổi tối gọn gàng, không còn dải màu nhuốm theo hình nền và hai góc lơ lửng ở đáy. Viên thuốc lúc đóng vẫn trong suốt trên hình nền. Taskbar đặc màu thì bảng vẫn mọc ra từ taskbar như cũ; mig tự nhận ra loại taskbar mỗi 2 giây.
+
+- **Mới · Ẩn và sắp xếp tab**
+  Cài đặt → Giao diện → Thanh tab: bấm một nút để ẩn hoặc hiện nó, kéo sang ngang để đổi chỗ.
+
+- **Cải thiện · Viên thuốc gọn hơn**
+  Rê chuột lên island không còn bật ra gì nữa, ở cả mép trên lẫn taskbar (bỏ các nút ⏮ ⏯ ⏭ và lớp sáng khi rê chuột ở chế độ taskbar). Trong bảng cũng vậy: phải bấm vào icon tab mới chuyển trang, rê chuột lên icon không tự chuyển nữa. Muốn điều khiển nhạc thì bấm vào island để mở bảng, nút nhạc và nút tua nằm ở trang Chính.
+
+- **Mới · Chọn bấm hay rê chuột**
+  Cài đặt → Chung → "Mở bảng, đổi tab": **Bấm** (mặc định) thì phải bấm vào island mới mở bảng, bấm icon mới đổi tab. **Rê chuột** thì để chuột yên trên island là bảng mở, đưa chuột ra là tự thu lại (đã bấm vào bảng thì nó ở lại), và rê lên icon tab là đổi tab. Áp dụng cho cả mép trên lẫn taskbar.
+
+- **Mới · Nút tua 10 giây**
+  Trang Chính có thêm nút lùi và tiến 10 giây hai bên nút ⏮ ⏯ ⏭.
+
+- **Cải thiện · Báo thức nhẹ nhàng hơn**
+  Thay vì chuông dồn dập, báo thức kêu một tiếng chuông nhỏ mỗi 6 giây, và lời nhắc chạy ngang trên island cho tới khi bạn bấm tắt. Bấm vào tên báo thức ở tab Nhắc việc để đổi tên. Với người mới cài, báo thức tắt sẵn (07:00, tên "Báo thức").
+
+- **Cải thiện · Cài đặt nằm trong một file**
+  Mọi cài đặt của mig giờ nằm trong `%APPDATA%\mig\settings.ini`, dễ tìm, dễ sao lưu, xoá file là về mặc định. Lần chạy đầu tự chép cài đặt cũ từ registry sang, không mất gì.
+
+- **Mới · Dịch nhanh trong ô Hỏi**
+  Gõ "dịch" rồi câu cần dịch (hoặc "translate …"): chữ tiếng Việt dịch sang tiếng Anh, chữ khác dịch sang tiếng Việt, gõ không dấu cũng được. Chỉ gõ "dịch" thì mig dịch chữ đang có trong clipboard, tiện ngay sau Copy chữ. Bản dịch tự vào clipboard, câu dài tự xuống dòng. Dùng Google Dịch nên chữ cần dịch được gửi tới Google.
+
+- **Mới · Kéo mục clipboard ra ngoài**
+  Nhấn vào một dòng trong Clipboard rồi kéo đi: thả vào Discord, Word, trình duyệt hay bất cứ chỗ nào dán được, cả chữ lẫn ảnh.
+
+- **Mới · Tự mở lại khi bị lỗi**
+  Nếu island bị lỗi và tắt đột ngột, mig tự mở lại sau 1 giây và ghi lý do vào `%APPDATA%\mig\crash.log`. Lỗi lặp lại hơn 3 lần trong một phút thì mig dừng hẳn để không chạy vòng vòng. Trong Task Manager bạn sẽ thấy hai mục mig.exe: một cái nhỏ chỉ để trông chừng cái kia.
+
+- **Mới · Tự chọn nút và phím tắt**
+  Cài đặt có trang mới **Nút**:
+  - **Đổi phím tắt** Hỏi nhanh và Copy chữ: bấm vào phím tắt rồi nhấn tổ hợp mới (Ctrl / Alt / Win + một phím, hoặc một phím F). Esc để huỷ, Delete để tắt hẳn. Tổ hợp nào app khác đang giữ thì mig báo ngay và giữ phím cũ.
+  - **Bấm vào island làm gì**: chọn riêng cho bấm, bấm chuột giữa và bấm chuột phải lúc island thu gọn: mở bảng, phát / dừng nhạc, bài tiếp, Hỏi nhanh, Copy chữ, chụp màn hình, tắt / bật mic, hoặc không làm gì. Mặc định bấm là mở bảng như cũ. Luôn phải có ít nhất một cú bấm mở bảng: muốn đổi "Bấm" thì đặt chuột giữa hoặc chuột phải là "Mở bảng" trước.
+  - **Nút ở tab Điều khiển**: bấm một nút để ẩn / hiện, kéo để đổi chỗ, "Mặc định" để trả lại như cũ.
+  Menu khay có thêm mục **Cài đặt…**, để luôn mở được bảng kể cả khi bạn đổi việc của cú bấm.
+
+- **Cải thiện · Tiết kiệm pin**
+  Khi laptop chạy pin hoặc bật Battery saver, animation chạy khoảng 60 khung hình mỗi giây thay vì theo tần số quét màn hình (120–180 Hz), sóng nhạc và lúc nghỉ cũng thức dậy ít hơn. Cắm sạc là mượt như cũ.
+
+- **Cải thiện · Mượt hơn**
+  Lớp sáng khi rê chuột lên nút, tab, công tắc, dòng clipboard… giờ hiện dần và tắt dần thay vì bật tắt tức thì.
+
+- **Mới · Chủ đề màu**
+  Trang Cài đặt có thêm mục **Giao diện** với 6 chủ đề: Cổ điển (đen trắng như cũ), Đêm xanh, Tím nho, Rừng, Hoàng hôn và Sáng. Chủ đề đổi màu nền, chữ, thẻ và màu nhấn ở mọi tab. Khi island nằm trong taskbar tối và hoà vào taskbar, nó giữ màu của taskbar, chỉ màu nhấn theo chủ đề.
+
+- **Mới · Kiểu dáng island**
+  4 kiểu khi island ở mép trên: Notch (như cũ), Đảo nổi (viên thuốc lơ lửng cách mép trên một chút), Thẻ (góc vuông hơn, không loe ở hai bên) và Viền sáng (notch có viền mảnh phát sáng theo màu nhấn).
+
+- **Cải thiện · Trang Cài đặt chia hai**
+  "Chung" gồm ngôn ngữ, kích thước, vị trí, các công tắc và phiên bản. "Giao diện" gồm chủ đề, kiểu dáng, kiểu mắt và màu mắt. Ở chủ đề Sáng, mắt màu nhạt được tô đậm hơn để không bị chìm vào nền.
+
+- **Mới · Phím tắt Ctrl + Alt + M**
+  Đang ở app nào cũng được: bấm Ctrl + Alt + M là island mở ra ở tab Hỏi nhanh, gõ được ngay. Bấm lần nữa để thu lại. Khi đang chơi game thì phím tắt không làm gì, để không cướp bàn phím của game.
+
+---
+
+## Phiên bản 0.14.0
 
 **5 tháng 12, 2026**
 
@@ -46,7 +157,7 @@ Mượt hơn hẳn, bảng mở liền với taskbar, clipboard giữ được �
 Thời tiết giờ đúng chỗ bạn đang ở.
 
 - **Cải thiện · Thời tiết theo vị trí của máy**
-  Island lấy vị trí từ dịch vụ định vị của Windows (Wi-Fi, GPS), chính xác tới phường, xã thay vì chỉ đoán thành phố theo địa chỉ IP. Tên nơi bạn ở hiện ở tab Thời tiết, ví dụ "Phù Liễn". Nếu bạn tắt định vị trong Windows, island quay về đoán theo IP như trước.
+  Island lấy vị trí từ dịch vụ định vị của Windows (Wi-Fi, GPS), chính xác tới phường, xã thay vì chỉ đoán thành phố theo địa chỉ IP. Tên nơi bạn ở hiện ở tab Thời tiết, ví dụ "Ba Đình". Nếu bạn tắt định vị trong Windows, island quay về đoán theo IP như trước.
 
 ---
 

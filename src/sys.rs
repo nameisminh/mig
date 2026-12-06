@@ -185,6 +185,26 @@ fn battery() -> Option<Battery> {
     })
 }
 
+/// Running on battery, or Battery saver is on: animate at a lower frame rate. Checked at
+/// most every 2 s (it is asked every frame).
+pub fn power_saving() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap();
+    if let Some((at, v)) = *c {
+        if at.elapsed() < Duration::from_secs(2) {
+            return v;
+        }
+    }
+    let mut st = SYSTEM_POWER_STATUS::default();
+    let v = unsafe { GetSystemPowerStatus(&mut st).is_ok() }
+        // ACLineStatus 0 = on battery; SystemStatusFlag 1 = Battery saver on
+        && (st.ACLineStatus == 0 || st.SystemStatusFlag == 1);
+    *c = Some((Instant::now(), v));
+    v
+}
+
 fn now() -> (String, (u16, u16, u16, u16)) {
     let t = unsafe { GetLocalTime() };
     (format!("{:02}:{:02}", t.wHour, t.wMinute), (t.wYear, t.wMonth, t.wDay, t.wDayOfWeek))

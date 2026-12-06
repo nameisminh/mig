@@ -165,6 +165,19 @@ impl IDropSource_Impl for DropSource_Impl {
     }
 }
 
+/// Drag what is on the clipboard out of the island (blocks until it is dropped): the
+/// clipboard's own data object, so text and images drop wherever they could be pasted.
+pub fn drag_clipboard() {
+    unsafe {
+        let Ok(data) = windows::Win32::System::Ole::OleGetClipboard() else { return };
+        let source: IDropSource = DropSource.into();
+        let mut effect = DROPEFFECT_NONE;
+        DRAGGING_OUT.store(true, Ordering::Relaxed);
+        let _ = DoDragDrop(&data, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE, &mut effect);
+        DRAGGING_OUT.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Start dragging a shelf file out (blocks until it is dropped). Uses the shell's own
 /// data object, so Explorer, browsers, chat apps etc. all accept it.
 pub fn drag_out(path: &str) {

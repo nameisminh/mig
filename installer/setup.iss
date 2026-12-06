@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.14.0"
+#define AppVersion "0.15.0"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -35,6 +35,11 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+; Tesseract + its Vietnamese model, so Copy text keeps Vietnamese accents (not in git:
+; third_party\ is filled by hand, see OVERVIEW.md)
+Source: "..\third_party\tesseract\*"; DestDir: "{app}\tesseract"; Flags: ignoreversion recursesubdirs
+; the Android app (android\, built with gradlew assembleRelease): the phone remote page offers it
+Source: "..\android\app\build\outputs\apk\release\app-release.apk"; DestDir: "{app}"; DestName: "mig.apk"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

@@ -1,0 +1,192 @@
+<!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b10"><title>mig</title>
+<style>
+:root{--bg:#0b0b10;--card:#15151c;--card2:#1e1e27;--line:rgba(255,255,255,.07);--mut:rgba(255,255,255,.5);--acc:#0a84ff;--ok:#30d158;--warn:#ff9f0a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;background:var(--bg);color:#fff;font:15px/1.3 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+body{padding:max(14px,env(safe-area-inset-top)) 14px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;min-height:100dvh;
+ background:radial-gradient(130% 55% at 50% -12%,#1c2747 0%,rgba(11,11,16,0) 62%),var(--bg)}
+button{border:0;font:inherit;color:#fff;background:none;touch-action:manipulation;cursor:pointer}
+header{display:flex;align-items:center;justify-content:space-between;padding:2px 2px 4px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:21px;letter-spacing:-.4px}
+.logo{width:38px;height:24px;border-radius:12px;background:#000;border:1px solid rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+.logo i{width:5px;height:10px;border-radius:3px;background:#d2e8ff;animation:blink 4.6s infinite}
+@keyframes blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.12)}}
+.st{display:flex;align-items:center;gap:7px;font-size:12.5px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--mut);transition:color .3s}
+.st b{width:7px;height:7px;border-radius:50%;background:var(--warn);box-shadow:0 0 10px var(--warn);transition:background .3s,box-shadow .3s}
+.st.on{color:#fff}.st.on b{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:24px}
+h3{margin:8px 4px -2px;font-size:12px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:rgba(255,255,255,.4)}
+/* touchpad with its two buttons, like a laptop's */
+.pad{display:flex;flex-direction:column;overflow:hidden;flex:1;min-height:44dvh}
+#pad{flex:1;position:relative;overflow:hidden;touch-action:none;
+ background:radial-gradient(circle,rgba(255,255,255,.08) 1px,transparent 1.6px) 0 0/22px 22px,linear-gradient(180deg,#1b1b24,#13131a)}
+#pad .hint{position:absolute;left:0;right:0;bottom:14px;text-align:center;font-size:12px;color:rgba(255,255,255,.32);pointer-events:none}
+#dot{position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:50%;background:radial-gradient(circle,rgba(10,132,255,.5),rgba(10,132,255,0) 70%);opacity:0;transition:opacity .3s;pointer-events:none}
+.clicks{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.clicks button{padding:15px 0;font-size:13.5px;color:rgba(255,255,255,.75);transition:background .15s}
+.clicks button+button{border-left:1px solid var(--line)}
+.clicks button:active{background:rgba(255,255,255,.08)}
+/* typing */
+.type{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 16px}
+.type input{flex:1;min-width:0;border:0;outline:0;background:none;color:#fff;font:inherit;padding:10px 0;-webkit-user-select:text;user-select:text}
+.type input::placeholder{color:rgba(255,255,255,.35)}
+.round{width:42px;height:42px;border-radius:50%;background:var(--acc);display:flex;align-items:center;justify-content:center;flex:none;transition:transform .12s}
+.round:active{transform:scale(.9)}
+.round.ghost{background:rgba(255,255,255,.08)}
+#inbox{display:flex;flex-direction:column;gap:8px}#inbox a.f{border-color:rgba(10,132,255,.5);background:linear-gradient(135deg,rgba(10,132,255,.16),rgba(10,132,255,.04));animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
+@keyframes pop{from{transform:scale(.94);opacity:0}}
+.toast{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;background:#26262f;border:1px solid var(--line);padding:10px 16px;border-radius:999px;font-size:13.5px;transition:all .25s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.round svg{width:18px;height:18px}
+/* keys */
+.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.key{height:48px;border-radius:15px;background:var(--card);border:1px solid var(--line);font-size:15px;transition:background .12s,transform .12s}
+.key small{font-size:12.5px;color:rgba(255,255,255,.8)}
+.key:active,.mbtn:active{background:var(--card2);transform:scale(.94)}
+/* media */
+.media{padding:14px 16px 12px}
+.mrow{display:flex;align-items:center;justify-content:space-between}
+.mbtn{width:52px;height:52px;border-radius:50%;font-size:20px;display:flex;align-items:center;justify-content:center;transition:background .12s,transform .12s}
+.play{width:66px;height:66px;border-radius:50%;background:#fff;color:#000;font-size:24px;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 22px rgba(255,255,255,.12);transition:transform .12s}
+.play:active{transform:scale(.92)}
+.vol{display:flex;gap:8px;margin-top:12px}
+.vol button{flex:1;height:40px;border-radius:13px;background:rgba(255,255,255,.06);font-size:16px;transition:background .12s}
+.vol button:active{background:rgba(255,255,255,.14)}
+.media svg{fill:currentColor}.media svg .s{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.mbtn svg{width:26px;height:26px}.play svg{width:30px;height:30px}
+.vol button{display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.85)}.vol svg{width:21px;height:21px}
+/* send files up */
+.up{display:flex;align-items:center;gap:14px;padding:16px;border:1.5px dashed rgba(10,132,255,.45);background:linear-gradient(135deg,rgba(10,132,255,.12),rgba(10,132,255,.03));position:relative;overflow:hidden;text-align:left;width:100%}
+.up:active{background:rgba(10,132,255,.18)}
+.ico{width:44px;height:44px;border-radius:14px;flex:none;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(10,132,255,.2)}
+.ico svg{width:22px;height:22px}
+.up .t{font-weight:600}.up .s{font-size:12.5px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.up .tx{flex:1;min-width:0}
+.bar{position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--acc);transition:width .15s}
+.up.done{border-color:rgba(48,209,88,.5);background:linear-gradient(135deg,rgba(48,209,88,.14),rgba(48,209,88,.03))}
+.up.done .ico{background:rgba(48,209,88,.22)}
+.up.bad{border-color:rgba(255,69,58,.5)}
+/* files on the shelf, and the app link */
+#files{display:flex;flex-direction:column;gap:8px}
+a.f{display:flex;align-items:center;gap:12px;padding:10px 14px 10px 10px;border-radius:18px;background:var(--card);border:1px solid var(--line);color:#fff;text-decoration:none;transition:background .12s}
+a.f:active{background:var(--card2)}
+a.f .ico{width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.07)}
+a.f .n{flex:1;min-width:0}
+a.f .n div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+a.f .n small{font-size:12px;color:var(--mut)}
+a.f .dl{color:var(--acc);font-size:18px}
+.empty{padding:18px;text-align:center;font-size:13px;color:rgba(255,255,255,.38);border:1px dashed var(--line);border-radius:18px}
+#app{background:linear-gradient(135deg,#1d3b8f,#0a84ff);border:0}
+#app .ico{background:rgba(255,255,255,.18)}
+#app small{color:rgba(255,255,255,.75)}
+</style></head><body>
+<header>
+ <div class="brand"><div class="logo"><i></i><i></i></div>mig</div>
+ <div style="display:flex;gap:8px"><button class="st" id="rs" style="display:none" data-t="rs"></button><div class="st" id="st"><b></b><span></span></div></div>
+</header>
+
+<div id="inbox"></div>
+
+<div class="card pad">
+ <div id="pad"><div id="dot"></div><div class="hint" data-t="pad"></div></div>
+ <div class="clicks"><button data-c="0" data-t="lc"></button><button data-c="1" data-t="rc"></button></div>
+</div>
+
+<div class="card type">
+ <input id="tx" autocomplete="off" autocapitalize="off">
+ <button class="round ghost" id="clip" aria-label="copy to computer"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2"/></svg></button>
+ <button class="round" id="send" aria-label="send"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button>
+</div>
+
+<div class="keys">
+ <button class="key" data-k="back">⌫</button><button class="key" data-k="enter">⏎</button><button class="key" data-k="esc"><small>Esc</small></button><button class="key" data-k="tab"><small>Tab</small></button><button class="key" data-k="alttab"><small>Alt⇥</small></button>
+ <button class="key" data-k="left">◀</button><button class="key" data-k="up">▲</button><button class="key" data-k="down">▼</button><button class="key" data-k="right">▶</button><button class="key" data-k="space"><small data-t="sp"></small></button>
+</div>
+
+<div class="card media">
+ <div class="mrow">
+  <button class="mbtn" data-k="prev" aria-label="previous"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM20 5v14L9.5 12z"/></svg></button>
+  <button class="play" data-k="play" aria-label="play / pause"><svg viewBox="0 0 24 24"><path d="M3.5 5v14l8.5-7zM14 5h2.6v14H14zM18.6 5h2.6v14h-2.6z"/></svg></button>
+  <button class="mbtn" data-k="next" aria-label="next"><svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM4 5v14l10.5-7z"/></svg></button>
+ </div>
+ <div class="vol">
+  <button data-k="mute" aria-label="mute"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9l5 6M21 9l-5 6" class="s"/></svg></button>
+  <button data-k="voldown" aria-label="volume down"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5" class="s"/></svg></button>
+  <button data-k="volup" aria-label="volume up"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18.5 6.5a8 8 0 0 1 0 11" class="s"/></svg></button>
+ </div>
+</div>
+
+<a id="app" class="f" style="display:none"><div class="ico">📱</div><div class="n"><div data-t="app"></div><small data-t="appn"></small></div><span class="dl">↓</span></a>
+
+<h3 data-t="uh"></h3>
+<button class="card up" id="up">
+ <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg></div>
+ <div class="tx"><div class="t" data-t="up"></div><div class="s" id="ups" data-t="ups"></div></div>
+ <div class="bar" id="bar"></div>
+</button>
+<input type="file" id="pick" multiple hidden>
+
+<h3 data-t="fh"></h3>
+<div id="files"></div>
+
+<script>
+const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer"},
+vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này"}}["{{LANG}}"];
+const K=new URLSearchParams(location.search).get("k");const $=id=>document.getElementById(id);
+document.querySelectorAll("[data-t]").forEach(e=>e.textContent=L[e.dataset.t]);$("tx").placeholder=L.ph;
+// inside the mig app: a chip to scan another computer's QR code
+if(window.MigApp){const r=$("rs");r.style.display="flex";r.onclick=()=>{buzz();MigApp.rescan()}}
+const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(8)}catch(e){}};
+const st=$("st"),stt=st.querySelector("span");stt.textContent=L.off;
+let ws;function conn(){ws=new WebSocket(`ws://${location.host}/ws?k=${K}`);ws.onopen=()=>{st.className="st on";stt.textContent=L.on};ws.onclose=()=>{st.className="st";stt.textContent=L.off;setTimeout(conn,1500)};ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.t=="file")incoming(m)}catch(x){}}}conn();
+const S=o=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))};
+document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{buzz();S({t:"key",k:b.dataset.k})});
+document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{buzz();S({t:"click",b:+b.dataset.c})});
+const sendText=()=>{const v=$("tx").value;if(v){S({t:"text",s:v});$("tx").value=""}};
+$("send").onclick=()=>{buzz();sendText()};
+$("clip").onclick=()=>{const v=$("tx").value;if(v){buzz();S({t:"clip",s:v});$("tx").value="";toast(L.cp)}};
+const toast=t=>{const e=$("toast");e.textContent=t;e.className="toast show";clearTimeout(toast.h);toast.h=setTimeout(()=>e.className="toast",2200)};
+$("tx").onkeydown=e=>{if(e.key=="Enter"){sendText();S({t:"key",k:"enter"})}};
+// touchpad: a glow follows the finger
+const pad=$("pad"),dot=$("dot");let pts=new Map(),moved=0,t0=0,acc=[0,0],sacc=0;
+const glow=(e,on)=>{const r=pad.getBoundingClientRect();dot.style.left=(e.clientX-r.left)+"px";dot.style.top=(e.clientY-r.top)+"px";dot.style.opacity=on?1:0};
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);glow(e,1);if(pts.size==1){moved=0;t0=Date.now()}};
+pad.onpointermove=e=>{const p=pts.get(e.pointerId);if(!p)return;glow(e,1);const dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+ if(pts.size>=2){sacc+=dy;if(Math.abs(sacc)>=4){S({t:"scroll",y:Math.round(sacc*-6)});sacc=0}return}
+ const sp=Math.hypot(dx,dy),g=sp>12?2.6:sp>5?1.9:1.3;acc[0]+=dx*g;acc[1]+=dy*g;const mx=Math.trunc(acc[0]),my=Math.trunc(acc[1]);if(mx||my){S({t:"move",x:mx,y:my});acc[0]-=mx;acc[1]-=my}};
+pad.onpointerup=pad.onpointercancel=e=>{const n=pts.size;pts.delete(e.pointerId);if(!pts.size)glow(e,0);
+ if(n==1&&moved<8&&Date.now()-t0<300){buzz();S({t:"click",b:0})}if(n==2&&moved<10&&Date.now()-t0<300){buzz();S({t:"click",b:1})}};
+// shelf files
+function sz(b){return b>1e9?(b/1e9).toFixed(1)+" GB":b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB"}
+function kind(n){const x=(n.split(".").pop()||"").toLowerCase();
+ return /^(jpe?g|png|gif|webp|heic|bmp|svg)$/.test(x)?"🖼️":/^(mp4|mov|mkv|avi|webm)$/.test(x)?"🎬":/^(mp3|m4a|wav|flac|ogg|aac)$/.test(x)?"🎵":/^(zip|rar|7z|gz|tar)$/.test(x)?"📦":/^(pdf)$/.test(x)?"📕":/^(docx?|xlsx?|pptx?|txt|md|csv)$/.test(x)?"📄":/^(apk|exe|msi)$/.test(x)?"⚙️":"📁"}
+function row(href,name,sub,icon){const a=document.createElement("a");a.className="f";a.href=href;a.download=name;
+ const i=document.createElement("div");i.className="ico";i.textContent=icon;const n=document.createElement("div");n.className="n";
+ const t=document.createElement("div");t.textContent=name;const s=document.createElement("small");s.textContent=sub;n.append(t,s);
+ const d=document.createElement("span");d.className="dl";d.textContent="↓";a.append(i,n,d);return a}
+let last="";
+async function files(){try{const r=await fetch(`/files?k=${K}`);const l=await r.json();const key=JSON.stringify(l);if(key==last)return;last=key;const box=$("files");box.innerHTML="";
+ if(!l.length){const d=document.createElement("div");d.className="empty";d.textContent=L.nf;box.appendChild(d)}
+ for(const f of l)box.appendChild(row(`/f/${f.id}?k=${K}`,f.name,sz(f.size),kind(f.name)))}catch(e){}}
+files();setInterval(files,4000);
+// a file the island sent this way: downloads at once, and stays listed at the top
+function incoming(m){const a=row(`/f/${m.id}?k=${K}`,m.name,`${L.got} · ${sz(m.size)}`,kind(m.name));const box=$("inbox");box.prepend(a);while(box.children.length>4)box.lastChild.remove();buzz();a.click()}
+if("{{APK}}"&&/Android/i.test(navigator.userAgent)&&!/migApp/.test(navigator.userAgent)){const a=$("app");a.href=`/mig.apk?k=${K}`;a.download="mig.apk";a.style.display="flex"}
+// send files up
+const up=$("up"),ups=$("ups"),bar=$("bar"),upt=up.querySelector(".t");let busy=false;
+up.onclick=()=>{if(!busy){buzz();$("pick").click()}};
+function send1(f,i,n,t){return new Promise(ok=>{if(f.size>4*2**30){ok(L.big);return}
+ const x=new XMLHttpRequest();x.open("POST",`/up?k=${K}&t=${t}&n=${encodeURIComponent(f.name)}`);
+ upt.textContent=n>1?`${i} / ${n}`:L.up;ups.textContent=f.name;
+ x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);bar.style.width=p+"%";upt.textContent=`${n>1?`${i} / ${n} · `:""}${p}%`}};
+ x.onload=()=>ok(x.status==200?null:x.status==413?L.big:L.fail);x.onerror=()=>ok(L.fail);x.send(f)})}
+$("pick").onchange=async e=>{const l=[...e.target.files];e.target.value="";if(!l.length)return;busy=true;up.className="card up";let err=null;
+ // the computer says yes first (when it asks), like LocalSend
+ upt.textContent=L.wait;ups.textContent=l.length>1?`${l[0].name} +${l.length-1}`:l[0].name;let t="";
+ try{const r=await fetch(`/ask?k=${K}&c=${l.length}&s=${l.reduce((a,f)=>a+f.size,0)}&n=${encodeURIComponent(l[0].name)}`);if(r.status==409)err=L.no;else if(r.ok)t=(await r.json()).t;else err=L.fail}catch(e){err=L.fail}
+ if(!err)for(let i=0;i<l.length;i++){bar.style.width="0";const r=await send1(l[i],i+1,l.length,t);if(r)err=r}
+ bar.style.width="0";up.className="card up "+(err?"bad":"done");upt.textContent=err||L.ok;ups.textContent=err?L.ups:L.okn;buzz();files();
+ setTimeout(()=>{busy=false;up.className="card up";upt.textContent=L.up;ups.textContent=L.ups},3000)};
+</script><div class="toast" id="toast"></div></body></html>

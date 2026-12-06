@@ -18,12 +18,26 @@ pub enum Event {
     Notification { app: String, title: String, body: String },
     /// a phone remote connected (true) or left (false)
     Phone(bool),
+    /// the phone sent a file up (its saved name); it is already on the shelf
+    Received(String),
+    /// the phone wants to send files: ask on the island (answer with remote::answer)
+    Offer { id: u32, name: String, count: usize, size: u64 },
+    /// that offer was declined or timed out
+    OfferClosed(u32),
+    /// text or a link shared from the phone, for the clipboard
+    PhoneText(String),
     /// screenshot finished (saved or copied)
     Screenshot(bool),
     /// a Bluetooth device's battery dropped below bt::LOW
     BtLow { name: String, percent: u8 },
     /// background data changed: just redraw
     Redraw,
+    /// the screen-region picker closed: the area (x, y, w, h in the monitor's pixels), or None
+    RegionPicked(crate::select::Purpose, Option<(i32, i32, i32, i32)>),
+    /// the text read from a picked region (None: reading failed)
+    TextFound(Option<String>),
+    /// a screen recording ended: the saved file, or None if it failed
+    Recorded(Option<String>),
 }
 
 static TX: OnceLock<Sender<Event>> = OnceLock::new();

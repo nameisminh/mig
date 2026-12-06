@@ -1,0 +1,109 @@
+package io.github.nameisminh.mig
+
+import android.content.Context
+import android.net.ConnectivityManager
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Finds the paired computer again when the Wi-Fi gave it a new address (the way LocalSend finds
+ * devices): a UDP "mig?" to the island's multicast group and the broadcast address, answered with
+ * "mig!<port>"; if nothing answers (some routers drop those), every address of this /24 is tried
+ * on the remote's ports. A computer counts only when it accepts our key (/ping).
+ */
+object Discover {
+    private const val GROUP = "239.255.77.73"
+    private const val PORT = 8765
+    private val PORTS = 8765..8768
+
+    /** Blocking. The saved address if it still answers, else the computer's new one, or null. */
+    fun find(ctx: Context, saved: String): String? {
+        val key = Pairing.key(saved) ?: return null
+        if (ping(Pairing.host(saved), key, 1500)) return saved
+        val hosts = udp(ctx)
+        hosts.firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(saved, it) }
+        return scan(ctx, key)?.let { Pairing.at(saved, it) }
+    }
+
+    private fun ping(host: String, key: String, timeout: Int): Boolean = runCatching {
+        val c = URL("http://$host/ping?k=$key").openConnection() as HttpURLConnection
+        c.connectTimeout = timeout
+        c.readTimeout = timeout
+        try { c.responseCode == 200 } finally { c.disconnect() }
+    }.getOrDefault(false)
+
+    /** "ip:port" of every island that answered within ~1.5 s. */
+    private fun udp(ctx: Context): List<String> {
+        val found = LinkedHashSet<String>()
+        runCatching {
+            DatagramSocket().use { s ->
+                s.broadcast = true
+                s.soTimeout = 400
+                val msg = "mig?".toByteArray()
+                val targets = listOfNotNull(GROUP, "255.255.255.255", subnetBroadcast(ctx))
+                repeat(2) {
+                    for (t in targets) runCatching { s.send(DatagramPacket(msg, msg.size, InetAddress.getByName(t), PORT)) }
+                    val until = System.currentTimeMillis() + 700
+                    val buf = ByteArray(64)
+                    while (System.currentTimeMillis() < until) {
+                        val p = DatagramPacket(buf, buf.size)
+                        try { s.receive(p) } catch (e: SocketTimeoutException) { continue }
+                        val text = String(p.data, 0, p.length)
+                        val port = text.removePrefix("mig!").toIntOrNull()
+                        if (text.startsWith("mig!") && port != null) found += "${p.address.hostAddress}:$port"
+                    }
+                    if (found.isNotEmpty()) return found.toList()
+                }
+            }
+        }
+        return found.toList()
+    }
+
+    /** Try every address of the phone's /24 network, the remote's first port first. */
+    private fun scan(ctx: Context, key: String): String? {
+        val me = myIp(ctx) ?: return null
+        val prefix = me.substringBeforeLast('.')
+        val pool = Executors.newFixedThreadPool(48)
+        val hit = AtomicReference<String?>(null)
+        try {
+            for (port in PORTS) {
+                for (i in 1..254) {
+                    val host = "$prefix.$i:$port"
+                    pool.execute { if (hit.get() == null && ping(host, key, 600)) hit.compareAndSet(null, host) }
+                }
+            }
+            pool.shutdown()
+            // stop early once found
+            val until = System.currentTimeMillis() + 15_000
+            while (!pool.awaitTermination(100, TimeUnit.MILLISECONDS)) {
+                if (hit.get() != null || System.currentTimeMillis() > until) break
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+        return hit.get()
+    }
+
+    private fun link(ctx: Context) = (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+        .let { cm -> cm.activeNetwork?.let(cm::getLinkProperties) }
+
+    private fun myIp(ctx: Context): String? = runCatching {
+        link(ctx)?.linkAddresses?.map { it.address }?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+    }.getOrNull()
+
+    private fun subnetBroadcast(ctx: Context): String? = runCatching {
+        val la = link(ctx)?.linkAddresses?.firstOrNull { it.address is Inet4Address } ?: return null
+        val ip = la.address.address.fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xFF) }
+        val mask = if (la.prefixLength == 0) 0L else (0xFFFFFFFFL shl (32 - la.prefixLength)) and 0xFFFFFFFFL
+        val b = (ip and mask) or (mask.inv() and 0xFFFFFFFFL)
+        "${(b shr 24) and 255}.${(b shr 16) and 255}.${(b shr 8) and 255}.${b and 255}"
+    }.getOrNull()
+}

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">mig</string>
+    <string name="share_label">Send to PC</string>
+
+    <string name="pair_title">Pair with your computer</string>
+    <string name="pair_steps">On the computer: open the island, go to the Phone tab, press Turn on, then scan the QR code it shows.\n\nThe phone and the computer must be on the same Wi-Fi.</string>
+    <string name="step1">On the computer, open the island and go to the Phone tab</string>
+    <string name="step2">Press Turn on: a QR code shows up</string>
+    <string name="step3">Scan it here, once. mig remembers the computer</string>
+    <string name="same_wifi">The phone and the computer must be on the same Wi-Fi</string>
+    <string name="scan">Scan QR code</string>
+    <string name="scan_prompt">Point at the QR code on the island</string>
+    <string name="enter_addr">Type the address instead</string>
+    <string name="addr_hint">http://192.168.1.5:8765/?k=…</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="bad_qr">That is not a mig QR code. Scan the one in the island\'s Phone tab.</string>
+    <string name="key_changed">The computer made a new code. Scan the QR code again.</string>
+
+    <string name="cant_reach">Can\'t reach the computer</string>
+    <string name="cant_reach_hint">Is the phone remote turned on in the island, and is the phone on the same Wi-Fi?</string>
+    <string name="retry">Try again</string>
+    <string name="rescan">Scan again</string>
+
+    <string name="downloading">Downloading %1$s</string>
+    <string name="need_storage">mig needs storage access to save downloads</string>
+
+    <string name="sending_title">Send to computer</string>
+    <string name="sending">Sending %1$d of %2$d</string>
+    <string name="sent">Sent ✓ (%1$d)</string>
+    <string name="send_failed">Could not send. Is the computer on and the phone on the same Wi-Fi?</string>
+    <string name="too_big">Too large (max 4 GB)</string>
+    <string name="not_paired">mig is not paired with a computer yet.</string>
+    <string name="open_app">Open mig</string>
+    <string name="nothing_to_send">Nothing to send.</string>
+    <string name="finding">Looking for your computer…</string>
+    <string name="finding_hint">It may have a new address on the Wi-Fi; mig is finding it again.</string>
+    <string name="found_again">Found your computer again (%1$s)</string>
+    <string name="copy_title">Copy to computer</string>
+    <string name="copied">Copied to the computer clipboard ✓</string>
+    <string name="waiting_ok">Waiting for the computer to accept…</string>
+    <string name="declined">The computer declined.</string>
+
+    <string name="update_title">New mig: %1$s</string>
+    <string name="update_text">Update for the new features and fixes.</string>
+    <string name="update_now">Update</string>
+    <string name="later">Later</string>
+</resources>
