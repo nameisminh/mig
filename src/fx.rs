@@ -7,18 +7,15 @@ use tiny_skia::Path;
 use crate::draw::{self, Canvas, Rgb, WHITE};
 use crate::i18n::tr;
 
-pub const COUNT: usize = 8;
+pub const COUNT: usize = 5;
 
 pub fn names() -> [&'static str; COUNT] {
     [
         tr("None", "Không"),
-        tr("Neon rim", "Viền neon"),
-        tr("Breathing glow", "Nhịp thở"),
-        tr("EQ bars", "Cột EQ"),
+        tr("Ambient light", "Ánh nền"),
         tr("Aurora", "Cực quang"),
+        tr("EQ bars", "Cột EQ"),
         tr("Sparkles", "Lấp lánh"),
-        tr("Heartbeat", "Nhịp tim"),
-        tr("Marquee lights", "Đèn chạy"),
     ]
 }
 
@@ -51,31 +48,9 @@ fn lighten(c: Rgb, t: f32) -> Rgb {
 pub fn draw(c: &mut Canvas, fx: usize, f: &Frame) {
     let (x, y, w, h) = f.rect;
     let (col, a, t, lv) = (f.color, f.a, f.t, f.level.clamp(0.0, 1.0));
-    let rim = |c: &mut Canvas, width: f32, alpha: f32| {
-        if let Some(p) = f.body {
-            c.stroke(p, width, col, alpha);
-        }
-    };
     // the inner band along the music's edge, `depth` deep
     let inner = |depth: f32| if f.dir > 0.0 { (f.edge - depth, f.edge) } else { (f.edge, f.edge + depth) };
     match fx {
-        1 => {
-            // neon rim: a bright line round the island with a halo, brighter when it's loud
-            let k = 0.55 + 0.45 * lv;
-            for (width, alpha) in [(9.0, 0.05), (5.0, 0.12), (2.6, 0.30), (1.2, 0.95)] {
-                rim(c, width * (0.8 + 0.4 * lv), alpha * k * a);
-            }
-        }
-        2 => {
-            // breathing: a soft glow rising from the music's edge, slowly in and out
-            let b = 0.5 + 0.5 * (t * 1.9).sin();
-            let deep = (h * 0.55).min(70.0);
-            let (y0, y1) = inner(deep);
-            let (from, to) = if f.dir > 0.0 { (y0, y1) } else { (y1, y0) };
-            let alpha = (0.12 + 0.30 * b) * (0.6 + 0.6 * lv) * a;
-            c.fill_vgrad(draw::rrect_path(x, y0, w, y1 - y0, f.r.min((y1 - y0) / 2.0)), from, col, 0.0, to, col, alpha.min(0.6));
-            rim(c, 1.4, (0.15 + 0.35 * b) * a);
-        }
         3 => {
             // EQ bars standing on the music's edge
             let pad = f.r.max(10.0);
@@ -91,7 +66,7 @@ pub fn draw(c: &mut Canvas, fx: usize, f: &Frame) {
                 c.rrect(bx, by, 3.2, bh, 1.6, col, a * 0.7);
             }
         }
-        4 => {
+        2 => {
             // aurora: two curtains swaying along the music's edge
             let deep = (h * 0.6).min(60.0);
             for (k, cc) in [(0.0, col), (2.1, shift(col))] {
@@ -110,7 +85,7 @@ pub fn draw(c: &mut Canvas, fx: usize, f: &Frame) {
                 c.fill_vgrad(draw::poly_path(&pts), from, cc, 0.0, to, cc, 0.35 * a);
             }
         }
-        5 => {
+        4 => {
             // sparkles: little four-point stars twinkling here and there
             let mut s: u32 = 9;
             let mut rnd = || {
@@ -133,73 +108,21 @@ pub fn draw(c: &mut Canvas, fx: usize, f: &Frame) {
                 c.circle(px, py, 1.1, WHITE, a * tw.min(1.0));
             }
         }
-        6 => {
-            // heartbeat: the rim flashes on each beat and fades
+        1 => {
+            // ambient light: soft pools of the album's colors drifting slowly inside the
+            // island, a little brighter on the beat (kept inside the island's outline)
+            let Some(body) = f.body else { return };
             let b = f.beat.clamp(0.0, 1.0);
-            for (width, alpha) in [(10.0, 0.08), (5.0, 0.22), (2.0, 0.9)] {
-                rim(c, width * (0.6 + 0.6 * b), alpha * (0.15 + 0.85 * b) * a);
-            }
-        }
-        7 => {
-            // marquee lights: dots round the island, chasing each other
-            let inset = 6.0;
-            let pts = rim_points(x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, (f.r - inset).max(2.0), 11.0);
-            let step = (t * (6.0 + 6.0 * lv)) as usize;
-            for (i, (px, py)) in pts.iter().enumerate() {
-                let on = (i + step) % 3 == 0;
-                c.circle(*px, *py, if on { 1.9 } else { 1.3 }, if on { lighten(col, 0.3) } else { col }, a * if on { 0.95 } else { 0.3 });
+            let big = w.max(h);
+            for (k, cc) in [(0.0, col), (2.1, shift(col)), (4.2, lighten(col, 0.25))] {
+                let px = x + w * (0.5 + 0.38 * (t * 0.23 + k).sin());
+                let py = y + h * (0.5 + 0.35 * (t * 0.31 + k * 1.7).cos());
+                let r = big * (0.32 + 0.06 * (t * 0.5 + k).sin()) * (0.9 + 0.25 * lv);
+                c.fill_radial(body, px, py, r, cc, a * (0.20 + 0.14 * lv + 0.10 * b));
             }
         }
         _ => {}
     }
-}
-
-/// Points every `step` px around a rounded rect, clockwise from the top-left corner's end.
-fn rim_points(x: f32, y: f32, w: f32, h: f32, r: f32, step: f32) -> Vec<(f32, f32)> {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    let (sw, sh) = (w - 2.0 * r, h - 2.0 * r);
-    let arc = std::f32::consts::FRAC_PI_2 * r;
-    let total = 2.0 * (sw + sh) + 4.0 * arc;
-    let n = (total / step).floor().max(4.0) as usize;
-    let corner = |cx: f32, cy: f32, a0: f32, d: f32| {
-        let ang = a0 + d / r.max(0.01);
-        (cx + r * ang.cos(), cy + r * ang.sin())
-    };
-    (0..n)
-        .map(|i| {
-            let mut d = total * i as f32 / n as f32;
-            use std::f32::consts::{FRAC_PI_2 as Q, PI};
-            if d < sw {
-                return (x + r + d, y);
-            }
-            d -= sw;
-            if d < arc {
-                return corner(x + w - r, y + r, -Q, d);
-            }
-            d -= arc;
-            if d < sh {
-                return (x + w, y + r + d);
-            }
-            d -= sh;
-            if d < arc {
-                return corner(x + w - r, y + h - r, 0.0, d);
-            }
-            d -= arc;
-            if d < sw {
-                return (x + w - r - d, y + h);
-            }
-            d -= sw;
-            if d < arc {
-                return corner(x + r, y + h - r, Q, d);
-            }
-            d -= arc;
-            if d < sh {
-                return (x, y + h - r - d);
-            }
-            d -= sh;
-            corner(x + r, y + r, PI, d)
-        })
-        .collect()
 }
 
 /// Follows the music's loudness: a smoothed level and a beat guess (a jump above the recent
@@ -228,18 +151,6 @@ impl Meter {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn rim_goes_round() {
-        let pts = super::rim_points(0.0, 0.0, 100.0, 40.0, 10.0, 5.0);
-        assert!(pts.len() > 40);
-        // every point sits on the box's border, within a hair
-        for (x, y) in pts {
-            assert!((-0.1..=100.1).contains(&x) && (-0.1..=40.1).contains(&y));
-            let on_edge = x < 10.1 || x > 89.9 || y < 0.1 || y > 39.9;
-            assert!(on_edge, "{x},{y}");
-        }
-    }
-
     #[test]
     fn meter_finds_a_beat() {
         let mut m = super::Meter::default();

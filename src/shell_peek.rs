@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize, IStream, STATFLAG_NONAME, STATSTG};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, BHID_Stream, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName,
-    SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+    SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
 };
 use windows::core::{GUID, HSTRING, Interface};
 
@@ -40,6 +40,21 @@ fn item<T: Interface>(path: &str) -> Option<T> {
 pub fn thumbnail(path: &str, side: i32) -> Option<(u32, u32, Vec<u8>)> {
     let f: IShellItemImageFactory = item(path)?;
     let hb = unsafe { f.GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }.ok()?;
+    let px = bitmap_rgba(hb);
+    unsafe {
+        let _ = DeleteObject(HGDIOBJ(hb.0));
+    }
+    px
+}
+
+/// An app's icon as the Start menu shows it, by its AppUserModelID (desktop apps and Store
+/// apps alike): (w, h, straight RGBA).
+pub fn app_icon(aumid: &str, side: i32) -> Option<(u32, u32, Vec<u8>)> {
+    if aumid.is_empty() {
+        return None;
+    }
+    let f: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{aumid}")), None).ok()? };
+    let hb = unsafe { f.GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY) }.ok()?;
     let px = bitmap_rgba(hb);
     unsafe {
         let _ = DeleteObject(HGDIOBJ(hb.0));

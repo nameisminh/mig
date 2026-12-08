@@ -126,7 +126,12 @@ export class Room {
       body = new Uint8Array(await req.arrayBuffer());
       len = body.length;
     }
-    const head = `${req.method} ${path} HTTP/1.1\r\nHost: relay\r\nContent-Length: ${+len || 0}\r\n\r\n`;
+    // Range: the phone's video player asks for parts of a file to jump around
+    const range = req.headers.get("range");
+    const head =
+      `${req.method} ${path} HTTP/1.1\r\nHost: relay\r\nContent-Length: ${+len || 0}\r\n` +
+      (range ? `Range: ${range}\r\n` : "") +
+      "\r\n";
     const res = new Promise((resolve) =>
       this.http.set(cid, {
         buf: new Uint8Array(0),

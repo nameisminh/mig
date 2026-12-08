@@ -112,3 +112,19 @@ fn clean_name(s: &str) -> String {
     }
     s
 }
+
+/// The battery of the Bluetooth device behind an audio output just switched to (its name holds
+/// the device's, e.g. "Headphones (AirPods Pro)"). Reads the devices afresh: Windows fills the
+/// level in a few seconds after connecting, so call this a little later.
+pub fn level_for(output: &str) -> Option<(String, u8)> {
+    let out = output.to_lowercase();
+    let list = scan();
+    let hit = list.into_iter().find(|(n, _)| {
+        let n = n.to_lowercase();
+        !n.is_empty() && (out.contains(&n) || n.contains(&out))
+    });
+    if hit.is_some() {
+        *DEVICES.lock().unwrap() = scan();
+    }
+    hit
+}

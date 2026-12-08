@@ -204,6 +204,77 @@ impl Canvas {
         self.pm.stroke_path(&path, &paint, &stroke, Transform::from_scale(s, s), None);
     }
 
+    /// The music wave hanging off the island: filled in the island's own color through a smooth
+    /// curve (so it reads as the island itself rippling), with a thin rim in `rim` along the
+    /// wave that fades out toward both ends, so it melts into the island's outline.
+    /// `outer` is the wave, `base` the island's outline under it (same count), round the corners.
+    pub fn wave(&mut self, outer: &[(f32, f32)], base: &[(f32, f32)], body: Rgb, img: Option<(&Pixmap, (f32, f32, f32, f32))>, rim: Rgb, rim_a: f32) {
+        if outer.len() < 4 || base.len() != outer.len() {
+            return;
+        }
+        let curve = |pb: &mut PathBuilder, ps: &[(f32, f32)]| {
+            for i in 1..ps.len() - 1 {
+                let (p, q) = (ps[i], ps[i + 1]);
+                pb.quad_to(p.0, p.1, (p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+            }
+            let l = ps[ps.len() - 1];
+            pb.line_to(l.0, l.1);
+        };
+        let inner = outer;
+        let mut pb = PathBuilder::new();
+        pb.move_to(inner[0].0, inner[0].1);
+        curve(&mut pb, inner);
+        for p in base.iter().rev() {
+            pb.line_to(p.0, p.1);
+        }
+        pb.close();
+        // a background picture carries on into the wave (stretched the same way), else the plain color
+        match img {
+            Some((pm, rect)) => self.fill_pixmap(pb.finish(), pm, rect, 1.0),
+            None => self.fill(pb.finish(), body, 1.0),
+        }
+        if rim_a <= 0.0 {
+            return;
+        }
+        // the rim in short pieces, each a little brighter toward the middle (solid colors: a
+        // gradient shader on a stroke bled into the pill)
+        let s = self.scale;
+        let stroke = Stroke { width: 1.2, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        let n = inner.len();
+        // how far along the wave each point is, to fade the rim out over its last ~12 px only
+        // (where the corners meet the island's straight sides)
+        let mut along = Vec::with_capacity(n);
+        let mut run = 0.0;
+        for i in 0..n {
+            if i > 0 {
+                run += ((inner[i].0 - inner[i - 1].0).powi(2) + (inner[i].1 - inner[i - 1].1).powi(2)).sqrt();
+            }
+            along.push(run);
+        }
+        let pieces = 36.min(n - 1);
+        for k in 0..pieces {
+            let (i0, i1) = (k * (n - 1) / pieces, ((k + 1) * (n - 1) / pieces).min(n - 1));
+            if i1 <= i0 {
+                continue;
+            }
+            let mid = (along[i0] + along[i1]) / 2.0;
+            let fade = smooth_step((mid.min(run - mid) / 12.0).min(1.0));
+            let mut pb = PathBuilder::new();
+            let m = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+            let start = if i0 == 0 { inner[0] } else { m(inner[i0], inner[i0 + 1]) };
+            pb.move_to(start.0, start.1);
+            for i in i0 + 1..=i1 {
+                let end = if i + 1 < n { m(inner[i], inner[i + 1]) } else { inner[i] };
+                pb.quad_to(inner[i].0, inner[i].1, end.0, end.1);
+            }
+            let Some(path) = pb.finish() else { continue };
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(rim[0], rim[1], rim[2], (rim_a * fade * 255.0) as u8);
+            paint.anti_alias = true;
+            self.pm.stroke_path(&path, &paint, &stroke, Transform::from_scale(s, s), None);
+        }
+    }
+
     pub fn poly(&mut self, pts: &[(f32, f32)], c: Rgb, a: f32) {
         self.fill(poly_path(pts), c, a);
     }
@@ -268,6 +339,20 @@ impl Canvas {
     }
 
     /// Fill `path` with a picture stretched to cover the box (x, y, w, h), cropped to keep its shape.
+    /// Fill `path` with a soft round glow: `c` at `a` in the middle (cx, cy), fading out by `r`.
+    /// Only what falls inside the path shows (the island's body keeps the glow in).
+    pub fn fill_radial(&mut self, path: &Path, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
+        let c = crate::theme::map(c);
+        let col = |al: f32| Color::from_rgba8(c[0], c[1], c[2], (al.clamp(0.0, 1.0) * 255.0) as u8);
+        let stops = vec![GradientStop::new(0.0, col(a)), GradientStop::new(0.5, col(a * 0.45)), GradientStop::new(1.0, col(0.0))];
+        let Some(shader) = tiny_skia::RadialGradient::new(Point::from_xy(cx, cy), 0.0, Point::from_xy(cx, cy), r.max(1.0), stops, SpreadMode::Pad, Transform::identity()) else { return };
+        let mut paint = Paint::default();
+        paint.shader = shader;
+        paint.anti_alias = true;
+        let t = Transform::from_scale(self.scale, self.scale);
+        self.pm.fill_path(path, &paint, FillRule::Winding, t, None);
+    }
+
     pub fn fill_pixmap(&mut self, path: Option<Path>, img: &Pixmap, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
         let Some(path) = path else { return };
         let (iw, ih) = (img.width() as f32, img.height() as f32);
@@ -401,41 +486,35 @@ impl Canvas {
         }
     }
 
-    /// Text running sideways between `left` and `right`, looping: `t` is seconds, `speed` px/s.
-    /// Glyphs fade out near both ends instead of being cut.
-    pub fn marquee(&mut self, s: &str, left: f32, right: f32, y: f32, px: f32, t: f32, speed: f32, c: Rgb, a: f32) {
-        let c = crate::theme::map(c);
-        if a <= 0.01 {
-            return;
+    /// Karaoke text: like `text`, but the part left of `k` (0..1 of its width) is drawn in `hi`
+    /// and the rest in `lo`, with the glyph under the edge blended between the two.
+    pub fn text_sweep(&mut self, s: &str, x: f32, y: f32, px: f32, ha: f32, va: f32, lo: (Rgb, f32), hi: (Rgb, f32), k: f32) {
+        if k <= 0.0 {
+            return self.text(s, x, y, px, ha, va, lo.0, lo.1);
         }
+        if k >= 1.0 {
+            return self.text(s, x, y, px, ha, va, hi.0, hi.1);
+        }
+        let (lo_c, hi_c) = (crate::theme::map(lo.0), crate::theme::map(hi.0));
         let scale = self.scale;
         let ppx = px * scale;
         let sf = self.font.as_scaled(PxScale::from(ppx));
         let line_h = sf.ascent() - sf.descent();
-        let baseline = y * scale - line_h * 0.5 + sf.ascent();
+        let baseline = y * scale - line_h * va + sf.ascent();
         let (laid, width) = self.layout(s, ppx);
-        let gap = 48.0 * scale;
-        let period = width + gap;
-        let (l, r) = (left * scale, right * scale);
-        let fade = 18.0 * scale;
-        let start = r - (t * speed * scale) % period;
-        // the copy entering from the right and the one before it leaving on the left
-        for copy in [start - period, start, start + period] {
-            for &(fi, id, gx) in &laid {
-                let gxp = copy + gx;
-                let adv = ppx * 0.6;
-                if gxp + adv < l || gxp > r {
-                    continue;
-                }
-                let mid = gxp + adv / 2.0;
-                let k = ((mid - l) / fade).min((r - mid) / fade).clamp(0.0, 1.0);
-                if k <= 0.02 {
-                    continue;
-                }
-                let font = if fi == 0 { &self.font } else { self.fallback[fi - 1].get().and_then(|f| f.as_ref()).unwrap_or(&self.font) };
-                let g = id.with_scale_and_position(ppx, point(gxp, baseline));
-                blit(&mut self.pm, &self.glyphs, fi as u8, font, vec![g], c, a * k);
+        let x0 = x * scale - width * ha;
+        let cut = width * k;
+        for (n, &(fi, id, gx)) in laid.iter().enumerate() {
+            let right = laid.get(n + 1).map_or(width, |g| g.2).max(gx + 0.5);
+            let t = ((cut - gx) / (right - gx)).clamp(0.0, 1.0);
+            let col: Rgb = std::array::from_fn(|i| (lo_c[i] as f32 + (hi_c[i] as f32 - lo_c[i] as f32) * t).round() as u8);
+            let a = lo.1 + (hi.1 - lo.1) * t;
+            if a <= 0.01 {
+                continue;
             }
+            let g = id.with_scale_and_position(ppx, point(x0 + gx, baseline));
+            let font = if fi == 0 { &self.font } else { self.fallback[fi - 1].get().and_then(|f| f.as_ref()).unwrap_or(&self.font) };
+            blit(&mut self.pm, &self.glyphs, fi as u8, font, vec![g], col, a);
         }
     }
 
@@ -716,4 +795,8 @@ pub fn hanging_path(x: f32, top: f32, w: f32, bottom: f32, r: f32, f: f32) -> Op
     pb.quad_to(x + w, top, x + w + f, top);
     pb.close();
     pb.finish()
+}
+
+fn smooth_step(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
 }

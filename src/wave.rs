@@ -122,16 +122,56 @@ impl Liquid {
     /// The outline of the drops along the edge from (x, edge) to (x + w, edge): bulging out by
     /// `dir` (1 down, -1 up). The first and last points sit a little inside the island, so the
     /// fill joins it without a seam.
-    pub fn outline(&self, x: f32, edge: f32, w: f32, dir: f32) -> Vec<(f32, f32)> {
-        let mut pts = Vec::with_capacity(N + 2);
-        pts.push((x, edge - dir * 2.0));
+    /// The drops along the island's edge *and round its two corners* (rounded with radius `r`,
+    /// as `draw::hanging_path` / `standing_path` draw them): the edge at `edge` from x to x + w,
+    /// bulging out by `dir` (1 down, -1 up). Gives the outer line and the island's own outline
+    /// under it (1 px inside), the same length, to fill between.
+    pub fn around(&self, x: f32, edge: f32, w: f32, r: f32, dir: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+        let r = r.clamp(0.0, w / 2.0);
+        let len = perimeter(w, r);
+        let arc = QUAD_LEN * r;
+        let mut outer = Vec::with_capacity(N);
+        let mut base = Vec::with_capacity(N);
+        // a quadratic corner: from p0 through the corner c to p1
+        let quad = |p0: (f32, f32), c: (f32, f32), p1: (f32, f32), t: f32| {
+            let m = 1.0 - t;
+            let p = (m * m * p0.0 + 2.0 * m * t * c.0 + t * t * p1.0, m * m * p0.1 + 2.0 * m * t * c.1 + t * t * p1.1);
+            let d = (2.0 * m * (c.0 - p0.0) + 2.0 * t * (p1.0 - c.0), 2.0 * m * (c.1 - p0.1) + 2.0 * t * (p1.1 - c.1));
+            (p, d)
+        };
         for (i, h) in self.h.iter().enumerate() {
-            let u = i as f32 / (N - 1) as f32;
-            pts.push((x + u * w, edge + dir * h.max(0.0)));
+            let s = i as f32 / (N - 1) as f32 * len;
+            let (p, d) = if s < arc && r > 0.0 {
+                quad((x, edge - dir * r), (x, edge), (x + r, edge), s / arc)
+            } else if s > len - arc && r > 0.0 {
+                quad((x + w - r, edge), (x + w, edge), (x + w, edge - dir * r), (s - (len - arc)) / arc)
+            } else {
+                ((x + r + (s - arc), edge), (1.0, 0.0))
+            };
+            let k = (d.0 * d.0 + d.1 * d.1).sqrt().max(1e-4);
+            // outward: the tangent turned a quarter, away from the island
+            let n = (-d.1 / k * dir, d.0 / k * dir);
+            let out = h.max(0.0);
+            outer.push((p.0 + n.0 * out, p.1 + n.1 * out));
+            base.push((p.0 - n.0, p.1 - n.1));
         }
-        pts.push((x + w, edge - dir * 2.0));
-        pts
+        (outer, base)
     }
+}
+
+/// How long a rounded corner of radius 1 is (the quadratic curve the island's outline uses).
+const QUAD_LEN: f32 = 1.1478;
+
+/// The length of the edge the drops run along: the straight part and both rounded corners.
+pub fn perimeter(w: f32, r: f32) -> f32 {
+    let r = r.clamp(0.0, w / 2.0);
+    w - 2.0 * r + 2.0 * QUAD_LEN * r
+}
+
+/// Where `cx` (from the island's left, px) falls along `perimeter`, 0..1.
+pub fn along(cx: f32, w: f32, r: f32) -> f32 {
+    let r = r.clamp(0.0, w / 2.0);
+    ((cx - r + QUAD_LEN * r) / perimeter(w, r)).clamp(0.0, 1.0)
 }
 
 /// The bands at `u` (0 left .. 1 right), eased between neighbours.

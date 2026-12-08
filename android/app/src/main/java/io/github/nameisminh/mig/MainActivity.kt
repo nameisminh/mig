@@ -79,6 +79,8 @@ class MainActivity : Activity() {
     private fun connect(url: String) {
         val key = Pairing.key(url) ?: return pairScreen(null)
         waiting(getString(R.string.connecting), Pairing.host(url))
+        // load the WebView engine while the computer is pinged (the first WebView costs a few hundred ms)
+        android.os.Looper.myQueue().addIdleHandler { runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }; false }
         val token = ++attempt
         val lan = Pairing.lan(url)
         Thread {
@@ -201,6 +203,10 @@ class MainActivity : Activity() {
             setBackgroundColor(Ui.BG)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // the page is laid out in its own sizes: the phone's font size must not break it
+            settings.textZoom = 100
+            settings.mediaPlaybackRequiresUserGesture = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             // the page's own header shows a "Scan again" chip when this is there
             addJavascriptInterface(Bridge(), "MigApp")
             // the page hides its "get the app" link when it sees this
@@ -384,7 +390,15 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val w = web
-        if (w != null && w.canGoBack()) w.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+        if (w == null) {
+            @Suppress("DEPRECATION") super.onBackPressed()
+            return
+        }
+        // the page first: an open video closes, another tab goes back to the touchpad
+        w.evaluateJavascript("window.migBack?migBack():false") { handled ->
+            if (handled == "true") return@evaluateJavascript
+            if (w.canGoBack()) w.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+        }
     }
 
     override fun onResume() {

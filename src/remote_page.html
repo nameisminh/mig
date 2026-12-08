@@ -5,7 +5,7 @@
 :root{--bg:#0b0b10;--card:#15151c;--card2:#1e1e27;--line:rgba(255,255,255,.07);--mut:rgba(255,255,255,.5);--acc:#0a84ff;--ok:#30d158;--warn:#ff9f0a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{margin:0;background:var(--bg);color:#fff;font:15px/1.3 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
-body{padding:max(14px,env(safe-area-inset-top)) 14px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;min-height:100dvh;
+body{padding:max(14px,env(safe-area-inset-top)) 14px calc(92px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;min-height:100dvh;
  background:radial-gradient(130% 55% at 50% -12%,#1c2747 0%,rgba(11,11,16,0) 62%),var(--bg)}
 button{border:0;font:inherit;color:#fff;background:none;touch-action:manipulation;cursor:pointer}
 header{display:flex;align-items:center;justify-content:space-between;padding:2px 2px 4px}
@@ -37,7 +37,7 @@ h3{margin:8px 4px -2px;font-size:12px;font-weight:600;letter-spacing:.6px;text-t
 .round.ghost{background:rgba(255,255,255,.08)}
 #inbox{display:flex;flex-direction:column;gap:8px}#inbox a.f{border-color:rgba(10,132,255,.5);background:linear-gradient(135deg,rgba(10,132,255,.16),rgba(10,132,255,.04));animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
 @keyframes pop{from{transform:scale(.94);opacity:0}}
-.toast{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;background:#26262f;border:1px solid var(--line);padding:10px 16px;border-radius:999px;font-size:13.5px;transition:all .25s;pointer-events:none;white-space:nowrap}
+.toast{position:fixed;left:50%;bottom:calc(98px + env(safe-area-inset-bottom));z-index:30;transform:translate(-50%,20px);opacity:0;background:#26262f;border:1px solid var(--line);padding:10px 16px;border-radius:999px;font-size:13.5px;transition:all .25s;pointer-events:none;white-space:nowrap}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .round svg{width:18px;height:18px}
 /* keys */
@@ -81,18 +81,58 @@ a.f .dl{color:var(--acc);font-size:18px}
 #app{background:linear-gradient(135deg,#1d3b8f,#0a84ff);border:0}
 #app .ico{background:rgba(255,255,255,.18)}
 #app small{color:rgba(255,255,255,.75)}
+/* watching a file from the shelf */
+.vw{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.96);display:flex;flex-direction:column;padding:max(12px,env(safe-area-inset-top)) 12px max(14px,env(safe-area-inset-bottom))}
+.vw[hidden]{display:none}.vwh{display:flex;align-items:center;gap:10px}
+#vwn{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.vwx{width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.12);font-size:17px;flex:none}
+#vwd{text-decoration:none;color:#fff}
+.vwb{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;margin-top:12px}
+.vwb video,.vwb img{max-width:100%;max-height:100%;border-radius:12px;background:#000}.vwb audio{width:100%}
+.vwe{color:var(--mut);font-size:14px;text-align:center;padding:20px}
+/* ping */
+.st i{font-style:normal;font-variant-numeric:tabular-nums}.st.slow b{background:var(--warn);box-shadow:0 0 10px var(--warn)}.st.bad b{background:#ff453a;box-shadow:0 0 10px #ff453a}
 /* the computer clipboard */
 .cb{padding:12px 14px 14px}.cbh{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:rgba(255,255,255,.4)}
 .chip{padding:7px 14px;border-radius:999px;background:var(--acc);font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;transition:transform .12s}.chip:active{transform:scale(.93)}
 .cbt{margin-top:8px;font-size:14px;max-height:6.6em;overflow:hidden;white-space:pre-wrap;word-break:break-word;color:rgba(255,255,255,.88);-webkit-user-select:text;user-select:text}
+/* three pages and the tab bar at the bottom, like a phone app */
+section{display:none;flex-direction:column;gap:12px;flex:1;animation:fade .22s ease}
+section.on{display:flex}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}}
+section[data-p="0"] .pad{min-height:46dvh}
+.tabs{position:fixed;left:12px;right:12px;bottom:max(10px,env(safe-area-inset-bottom));z-index:20;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;
+ border-radius:24px;background:rgba(28,28,36,.78);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.tabs button{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0 7px;border-radius:18px;font-size:11.5px;color:rgba(255,255,255,.5);transition:color .2s,background .2s}
+.tabs button.on{color:#fff;background:rgba(255,255,255,.09)}
+.tabs svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabs button.on svg{stroke:var(--acc)}
+.badge{position:absolute;top:4px;left:calc(50% + 6px);min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:#ff453a;font-size:10.5px;line-height:17px;font-weight:700;display:none}
+.badge.on{display:block}
+/* now playing */
+.np{display:flex;flex-direction:column;align-items:center;padding:26px 18px 20px;text-align:center;gap:6px;
+ background:radial-gradient(120% 80% at 50% 0%,rgba(10,132,255,.22),rgba(10,132,255,0) 70%),var(--card)}
+.art{width:132px;height:132px;border-radius:30px;margin-bottom:12px;display:flex;align-items:center;justify-content:center;position:relative;
+ background:linear-gradient(135deg,#2b4fd6,#7c3aed 55%,#e0457b);box-shadow:0 14px 40px rgba(60,80,220,.35)}
+.art svg{width:52px;height:52px;opacity:.95}
+.eq{position:absolute;bottom:12px;right:14px;display:flex;gap:3px;align-items:flex-end;height:16px;opacity:0;transition:opacity .3s}
+.np.pl .eq{opacity:1}
+.eq i{width:3px;background:#fff;border-radius:2px;animation:eq 1s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:-.3s}.eq i:nth-child(3){animation-delay:-.6s}.eq i:nth-child(4){animation-delay:-.15s}
+@keyframes eq{0%,100%{height:4px}50%{height:16px}}
+.nt{font-size:19px;font-weight:700;letter-spacing:-.2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.na{font-size:14px;color:var(--mut);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:18px}
+section[data-p="1"] .media{padding:20px 22px 18px}
+section[data-p="1"] .mrow{justify-content:space-evenly}
+section[data-p="1"] .play{width:76px;height:76px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <header>
  <div class="brand"><div class="logo"><i></i><i></i></div>mig</div>
  <div style="display:flex;gap:8px"><button class="st" id="rs" style="display:none" data-t="rs"></button><div class="st" id="st"><b></b><span></span></div></div>
 </header>
 
-<div id="inbox"></div>
-
+<section data-p="0">
 <div class="card pad">
  <div id="pad"><div id="dot"></div><div class="hint" data-t="pad"></div></div>
  <div class="clicks"><button data-c="0" data-t="lc"></button><button data-c="1" data-t="rc"></button></div>
@@ -104,17 +144,22 @@ a.f .dl{color:var(--acc);font-size:18px}
  <button class="round" id="send" aria-label="send"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button>
 </div>
 
-<div class="card cb" id="cb" style="display:none"><div class="cbh"><span data-t="pcc"></span><button class="chip" id="cbc" data-t="cpy"></button></div><div class="cbt" id="cbt"></div></div>
-
 <div class="keys">
  <button class="key" data-k="back">⌫</button><button class="key" data-k="enter">⏎</button><button class="key" data-k="esc"><small>Esc</small></button><button class="key" data-k="tab"><small>Tab</small></button><button class="key" data-k="alttab"><small>Alt⇥</small></button>
  <button class="key" data-k="left">◀</button><button class="key" data-k="up">▲</button><button class="key" data-k="down">▼</button><button class="key" data-k="right">▶</button><button class="key" data-k="space"><small data-t="sp"></small></button>
 </div>
+</section>
 
+<section data-p="1">
+<div class="card np">
+ <div class="art" id="art"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="#fff"/><circle cx="17.5" cy="16" r="2.5" fill="#fff"/></svg><div class="eq" id="eq"><i></i><i></i><i></i><i></i></div></div>
+ <div class="nt" id="nti" data-t="npn"></div>
+ <div class="na" id="nar"></div>
+</div>
 <div class="card media">
  <div class="mrow">
   <button class="mbtn" data-k="prev" aria-label="previous"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM20 5v14L9.5 12z"/></svg></button>
-  <button class="play" data-k="play" aria-label="play / pause"><svg viewBox="0 0 24 24"><path d="M3.5 5v14l8.5-7zM14 5h2.6v14H14zM18.6 5h2.6v14h-2.6z"/></svg></button>
+  <button class="play" data-k="play" aria-label="play / pause"><svg viewBox="0 0 24 24" id="pli"><path d="M3.5 5v14l8.5-7zM14 5h2.6v14H14zM18.6 5h2.6v14h-2.6z"/></svg></button>
   <button class="mbtn" data-k="next" aria-label="next"><svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM4 5v14l10.5-7z"/></svg></button>
  </div>
  <div class="vol">
@@ -123,8 +168,11 @@ a.f .dl{color:var(--acc);font-size:18px}
   <button data-k="volup" aria-label="volume up"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18.5 6.5a8 8 0 0 1 0 11" class="s"/></svg></button>
  </div>
 </div>
+</section>
 
-<a id="app" class="f" style="display:none"><div class="ico">📱</div><div class="n"><div data-t="app"></div><small data-t="appn"></small></div><span class="dl">↓</span></a>
+<section data-p="2">
+<div id="inbox"></div>
+<div class="card cb" id="cb" style="display:none"><div class="cbh"><span data-t="pcc"></span><button class="chip" id="cbc" data-t="cpy"></button></div><div class="cbt" id="cbt"></div></div>
 
 <h3 data-t="uh"></h3>
 <button class="card up" id="up">
@@ -137,9 +185,19 @@ a.f .dl{color:var(--acc);font-size:18px}
 <h3 data-t="fh"></h3>
 <div id="files"></div>
 
+<a id="app" class="f" style="display:none"><div class="ico">📱</div><div class="n"><div data-t="app"></div><small data-t="appn"></small></div><span class="dl">↓</span></a>
+</section>
+
+<nav class="tabs" id="tabs">
+ <button data-p="0"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg><span data-t="tc"></span></button>
+ <button data-p="1"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><span data-t="tm"></span></button>
+ <button data-p="2"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span data-t="tf"></span><b class="badge" id="fb"></b></button>
+</nav>
+
+<div class="vw" id="vw" hidden><div class="vwh"><span id="vwn"></span><a class="chip" id="vwd" data-t="save"></a><button class="vwx" id="vwx" aria-label="close">✕</button></div><div class="vwb" id="vwb"></div></div>
 <script>
-const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",net:"via internet",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer",pcc:"Computer clipboard",cpy:"Copy",cpd:"Copied to the phone ✓",weak:"Weak network, retrying…"},
-vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",net:"qua internet",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này",pcc:"Clipboard máy tính",cpy:"Chép",cpd:"Đã chép vào điện thoại ✓",weak:"Mạng yếu, đang thử lại…"}}["{{LANG}}"];
+const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",net:"via internet",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer",pcc:"Computer clipboard",cpy:"Copy",cpd:"Copied to the phone ✓",weak:"Weak network, retrying…",save:"Save",cant:"The phone cannot play this file. Save it instead.",tc:"Mouse",tm:"Music",tf:"Files",npn:"Nothing playing"},
+vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",net:"qua internet",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này",pcc:"Clipboard máy tính",cpy:"Chép",cpd:"Đã chép vào điện thoại ✓",weak:"Mạng yếu, đang thử lại…",save:"Lưu",cant:"Điện thoại không phát được file này, hãy Lưu về máy.",tc:"Chuột",tm:"Nhạc",tf:"File",npn:"Chưa phát nhạc"}}["{{LANG}}"];
 const K=new URLSearchParams(location.search).get("k");const $=id=>document.getElementById(id);
 // "" on the Wi-Fi, "/r/<room>" through the relay: every address below is relative to it
 const B=location.pathname.replace(/\/[^/]*$/,""),NET=location.protocol=="https:";
@@ -148,18 +206,37 @@ document.querySelectorAll("[data-t]").forEach(e=>e.textContent=L[e.dataset.t]);$
 // inside the mig app: a chip to scan another computer's QR code
 if(window.MigApp){const r=$("rs");r.style.display="flex";r.onclick=()=>{buzz();MigApp.rescan()}}
 const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(8)}catch(e){}};
+// the three pages: the last one used comes back; new files light a badge on the Files tab
+const tabs=[...document.querySelectorAll("#tabs button")],secs=[...document.querySelectorAll("section")];let unseen=0;
+function page(p){p=+p||0;tabs.forEach(b=>b.classList.toggle("on",+b.dataset.p==p));secs.forEach(s=>s.classList.toggle("on",+s.dataset.p==p));
+ try{localStorage.migPage=p}catch(e){}if(p==2){unseen=0;badge()}scrollTo(0,0)}
+function badge(){const b=$("fb");b.textContent=unseen;b.classList.toggle("on",unseen>0)}
+tabs.forEach(b=>b.onclick=()=>{buzz();page(b.dataset.p)});page(localStorage.migPage||0);
+// the phone's Back button (asked by the app): close the open file, else back to the touchpad
+window.migBack=()=>{if(!$("vw").hidden){$("vwx").click();return true}if(!secs[0].classList.contains("on")){page(0);return true}return false};
+// now playing on the computer
+function np(m){$("nti").textContent=m.ti||L.npn;$("nar").textContent=m.ar||"";document.querySelector(".np").classList.toggle("pl",!!m.pl);
+ $("pli").innerHTML=m.pl?'<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>':'<path d="M7 4.5v15L19.5 12z"/>'}
 const st=$("st"),stt=st.querySelector("span");stt.textContent=L.off;
 // the live connection: reconnects with a growing pause, and a "ping" every 15 s finds a dead
 // line (no answer in 40 s) that the phone would otherwise think is still open
 let ws,rx=0,wait=800,live=false;
 function conn(){
  try{ws=new WebSocket(`${NET?"wss":"ws"}://${location.host}${U("/ws")}`)}catch(e){return setTimeout(conn,wait)}
- ws.onopen=()=>{live=true;wait=800;rx=Date.now();st.className="st on";stt.textContent=NET?`${L.on} · ${L.net}`:L.on;
+ ws.onopen=()=>{live=true;wait=800;rx=Date.now();st.className="st on";stt.textContent=NET?`${L.on} · ${L.net}`:L.on;ping();
   ws.send(JSON.stringify({t:"clipsub",on:localStorage.migClip!="0"}))};
  ws.onclose=()=>{live=false;st.className="st";stt.textContent=L.off;setTimeout(conn,wait);wait=Math.min(wait*1.7,10000)};
- ws.onmessage=e=>{rx=Date.now();if(e.data=="pong")return;try{const m=JSON.parse(e.data);if(m.t=="file")incoming(m);else if(m.t=="clip")clip(m.s)}catch(x){}}}
+ ws.onmessage=e=>{rx=Date.now();if(e.data=="pong")return;try{const m=JSON.parse(e.data);if(m.t=="pong")pong(m.n);else if(m.t=="file")incoming(m);else if(m.t=="clip")clip(m.s);else if(m.t=="np")np(m)}catch(x){}}}
 conn();
-setInterval(()=>{if(!ws||ws.readyState!=1)return;if(Date.now()-rx>40000){ws.close();return}try{ws.send("ping")}catch(e){}},15000);
+// ping: there and back through the computer (and the relay), every 4 s while the page is open;
+// it also keeps the line alive. The chip shows the time, green / orange / red.
+let lastPing=0,pings=[];
+function ping(){if(ws&&ws.readyState==1){lastPing=Date.now();S({t:"ping",n:lastPing})}}
+function pong(n){const ms=Date.now()-n;if(!(ms>=0))return;pings.push(ms);if(pings.length>3)pings.shift();
+ const avg=Math.round(pings.reduce((a,b)=>a+b,0)/pings.length);
+ st.className="st on"+(avg>400?" bad":avg>150?" slow":"");stt.innerHTML="";const t=document.createElement("i");t.textContent=`${avg} ms`;stt.append(t,NET?` · ${L.net}`:"")}
+setInterval(()=>{if(!ws||ws.readyState!=1)return;if(Date.now()-rx>40000){ws.close();return}
+ if(!document.hidden)ping();else if(Date.now()-lastPing>15000){lastPing=Date.now();try{ws.send("ping")}catch(e){}}},4000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&ws&&ws.readyState==1&&Date.now()-rx>20000)ws.close()});
 const S=o=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))};
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{buzz();S({t:"key",k:b.dataset.k})});
@@ -197,14 +274,26 @@ function kind(n){const x=(n.split(".").pop()||"").toLowerCase();
 function row(href,name,sub,icon){const a=document.createElement("a");a.className="f";a.href=href;a.download=name;
  const i=document.createElement("div");i.className="ico";i.textContent=icon;const n=document.createElement("div");n.className="n";
  const t=document.createElement("div");t.textContent=name;const s=document.createElement("small");s.textContent=sub;n.append(t,s);
- const d=document.createElement("span");d.className="dl";d.textContent="↓";a.append(i,n,d);return a}
+ const d=document.createElement("span");d.className="dl";d.textContent="↓";a.append(i,n,d);
+ const m=media(name);if(m){d.textContent="▶";a.onclick=e=>{e.preventDefault();buzz();view(href,name,m)}}return a}
+// videos, pictures and music open on the page; the player asks for parts (Range), so a long
+// video starts at once and can jump ahead without downloading it all
+function media(n){const x=(n.split(".").pop()||"").toLowerCase();
+ return /^(mp4|m4v|webm|mov|mkv|3gp)$/.test(x)?"video":/^(jpe?g|png|gif|webp|bmp|avif|heic)$/.test(x)?"img":/^(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/.test(x)?"audio":null}
+function view(href,name,m){const b=$("vwb");b.innerHTML="";$("vwn").textContent=name;const d=$("vwd");d.href=href;d.download=name;
+ const el=document.createElement(m=="img"?"img":m);el.src=href+"&v=1";
+ if(m!="img"){el.controls=true;el.autoplay=true;el.playsInline=true;el.preload="metadata"}
+ el.onerror=()=>{b.innerHTML="";const p=document.createElement("div");p.className="vwe";p.textContent=L.cant;b.append(p)};
+ b.append(el);$("vw").hidden=false;history.pushState({vw:1},"")}
+function unview(){if($("vw").hidden)return;$("vwb").innerHTML="";$("vw").hidden=true}
+$("vwx").onclick=()=>{history.state&&history.state.vw?history.back():unview()};addEventListener("popstate",unview);
 let last="";
 async function files(){if(document.hidden)return;try{const r=await fetch(U("/files"));const l=await r.json();const key=JSON.stringify(l);if(key==last)return;last=key;const box=$("files");box.innerHTML="";
  if(!l.length){const d=document.createElement("div");d.className="empty";d.textContent=L.nf;box.appendChild(d)}
  for(const f of l)box.appendChild(row(U(`/f/${f.id}`),f.name,sz(f.size),kind(f.name)))}catch(e){}}
 files();setInterval(files,NET?10000:4000);document.addEventListener("visibilitychange",files);
 // a file the island sent this way: downloads at once, and stays listed at the top
-function incoming(m){const a=row(U(`/f/${m.id}`),m.name,`${L.got} · ${sz(m.size)}`,kind(m.name));const box=$("inbox");box.prepend(a);while(box.children.length>4)box.lastChild.remove();buzz();a.click()}
+function incoming(m){if(!secs[2].classList.contains("on")){unseen++;badge()}const a=row(U(`/f/${m.id}`),m.name,`${L.got} · ${sz(m.size)}`,kind(m.name));const box=$("inbox");box.prepend(a);while(box.children.length>4)box.lastChild.remove();buzz();a.click()}
 if("{{APK}}"&&/Android/i.test(navigator.userAgent)&&!/migApp/.test(navigator.userAgent)){const a=$("app");a.href=U("/mig.apk");a.download="mig.apk";a.style.display="flex"}
 // send files up, in pieces: a piece lost on a weak line is sent again from where the
 // computer says it got to, so a big file never starts over

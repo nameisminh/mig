@@ -24,6 +24,7 @@ mod net;
 mod notify;
 mod ocr;
 mod panel;
+mod progress;
 mod peek;
 mod record;
 mod reg;
@@ -81,6 +82,9 @@ const WIN_H: f32 = 432.0; // room for the open square above the taskbar, with it
 const LYRIC_ROLL: f32 = 0.45; // seconds a lyric line takes to roll into place
 const FLOAT_GAP: f32 = 10.0; // taskbar mode: space between a floating card and the taskbar
 const CARD_RADIUS: f32 = 22.0; // taskbar mode: corners of floating cards
+/// Pulling the closed island this far from its edge and letting go moves it to the other edge
+/// (top ↔ taskbar); a shorter pull opens it.
+const DOCK_PULL: f32 = 120.0;
 const TOP: f32 = 0.0; // top edge mode: the island hangs from the screen edge as a notch
 const SKIN_GAP: f32 = 7.0; // "floating" skin: the island sits this far below the edge
 
@@ -155,7 +159,8 @@ enum Act {
     Device { usb: bool, name: String, state: String, on: bool },
     Power { charging: bool, percent: u8 },
     Key { badge: String, label: String, state: String, on: bool },
-    Notif { app: String, title: String, body: String },
+    /// a Windows notification: `aumid` opens its app, `count` > 1 when several came from the same sender
+    Notif { app: String, title: String, body: String, icon: Option<Arc<Vec<u8>>>, aumid: String, count: u32 },
     Info { icon: char, label: String, state: String, on: bool },
     /// the daily alarm, ringing until clicked
     Alarm { label: String, time: String },
@@ -163,6 +168,8 @@ enum Act {
     Rec { secs: u64 },
     /// the phone wants to send files: Accept / Decline (remote::answer)
     Offer { id: u32, name: String, count: usize, size: u64 },
+    /// a download or a file copy (progress::DOWNLOAD / COPY): pct None = size unknown; done: finished, `path` the file
+    Progress { kind: u8, name: String, pct: Option<f32>, detail: String, done: bool, path: Option<String> },
 }
 
 impl Act {
@@ -174,9 +181,10 @@ impl Act {
             Act::Key { .. } => (250.0, 40.0),
             Act::Notif { .. } => (370.0, 76.0),
             Act::Info { .. } => (290.0, 40.0),
-            Act::Alarm { .. } => (370.0, 44.0),
+            Act::Alarm { .. } => (390.0, 76.0),
             Act::Rec { .. } => (250.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
+            Act::Progress { .. } => (340.0, 40.0),
         }
     }
     fn duration(&self) -> Duration {
@@ -186,6 +194,8 @@ impl Act {
             Act::Alarm { .. } => remind::RING_SECS * 1000,
             Act::Rec { .. } => 24 * 3600 * 1000,
             Act::Offer { .. } => remote::OFFER_SECS * 1000,
+            Act::Progress { done: true, .. } => 4000,
+            Act::Progress { .. } => 2500,
             _ => 2200,
         })
     }
@@ -200,6 +210,7 @@ impl Act {
             Act::Alarm { .. } => 6,
             Act::Rec { .. } => 7,
             Act::Offer { .. } => 8,
+            Act::Progress { .. } => 9,
         }
     }
 }
@@ -284,6 +295,7 @@ struct App {
     peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
     offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
     moving: Option<(i32, i32, f32, bool)>, // dragging the island: start cursor x, y (screen), start offset, moved yet
+    pull: f32, // ... pulled away from its edge by this much (px; 0: not pulling): see DOCK_PULL
     taskbar: bool, // taskbar mode: the island lives in the taskbar and opens upward
     lift: Spring,  // taskbar mode: how far the island has risen off the taskbar
     drop: Spring,  // mode switch: how far the island has slid out through its screen edge
@@ -317,6 +329,7 @@ struct App {
     line_w: Option<f32>, // pill width that fits the current lyric line
     alarm: (bool, u32), // daily alarm: on, minutes after midnight
     alarm_fired: (u16, u16, u16), // the day it last rang
+    alarm_snooze: Option<Instant>, // snoozed: when it rings again
     ringing: bool, // the alarm sound is playing
     break_every: u32, // break reminder: minutes of use between them (0 = off)
     break_since: Instant, // last break (or reminder)
@@ -377,6 +390,8 @@ struct App {
     tb_line: Option<String>,      // taskbar mode while playing: lyric line or title
     lyr_at: (usize, String, Instant), // the lyric line shown (index, text) and when it came in
     lyr_old: String,                  // the line before it, rolling away
+    lyr_shifts: std::collections::HashMap<String, f64>, // lyrics shown this many seconds sooner, per song (title + artist)
+    lyr_k: f32,                       // karaoke: how much of the current line is sung (0..1)
     timer: Option<(Instant, Duration, bool)>, // Pomodoro: ends at, length, focus round
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
@@ -388,6 +403,8 @@ struct App {
     shown: bool,
     fs_checked: Instant,
     notif_on: Arc<AtomicBool>,
+    notif_private: bool,     // notifications: show the app and a count, not what they say
+    notif_muted: Vec<String>, // notifications: apps turned off (by their display name)
     msg_mingkey: u32,
     msg_taskbar: u32,
     // features
@@ -772,14 +789,10 @@ impl App {
             let dx = (cx - cx0) as f32 / self.canvas.scale;
             // pulling the island away from its edge (down from the top, up from the taskbar) opens it
             let pull = (cy - cy0) as f32 / self.canvas.scale * if self.taskbar { -1.0 } else { 1.0 };
-            if !moved && pull > 16.0 && pull > dx.abs() {
-                self.moving = None;
-                unsafe {
-                    let _ = ReleaseCapture();
-                }
-                self.open = true;
-                self.act = None;
-                self.pulled = true;
+            // pulling away from the edge: decided on release (a short pull opens the island, a
+            // long one carries it to the other edge); meanwhile the pill says which it will be
+            if !moved && (self.pull > 0.0 || (pull > 8.0 && pull > dx.abs())) {
+                self.pull = pull.max(1.0);
                 return;
             }
             if !self.drag_lock && (moved || dx.abs() > 6.0) {
@@ -855,6 +868,17 @@ impl App {
         if let Some((_, _, _, moved)) = self.moving.take() {
             unsafe {
                 let _ = ReleaseCapture();
+            }
+            let pull = std::mem::take(&mut self.pull);
+            if pull > 0.0 {
+                self.dirty = true;
+                if pull >= DOCK_PULL {
+                    self.set_taskbar(!self.taskbar);
+                } else if pull > 16.0 {
+                    self.open = true;
+                    self.act = None;
+                }
+                return; // a pull, not a click
             }
             if moved {
                 self.save_offset();
@@ -939,9 +963,43 @@ impl App {
                 record::stop();
                 return;
             }
-            // a click on the ringing alarm stops it
+            // the ringing alarm: Snooze rings again in a few minutes; anywhere else stops it
             if matches!(self.act, Some((Act::Alarm { .. }, _))) {
+                if self.hovered().filter(|h| pressed == Some(*h)) == Some(Hit::AlarmBtn(true)) {
+                    self.alarm_snooze = Some(Instant::now() + Duration::from_secs(remind::SNOOZE_MIN as u64 * 60));
+                    self.stop_alarm();
+                    let at = format!("{} {}'", tr("Rings again in", "Báo lại sau"), remind::SNOOZE_MIN);
+                    self.show(Act::Info { icon: remind::IC_ALARM, label: remind::alarm_label().into(), state: at, on: true });
+                    return;
+                }
                 self.stop_alarm();
+                return;
+            }
+            // a finished download: show the file in its folder
+            if let Some((Act::Progress { path, .. }, _)) = &self.act {
+                if let Some(p) = path.clone() {
+                    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{p}")).spawn();
+                }
+                self.act = None;
+                return;
+            }
+            // a notification: the bell button turns its app off, anywhere else opens the app
+            if let Some((Act::Notif { app, aumid, .. }, _)) = &self.act {
+                let (app, aumid) = (app.clone(), aumid.clone());
+                if self.hovered().filter(|h| pressed == Some(*h)) == Some(Hit::NotifMute) {
+                    if !self.notif_muted.contains(&app) {
+                        self.notif_muted.push(app.clone());
+                        reg::set_string("NotifMuted", &self.notif_muted.join("\n"));
+                    }
+                    self.act = None;
+                    let state = tr("Notifications off", "Đã tắt thông báo").to_string();
+                    self.show(Act::Info { icon: '\u{E7ED}', label: app, state, on: false });
+                    return;
+                }
+                if !aumid.is_empty() {
+                    controls::open_url(&format!("shell:AppsFolder\\{aumid}"));
+                }
+                self.act = None;
                 return;
             }
             // the media buttons that come up when the cursor rests on the island
@@ -973,6 +1031,18 @@ impl App {
             }
             Hit::Group(g) => self.go_group(g),
             Hit::TabChip(_) | Hit::CtrlChip(_) => {}
+            Hit::LyricShift(sooner) => {
+                let key = self.lyrics_key.clone();
+                let v = self.lyr_shifts.get(&key).copied().unwrap_or(0.0) + if sooner { 0.5 } else { -0.5 };
+                if v.abs() < 0.01 {
+                    self.lyr_shifts.remove(&key);
+                } else {
+                    self.lyr_shifts.insert(key, v.clamp(-10.0, 10.0));
+                }
+                // keep the newest hundred songs
+                let all: Vec<String> = self.lyr_shifts.iter().take(100).map(|(k, v)| format!("{k}\t{v}")).collect();
+                reg::set_string("LyricShift", &all.join("\n"));
+            }
             Hit::LyricJump(j) => {
                 let (old, cur, next) = self.lyr_times;
                 if let Some(t) = match j {
@@ -980,7 +1050,8 @@ impl App {
                     0 => cur,
                     _ => next,
                 } {
-                    let _ = self.cmd.send(MediaCmd::Seek(t.max(0.0)));
+                    let shift = self.lyr_shifts.get(&self.lyrics_key).copied().unwrap_or(0.0);
+                    let _ = self.cmd.send(MediaCmd::Seek((t - shift).max(0.0)));
                 }
             }
             Hit::Skip(ahead) => {
@@ -998,6 +1069,13 @@ impl App {
             }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
+            Hit::SetJump(i) => {
+                if let Some(&(_, _, page, _)) = panel::SETTINGS_INDEX.get(i) {
+                    self.settings_page = page;
+                    self.ask_blur();
+                    self.go_group(panel::GROUPS as u8);
+                }
+            }
             Hit::AskTry(i) => {
                 if let Some(q) = panel::ask_examples().get(i) {
                     self.ask_text = q.to_string();
@@ -1216,7 +1294,7 @@ impl App {
             }
             Hit::ConvCancel => self.conv = None,
             Hit::ConvBlock => {}
-            Hit::Offer(_) => {}
+            Hit::Offer(_) | Hit::AlarmBtn(_) | Hit::NotifMute => {}
             Hit::Phone => {
                 if remote::info().is_some() {
                     remote::stop();
@@ -1598,8 +1676,12 @@ impl App {
         let (y, m, d, _) = info.ymd;
         let hm = |r: std::ops::Range<usize>| info.clock.get(r).and_then(|s| s.parse::<u32>().ok());
         let now_min = hm(0..2).zip(hm(3..5)).map(|(h, m)| h * 60 + m);
-        if self.alarm.0 && y > 0 && now_min == Some(self.alarm.1) && self.alarm_fired != (y, m, d) {
-            self.alarm_fired = (y, m, d);
+        let snoozed = self.alarm_snooze.is_some_and(|t| Instant::now() >= t);
+        if snoozed || (self.alarm.0 && y > 0 && now_min == Some(self.alarm.1) && self.alarm_fired != (y, m, d)) {
+            self.alarm_snooze = None;
+            if !snoozed {
+                self.alarm_fired = (y, m, d);
+            }
             self.open = false;
             self.show(Act::Alarm { label: remind::alarm_label().into(), time: remind::hhmm(self.alarm.1) });
             remind::ring(true);
@@ -1684,14 +1766,65 @@ impl App {
             // the open panel has its own volume slider
             Event::Volume { .. } if self.open => {}
             Event::Volume { level, muted } => self.show(Act::Volume { level, muted }),
-            Event::AudioDevice(name) => self.show(Act::Device {
-                usb: false,
-                name,
-                state: tr("Audio output", "Đầu ra âm thanh").into(),
-                on: true,
-            }),
+            Event::AudioDevice(name) => {
+                // a Bluetooth headset: its battery, once Windows has read it
+                let out = name.clone();
+                std::thread::spawn(move || {
+                    for wait in [3, 5] {
+                        std::thread::sleep(Duration::from_secs(wait));
+                        if let Some((name, percent)) = bt::level_for(&out) {
+                            events::emit(Event::BtLevel { name, percent });
+                            return;
+                        }
+                    }
+                });
+                self.show(Act::Device { usb: false, name, state: tr("Audio output", "Đầu ra âm thanh").into(), on: true })
+            }
+            Event::SettingsFile(save, r) => {
+                let ok = r.is_ok();
+                let state = match (&r, save) {
+                    (Ok(_), true) => tr("Saved to a file", "Đã lưu ra file").to_string(),
+                    (Ok(n), false) => format!("{n} {}", tr("read, starting over", "mục, đang mở lại")),
+                    (Err(_), _) => tr("Could not use the file", "Không dùng được file").to_string(),
+                };
+                self.open = false;
+                self.show(Act::Info { icon: '\u{E713}', label: tr("Settings", "Cài đặt").into(), state, on: ok });
+                // every part reads its settings at start: start over with the imported ones
+                if ok && !save && guard::restart() {
+                    unsafe {
+                        let _ = DestroyWindow(self.hwnd);
+                    }
+                }
+            }
+            Event::BtLevel { name, percent } => {
+                let state = format!("{} {percent}%", tr("Battery", "Pin"));
+                self.show(Act::Device { usb: false, name, state, on: percent >= bt::LOW })
+            }
             Event::Power { charging, percent } => self.show(Act::Power { charging, percent }),
-            Event::Notification { app, title, body } => self.show(Act::Notif { app, title, body }),
+            Event::Progress { kind, name, pct, detail, done, path } => {
+                // a running download doesn't push a notification (or anything else) off the island
+                let busy = matches!(&self.act, Some((a, until)) if !matches!(a, Act::Progress { .. }) && *until > Instant::now());
+                if self.open || (busy && !done) {
+                    return;
+                }
+                self.show(Act::Progress { kind, name, pct, detail, done, path });
+            }
+            Event::Notification { app, title, body, icon, aumid } => {
+                if self.notif_muted.iter().any(|a| *a == app) {
+                    return;
+                }
+                // more from the same sender while it still shows: one card that counts them
+                let count = match &self.act {
+                    Some((Act::Notif { app: a, title: t, count, .. }, until)) if *a == app && (*t == title || self.notif_private) && *until > Instant::now() => count + 1,
+                    _ => 1,
+                };
+                let (title, body) = if self.notif_private {
+                    (app.clone(), tr("New notification", "Thông báo mới").to_string())
+                } else {
+                    (title, body)
+                };
+                self.show(Act::Notif { app, title, body, icon, aumid, count });
+            }
             Event::Phone(on) => {
                 if !self.open {
                     self.show(Act::Info {
@@ -2126,7 +2259,10 @@ impl App {
     fn step_liquid(&mut self, dt: f32, info: &SysInfo) -> u8 {
         let demo = std::env::var_os("ISLAND_LYRICS_DEMO").is_some();
         let playing = (demo && !self.music_hidden) || info.media.as_ref().is_some_and(|m| m.playing);
-        let showing = playing && matches!(self.view, View::Pill | View::Square) && self.shown;
+        // the open panel keeps it on the music page only: the other pages are for work, and a
+        // colored, moving edge under a list or a form only gets in the way
+        let calm = self.view == View::Square && self.tab != panel::T_HOME;
+        let showing = playing && matches!(self.view, View::Pill | View::Square) && self.shown && !calm;
         self.liquid_on = self.liquid_pref > 0 && showing;
         spectrum::want(self.liquid_on);
         self.fx_on = self.music.fx > 0 && showing;
@@ -2143,17 +2279,17 @@ impl App {
             self.liquid_dir = dir;
             self.liquid.reset();
         }
-        let rb = self.liquid_rb(h);
+        let r = self.liquid_r(h);
         let cursor = self.local_cursor().and_then(|(cx, cy)| {
             // how far past the edge, outward (inside the island counts as touching)
             let d = (cy - edge) * dir;
             let inside_x = cx > x - 12.0 && cx < x + w + 12.0;
-            (inside_x && d > -h && d < 90.0).then(|| (((cx - x - rb) / (w - 2.0 * rb)).clamp(0.0, 1.0), 1.0 - d.max(0.0) / 90.0))
+            (inside_x && d > -h && d < 90.0).then(|| (wave::along(cx - x, w, r), 1.0 - d.max(0.0) / 90.0))
         });
         // Debug: the lyrics demo also sweeps a make-believe cursor across, to watch the drop
         let cursor = if demo && std::env::var_os("ISLAND_DEMO_CURSOR").is_some() { Some((0.5 + 0.45 * (self.start.elapsed().as_secs_f32() * 0.7).sin(), 1.0)) } else { cursor };
         let level = audio::peak();
-        self.liquid.step(dt, &wave::Pull { cursor, level, width: w - 2.0 * rb, amount: self.liquid_pref, bands: Some(spectrum::bands()) });
+        self.liquid.step(dt, &wave::Pull { cursor, level, width: wave::perimeter(w, r), amount: self.liquid_pref, bands: Some(spectrum::bands()) });
         if cursor.is_some() || self.liquid.pulled() { 2 } else { 1 }
     }
 
@@ -2161,6 +2297,19 @@ impl App {
     /// lifted off the taskbar has smaller ones than the notch).
     fn liquid_rb(&self, h: f32) -> f32 {
         if self.taskbar && self.view == View::Square { CARD_RADIUS.min(h / 2.0) - 4.0 } else { liquid_corner(h) }
+    }
+
+    /// The island's corner radius where the liquid edge is: the wave runs round those corners too.
+    fn liquid_r(&self, h: f32) -> f32 {
+        if self.taskbar {
+            if self.view == View::Square { CARD_RADIUS.min(h / 2.0) } else { (h / 2.0).min(SQUARE_RADIUS) }
+        } else {
+            match theme::skin() {
+                theme::SKIN_FLOAT => (h / 2.0).min(30.0),
+                theme::SKIN_TAB => liquid_corner(h).min(8.0),
+                _ => liquid_corner(h),
+            }
+        }
     }
 
     /// Taskbar mode: the open panel stands on the taskbar (rather than floating as a card).
@@ -2355,7 +2504,7 @@ impl App {
             self.lyr_at = (idx, cur.clone(), Instant::now());
             self.dirty = true;
         }
-        Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p(), jump: self.lyr_times != (None, None, None) })
+        Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p(), k: self.lyr_k, shift: self.lyr_shifts.get(&self.lyrics_key).copied().unwrap_or(0.0) as f32, jump: self.lyr_times != (None, None, None) })
     }
 
     /// How far the lyric roll has gone: eased 0..1 over LYRIC_ROLL.
@@ -2372,6 +2521,7 @@ impl App {
             let line = |i: usize| format!("Dòng lời thứ {} của bài hát đang phát", i + 1);
             // make-believe times (a line every 2 s), so a click on a line can be tried
             self.lyr_times = (i.checked_sub(1).map(|j| 2.0 * j as f64), Some(2.0 * i as f64), Some(2.0 * (i + 1) as f64));
+            self.lyr_k = (self.start.elapsed().as_secs_f32() % 2.0 / 1.8).min(1.0);
             return Some((i, line(i), line(i + 1)));
         }
         let m = info.media.as_ref()?;
@@ -2392,13 +2542,15 @@ impl App {
             self.lyr_times = (None, None, None);
             return None;
         };
-        let pos = m.position_now();
+        let shift = self.lyr_shifts.get(&key).copied().unwrap_or(0.0);
+        let pos = m.position_now() + shift;
         match lyrics::line_at(&l.lines, pos) {
             Some(i) => {
                 // where each shown line starts, for a click on it
                 self.lyr_times = (i.checked_sub(1).map(|j| l.lines[j].0), Some(l.lines[i].0), l.lines.get(i + 1).map(|x| x.0));
                 let cur = l.lines[i].1.clone();
                 let next = l.lines.get(i + 1).map(|x| x.1.clone()).unwrap_or_default();
+                self.lyr_k = l.words.get(i).and_then(|w| lyrics::sung_words(w, pos)).unwrap_or_else(|| sung(&l.lines[i].1, l.lines[i].0, l.lines.get(i + 1).map(|x| x.0), pos));
                 Some((i, if cur.is_empty() { "♪".into() } else { cur }, next))
             }
             None => {
@@ -2528,15 +2680,18 @@ impl App {
         };
         // the pill fits each line; with the buttons up it keeps the width it had
         // like a music app's mini player: the time and the temperature ride beside the lyric
-        self.pill_side = self.tb_line.as_ref().map(|_| {
-            let wt = self.weather.lock().unwrap().clone();
+        // only what Settings → Music asks for (by default the lyric alone)
+        let ex = self.music.extras;
+        self.pill_side = self.tb_line.as_ref().and_then(|_| {
+            let wt = if ex & 2 != 0 { self.weather.lock().unwrap().clone() } else { None };
+            let time = if ex & 1 != 0 { info.clock.clone() } else { String::new() };
             match wt {
-                Some(w) => (format!("{}  {}°", info.clock, w.temp.round() as i32), Some(panel::weather_icon(&w))),
-                None => (info.clock.clone(), None),
+                Some(w) => Some((format!("{}  {}°", time, w.temp.round() as i32), Some(panel::weather_icon(&w)))),
+                None => (!time.is_empty()).then_some((time, None)),
             }
         });
         if let Some(l) = &self.tb_line {
-            let eyes_w = if eyes::off() { 0.0 } else { 30.0 };
+            let eyes_w = if eyes::off() || ex & 4 == 0 { 0.0 } else { 30.0 };
             let side_w = self.pill_side.as_ref().map_or(0.0, |(s, ic)| self.canvas.text_width(s, 12.5) + if ic.is_some() { 17.0 } else { 0.0 } + 18.0);
             self.line_w = Some((42.0 + self.canvas.text_width(l, 13.0) + 50.0 + eyes_w + side_w).clamp(PILL_LINE_MIN, PILL_LINE_MAX + eyes_w + side_w));
         } else if !self.ctrl_on || !playing_now {
@@ -2684,8 +2839,8 @@ impl App {
         // taskbar mode: activity cards show a running countdown bar
         let bars_moving = (playing && self.view == View::Pill)
             || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some())
-            // the ringing alarm's text runs sideways
-            || matches!(self.act, Some((Act::Alarm { .. }, _)));
+            // the ringing alarm shakes; a download of unknown size runs a light along its bar
+            || matches!(self.act, Some((Act::Alarm { .. } | Act::Progress { pct: None, .. }, _)));
         // a lyric line rolling in: full frame rate, like the other animations
         let lyric_rolling = playing && self.lyr_at.0 != usize::MAX && self.lyr_at.2.elapsed().as_secs_f32() < LYRIC_ROLL + 0.05;
 
@@ -2712,6 +2867,7 @@ impl App {
             i18n::is_vi(),
         );
         if key != self.last_key || bars_moving || lyric_rolling || liquid_moving || self.dirty || periodic {
+            remote::now_playing(info.media.as_ref().map(|m| (m.title.as_str(), m.artist.as_str(), m.playing)));
             let t0 = Instant::now();
             self.render(&info);
             let t1 = Instant::now();
@@ -2788,7 +2944,7 @@ impl App {
         let liquid = if self.liquid_on {
             let acc = music_acc;
             let (edge, dir) = self.liquid_edge((x, y, w, h));
-            Some((acc, edge, dir, self.liquid_rb(h)))
+            Some((acc, edge, dir, self.liquid_r(h)))
         } else {
             None
         };
@@ -2812,6 +2968,10 @@ impl App {
             // the island's outline, for the background picture and the effects' rims
             let mut body: Option<tiny_skia::Path> = None;
             let mut bd_done = false;
+            // the island's fill color, for the music wave to continue it
+            let mut body_col = BLACK;
+            // where the background picture is stretched over (the wave carries it on)
+            let mut bd_rect = (x, y, w, h);
             if let Some(col) = blend {
                 // taskbar mode on a dark taskbar: the closed island is see-through (alpha just
                 // above 0 so it still takes clicks), so the live taskbar shows behind its content;
@@ -2821,10 +2981,15 @@ impl App {
                 const CLEAR: f32 = 1.5 / 255.0;
                 // see-through taskbar: the wallpaper shows through it, so the panel is dark like the card
                 let col = if self.tb_clear && k > 0.0 { CARD_BG } else { col };
+                body_col = col;
                 if k > 0.0 && y < jy - r {
                     let f = 14.0 * k;
                     let lit = |v: u8, t: f32| (v as f32 + (255.0 - v as f32) * t) as u8;
                     let top = [lit(col[0], 0.07), lit(col[1], 0.07), lit(col[2], 0.07)];
+                    // the wave rises off the top, which is drawn lighter
+                    if bd.is_none() {
+                        body_col = top;
+                    }
                     // solid fills only: a gradient shader over the whole panel costs ~1 ms each
                     for i in 1..=3 {
                         let g = i as f32 * 2.5;
@@ -2837,6 +3002,7 @@ impl App {
                     if let Some(pm) = &bd {
                         if let Some(sh) = &shape {
                             paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, jy - y), 1);
+                            bd_rect = (x, y, w, jy - y);
                         }
                     }
                     body = shape;
@@ -2870,6 +3036,7 @@ impl App {
                 }
                 c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
+                body_col = CARD_BG;
                 body = draw::rrect_path(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0);
             } else if !self.taskbar {
                 // top edge: a notch hanging from the screen edge, its sides curving into it;
@@ -2906,18 +3073,14 @@ impl App {
                     paint_backdrop(c, &mut self.bd_sprite, b, pm, (x, y, w, h), theme::skin() + 2 * self.taskbar as usize + 10);
                 }
             }
-            // music: a glow in the album art's color pooling at the edge, and the liquid drops
-            if let Some((acc, edge, dir, rb)) = liquid {
-                // the island's own color under the drops (light on the light theme)
-                let deep = panel::mix_rgb(theme::map(BLACK), acc, 0.30);
-                if dir > 0.0 {
-                    let gy = y + h * 0.45;
-                    c.fill_vgrad(draw::rrect_path(x, gy, w, y + h - gy, rb), gy, acc, 0.0, y + h, acc, 0.30);
-                }
-                let pts = self.liquid.outline(x + rb, edge, w - 2.0 * rb, dir);
-                // on the see-through taskbar pill the drops are a little lighter, so they show
-                c.poly(&pts, deep, if self.taskbar && dir < 0.0 { 0.85 } else { 1.0 });
-                c.polyline(&pts[1..pts.len() - 1], 1.3, acc, 0.9);
+            // music: the island's own edge ripples to the song, one piece with it, with a thin
+            // rim in the album art's color that fades out into the outline at both ends
+            if let Some((acc, edge, dir, r)) = liquid {
+                let (outer, base) = self.liquid.around(x, edge, w, r, dir);
+                // the see-through taskbar pill has no fill of its own: the wave stays dark there
+                let fill = if blend.is_some() && k == 0.0 { BLACK } else { body_col };
+                let img = bd.as_ref().map(|pm| (pm.as_ref(), bd_rect));
+                c.wave(&outer, &base, fill, img, acc, 0.8);
             }
             // the music effect (Settings → Music)
             if let Some((edge, dir, rb, level, beat)) = fx_frame {
@@ -2937,7 +3100,9 @@ impl App {
         if a > 0.01 {
             match view {
                 View::Pill => {
-                    let eyes = (!eyes::off()).then(|| self.eyes());
+                    // beside a lyric the eyes show only if Settings → Music asks for them
+                    let lyric_calm = self.tb_line.is_some() && self.music.extras & 4 == 0;
+                    let eyes = (!eyes::off() && !lyric_calm).then(|| self.eyes());
                     let timer = self.timer_left();
                     // the old lyric line rolls away while the new one comes in (only when the pill shows a lyric)
                     let lp = self.lyric_p();
@@ -2945,8 +3110,13 @@ impl App {
                         .then(|| (self.lyr_old.as_str(), lp))
                         .filter(|r| r.1 < 1.0);
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal };
-                    draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
+                    let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal };
+                    if self.pull > 16.0 {
+                        draw_pull_hint(&mut self.canvas, (x, y, w, h), a, self.pull, self.taskbar);
+                    } else {
+                        draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
+                    }
                 }
                 View::Call | View::Square => {
                     let audio = audio::state();
@@ -2984,6 +3154,7 @@ impl App {
                         slider: self.slider,
                         seek: self.seek_drag,
                         taskbar: self.taskbar,
+                        notif: (if !self.notif_on.load(Ordering::Relaxed) { 2 } else if self.notif_private { 1 } else { 0 }, self.notif_muted.len()),
                         settings: if self.tab == panel::T_SETTINGS {
                             (self.notif_on.load(Ordering::Relaxed), reg::autostart(), self.capture)
                         } else {
@@ -3051,6 +3222,27 @@ impl App {
                     if let Some(act) = &act {
                         let r = (x, y + slide * 0.5, w, h);
                         draw_act(&mut self.canvas, act, r, a);
+                        if let Act::Alarm { .. } = act {
+                            let hov = self.hovered();
+                            for (snooze, (bx, by, bw, bh)) in alarm_buttons(r) {
+                                let lit = hov == Some(Hit::AlarmBtn(snooze));
+                                let (fill, al) = if snooze { (WHITE, if lit { 0.26 } else { 0.16 }) } else { (TIMER_FOCUS, if lit { 1.0 } else { 0.9 }) };
+                                self.canvas.rrect(bx, by, bw, bh, bh / 2.0, fill, a * al);
+                                let label = if snooze { format!("{} {}'", tr("Snooze", "Báo lại"), remind::SNOOZE_MIN) } else { tr("Stop", "Tắt").to_string() };
+                                self.canvas.text(&label, bx + bw / 2.0, by + bh / 2.0, 13.0, 0.5, 0.5, if snooze { WHITE } else { BLACK }, a);
+                                hits.add(bx, by, bw, bh, Hit::AlarmBtn(snooze));
+                            }
+                        }
+                        if let Act::Notif { .. } = act {
+                            // the bell with a slash: no more from this app (the rest of the card opens it)
+                            let (bx, by, br) = notif_mute_btn(r);
+                            let lit = self.hovered() == Some(Hit::NotifMute);
+                            self.canvas.circle(bx, by, br, WHITE, a * if lit { 0.22 } else { 0.10 });
+                            if !self.canvas.icon('\u{E7ED}', bx, by, br * 0.95, WHITE, a * if lit { 1.0 } else { 0.7 }) {
+                                self.canvas.text("×", bx, by, br * 1.2, 0.5, 0.5, WHITE, a * 0.8);
+                            }
+                            hits.add(bx - br - 3.0, by - br - 3.0, 2.0 * br + 6.0, 2.0 * br + 6.0, Hit::NotifMute);
+                        }
                         if let Act::Offer { .. } = act {
                             let hov = self.hovered();
                             for (yes, (bx, by, bw, bh)) in offer_buttons(r) {
@@ -3162,6 +3354,18 @@ impl App {
                 self.notif_on.store(on, Ordering::Relaxed);
                 reg::set_bool("ShowNotifications", on);
             }
+            Setting::NotifMode(i) => {
+                self.notif_on.store(i != 2, Ordering::Relaxed);
+                reg::set_bool("ShowNotifications", i != 2);
+                self.notif_private = i == 1;
+                reg::set_bool("NotifPrivate", i == 1);
+            }
+            Setting::SettingsExport => settings_file(true),
+            Setting::SettingsImport => settings_file(false),
+            Setting::NotifUnmute => {
+                self.notif_muted.clear();
+                reg::set_string("NotifMuted", "");
+            }
             Setting::Autostart => reg::set_autostart(!reg::autostart()),
             Setting::Capture => {
                 self.capture = !self.capture;
@@ -3177,7 +3381,7 @@ impl App {
                 self.last_key.clear();
             }
             Setting::Size(i) => {
-                let pct = panel::SIZES[i];
+                let pct = (i as u32).clamp(panel::SIZE_MIN, panel::SIZE_MAX);
                 self.ui_scale = pct as f32 / 100.0;
                 reg::set_dword(reg::SETTINGS, "UiScale", pct);
                 self.place();
@@ -3189,6 +3393,10 @@ impl App {
             Setting::Liquid(i) => {
                 self.liquid_pref = i.min(wave::LEVELS - 1);
                 reg::set_dword(reg::SETTINGS, "LiquidLevel", self.liquid_pref as u32);
+            }
+            Setting::LyricExtra(bit) => {
+                self.music.extras ^= bit & 7;
+                reg::set_dword(reg::SETTINGS, "LyricExtras", self.music.extras as u32);
             }
             Setting::MusicOnly => {
                 self.music.only = !self.music.only;
@@ -3221,6 +3429,14 @@ impl App {
             Setting::Align(i) => self.align_to(i),
             Setting::Theme(i) => {
                 theme::save_theme(i);
+                self.last_key.clear();
+            }
+            Setting::Accent(i) => {
+                theme::save_accent(i);
+                self.last_key.clear();
+            }
+            Setting::Tone(i) => {
+                theme::save_tone(i);
                 self.last_key.clear();
             }
             Setting::Skin(i) => {
@@ -3429,6 +3645,8 @@ struct PillOpts<'a> {
     line: Option<&'a str>,
     /// the lyric line before it, still rolling away, and how far the roll has gone (0..1)
     roll: Option<(&'a str, f32)>,
+    /// karaoke: how much of the line is sung (1.0 when it is a title, not a lyric)
+    kara: f32,
     /// beside the lyric: the time and temperature, and the weather icon
     side: Option<(&'a str, Option<char>)>,
     /// the album art's color, for the bars (while the liquid edge shows)
@@ -3519,9 +3737,10 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
                 Some((old, p)) => {
                     let old = c.fit(old, 13.0, room);
                     c.text(&old, tx, cy - 10.0 * p, 13.0, 0.0, 0.5, WHITE, a * (1.0 - p) * (1.0 - p));
-                    c.text(&line, tx, cy + 10.0 * (1.0 - p), 13.0, 0.0, 0.5, WHITE, a * p);
+                    c.text_sweep(&line, tx, cy + 10.0 * (1.0 - p), 13.0, 0.0, 0.5, (WHITE, a * p * 0.42), (WHITE, a * p), o.kara);
                 }
-                None => c.text(&line, tx, cy, 13.0, 0.0, 0.5, WHITE, a),
+                // karaoke: the sung part bright, the rest dim
+                None => c.text_sweep(&line, tx, cy, 13.0, 0.0, 0.5, (WHITE, a * 0.42), (WHITE, a), o.kara),
             }
             bars(c, right - 36.0);
         }
@@ -3549,6 +3768,42 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
 }
 
 /// The phone question's Decline and Accept buttons, at the right end of the island.
+/// While the closed island is pulled away from its edge: what letting go will do, and a bar
+/// filling up toward moving it to the other edge.
+fn draw_pull_hint(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), a: f32, pull: f32, taskbar: bool) {
+    let cy = y + h / 2.0;
+    let k = (pull / DOCK_PULL).min(1.0);
+    let dock = k >= 1.0;
+    let text = match (dock, taskbar) {
+        (false, _) => tr("Let go to open", "Thả để mở"),
+        (true, false) => tr("Let go: move to the taskbar", "Thả để xuống thanh tác vụ"),
+        (true, true) => tr("Let go: move to the top", "Thả để lên mép trên"),
+    };
+    // an arrow pointing where it goes, the text beside it
+    let col = if dock { GREEN } else { WHITE };
+    let arrow = if taskbar { '\u{E74A}' } else { '\u{E74B}' }; // up / down
+    let shown = c.fit(text, 12.5, w - 64.0);
+    let tw = c.text_width(&shown, 12.5);
+    let x0 = x + (w - tw - 22.0) / 2.0;
+    if !c.icon(arrow, x0 + 7.0, cy - 2.0, 13.0, col, a) {
+        c.circle(x0 + 7.0, cy - 2.0, 3.0, col, a);
+    }
+    c.text(&shown, x0 + 22.0, cy - 2.0, 12.5, 0.0, 0.5, col, a);
+    // the bar along the bottom fills up to the point where it moves
+    let (bx, bw, by) = (x + 24.0, w - 48.0, y + h - 6.0);
+    c.rrect(bx, by, bw, 2.5, 1.25, WHITE, a * 0.15);
+    c.rrect(bx, by, (bw * k).max(2.5), 2.5, 1.25, col, a * 0.9);
+}
+
+/// The ringing alarm's Snooze and Stop buttons, at the right end of the island.
+fn alarm_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, f32)); 2] {
+    let bh = 34.0;
+    let by = y + (h - bh) / 2.0;
+    let (stop_w, snooze_w) = (64.0, 92.0);
+    let stop_x = x + w - 16.0 - stop_w;
+    [(true, (stop_x - 8.0 - snooze_w, by, snooze_w, bh)), (false, (stop_x, by, stop_w, bh))]
+}
+
 fn offer_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, f32)); 2] {
     let bh = 28.0;
     let by = y + (h - bh) / 2.0;
@@ -3603,10 +3858,23 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             if !c.icon(remind::IC_ALARM, x + 28.0, cy, 16.0, TIMER_FOCUS, a) {
                 c.circle(x + 28.0, cy, 5.0, TIMER_FOCUS, a);
             }
-            // the reminder runs across the island, gently, until it is clicked
-            let line = format!("{time}  ·  {label}  ·  {}", remind::stop_hint());
+            // hard to miss: a big pulsing clock, the time large, the name under it; Snooze and
+            // Stop are drawn (and hit) by the caller on the right
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 3_600_000) as f32 / 1000.0);
-            c.marquee(&line, x + 50.0, x + w - 14.0, cy, 14.0, t, 42.0, WHITE, a);
+            let p = 0.5 + 0.5 * (t * 5.0).sin();
+            let wave = (t * 1.2).fract();
+            let (ix, r) = (x + 40.0, 21.0);
+            c.circle(ix, cy, r + 10.0 * wave, TIMER_FOCUS, a * 0.35 * (1.0 - wave));
+            c.circle(ix, cy, r, TIMER_FOCUS, a * (0.22 + 0.18 * p));
+            // the clock shakes a little, like a ringing bell
+            let shake = (t * 38.0).sin() * 1.6;
+            if !c.icon(remind::IC_ALARM, ix + shake, cy, 21.0, TIMER_FOCUS, a) {
+                c.circle(ix, cy, 6.0, TIMER_FOCUS, a);
+            }
+            let room = alarm_buttons((x, y, w, h))[0].1.0 - 12.0 - (x + 74.0);
+            c.text(time, x + 74.0, cy - 9.0, 24.0, 0.0, 0.5, WHITE, a);
+            let name = c.fit(label, 12.5, room);
+            c.text(&name, x + 74.0, cy + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.65);
         }
         Act::Rec { secs } => {
             // red dot, "Recording", the time; a click stops it
@@ -3614,6 +3882,34 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.circle(x + 26.0, cy, 5.5, RED, a);
             c.text(record::label(), x + 44.0, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(&format!("{}:{:02}", secs / 60, secs % 60), right, cy, 13.0, 1.0, 0.5, RED, a);
+        }
+        Act::Progress { kind, name, pct, detail, done, .. } => {
+            // an arrow down (download) or two sheets (copy), green with a check when done
+            let (ix, col) = (x + 26.0, if *done { GREEN } else { BLUE });
+            c.circle(ix, cy, 14.0, col, a * 0.22);
+            let glyph = if *done { '\u{E73E}' } else if *kind == progress::COPY { '\u{E8C8}' } else { '\u{E896}' };
+            if !c.icon(glyph, ix, cy, 14.0, col, a) {
+                c.circle(ix, cy, 4.0, col, a);
+            }
+            let sw = c.text_width(detail, 12.0);
+            let name = c.fit(name, 13.0, right - sw - 12.0 - (x + 50.0));
+            c.text(&name, x + 50.0, cy - 3.0, 13.0, 0.0, 0.5, WHITE, a);
+            c.text(detail, right, cy - 3.0, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+            // the bar under it: how far, or a light running along while the size is unknown
+            let (bx, bw, by) = (x + 50.0, right - (x + 50.0), cy + 10.0);
+            c.rrect(bx, by, bw, 3.0, 1.5, WHITE, a * 0.15);
+            match pct {
+                Some(p) => c.rrect(bx, by, (bw * p.clamp(0.0, 1.0)).max(3.0), 3.0, 1.5, col, a),
+                None => {
+                    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f32());
+                    let seg = bw * 0.28;
+                    let s = (t * 0.7).fract() * (bw + seg) - seg;
+                    let (l, r) = (s.max(0.0), (s + seg).min(bw));
+                    if r > l {
+                        c.rrect(bx + l, by, r - l, 3.0, 1.5, col, a);
+                    }
+                }
+            }
         }
         Act::Offer { name, count, size, .. } => {
             // phone icon, what it wants to send; the buttons are drawn (and hit) by the caller
@@ -3639,27 +3935,25 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.text(&label, x + 54.0, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
         }
-        Act::Notif { app, title, body } if h < 50.0 => {
+        Act::Notif { app, title, body, icon, count, .. } if h < 50.0 => {
             // one line (taskbar mode): app badge, title, then as much of the body as fits
             let ax = x + 22.0;
-            c.circle(ax, cy, 11.0, app_color(app), a);
-            let initial: String = app.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
-            c.text(&initial, ax, cy, 12.0, 0.5, 0.5, WHITE, a);
+            app_badge(c, app, icon.as_deref(), ax, cy, 11.0, 12.0, a);
+            count_dot(c, *count, ax + 9.0, cy - 8.0, a);
             let tx = x + 42.0;
-            let room = x + w - 18.0 - tx;
-            let title = c.fit(if title.is_empty() { app } else { title }, 13.0, room * 0.55);
+            let end = x + w - 40.0; // the mute button sits at the end
+            let title = c.fit(if title.is_empty() { app } else { title }, 13.0, (end - tx) * 0.55);
             c.text(&title, tx, cy, 13.0, 0.0, 0.5, WHITE, a);
             let bx = tx + c.text_width(&title, 13.0) + 8.0;
-            let body = c.fit(body, 12.0, x + w - 18.0 - bx);
+            let body = c.fit(body, 12.0, end - bx);
             c.text(&body, bx, cy, 12.0, 0.0, 0.5, WHITE, a * 0.6);
         }
-        Act::Notif { app, title, body } => {
+        Act::Notif { app, title, body, icon, count, .. } => {
             let (ax, acy) = (x + 34.0, cy);
-            c.circle(ax, acy, 18.0, app_color(app), a);
-            let initial: String = app.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
-            c.text(&initial, ax, acy, 17.0, 0.5, 0.5, WHITE, a);
+            app_badge(c, app, icon.as_deref(), ax, acy, 18.0, 17.0, a);
+            count_dot(c, *count, ax + 15.0, acy - 14.0, a);
             let tx = x + 62.0;
-            let tw = x + w - 22.0 - tx;
+            let tw = x + w - 48.0 - tx;
             let app_txt = c.fit(app, 11.0, tw);
             let title = c.fit(title, 14.0, tw);
             let body = c.fit(body, 12.0, tw);
@@ -3926,6 +4220,8 @@ fn spawn_demo() {
                 app: "Discord".into(),
                 title: "minh".into(),
                 body: "ê tối nay leo rank không? 5 người rồi đó".into(),
+                icon: None,
+                aumid: String::new(),
             });
             wait(5200);
         }
@@ -4149,6 +4445,7 @@ fn main() -> windows::core::Result<()> {
         audio::spawn();
         spectrum::spawn();
         bt::spawn();
+        progress::spawn();
         eyes::load();
         theme::load();
         reg::migrate_autostart();
@@ -4220,7 +4517,7 @@ fn main() -> windows::core::Result<()> {
             tb_clear: false,
             tb_sampled: Instant::now() - Duration::from_secs(10),
             capture: reg::get_bool("ShowInCapture", false),
-            ui_scale: reg::get_dword(reg::SETTINGS, "UiScale").unwrap_or(115).clamp(100, 150) as f32 / 100.0,
+            ui_scale: reg::get_dword(reg::SETTINGS, "UiScale").unwrap_or(115).clamp(panel::SIZE_MIN, panel::SIZE_MAX) as f32 / 100.0,
             minimal: reg::get_bool("Minimal", false),
             drag_lock: reg::get_bool("DragLock", false),
             settings_page: 0,
@@ -4236,6 +4533,7 @@ fn main() -> windows::core::Result<()> {
             line_w: None,
             alarm: remind::alarm(),
             alarm_fired: (0, 0, 0),
+            alarm_snooze: None,
             ringing: false,
             break_every: remind::break_every(),
             break_since: Instant::now(),
@@ -4264,7 +4562,7 @@ fn main() -> windows::core::Result<()> {
                 let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
                 let only = reg::get_bool("MusicOnly", true);
                 sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
-                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default() }
+                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7 }
             },
             meter: fx::Meter::default(),
             fx_on: false,
@@ -4303,6 +4601,8 @@ fn main() -> windows::core::Result<()> {
             tb_line: None,
             lyr_at: (usize::MAX, String::new(), Instant::now()),
             lyr_old: String::new(),
+            lyr_k: 0.0,
+            lyr_shifts: load_shifts(),
             timer: None,
             wheel_acc: 0,
             pulled: false,
@@ -4312,9 +4612,12 @@ fn main() -> windows::core::Result<()> {
             wheel_vol: None,
             tb_h: 48.0,
             moving: None,
+            pull: 0.0,
             shown: false,
             fs_checked: Instant::now() - Duration::from_secs(1),
             notif_on,
+            notif_private: reg::get_bool("NotifPrivate", false),
+            notif_muted: reg::get_string("NotifMuted").map(|s| s.lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default(),
             msg_mingkey: RegisterWindowMessageW(w!("MingKey.Mode")),
             msg_taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
             lyrics,
@@ -4632,4 +4935,90 @@ fn pick_picture() -> Receiver<String> {
         CoUninitialize();
     });
     rx
+}
+
+/// Karaoke: how much of a lyric line is sung at `pos`. Lines only have start times, so the line
+/// is spread over the time to the next one (less a breath), but no slower than a word every ~0.45 s.
+fn sung(text: &str, start: f64, next: Option<f64>, pos: f64) -> f32 {
+    let words = text.split_whitespace().count().max(1) as f64;
+    let most = 0.45 * words + 1.0;
+    let dur = next.map_or(most, |n| ((n - start) * 0.9).min(most)).max(0.3);
+    ((pos - start) / dur).clamp(0.0, 1.0) as f32
+}
+
+/// A notification's app: its own logo when Windows has one, else its initial on a colored dot.
+fn app_badge(c: &mut Canvas, app: &str, icon: Option<&Vec<u8>>, x: f32, y: f32, r: f32, px: f32, a: f32) {
+    match icon {
+        Some(img) => c.image(img, notify::ICON_PX, x - r, y - r, 2.0 * r, 2.0 * r, r * 0.3, a),
+        None => {
+            c.circle(x, y, r, app_color(app), a);
+            let initial: String = app.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
+            c.text(&initial, x, y, px, 0.5, 0.5, WHITE, a);
+        }
+    }
+}
+
+/// How many notifications a card stands for, on a small dot at the badge's corner (2 and up).
+fn count_dot(c: &mut Canvas, count: u32, x: f32, y: f32, a: f32) {
+    if count < 2 {
+        return;
+    }
+    let t = if count > 99 { "99+".to_string() } else { count.to_string() };
+    let w = (c.text_width(&t, 10.0) + 8.0).max(16.0);
+    c.rrect(x - w / 2.0 - 1.5, y - 9.5, w + 3.0, 19.0, 9.5, BLACK, a);
+    c.rrect(x - w / 2.0, y - 8.0, w, 16.0, 8.0, RED, a);
+    c.text(&t, x, y, 10.0, 0.5, 0.5, WHITE, a);
+}
+
+/// The "mute this app" button on a notification card: center and radius.
+fn notif_mute_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32) {
+    if h < 50.0 { (x + w - 22.0, y + h / 2.0, 11.0) } else { (x + w - 28.0, y + h / 2.0, 13.0) }
+}
+
+/// Per-song lyric shifts, saved as "title\u{1}artist<TAB>seconds" lines.
+fn load_shifts() -> std::collections::HashMap<String, f64> {
+    reg::get_string("LyricShift")
+        .map(|s| {
+            s.lines()
+                .filter_map(|l| {
+                    let (k, v) = l.rsplit_once('\t')?;
+                    Some((k.to_string(), v.parse().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Settings → General → Export / Import: a save or open dialog, then the file is written or read
+/// on that thread; the result comes back as Event::SettingsFile.
+fn settings_file(save: bool) {
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let picked = (|| -> windows::core::Result<String> {
+            let d: IFileDialog = if save {
+                let s: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+                s.SetFileName(w!("mig-settings.ini"))?;
+                s.SetDefaultExtension(w!("ini"))?;
+                s.into()
+            } else {
+                let o: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                o.into()
+            };
+            let spec = [COMDLG_FILTERSPEC { pszName: w!("mig settings"), pszSpec: w!("*.ini") }];
+            d.SetFileTypes(&spec)?;
+            d.SetTitle(&HSTRING::from(if save { tr("Export settings", "Xuất cài đặt") } else { tr("Import settings", "Nhập cài đặt") }))?;
+            d.Show(None)?;
+            let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as _));
+            Ok(s)
+        })();
+        CoUninitialize();
+        let Ok(path) = picked.map(std::path::PathBuf::from) else { return };
+        let r = if save { reg::export_to(&path).map(|_| 0) } else { reg::import_from(&path) };
+        events::emit(Event::SettingsFile(save, r.map_err(|e| e.to_string())));
+    });
 }

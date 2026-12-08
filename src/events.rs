@@ -15,7 +15,8 @@ pub enum Event {
     Volume { level: f32, muted: bool },
     AudioDevice(String),
     Power { charging: bool, percent: u8 },
-    Notification { app: String, title: String, body: String },
+    /// `icon`: the app's logo, square premultiplied RGBA, notify::ICON_PX on each side
+    Notification { app: String, title: String, body: String, icon: Option<std::sync::Arc<Vec<u8>>>, aumid: String },
     /// a phone remote connected (true) or left (false)
     Phone(bool),
     /// the phone sent a file up (its saved name); it is already on the shelf
@@ -32,6 +33,12 @@ pub enum Event {
     Screenshot(bool),
     /// a Bluetooth device's battery dropped below bt::LOW
     BtLow { name: String, percent: u8 },
+    /// a Bluetooth audio device just connected, and its battery
+    BtLevel { name: String, percent: u8 },
+    /// a download or a file copy going on (progress::DOWNLOAD / COPY); pct None when the size is not known
+    Progress { kind: u8, name: String, pct: Option<f32>, detail: String, done: bool, path: Option<String> },
+    /// settings were saved to a file (true) or read from one and mig should start over (false); Err: why not
+    SettingsFile(bool, Result<usize, String>),
     /// background data changed: just redraw
     Redraw,
     /// the screen-region picker closed: the area (x, y, w, h in the monitor's pixels), or None

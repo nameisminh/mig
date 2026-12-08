@@ -820,3 +820,42 @@ mod kind_tests {
         assert!(!super::looks_code("Xin chào.\nHôm nay trời đẹp."));
     }
 }
+
+/// An app's icon by its AppUserModelID, `side` px square, premultiplied RGBA (for a notification).
+pub fn app_icon(aumid: &str, side: u32) -> Option<Vec<u8>> {
+    let _com = shell::init();
+    let (w, h, px) = shell::app_icon(aumid, side as i32)?;
+    // fit into the square (box-sampled down, or nearest up), centered, premultiplied
+    let k = (w.max(h) as f32 / side as f32).max(1e-3);
+    let (ox, oy) = ((side as f32 - w as f32 / k) / 2.0, (side as f32 - h as f32 / k) / 2.0);
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    for y in 0..side {
+        for x in 0..side {
+            let (sx0, sy0) = ((x as f32 - ox) * k, (y as f32 - oy) * k);
+            let n = k.ceil().max(1.0) as u32;
+            let mut acc = [0u32; 4];
+            let mut cnt = 0;
+            for j in 0..n {
+                for i in 0..n {
+                    let (sx, sy) = (sx0 + i as f32 * k / n as f32, sy0 + j as f32 * k / n as f32);
+                    if sx < 0.0 || sy < 0.0 || sx >= w as f32 || sy >= h as f32 {
+                        cnt += 1;
+                        continue;
+                    }
+                    let p = &px[((sy as u32 * w + sx as u32) * 4) as usize..][..4];
+                    let al = p[3] as u32;
+                    for c in 0..3 {
+                        acc[c] += p[c] as u32 * al / 255;
+                    }
+                    acc[3] += al;
+                    cnt += 1;
+                }
+            }
+            let o = &mut out[((y * side + x) * 4) as usize..][..4];
+            for c in 0..4 {
+                o[c] = (acc[c] / cnt.max(1)) as u8;
+            }
+        }
+    }
+    out.chunks(4).any(|p| p[3] > 0).then_some(out)
+}

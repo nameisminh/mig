@@ -10,7 +10,36 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.16.3 · Chưa phát hành
+## Phiên bản 0.17.0 · Mới nhất
+
+- **Mới:** điện thoại xem được video và ảnh trong Kệ file ngay trên trang, tua được (kể cả qua internet).
+- **Mới:** trang điện thoại hiện độ trễ (ping) tới máy tính, đổi màu khi mạng chậm.
+- **Cải thiện:** làm lại giao diện bảng mở rộng: tab con dạng nút gọn, chữ to và rõ hơn, màn hình trống có biểu tượng và hướng dẫn, thời tiết có thẻ riêng, lịch đánh dấu hôm nay rõ hơn, tab Điện thoại xếp lại với mã QR lớn và các công tắc trong thẻ, các tab ngoài Nhạc không còn viền sóng tím.
+- **Cải thiện:** sóng nhạc giờ liền với đảo, cùng màu nền, uốn mượt; chỉ còn một nét viền mảnh theo màu bìa album, chạy vòng qua cả hai góc bo (trên mép màn hình lẫn trên thanh tác vụ). Bỏ lớp ánh tím bên trong.
+- **Cải thiện:** tab Điều khiển xếp lại như trung tâm điều khiển của điện thoại: âm lượng và độ sáng là hai thanh trượt lớn kéo trực tiếp, nút Mic và Tối nằm cạnh, các nút còn lại thành một hàng đều.
+- **Mới:** khi có lời bài hát, island chỉ hiện lời (không còn giờ, nhiệt độ, mắt). Muốn hiện lại thì chọn ở Cài đặt → Nhạc → Hiện cạnh lời hát. Trang Cài đặt → Nhạc được sắp lại theo nhóm.
+- **Mới:** kéo island xa khỏi mép để chuyển chỗ, không cần ấn giữ: kéo xuống thì về thanh tác vụ, kéo lên thì về mép trên. Thả tay mới quyết định, island hiện gợi ý "Thả để…" kèm thanh tiến độ; kéo chưa đủ xa thì chỉ mở bảng.
+- **Mới:** lời bài hát chạy kiểu karaoke: phần đã hát sáng lên dần theo nhạc, phần chưa hát mờ hơn (trên island, bảng Nhạc và cột lời). Lời có sẵn chỉ có giờ bắt đầu từng dòng nên tốc độ được ước theo số chữ.
+- **Mới:** thông báo hiện kèm icon của app gửi (Discord, Zalo, Mail…) thay cho chữ cái đầu; app nào Windows không có icon thì vẫn dùng chữ cái như cũ.
+- **Mới:** kích thước tuỳ chỉnh từ 80 % tới 150 %, mỗi bước 5 %.
+- **Mới:** chọn được màu nhấn (9 màu) và tông nền (đen, than chì, xanh đêm, tím mận, xanh rừng) đè lên chủ đề.
+- **Cải thiện:** hiệu ứng nhạc mới thay cho đèn chạy, nhịp thở, nhịp tim, đèn neon: Ánh nền, Cực quang, Cột EQ, Lấp lánh. Không còn hiệu ứng chạy quanh viền.
+- **Cải thiện:** nền island vẽ lại kiểu dải màu mềm hiện đại (Hoàng hôn, Đại dương, Ngọc lục bảo, Tinh vân, Cực quang), và sóng nhạc giờ phủ cùng nền nên liền một khối.
+- **Cải thiện:** Cài đặt gọn hơn, ít chữ hơn: tách thành Chung, Giao diện, Mắt, Nhạc, Nút, Quay; tên các mục ngắn lại.
+- **Cải thiện:** báo thức dễ để ý hơn: thẻ lớn với đồng hồ rung và nhấp nháy, giờ chữ to, nút Báo lại 5 phút và Tắt, chuông báo thức to hơn thay cho tiếng ting nhẹ và chữ chạy.
+- **Mới:** bấm vào thông báo để mở app gửi; nút chuông trên thẻ thông báo tắt riêng app đó (bật lại ở Cài đặt → Chung → Thông báo). Có chế độ **Ẩn nội dung** chỉ hiện tên app. Nhiều tin liền nhau từ cùng một người gộp thành một thẻ có số đếm.
+- **Mới:** chỉnh lời bài hát sớm hoặc trễ từng nửa giây ngay trong bảng nhạc rộng (nút − Khớp lời +), nhớ riêng cho từng bài. Lời có giờ từng chữ (LRC mở rộng) thì karaoke chạy đúng theo từng chữ.
+- **Mới:** island hiện tiến độ tải file của trình duyệt (tên file, dung lượng, tốc độ) và tiến độ chép file của Explorer; tải xong bấm vào là mở thư mục chứa file.
+- **Mới:** cắm tai nghe Bluetooth là island báo luôn pin còn bao nhiêu (khi tai nghe có báo pin cho Windows).
+- **Mới:** tìm cài đặt trong ô Hỏi nhanh: gõ "kích thước", "thông báo"… (có dấu hay không đều được) rồi bấm để mở đúng trang.
+- **Mới:** xuất cài đặt ra file và nhập lại trên máy khác (Cài đặt → Chung, nút Xuất / Nhập). Khoá ghép điện thoại không bị xuất ra.
+- **Cải thiện:** trang điện thoại chia 3 tab ở dưới như một app: **Chuột** (touchpad, gõ chữ, phím), **Nhạc** (bài đang phát trên máy, nút điều khiển lớn) và **File** (gửi file, kệ file, clipboard máy tính, có chấm đỏ khi máy gửi file sang).
+- **Cải thiện · App Android:** nút Back đóng video đang xem hoặc quay về tab Chuột thay vì thoát app; chạm có rung nhẹ; cỡ chữ hệ thống không còn làm vỡ bố cục; mở nhanh hơn một chút nhờ khởi động WebView trong lúc tìm máy.
+- **Lưu ý:** muốn tua video qua internet, hãy deploy lại relay Cloudflare của bạn (`npx wrangler deploy` trong thư mục relay).
+
+---
+
+## Phiên bản 0.16.3
 
 - **Mới · Điện thoại dùng được ở mọi mạng, chỉ cần quét QR**
   Trước đây điện thoại phải chung Wi-Fi với máy. Giờ bật **Dùng qua internet** trong tab Điện thoại là quét QR một lần, đi đâu (4G, Wi-Fi khác) cũng điều khiển, gửi và nhận file được. Ở nhà thì app vẫn đi thẳng qua Wi-Fi cho nhanh, ra ngoài tự chuyển sang internet. Đường nối qua một relay nhỏ chạy trên Cloudflare của chính bạn (miễn phí, cách cài trong README); máy tính vẫn kiểm tra mã như cũ.
@@ -56,7 +85,7 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.16.2 · Mới nhất
+## Phiên bản 0.16.2
 
 **6 tháng 12, 2026**
 

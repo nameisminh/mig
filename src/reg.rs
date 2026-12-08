@@ -454,3 +454,41 @@ mod tests {
         assert_eq!(unescape(&escape(s)), s);
     }
 }
+
+/// Settings that belong to this PC only (the phone's pairing key): never written out or read in.
+const LOCAL_ONLY: [&str; 1] = ["RemoteKey"];
+
+/// Save every setting (but the phone's key) to `path`, to bring them to another PC.
+pub fn export_to(path: &std::path::Path) -> std::io::Result<()> {
+    let mut s = String::from("# mig settings (Settings → General → Import on another PC)\n");
+    with_store(|m| {
+        for (k, v) in m.iter().filter(|(k, _)| !LOCAL_ONLY.contains(&k.as_str())) {
+            s.push_str(&format!("{k}={}\n", escape(v)));
+        }
+    });
+    std::fs::write(path, s)
+}
+
+/// Take the settings in a file saved by `export_to` (over the ones here). How many were read;
+/// mig starts over afterwards so every part picks them up.
+pub fn import_from(path: &std::path::Path) -> std::io::Result<usize> {
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let pairs: Vec<(String, String)> = text
+        .trim_start_matches('\u{FEFF}')
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), unescape(v)))
+        .filter(|(k, _)| !k.is_empty() && !LOCAL_ONLY.contains(&k.as_str()))
+        .collect();
+    if pairs.is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no settings"));
+    }
+    let n = pairs.len();
+    with_store(|m| {
+        m.extend(pairs);
+        write_file(m);
+    });
+    Ok(n)
+}

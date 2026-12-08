@@ -571,7 +571,19 @@ mod tests {
         let down = get(&format!("/f/{id}?k={key}"));
         let at = down.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         assert_eq!(down[at..], body[..]);
+        // a part of it, the way a video player jumps ahead
+        let part = raw(
+            format!("GET {path}/f/{id}?k={key}&v=1 HTTP/1.1\r\nHost: {hostport}\r\nRange: bytes=1000-1009\r\nConnection: close\r\n\r\n"),
+            &[],
+        );
+        let at = part.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let head = text(part[..at].to_vec());
+        assert!(head.starts_with("HTTP/1.1 206") && head.contains("bytes 1000-1009/3000000"), "{head}");
+        assert_eq!(part[at..], body[1000..1010]);
         let _ = std::fs::remove_file(&saved);
+        if let Ok(v) = std::env::var("RELAY_VIDEO") {
+            crate::shelf::add(v);
+        }
         // the live connection: the clipboard comes, and a key press goes
         crate::remote::clip_changed("chép từ máy tính");
         let (mut ws, _) = tungstenite::connect(format!("ws://{hostport}{path}/ws?k={key}")).unwrap();

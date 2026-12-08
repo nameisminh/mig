@@ -346,6 +346,22 @@ impl Link for Lan {
     }
 }
 
+
+/// What the computer plays, for the phone's music tab: (change number, JSON message).
+static NOW: Mutex<(usize, String)> = Mutex::new((0, String::new()));
+
+/// The song (title, artist, playing) now; only a change goes out to the phones.
+pub fn now_playing(m: Option<(&str, &str, bool)>) {
+    let msg = match m {
+        Some((t, a, p)) => serde_json::json!({"t": "np", "ti": t, "ar": a, "pl": p}).to_string(),
+        None => r#"{"t":"np"}"#.to_string(),
+    };
+    let mut n = NOW.lock().unwrap();
+    if n.1 != msg {
+        n.0 += 1;
+        n.1 = msg;
+    }
+}
 /// The computer's clipboard for the phone page: (change number, text).
 static CLIP: Mutex<(usize, String)> = Mutex::new((0, String::new()));
 
@@ -368,6 +384,7 @@ pub fn session(link: &mut dyn Link) {
     let mut pushed = PUSH_SEQ.load(Ordering::Relaxed);
     // the page asks for the clipboard ({"t":"clipsub"}); usize::MAX: not asked
     let mut clip_seen = usize::MAX;
+    let mut now_seen = 0usize;
     while info().is_some() && GEN.load(Ordering::Relaxed) == generation {
         // files the island sent this way since the last look
         let now = PUSH_SEQ.load(Ordering::Relaxed);
@@ -377,6 +394,15 @@ pub fn session(link: &mut dyn Link) {
             for item in ids.into_iter().filter_map(shelf::get) {
                 let msg = serde_json::json!({"t": "file", "id": item.id, "name": item.name, "size": item.size});
                 link.send(&msg.to_string());
+            }
+        }
+        {
+            let n = NOW.lock().unwrap();
+            if n.0 != now_seen {
+                now_seen = n.0;
+                let msg = n.1.clone();
+                drop(n);
+                link.send(&msg);
             }
         }
         if clip_seen != usize::MAX {
@@ -394,6 +420,10 @@ pub fn session(link: &mut dyn Link) {
             // keepalive from the page (on the relay the worker answers it itself)
             Some(Some(t)) if t == "ping" => {
                 link.send("pong");
+            }
+            // the page's ping meter: back the same way, so it counts the whole line to here
+            Some(Some(t)) if t.starts_with("{\"t\":\"ping\"") => {
+                link.send(&t.replacen("\"ping\"", "\"pong\"", 1));
             }
             Some(Some(t)) if t.contains("\"clipsub\"") => {
                 // 0 never matches a change number, so the current clipboard goes out at once
@@ -436,6 +466,7 @@ fn handle(mut s: TcpStream, key: &str) {
     });
     let mut line = String::new();
     let mut len: Option<u64> = None;
+    let mut range: Option<String> = None;
     loop {
         line.clear();
         if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
@@ -444,6 +475,8 @@ fn handle(mut s: TcpStream, key: &str) {
         if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 len = v.trim().parse().ok();
+            } else if k.trim().eq_ignore_ascii_case("range") {
+                range = Some(v.trim().to_string());
             }
         }
     }
@@ -497,7 +530,7 @@ fn handle(mut s: TcpStream, key: &str) {
         respond(&mut s, "200 OK", "text/html; charset=utf-8", page.as_bytes(), None);
     } else if path == "/mig.apk" {
         match apk() {
-            Some(p) => send_file(&mut s, &p, "mig.apk", "application/vnd.android.package-archive"),
+            Some(p) => send_file(&mut s, &p, "mig.apk", "application/vnd.android.package-archive", None, false),
             None => respond(&mut s, "404 Not Found", "text/plain", b"not found", None),
         }
     } else if path == "/files" {
@@ -509,7 +542,12 @@ fn handle(mut s: TcpStream, key: &str) {
         respond(&mut s, "200 OK", "application/json", &body, None);
     } else if let Some(id) = path.strip_prefix("/f/").and_then(|x| x.parse::<u32>().ok()) {
         match shelf::get(id) {
-            Some(item) => send_file(&mut s, &item.path, &item.name, "application/octet-stream"),
+            // ?v=1: to watch on the page (video, picture, music): its real type, and parts of it
+            // (Range) so the player can jump around without loading the whole file
+            Some(item) if query(&target, "v").is_some() => {
+                send_file(&mut s, &item.path, &item.name, mime(&item.name), range.as_deref(), true)
+            }
+            Some(item) => send_file(&mut s, &item.path, &item.name, "application/octet-stream", range.as_deref(), false),
             None => respond(&mut s, "404 Not Found", "text/plain", b"not found", None),
         }
     } else {
@@ -524,24 +562,95 @@ fn apk() -> Option<std::path::PathBuf> {
 }
 
 /// Stream a file as a download named `name` (UTF-8 names via filename*).
-fn send_file(s: &mut TcpStream, path: impl AsRef<std::path::Path>, name: &str, ctype: &str) {
+/// `inline`: to show on the page rather than save. `range`: the Range header (one range).
+fn send_file(s: &mut TcpStream, path: impl AsRef<std::path::Path>, name: &str, ctype: &str, range: Option<&str>, inline: bool) {
+    use std::io::{Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else {
         return respond(s, "404 Not Found", "text/plain", b"not found", None);
     };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let name: String = name.chars().map(|c| if c == '"' || c.is_control() { '_' } else { c }).collect();
     let ascii: String = name.chars().map(|c| if c.is_ascii() { c } else { '_' }).collect();
+    let (status, from, to) = match range.map(|r| byte_range(r, len)) {
+        None => ("200 OK", 0, len),
+        Some(Some((a, b))) => ("206 Partial Content", a, b + 1),
+        Some(None) => {
+            let extra = format!("Content-Range: bytes */{len}\r\n");
+            return respond(s, "416 Range Not Satisfiable", "text/plain", b"bad range", Some(&extra));
+        }
+    };
+    let part = if status.starts_with("206") { format!("Content-Range: bytes {from}-{}/{len}\r\n", to - 1) } else { String::new() };
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n\
-         Content-Disposition: attachment; filename=\"{ascii}\"; filename*=UTF-8''{}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{part}\
+         Content-Disposition: {}; filename=\"{ascii}\"; filename*=UTF-8''{}\r\nConnection: close\r\n\r\n",
+        to - from,
+        if inline { "inline" } else { "attachment" },
         crate::net::enc(&name)
     );
     let _ = s.write_all(header.as_bytes());
+    if from > 0 && f.seek(SeekFrom::Start(from)).is_err() {
+        return;
+    }
+    let mut left = to - from;
     let mut buf = vec![0u8; 64 * 1024];
-    while let Ok(n) = f.read(&mut buf) {
-        if n == 0 || s.write_all(&buf[..n]).is_err() {
-            break;
+    while left > 0 {
+        let want = (left as usize).min(buf.len());
+        match f.read(&mut buf[..want]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if s.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+                left -= n as u64;
+            }
         }
+    }
+}
+
+/// "bytes=a-b", "bytes=a-", "bytes=-n" of a file of `len` bytes: (first, last), inclusive.
+/// None when it falls outside the file.
+fn byte_range(h: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = h.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if len == 0 {
+        return None;
+    }
+    let (first, last) = if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        (len.saturating_sub(n), len - 1)
+    } else {
+        let first: u64 = a.parse().ok()?;
+        let last = if b.is_empty() { len - 1 } else { b.parse::<u64>().ok()?.min(len - 1) };
+        (first, last)
+    };
+    (first <= last && first < len).then_some((first, last))
+}
+
+/// The type a phone's player needs for a file it shows on the page.
+fn mime(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "3gp" => "video/3gpp",
+        "mp3" => "audio/mpeg",
+        "m4a" | "aac" => "audio/mp4",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "heic" => "image/heic",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "log" | "csv" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
     }
 }
 
@@ -955,6 +1064,18 @@ mod tests {
         stop();
         assert!(!crate::reg::get_bool("RemoteOn", true));
         let _ = std::fs::remove_file(ini);
+    }
+
+    #[test]
+    fn byte_ranges() {
+        assert_eq!(byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(byte_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(byte_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(byte_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(byte_range("bytes=100-", 100), None);
+        assert_eq!(byte_range("bytes=5-2", 100), None);
+        assert_eq!(byte_range("items=0-1", 100), None);
+        assert_eq!(mime("Phim Tết.MP4"), "video/mp4");
     }
 
     #[test]

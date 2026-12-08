@@ -76,10 +76,6 @@ pub fn save_alarm_label(s: &str) {
     reg::set_string("AlarmLabel", s.trim());
 }
 
-pub fn stop_hint() -> &'static str {
-    crate::i18n::tr("Click to stop", "Bấm để tắt")
-}
-
 pub fn break_label() -> &'static str {
     crate::i18n::tr("Rest your eyes, drink water", "Nghỉ mắt, uống nước")
 }
@@ -99,8 +95,10 @@ pub fn hhmm(minutes: u32) -> String {
 
 /// When the next soft chime of the ringing alarm is due (None: not ringing).
 static NEXT_CHIME: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-/// A gentle alarm: one soft chime every few seconds, not a loud loop.
-const CHIME_EVERY: std::time::Duration = std::time::Duration::from_secs(6);
+/// The alarm tune again every few seconds until it is stopped or snoozed.
+const CHIME_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+/// Snooze: minutes until it rings again.
+pub const SNOOZE_MIN: u32 = 5;
 
 /// Start or stop the alarm sound.
 pub fn ring(on: bool) {
@@ -116,6 +114,10 @@ pub fn ring(on: bool) {
 
 /// While ringing: play the next chime when it is due. Call it every frame or so.
 pub fn ring_tick() {
+    // Debug: env ISLAND_MUTE keeps the alarm silent (screenshots)
+    if std::env::var_os("ISLAND_MUTE").is_some() {
+        return;
+    }
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
     use windows::core::HSTRING;
     let mut next = NEXT_CHIME.lock().unwrap();
@@ -126,8 +128,8 @@ pub fn ring_tick() {
     *next = Some(now + CHIME_EVERY);
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     unsafe {
-        // the softest of the built-in sounds first
-        let played = ["Windows Notify Calendar.wav", "chimes.wav", "Windows Notify System Generic.wav"].iter().any(|f| {
+        // an alarm tune that is hard to miss, then the softer sounds if it is missing
+        let played = ["Alarm01.wav", "Windows Notify Calendar.wav", "chimes.wav", "Windows Notify System Generic.wav"].iter().any(|f| {
             let file = HSTRING::from(format!("{windir}\\Media\\{f}"));
             PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT).as_bool()
         });

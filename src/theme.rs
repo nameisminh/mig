@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::draw::Rgb;
 use crate::i18n::tr;
 
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub bg: Rgb,
     pub card: Rgb,
@@ -86,6 +87,8 @@ pub fn set_skin(i: usize) {
 pub fn load() {
     set_theme(crate::reg::get_dword(crate::reg::SETTINGS, "Theme").unwrap_or(0) as usize);
     set_skin(crate::reg::get_dword(crate::reg::SETTINGS, "Skin").unwrap_or(SKIN_NOTCH as u32) as usize);
+    ACCENT.store((crate::reg::get_dword(crate::reg::SETTINGS, "AccentColor").unwrap_or(0) as usize).min(ACCENTS.len() - 1), Ordering::Relaxed);
+    TONE.store((crate::reg::get_dword(crate::reg::SETTINGS, "BgTone").unwrap_or(0) as usize).min(TONES.len() - 1), Ordering::Relaxed);
 }
 
 pub fn save_theme(i: usize) {
@@ -102,8 +105,62 @@ pub fn set_neutral(on: bool) {
     NEUTRAL.store(on, Ordering::Relaxed);
 }
 
-pub fn palette() -> &'static Palette {
-    &THEMES[theme()]
+/// Custom accent colors (Settings → Look), on top of the theme; 0 is the theme's own.
+pub const ACCENTS: [Rgb; 9] = [
+    BASE_ACCENT, // (unused: the theme's own)
+    [120, 220, 140],
+    [80, 160, 255],
+    [160, 120, 255],
+    [255, 110, 170],
+    [255, 92, 92],
+    [255, 150, 70],
+    [255, 210, 80],
+    [70, 210, 210],
+];
+
+/// Custom background tones (dark themes only): (background, cards); 0 is the theme's own.
+pub const TONES: [(Rgb, Rgb); 6] = [
+    (BASE_BG, BASE_CARD), // (unused: the theme's own)
+    ([0, 0, 0], [22, 22, 26]),
+    ([20, 20, 23], [36, 36, 41]),
+    ([10, 14, 30], [22, 28, 50]),
+    ([22, 12, 30], [38, 24, 50]),
+    ([8, 22, 18], [20, 38, 32]),
+];
+
+static ACCENT: AtomicUsize = AtomicUsize::new(0);
+static TONE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn accent() -> usize {
+    ACCENT.load(Ordering::Relaxed)
+}
+
+pub fn tone() -> usize {
+    TONE.load(Ordering::Relaxed)
+}
+
+pub fn save_accent(i: usize) {
+    ACCENT.store(i.min(ACCENTS.len() - 1), Ordering::Relaxed);
+    crate::reg::set_dword(crate::reg::SETTINGS, "AccentColor", accent() as u32);
+}
+
+pub fn save_tone(i: usize) {
+    TONE.store(i.min(TONES.len() - 1), Ordering::Relaxed);
+    crate::reg::set_dword(crate::reg::SETTINGS, "BgTone", tone() as u32);
+}
+
+/// The palette in use: the theme, with the custom accent and background tone on top.
+pub fn palette() -> Palette {
+    let mut p = THEMES[theme()];
+    let a = accent();
+    if a > 0 && a < ACCENTS.len() {
+        p.accent = ACCENTS[a];
+    }
+    let t = tone();
+    if t > 0 && t < TONES.len() && !p.light {
+        (p.bg, p.card) = TONES[t];
+    }
+    p
 }
 
 /// The palette color for one of the base colors; any other color is left alone.

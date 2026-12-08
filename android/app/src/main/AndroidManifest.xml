@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- a light tick on taps in the remote page (navigator.vibrate) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- finding the computer again on the Wi-Fi (its own address and network) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- updates: open the downloaded mig.apk in the system installer -->
