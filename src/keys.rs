@@ -227,7 +227,7 @@ pub fn set_action(g: usize, i: usize) {
 // ---------------------------------------------------------------- Controls tab buttons
 
 /// Buttons of the Controls tab, by id: volume, brightness, mic, dark mode, screenshot, record,
-/// taskbar / top edge, Pomodoro, copy text.
+/// taskbar / top edge, timer, copy text.
 pub const CONTROLS: usize = 9;
 
 /// The user's order of the Controls buttons, saved as "0,1,...,8"; anything that isn't every

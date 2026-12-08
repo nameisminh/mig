@@ -10,7 +10,23 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.17.1 · Mới nhất
+## Phiên bản 0.18.0 · Mới nhất
+
+- **Mới · Spotify, YouTube Music:** thẻ nhạc hiện đang phát từ đâu (Spotify, YouTube Music, bản app hay trên web trong Chrome, Edge…), kèm chấm màu. Mở nhiều trình phát cùng lúc thì bấm nhãn ⇄ để chuyển sang trình phát khác, mọi nút điều khiển đi theo trình phát đó. Có nút trộn bài và lặp lại khi trình phát cho phép. Trang điện thoại cũng hiện nhãn này và bấm để chuyển được.
+- **Cải thiện:** "Chỉ app nghe nhạc" (Cài đặt → Nhạc) nhận cả Spotify và YouTube Music mở trên trình duyệt (tab video thường vẫn bị bỏ qua).
+- **Sửa lỗi:** sóng nhạc trên island dạng thanh tác vụ không còn dải đen: phần sóng trong suốt, hoà màu với thanh tác vụ bên dưới, chỉ còn đường viền màu bìa album.
+- **Mới · Widget trang 2** (nút < >): bấm giờ, uống nước (8 cốc/ngày), ổ đĩa còn trống, nguồn điện và thời gian đã bật máy, tiến độ ngày/năm, địa chỉ IP (bấm để copy). Bấm giờ và uống nước ghim ra island được.
+- **Mới:** rê chuột lên mục đã ghim ở island thu gọn thì hiện tên và số liệu đầy đủ (ví dụ "RAM · 44% · 15.1/34 GB", "Tai nghe · 30%").
+- **Cải thiện:** số liệu ghim chỉ cập nhật tối đa 2 lần mỗi giây, tiết kiệm CPU và bộ nhớ.
+- **Mới · Tab Widget:** tải CPU (biểu đồ cột), RAM, GPU, tốc độ mạng; đếm ngược tới ngày bạn đặt; giờ ở 3 thành phố tự chọn; ghi chú nhanh; pin tai nghe, chuột Bluetooth. Mỗi mục có nút ghim để hiện ra ngoài island thu gọn dạng biểu tượng hoặc số, kiểu icon ở góc thanh tác vụ (🎧 30%, 🖱 93%). Số liệu máy chỉ đo khi đang xem hoặc đang ghim.
+- **Cải thiện:** menu chọn trong Cài đặt kiểu Windows 11: giá trị nằm trong nút có mũi tên, danh sách có bóng đổ, mục đang chọn được tô nền.
+- **Sửa lỗi:** nút phát, bài trước, bài sau trên trang điện thoại điều khiển thẳng trình phát nhạc của Windows (trước đây gửi phím đa phương tiện, một số máy không nhận).
+- **Mới:** quay màn hình xong, island hiện khay video: ảnh thu nhỏ của video, bấm để xem, nút mở thư mục, hoặc kéo thẳng video ra để gửi vào chat hay app khác. Video cũng được đưa vào Kệ file. Khay đợi khi đang rê chuột lên.
+- **Mới:** nút Pomodoro đổi tên thành **Hẹn giờ** và chỉnh được thời gian: chọn từ 1 đến 90 phút, nghỉ sau đó 5 đến 20 phút hoặc không nghỉ (Cài đặt → Quay → Hẹn giờ).
+- **Sửa lỗi:** nút thư mục (khay video, tải xong) mở đúng thư mục và chọn sẵn file, kể cả khi tên file có dấu cách.
+- **Cải thiện:** trang Cài đặt → Quay gọn hơn: tiếng máy và mic mỗi cái một dòng, có thanh âm lượng ngay cạnh công tắc.
+
+## Phiên bản 0.17.1
 
 - **Mới:** khi báo thức reo, một dải chữ chạy ngang cả màn hình (giờ và tên báo thức) cùng tiếng chuông, hiện cả trên game và video toàn màn hình. Chữ chạy mượt theo tần số màn hình mà tốn rất ít CPU. Bấm vào dải chữ để tắt.
 - **Sửa lỗi:** thẻ báo thức trên island không còn hai biểu tượng đồng hồ chồng lên nhau khi rung.

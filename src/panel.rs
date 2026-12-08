@@ -8,7 +8,7 @@ use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
-pub const TABS: u8 = 9;
+pub const TABS: u8 = 10;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -20,6 +20,8 @@ pub const T_ASK: u8 = 6;
 pub const T_TODO: u8 = 7;
 /// the gear at the end of the tab bar
 pub const T_SETTINGS: u8 = 8;
+/// the computer's load, a countdown, the world clock, a note
+pub const T_WIDGET: u8 = 9;
 /// size setting choices, percent
 /// The island's size range and step (Settings → Look), percent.
 pub const SIZE_MIN: u32 = 80;
@@ -28,9 +30,10 @@ pub const SIZE_STEP: u32 = 5;
 
 /// Tab-bar buttons. A group holds one page or two (switched at the top of the page); the gear
 /// (settings) always comes last and is not one of these. Users can hide and reorder groups.
-pub const GROUPS: usize = 5;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO]];
-const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?")];
+pub const GROUPS: usize = 6;
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO], &[T_WIDGET]];
+const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_WIDGETS, "W")];
+const IC_WIDGETS: char = '\u{ECA5}';
 /// the gear, as a group number
 pub const G_SETTINGS: u8 = GROUPS as u8;
 /// height of the page switch above a two-page group
@@ -59,7 +62,8 @@ fn group_name(g: u8) -> &'static str {
         1 => tr("Controls", "Điều khiển"),
         2 => tr("Clipboard & files", "Clipboard & kệ file"),
         3 => tr("Phone", "Điện thoại"),
-        _ => tr("Ask & reminders", "Hỏi & nhắc việc"),
+        4 => tr("Ask & reminders", "Hỏi & nhắc việc"),
+        _ => tr("Widgets", "Widget"),
     }
 }
 
@@ -169,6 +173,23 @@ pub enum Hit {
     AlarmBtn(bool),
     /// a notification: stop showing this app's notifications
     NotifMute,
+    /// the tray card of a finished recording: the card (open it, or drag the video out) and its folder button
+    ClipCard,
+    /// Widget tab: cycle how an item shows on the closed island (widgets::OFF / ICON / NUMBER)
+    WPin(usize),
+    /// Widget tab: start typing the note (0), the countdown's name (1) or its date (2)
+    WEdit(u8),
+    /// Widget tab: the previous (false) or next (true) page
+    WPage(bool),
+    /// Widget tab: the stopwatch's start / pause (false) or reset (true)
+    WWatch(bool),
+    /// Widget tab: one glass of water more (true) or less
+    WWater(bool),
+    /// Widget tab: copy the local address
+    WCopyIp,
+    /// a pinned widget on the closed island (resting on it tells what it is)
+    Pin(usize),
+    ClipFolder,
     /// the lyrics come sooner (true) or later by half a second, for this song
     LyricShift(bool),
     /// open the image converter for this shelf file / clipboard image
@@ -191,7 +212,7 @@ pub enum Hit {
     AskTry(usize),
     /// Ask: a setting found by the search (index into SETTINGS_INDEX): open its page
     SetJump(usize),
-    /// Pomodoro: start / stop a focus round
+    /// the timer: start / stop a focus round
     Timer,
     /// switch between the top edge and the taskbar
     Dock,
@@ -256,6 +277,11 @@ pub enum Setting {
     HoverMode(bool),
     /// recording: pick a region first (false: whole screen)
     RecRegion(bool),
+    /// the timer: minutes of a focus round (index into FOCUS_MIN), of the break after it (BREAK_MIN)
+    TimerFocus(usize),
+    /// Widget tab: the world clock's row `0` shows city `1` (index into widgets::CITIES)
+    WCity(usize, usize),
+    TimerBreak(usize),
     /// recording: index into record::FPS
     RecFps(usize),
     /// recording: the computer's sound on / off
@@ -340,7 +366,7 @@ pub struct Ctx<'a> {
     /// dragging the progress bar: where it will jump to (0..1)
     pub seek: Option<f32>,
     /// island lives in the taskbar (opens upward) instead of the top edge
-    /// Pomodoro: seconds left, focus round
+    /// the timer: seconds left, focus round
     pub timer: Option<(u64, bool)>,
     /// Ask box: typed text, answer, focused (typing)
     pub ask: (&'a str, &'a str, bool),
@@ -349,6 +375,10 @@ pub struct Ctx<'a> {
     pub settings: (bool, bool, bool),
     /// notifications: 0 shown, 1 without what they say, 2 off; and how many apps are turned off
     pub notif: (usize, usize),
+    /// the timer's lengths: indexes into FOCUS_MIN, BREAK_MIN
+    pub timer_len: (usize, usize),
+    /// the Widget tab's data (only while it shows)
+    pub widgets: Option<WidgetView>,
     /// settings page: size in percent, minimal notch
     pub ui: (u32, bool),
     /// settings page: a newer release of mig, if any
@@ -491,6 +521,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_ASK => ask_tab(c, cx, area, a, hits),
         T_SETTINGS => settings_tab(c, cx, area, a, hits),
         T_TODO => todo_tab(c, cx, area, a, hits),
+        T_WIDGET => widget_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
     if let Some(cv) = &cx.conv {
@@ -583,7 +614,9 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         x
     };
     let title = c.fit(&m.title, 15.0, x + w - tx);
-    let artist = c.fit(&m.artist, 12.5, x + w - tx);
+    // the player (Spotify, YouTube Music…) on the right of the artist line
+    let pw = player_row(c, cx, m, x + w, top + 45.0, a, hits);
+    let artist = c.fit(&m.artist, 12.5, x + w - tx - pw - 8.0);
     c.text(&title, tx, top + 26.0, 15.0, 0.0, 0.5, WHITE, a);
     c.text(&artist, tx, top + 45.0, 12.5, 0.0, 0.5, WHITE, a * 0.55);
     let cy = bottom - 26.0;
@@ -655,6 +688,54 @@ fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
         hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
     }
+}
+
+/// The player on the music card, right-aligned to `right` on the line `cy`: shuffle and repeat
+/// (when the player lets them change), then a chip with the player's name and color — Spotify,
+/// YouTube Music, on the web or the app — which switches to the next player when several are
+/// open. Returns how wide it is.
+fn player_row(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, right: f32, cy: f32, a: f32, hits: &mut Hits) -> f32 {
+    if m.source.is_empty() {
+        return 0.0;
+    }
+    let low = m.source.to_ascii_lowercase();
+    let brand: Rgb = if low.starts_with("spotify") {
+        [30, 215, 96]
+    } else if low.starts_with("youtube") {
+        [255, 68, 68]
+    } else {
+        [160, 160, 170]
+    };
+    let many = m.players > 1;
+    let name = c.fit(&m.source, 10.5, 130.0);
+    let cw = c.text_width(&name, 10.5) + if many { 34.0 } else { 20.0 };
+    let x0 = right - cw;
+    let hit = Hit::Media(MediaCmd::Switch);
+    let hv = if many { cx.hv(hit) } else { 0.0 };
+    c.rrect(x0, cy - 9.0, cw, 18.0, 9.0, WHITE, a * mix(0.08, 0.16, hv));
+    c.circle(x0 + 9.0, cy, 3.0, brand, a);
+    c.text(&name, x0 + 16.0, cy, 10.5, 0.0, 0.5, WHITE, a * 0.75);
+    if many {
+        ic(c, '\u{E8AB}', "\u{21C4}", right - 10.0, cy, 9.5, WHITE, a * 0.6);
+        hits.add(x0 - 2.0, cy - 12.0, cw + 4.0, 24.0, hit);
+    }
+    let mut bx = x0 - 14.0;
+    for (cmd, on) in [(MediaCmd::Repeat, m.repeat.map(|r| r > 0)), (MediaCmd::Shuffle, m.shuffle)] {
+        let Some(on) = on else { continue };
+        let hit = Hit::Media(cmd);
+        if cx.hv(hit) > 0.0 {
+            c.circle(bx, cy, 11.0, WHITE, a * 0.14 * cx.hv(hit));
+        }
+        let code = match cmd {
+            MediaCmd::Repeat if m.repeat == Some(1) => '\u{E8ED}', // this song
+            MediaCmd::Repeat => '\u{E8EE}',
+            _ => '\u{E8B1}',
+        };
+        ic(c, code, if cmd == MediaCmd::Repeat { "R" } else { "S" }, bx, cy, 12.0, if on { brand } else { WHITE }, a * if on { 1.0 } else { 0.45 });
+        hits.add(bx - 12.0, cy - 12.0, 24.0, 24.0, hit);
+        bx -= 26.0;
+    }
+    right - (bx + 12.0)
 }
 
 /// The wide music panel, like a desktop music app's mini player. Left: the cover with the title
@@ -756,6 +837,8 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
     let lx = rx + 22.0;
     let lwid = x + w - lx;
     let bottom = y + h - 20.0;
+    // the player (Spotify, YouTube Music…) in the top corner, the lyrics a little lower for it
+    let y = if player_row(c, cx, m, x + w - 8.0, y + 2.0, a, hits) > 0.0 { y + 14.0 } else { y };
     match &cx.lyric {
         Some(l) => lyric_column(c, cx, l, (lx, y, lwid, bottom - y), a, hits),
         None => {
@@ -995,7 +1078,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a
             Hit::Timer,
             IC_TIMER,
             "P",
-            cx.timer.map_or_else(|| "Pomodoro".to_string(), |(s, _)| crate::mmss(s as f64)),
+            cx.timer.map_or_else(|| tr("Timer", "Hẹn giờ").to_string(), |(s, _)| crate::mmss(s as f64)),
             cx.timer.is_some(),
             if cx.timer.is_some_and(|t| !t.1) { GREEN } else { [255, 159, 10] },
         ),
@@ -1738,6 +1821,7 @@ const IN: f32 = 12.0;
 const GAP: f32 = 8.0;
 const IC_CHECK: char = '\u{E73E}';
 const IC_DOWN: char = '\u{E70D}';
+const IC_UP: char = '\u{E70E}';
 
 /// A card of rows `heights` tall, with hairlines between the rows.
 fn card(c: &mut Canvas, x: f32, y: f32, w: f32, heights: &[f32], a: f32) {
@@ -1796,16 +1880,21 @@ fn pick_row(
     row_hover(c, x, ry, w, ROW_H, if open { 1.0 } else { cx.hv(hit) }, a);
     row_label(c, label, x, ry, a);
     let value = items.iter().find(|i| i.1 == chosen).map_or(other, |i| i.0);
-    let (right, mid) = (x + w - IN, ry + ROW_H / 2.0);
-    ic(c, IC_DOWN, "v", right - 4.0, mid + 1.0, 8.5, WHITE, a * 0.45);
-    let room = w - 2.0 * IN - c.text_width(label, 12.5) - 28.0;
+    let (right, mid) = (x + w - IN + 6.0, ry + ROW_H / 2.0);
+    // the chosen value on a button, a chevron pointing where the list goes
+    let room = w - 2.0 * IN - c.text_width(label, 12.5) - 44.0;
     let v = c.fit(value, 12.0, room.max(40.0));
-    c.text(&v, right - 15.0, mid, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+    let bw = (c.text_width(&v, 12.0) + 40.0).max(76.0);
+    let (bx, bh) = (right - bw, 22.0);
+    let lit = if open { 1.0 } else { cx.hv(hit) };
+    c.rrect(bx, mid - bh / 2.0, bw, bh, 7.0, WHITE, a * mix(0.08, 0.14, lit));
+    c.text(&v, bx + 11.0, mid, 12.0, 0.0, 0.5, WHITE, a * 0.9);
+    ic(c, if open { IC_UP } else { IC_DOWN }, "v", right - 13.0, mid + 0.5, 8.5, WHITE, a * 0.7);
     hits.add(x, ry, w, ROW_H, hit);
     open.then(|| Menu {
-        right: right + 6.0,
-        top: ry + ROW_H - 2.0,
-        row_top: ry + 2.0,
+        right,
+        top: mid + bh / 2.0 + 4.0,
+        row_top: mid - bh / 2.0 - 4.0,
         items: items.iter().map(|(t, s)| (t.to_string(), *s, true)).collect(),
         chosen,
     })
@@ -1827,20 +1916,26 @@ fn draw_menu(c: &mut Canvas, cx: &Ctx, m: &Menu, (ceil, bottom): (f32, f32), a: 
     } else {
         (bottom - mh).max(ceil)
     };
-    c.rrect(x0 - 1.0, y0 - 1.0, mw + 2.0, mh + 2.0, 13.0, WHITE, a * 0.16);
+    // a soft shadow under it, a thin light edge, then the items
+    for (grow, al) in [(10.0, 0.05), (6.0, 0.08), (3.0, 0.12)] {
+        c.rrect(x0 - grow, y0 - grow + 4.0, mw + 2.0 * grow, mh + 2.0 * grow, 12.0 + grow, BLACK, a * al);
+    }
+    c.rrect(x0 - 1.0, y0 - 1.0, mw + 2.0, mh + 2.0, 13.0, WHITE, a * 0.14);
     c.rrect(x0, y0, mw, mh, 12.0, crate::theme::BASE_BG, a);
-    c.rrect(x0, y0, mw, mh, 12.0, WHITE, a * 0.09);
+    c.rrect(x0, y0, mw, mh, 12.0, WHITE, a * 0.07);
     for (i, (t, set, can)) in m.items.iter().enumerate() {
         let iy = y0 + 4.0 + ih * i as f32;
         let hit = Hit::Set(*set);
         let on = *set == m.chosen;
-        if *can && !on && cx.hv(hit) > 0.0 {
-            c.rrect(x0 + 4.0, iy, mw - 8.0, ih, 8.0, WHITE, a * 0.1 * cx.hv(hit));
+        // the chosen item sits on a lighter plate; the one under the cursor lights up
+        let hov = if *can { cx.hv(hit) } else { 0.0 };
+        if on || hov > 0.0 {
+            c.rrect(x0 + 4.0, iy + 1.0, mw - 8.0, ih - 2.0, 7.0, WHITE, a * (if on { 0.10 } else { 0.0 } + 0.07 * hov));
         }
-        let al = if !*can { 0.28 } else if on { 1.0 } else { 0.8 };
+        let al = if !*can { 0.28 } else if on { 1.0 } else { 0.85 };
         c.text(t, x0 + 14.0, iy + ih / 2.0, 12.5, 0.0, 0.5, WHITE, a * al);
         if on {
-            ic(c, IC_CHECK, "*", x0 + mw - 18.0, iy + ih / 2.0, 11.0, crate::theme::BASE_ACCENT, a);
+            ic(c, IC_CHECK, "*", x0 + mw - 18.0, iy + ih / 2.0, 11.0, WHITE, a * 0.9);
         }
         if *can {
             hits.add(x0 + 4.0, iy, mw - 8.0, ih, hit);
@@ -1935,6 +2030,8 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             17 => Setting::Backdrop(cx.music.backdrop),
             20 => Setting::RecRegion(cx.rec.1.region),
             21 => Setting::RecFps(cx.rec.1.fps),
+            22 => Setting::TimerFocus(cx.timer_len.0),
+            23 => Setting::TimerBreak(cx.timer_len.1),
             g @ 30..=39 => {
                 let g = (g - 30) as usize;
                 let now = crate::keys::ACTIONS.iter().position(|act| *act == crate::keys::action(g)).unwrap_or(0);
@@ -1988,7 +2085,7 @@ fn preview_text(s: Setting) -> String {
         },
         Setting::Size(i) => format!("{} {}%", tr("Everything at", "Island và chữ cỡ"), i),
         Setting::Minimal => t("When idle only the eyes show, in a small notch", "Lúc nghỉ chỉ còn đôi mắt trong notch nhỏ"),
-        Setting::MusicOnly => t("Only music apps show here: a video in a browser tab doesn't", "Chỉ hiện nhạc từ app nghe nhạc, video trong trình duyệt thì không"),
+        Setting::MusicOnly => t("Only music shows here: music apps, and Spotify or YouTube Music on the web; a video in a browser tab doesn't", "Chỉ hiện nhạc: app nghe nhạc, Spotify hay YouTube Music trên web; video trong trình duyệt thì không"),
         Setting::LyricExtra(_) => t("Off: the island shows only the lyric, roomier and calmer", "Tắt thì island chỉ hiện lời bài hát, gọn và dễ đọc hơn"),
         Setting::MusicFx(0) => t("No effect, just the song", "Không có hiệu ứng, chỉ có bài hát"),
         Setting::MusicFx(i) => format!("{} · {}", tr("While music plays", "Khi phát nhạc"), crate::fx::names()[i.min(crate::fx::COUNT - 1)]),
@@ -2010,6 +2107,9 @@ fn preview_text(s: Setting) -> String {
         Setting::RecRegion(false) => t("Records the whole screen the island is on", "Quay cả màn hình đang có island"),
         Setting::RecRegion(true) => t("Drag a box first: only that part is recorded", "Kéo một khung trước, chỉ quay phần đó"),
         Setting::RecFps(i) => format!("{} fps · {}", crate::record::FPS[i.min(crate::record::FPS.len() - 1)], tr("smoother video, bigger file", "càng cao video càng mượt, file càng nặng")),
+        Setting::TimerFocus(i) => format!("{} {} {}", tr("Counts down", "Đếm ngược"), FOCUS_MIN[i.min(FOCUS_MIN.len() - 1)], tr("min, then tells you", "phút rồi báo")),
+        Setting::TimerBreak(0) => t("No break: the timer stops when the time is up", "Không nghỉ: hết giờ là dừng"),
+        Setting::TimerBreak(i) => format!("{} {} {}", tr("Then a", "Sau đó nghỉ"), BREAK_MIN[i.min(BREAK_MIN.len() - 1)], tr("min break", "phút")),
         Setting::RecSys => t("Records what the computer plays", "Thu tiếng máy đang phát"),
         Setting::RecMic => t("Records your microphone too", "Thu cả tiếng mic"),
         Setting::Hotkey(keys::HK_TEXT) => t("Drag around text on screen to copy it", "Kéo quanh chữ trên màn hình để copy"),
@@ -2405,26 +2505,33 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
     menu = pick_row(c, cx, 21, tr("Frame rate", "Khung hình"), (x, ry, w), &rates, Setting::RecFps(p.fps), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
-    // each sound source: a switch, then its volume
-    card(c, x, ry, w, &[ROW_H; 4], a);
+    // each sound source on one row: its name, its volume, its switch
+    card(c, x, ry, w, &[ROW_H; 2], a);
     for (name, on, set, vol, mic) in [
         (tr("Computer sound", "Tiếng máy"), p.sys, Setting::RecSys, p.sys_vol, false),
         (tr("Microphone", "Mic"), p.mic, Setting::RecMic, p.mic_vol, true),
     ] {
-        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
-        hits.add(x, ry, w, ROW_H, Hit::Set(set));
         row_label(c, name, x, ry, a);
-        switch(c, cx, right, ry + ROW_H / 2.0, on, set, a, hits);
-        ry += ROW_H;
         let al = if on { 1.0 } else { 0.4 };
         let mid = ry + ROW_H / 2.0;
-        c.text(tr("Volume", "Âm lượng"), x + IN + 10.0, mid, 11.5, 0.0, 0.5, WHITE, a * 0.5 * al);
-        let (sx, sw) = (x + 104.0, w - 104.0 - IN - 44.0);
+        let (sx, sw) = (x + 104.0, w - 104.0 - IN - 36.0 - 52.0);
         slider(c, cx, sx, mid, sw, vol, Hit::RecVol(mic), a * al, hits);
-        c.text(&pct(vol), right, mid, 11.5, 1.0, 0.5, WHITE, a * 0.6 * al);
+        c.text(&pct(vol), right - 36.0 - 10.0, mid, 11.5, 1.0, 0.5, WHITE, a * 0.6 * al);
+        switch(c, cx, right, mid, on, set, a, hits);
         ry += ROW_H;
     }
     ry += GAP;
+
+    // the timer on the Controls tab: how long a round is, and the break after it
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    let focus: Vec<String> = FOCUS_MIN.iter().map(|m| format!("{m} {}", tr("min", "phút"))).collect();
+    let items: Vec<(&str, Setting)> = focus.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::TimerFocus(i))).collect();
+    menu = pick_row(c, cx, 22, tr("Timer", "Hẹn giờ"), (x, ry, w), &items, Setting::TimerFocus(cx.timer_len.0), "", a, hits).or(menu);
+    ry += ROW_H;
+    let rest: Vec<String> = BREAK_MIN.iter().map(|&m| if m == 0 { tr("No break", "Không nghỉ").to_string() } else { format!("{m} {}", tr("min", "phút")) }).collect();
+    let items: Vec<(&str, Setting)> = rest.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::TimerBreak(i))).collect();
+    menu = pick_row(c, cx, 23, tr("Break after", "Nghỉ sau đó"), (x, ry, w), &items, Setting::TimerBreak(cx.timer_len.1), "", a, hits).or(menu);
+    ry += ROW_H + GAP;
 
     card(c, x, ry, w, &[ROW_H; 2], a);
     row_label(c, tr("Saved to Videos\\mig", "Lưu vào Videos\\mig"), x, ry, a);
@@ -2468,7 +2575,7 @@ fn ctrl_name(id: u8) -> &'static str {
         4 => tr("Screenshot", "Chụp màn hình"),
         5 => tr("Record screen", "Quay màn hình"),
         6 => tr("Top edge / taskbar", "Mép trên / taskbar"),
-        7 => "Pomodoro",
+        7 => tr("Timer", "Hẹn giờ"),
         _ => tr("Copy text", "Copy chữ"),
     }
 }
@@ -3507,6 +3614,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Frame rate", "Khung hình", 5, "fps record"),
     ("Recording sound", "Tiếng khi quay", 5, "mic microphone am thanh"),
     ("Copy text from screen", "Copy chữ trên màn hình", 5, "ocr doc chu"),
+    ("Timer", "Hẹn giờ", 5, "pomodoro bam gio dem nguoc tap trung nghi timer"),
 ];
 
 /// Settings whose name (or words about them) hold every word of `q`, accents ignored: indexes
@@ -3548,5 +3656,382 @@ mod settings_search_tests {
         assert!(hit("kich thuoc").contains(&"Kích thước"));
         assert!(hit("Thông báo").contains(&"Thông báo"));
         assert!(hit("x").is_empty());
+    }
+}
+
+/// The timer's choices: minutes of a focus round, and of the break after it (0: no break).
+pub const FOCUS_MIN: [u32; 10] = [1, 5, 10, 15, 20, 25, 30, 45, 60, 90];
+pub const BREAK_MIN: [u32; 5] = [0, 5, 10, 15, 20];
+
+/// What the Widget tab shows.
+pub struct WidgetView {
+    pub stats: Option<crate::widgets::Stats>,
+    /// the countdown: name, date, days left
+    pub count: (String, String, i64),
+    /// the world clock: city, and its time (hour, minute, days ahead)
+    pub cities: [(usize, Option<(u16, u16, i32)>); crate::widgets::CLOCKS],
+    pub note: String,
+    /// connected Bluetooth devices with a battery: (name, percent)
+    pub devices: Vec<(String, u8)>,
+    pub pins: [u8; crate::widgets::ITEMS],
+    /// being typed: the note (0), the countdown's name (1) or date (2), and the text so far
+    pub edit: Option<(u8, String)>,
+    /// which page: 0 the computer and time, 1 the small tools
+    pub page: u8,
+    /// page 2: glasses of water today, the stopwatch (time, running), the fixed drives (letter,
+    /// free, total), Windows' uptime, the day's and the year's progress, the local address
+    pub water: u8,
+    pub watch: (std::time::Duration, bool),
+    pub drives: Vec<(char, u64, u64)>,
+    pub uptime: std::time::Duration,
+    pub progress: (f32, f32),
+    pub ip: Option<String>,
+}
+
+// ---------------------------------------------------------------- widgets
+
+/// The small chip in a widget's corner: how it shows on the closed island. A click moves it on
+/// (off → icon → number).
+fn pin_chip(c: &mut Canvas, cx: &Ctx, item: usize, mode: u8, right: f32, mid: f32, a: f32, hits: &mut Hits) {
+    use crate::widgets::{COLORS, ICON, NUMBER};
+    let hit = Hit::WPin(item);
+    let hov = cx.hv(hit);
+    let col = COLORS[item];
+    let (w, h) = (if mode == NUMBER { 30.0 } else { 20.0 }, 18.0);
+    let x0 = right - w;
+    let on = mode != crate::widgets::OFF;
+    c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, if on { col } else { WHITE }, a * if on { 0.22 + 0.1 * hov } else { 0.06 + 0.1 * hov });
+    match mode {
+        ICON => {
+            c.circle(x0 + w / 2.0, mid, 3.5, col, a);
+        }
+        NUMBER => c.text("123", x0 + w / 2.0, mid, 9.5, 0.5, 0.5, col, a),
+        _ => {
+            if !c.icon('\u{E718}', x0 + w / 2.0, mid, 10.0, WHITE, a * (0.4 + 0.4 * hov)) {
+                c.circle(x0 + w / 2.0, mid, 2.5, WHITE, a * 0.4);
+            }
+        }
+    }
+    hits.add(x0 - 4.0, mid - h / 2.0 - 4.0, w + 8.0, h + 8.0, hit);
+}
+
+/// A field that can be typed into: the text (with a caret while typing), lit under the cursor.
+fn edit_text(c: &mut Canvas, cx: &Ctx, which: u8, text: &str, placeholder: &str, (x, mid, w): (f32, f32, f32), px: f32, a_text: f32, a: f32, hits: &mut Hits) {
+    let typing = cx.widgets.as_ref().and_then(|v| v.edit.as_ref()).filter(|e| e.0 == which).map(|e| e.1.as_str());
+    let hit = Hit::WEdit(which);
+    let hov = cx.hv(hit);
+    let shown = typing.unwrap_or(text);
+    let empty = shown.is_empty();
+    let s = if empty && typing.is_none() { c.fit(placeholder, px, w) } else { c.fit(shown, px, w - 4.0) };
+    if typing.is_some() || hov > 0.0 {
+        c.rrect(x - 5.0, mid - px * 0.8, w + 8.0, px * 1.6, 6.0, WHITE, a * if typing.is_some() { 0.12 } else { 0.06 * hov });
+    }
+    c.text(&s, x, mid, px, 0.0, 0.5, WHITE, a * if empty && typing.is_none() { 0.4 } else { a_text });
+    if typing.is_some() {
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if blink {
+            let tw = if empty { 0.0 } else { c.text_width(&s, px) };
+            c.rrect(x + tw + 1.5, mid - px * 0.55, 1.4, px * 1.1, 0.7, WHITE, a * 0.9);
+        }
+    }
+    hits.add(x - 5.0, mid - px, w + 8.0, px * 2.0, hit);
+}
+
+fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::widgets::{self as wd, COLORS};
+    let Some(v) = cx.widgets.as_ref() else { return };
+    let gap = 8.0;
+    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32| c.rrect(px, py, pw, ph, 14.0, WHITE, a * 0.06);
+
+    // ---- the header: the page's name (or what a pin chip does), < 1/2 > to turn pages
+    let mid = y + 9.0;
+    let title = if matches!(cx.hover, Some(Hit::WPin(_))) {
+        tr("Pin: off → icon → number on the closed island", "Ghim: tắt → biểu tượng → số trên island thu gọn")
+    } else if v.page == 0 {
+        tr("Computer & time", "Máy tính & thời gian")
+    } else {
+        tr("Handy tools", "Tiện ích")
+    };
+    c.text(title, x + 2.0, mid, 11.5, 0.0, 0.5, WHITE, a * 0.55);
+    let pages = WIDGET_PAGES as f32;
+    let right = x + w;
+    for (next, bx) in [(false, right - 66.0), (true, right - 11.0)] {
+        let hit = Hit::WPage(next);
+        let can = if next { (v.page as usize) + 1 < WIDGET_PAGES } else { v.page > 0 };
+        c.circle(bx, mid, 11.0, WHITE, a * if can { 0.08 + 0.12 * cx.hv(hit) } else { 0.03 });
+        ic(c, if next { '\u{E76C}' } else { '\u{E76B}' }, if next { ">" } else { "<" }, bx, mid, 9.5, WHITE, a * if can { 0.9 } else { 0.25 });
+        if can {
+            hits.add(bx - 14.0, mid - 14.0, 28.0, 28.0, hit);
+        }
+    }
+    // a dot per page between the arrows
+    let dots_x = right - 38.5 - (pages - 1.0) * 4.5;
+    for i in 0..WIDGET_PAGES {
+        let on = i == v.page as usize;
+        c.circle(dots_x + i as f32 * 9.0, mid, if on { 3.0 } else { 2.3 }, WHITE, a * if on { 0.9 } else { 0.3 });
+    }
+    let y = y + 26.0;
+    if v.page == 1 {
+        widget_tools(c, cx, v, (x, y, w), a, hits);
+        return;
+    }
+
+    // ---- the computer: four tiles
+    let th = 84.0;
+    let tw = (w - 3.0 * gap) / 4.0;
+    let s = v.stats.clone().unwrap_or_default();
+    let tiles: [(usize, &str, String, String, Option<f32>); 4] = [
+        (wd::CPU, "CPU", format!("{:.0}%", s.cpu * 100.0), String::new(), None),
+        (wd::RAM, "RAM", format!("{:.0}%", s.ram * 100.0), format!("{:.1}/{:.0} GB", s.ram_used as f64 / 1e9, s.ram_total as f64 / 1e9), Some(s.ram)),
+        (wd::GPU, "GPU", s.gpu.map_or("–".into(), |g| format!("{:.0}%", g * 100.0)), String::new(), s.gpu.or(Some(0.0))),
+        (wd::NET, tr("Network", "Mạng"), format!("↓{}", wd::speed(s.down)), format!("↑{}", wd::speed(s.up)), None),
+    ];
+    for (k, (item, label, big, small, bar)) in tiles.iter().enumerate() {
+        let tx = x + k as f32 * (tw + gap);
+        let col = COLORS[*item];
+        plate(c, tx, y, tw, th);
+        c.text(label, tx + 10.0, y + 15.0, 11.0, 0.0, 0.5, col, a);
+        pin_chip(c, cx, *item, v.pins[*item], tx + tw - 7.0, y + 15.0, a, hits);
+        let big_px = if c.text_width(big, 19.0) > tw - 16.0 { 15.0 } else { 19.0 };
+        c.text(big, tx + 10.0, y + 42.0, big_px, 0.0, 0.5, WHITE, a);
+        let by = y + th - 18.0;
+        if *item == wd::CPU {
+            // the last readings as little columns, the newest on the right and brightest
+            let n = 12usize;
+            let hist = &s.cpu_hist;
+            let cw = (tw - 20.0) / n as f32;
+            for i in 0..n {
+                let v = hist.len().checked_sub(n - i).and_then(|j| hist.get(j)).copied();
+                let bx = tx + 10.0 + i as f32 * cw;
+                let bh = v.map_or(2.5, |v| (2.5 + 18.0 * v).min(20.5));
+                let k = 0.35 + 0.65 * i as f32 / (n - 1) as f32;
+                c.rrect(bx + 0.8, by + 9.0 - bh, cw - 1.6, bh, (cw - 1.6) / 2.0, if v.is_some() { col } else { WHITE }, a * if v.is_some() { k } else { 0.1 });
+            }
+        } else if let Some(k) = bar {
+            if !small.is_empty() {
+                c.text(small, tx + 10.0, by - 6.0, 9.5, 0.0, 0.5, WHITE, a * 0.5);
+            }
+            // a segmented meter: the lit part brightens toward its end
+            let n = 8usize;
+            let sw = (tw - 20.0) / n as f32;
+            let lit = (k.clamp(0.0, 1.0) * n as f32).round() as usize;
+            for i in 0..n {
+                let on = i < lit;
+                let al = if on { 0.45 + 0.55 * (i + 1) as f32 / lit.max(1) as f32 } else { 0.12 };
+                c.rrect(tx + 10.0 + i as f32 * sw + 0.8, by + 3.0, sw - 1.6, 6.0, 3.0, if on { col } else { WHITE }, a * al);
+            }
+        } else {
+            c.text(small, tx + 10.0, by + 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
+        }
+    }
+
+    // ---- the countdown and the world clock, side by side
+    let ry = y + th + gap;
+    let rh = 100.0;
+    let hw = (w - gap) / 2.0;
+    plate(c, x, ry, hw, rh);
+    let col = COLORS[wd::COUNT];
+    ic(c, wd::IC_CAL, "#", x + 17.0, ry + 15.0, 12.0, col, a);
+    c.text(tr("Countdown", "Đếm ngược"), x + 30.0, ry + 15.0, 11.0, 0.0, 0.5, col, a);
+    pin_chip(c, cx, wd::COUNT, v.pins[wd::COUNT], x + hw - 7.0, ry + 15.0, a, hits);
+    let (name, date, left) = &v.count;
+    edit_text(c, cx, 1, name, tr("Name it", "Đặt tên"), (x + 12.0, ry + 40.0, hw - 24.0), 13.0, 0.95, a, hits);
+    let big = wd::days_text(*left, false);
+    let big_px = if c.text_width(&big, 22.0) > hw - 24.0 { 16.0 } else { 22.0 };
+    c.text(&big, x + 12.0, ry + 62.0, big_px, 0.0, 0.5, if *left >= 0 { WHITE } else { [170, 170, 170] }, a);
+    edit_text(c, cx, 2, date, "dd/mm/yyyy", (x + 12.0, ry + 85.0, hw - 24.0), 11.0, 0.55, a, hits);
+
+    let cx0 = x + hw + gap;
+    plate(c, cx0, ry, hw, rh);
+    let col = COLORS[wd::CLOCK];
+    ic(c, wd::IC_GLOBE, "@", cx0 + 17.0, ry + 15.0, 12.0, col, a);
+    c.text(tr("World clock", "Giờ thế giới"), cx0 + 30.0, ry + 15.0, 11.0, 0.0, 0.5, col, a);
+    pin_chip(c, cx, wd::CLOCK, v.pins[wd::CLOCK], cx0 + hw - 7.0, ry + 15.0, a, hits);
+    let mut menu = None;
+    let names: Vec<&str> = (0..wd::CITIES.len()).map(wd::city_name).collect();
+    for (i, (city, t)) in v.cities.iter().enumerate() {
+        let my = ry + 38.0 + i as f32 * 22.0;
+        let id = 40 + i as u8;
+        let hit = Hit::Set(Setting::Menu(id));
+        let open = cx.menu == Some(id);
+        let hov = if open { 1.0 } else { cx.hv(hit) };
+        if hov > 0.0 {
+            c.rrect(cx0 + 6.0, my - 11.0, hw - 12.0, 22.0, 7.0, WHITE, a * 0.07 * hov);
+        }
+        let label = c.fit(wd::city_name(*city), 11.5, hw - 80.0);
+        c.text(&label, cx0 + 12.0, my, 11.5, 0.0, 0.5, WHITE, a * 0.75);
+        if let Some((h, m, d)) = t {
+            c.text(&format!("{h:02}:{m:02}"), cx0 + hw - 12.0, my, 13.5, 1.0, 0.5, WHITE, a);
+            if *d != 0 {
+                let tag = if *d > 0 { "+1" } else { "-1" };
+                let tw = c.text_width(&format!("{h:02}:{m:02}"), 13.5);
+                c.text(tag, cx0 + hw - 14.0 - tw - 3.0, my - 4.0, 8.5, 1.0, 0.5, col, a * 0.9);
+            }
+        }
+        hits.add(cx0 + 6.0, my - 11.0, hw - 12.0, 22.0, hit);
+        if open {
+            let items: Vec<(String, Setting, bool)> = names.iter().enumerate().map(|(k, n)| (n.to_string(), Setting::WCity(i, k), true)).collect();
+            menu = Some(Menu { right: cx0 + hw - 6.0, top: my + 13.0, row_top: my - 13.0, items, chosen: Setting::WCity(i, *city) });
+        }
+    }
+
+    // ---- the note, and the Bluetooth devices' batteries beside it
+    let ny = ry + rh + gap;
+    let nh = 58.0;
+    let nw = ((w - gap) * 0.56).round();
+    plate(c, x, ny, nw, nh);
+    let col = COLORS[wd::NOTE];
+    ic(c, wd::IC_NOTE, "N", x + 17.0, ny + 15.0, 12.0, col, a);
+    c.text(tr("Note", "Ghi chú"), x + 30.0, ny + 15.0, 11.0, 0.0, 0.5, col, a);
+    pin_chip(c, cx, wd::NOTE, v.pins[wd::NOTE], x + nw - 7.0, ny + 15.0, a, hits);
+    edit_text(c, cx, 0, &v.note, tr("Click to write a note", "Bấm để ghi điều cần nhớ"), (x + 12.0, ny + 39.0, nw - 24.0), 13.0, 0.9, a, hits);
+
+    let (dx, dw) = (x + nw + gap, w - nw - gap);
+    plate(c, dx, ny, dw, nh);
+    let col = COLORS[wd::BT];
+    ic(c, wd::IC_BT, "B", dx + 17.0, ny + 15.0, 12.0, col, a);
+    c.text(tr("Devices", "Thiết bị"), dx + 30.0, ny + 15.0, 11.0, 0.0, 0.5, col, a);
+    pin_chip(c, cx, wd::BT, v.pins[wd::BT], dx + dw - 7.0, ny + 15.0, a, hits);
+    if v.devices.is_empty() {
+        let t = c.fit(tr("No Bluetooth battery", "Chưa có pin Bluetooth"), 11.0, dw - 24.0);
+        c.text(&t, dx + 12.0, ny + 39.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+    }
+    for (i, (name, level)) in v.devices.iter().take(2).enumerate() {
+        let my = ny + 33.0 + i as f32 * 17.0;
+        ic(c, wd::device_icon(name), "B", dx + 19.0, my, 12.0, WHITE, a * 0.9);
+        let pct = format!("{level}%");
+        let pw = c.text_width(&pct, 12.0);
+        let n = c.fit(name, 11.0, dw - 44.0 - pw - 8.0);
+        c.text(&n, dx + 32.0, my, 11.0, 0.0, 0.5, WHITE, a * 0.7);
+        c.text(&pct, dx + dw - 12.0, my, 12.0, 1.0, 0.5, if *level <= 20 { RED } else { WHITE }, a);
+    }
+
+    if let Some(m) = menu {
+        draw_menu(c, cx, &m, (y - 40.0, y + 340.0), a, hits);
+    }
+}
+
+/// How many pages the Widget tab has.
+pub const WIDGET_PAGES: usize = 2;
+
+/// A widget card's head: icon and name in its color (pin chip drawn by the caller).
+fn widget_head(c: &mut Canvas, icon: char, name: &str, col: Rgb, (x, y): (f32, f32), a: f32) {
+    ic(c, icon, "*", x + 17.0, y + 15.0, 12.0, col, a);
+    c.text(name, x + 30.0, y + 15.0, 11.0, 0.0, 0.5, col, a);
+}
+
+/// A thin bar of `n` segments, lit up to `k` (0..1).
+fn seg_bar(c: &mut Canvas, (x, y, w): (f32, f32, f32), k: f32, n: usize, col: Rgb, a: f32) {
+    let sw = w / n as f32;
+    let lit = (k.clamp(0.0, 1.0) * n as f32).round() as usize;
+    for i in 0..n {
+        let on = i < lit;
+        let al = if on { 0.45 + 0.55 * (i + 1) as f32 / lit.max(1) as f32 } else { 0.12 };
+        c.rrect(x + i as f32 * sw + 0.8, y, sw - 1.6, 5.0, 2.5, if on { col } else { WHITE }, a * al);
+    }
+}
+
+/// A round button with an icon.
+fn round_btn(c: &mut Canvas, cx: &Ctx, (bx, by, r): (f32, f32, f32), icon: char, fb: &str, fill: Rgb, fill_a: f32, hit: Hit, a: f32, hits: &mut Hits) {
+    c.circle(bx, by, r, fill, a * (fill_a + 0.1 * cx.hv(hit)));
+    ic(c, icon, fb, bx, by, r * 0.85, WHITE, a);
+    hits.add(bx - r - 3.0, by - r - 3.0, 2.0 * r + 6.0, 2.0 * r + 6.0, hit);
+}
+
+/// Page 2: stopwatch, water, drives, battery and uptime, day / year progress, local address.
+fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::widgets::{self as wd, COLORS};
+    let gap = 8.0;
+    let (cw, ch) = ((w - gap) / 2.0, 86.0);
+    let cell = |col: usize, row: usize| (x + col as f32 * (cw + gap), y + row as f32 * (ch + gap));
+    let plate = |c: &mut Canvas, (px, py): (f32, f32)| c.rrect(px, py, cw, ch, 14.0, WHITE, a * 0.06);
+
+    // the stopwatch: the time, start / pause and reset
+    let p = cell(0, 0);
+    plate(c, p);
+    let col = COLORS[wd::WATCH];
+    widget_head(c, wd::IC_WATCH, tr("Stopwatch", "Bấm giờ"), col, p, a);
+    pin_chip(c, cx, wd::WATCH, v.pins[wd::WATCH], p.0 + cw - 7.0, p.1 + 15.0, a, hits);
+    let (d, running) = v.watch;
+    c.text(&wd::watch_text(d), p.0 + 12.0, p.1 + 52.0, 22.0, 0.0, 0.5, if running || d.is_zero() { WHITE } else { [190, 190, 190] }, a);
+    let by = p.1 + ch - 20.0;
+    round_btn(c, cx, (p.0 + cw - 22.0, by, 12.0), if running { '\u{E769}' } else { '\u{E768}' }, if running { "||" } else { ">" }, col, 0.35, Hit::WWatch(false), a, hits);
+    if !d.is_zero() {
+        round_btn(c, cx, (p.0 + cw - 52.0, by, 12.0), '\u{E72C}', "0", WHITE, 0.10, Hit::WWatch(true), a, hits);
+    }
+
+    // water: glasses today, a drop per glass, - and +
+    let p = cell(1, 0);
+    plate(c, p);
+    let col = COLORS[wd::WATER];
+    widget_head(c, wd::IC_WATER, tr("Water", "Uống nước"), col, p, a);
+    pin_chip(c, cx, wd::WATER, v.pins[wd::WATER], p.0 + cw - 7.0, p.1 + 15.0, a, hits);
+    let goal = wd::WATER_GOAL;
+    c.text(&format!("{}/{goal}", v.water), p.0 + 12.0, p.1 + 44.0, 20.0, 0.0, 0.5, if v.water >= goal { GREEN } else { WHITE }, a);
+    c.text(tr("glasses", "cốc"), p.0 + 14.0 + c.text_width(&format!("{}/{goal}", v.water), 20.0), p.1 + 47.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    for i in 0..goal {
+        let on = i < v.water;
+        c.circle(p.0 + 16.0 + i as f32 * 10.0, p.1 + ch - 16.0, 3.4, if on { col } else { WHITE }, a * if on { 1.0 } else { 0.14 });
+    }
+    round_btn(c, cx, (p.0 + cw - 20.0, p.1 + 46.0, 11.0), '\u{E710}', "+", col, 0.35, Hit::WWater(true), a, hits);
+    if v.water > 0 {
+        round_btn(c, cx, (p.0 + cw - 48.0, p.1 + 46.0, 11.0), '\u{E738}', "-", WHITE, 0.10, Hit::WWater(false), a, hits);
+    }
+
+    // the drives: free space on each fixed disk
+    let p = cell(0, 1);
+    plate(c, p);
+    let col = [150, 160, 255];
+    widget_head(c, wd::IC_DISK, tr("Drives", "Ổ đĩa"), col, p, a);
+    for (i, (letter, free, total)) in v.drives.iter().take(2).enumerate() {
+        let ry = p.1 + 38.0 + i as f32 * 25.0;
+        c.text(&format!("{letter}:"), p.0 + 12.0, ry, 11.5, 0.0, 0.5, WHITE, a * 0.85);
+        let t = format!("{} {}", size_text(*free), tr("free", "trống"));
+        c.text(&t, p.0 + cw - 12.0, ry, 10.5, 1.0, 0.5, WHITE, a * 0.55);
+        let used = 1.0 - *free as f32 / *total as f32;
+        seg_bar(c, (p.0 + 12.0, ry + 8.0, cw - 24.0), used, 10, if used > 0.9 { RED } else { col }, a);
+    }
+
+    // the battery (laptops) and how long Windows has been on
+    let p = cell(1, 1);
+    plate(c, p);
+    let col = GREEN;
+    widget_head(c, wd::IC_POWER, tr("Power", "Nguồn"), col, p, a);
+    let bat = match &cx.info.battery {
+        Some(b) => format!("{}% · {}", b.percent, if b.charging { tr("charging", "đang sạc") } else { tr("on battery", "dùng pin") }),
+        None => tr("Plugged in", "Cắm điện").to_string(),
+    };
+    c.text(&c.fit(&bat, 14.0, cw - 24.0), p.0 + 12.0, p.1 + 42.0, 14.0, 0.0, 0.5, WHITE, a);
+    c.text(tr("On for", "Đã bật"), p.0 + 12.0, p.1 + 62.0, 10.5, 0.0, 0.5, WHITE, a * 0.5);
+    c.text(&wd::span_text(v.uptime), p.0 + 12.0, p.1 + 75.0, 11.5, 0.0, 0.5, WHITE, a * 0.85);
+
+    // how far through the day and the year
+    let p = cell(0, 2);
+    plate(c, p);
+    let col = [255, 150, 90];
+    widget_head(c, wd::IC_PROGRESS, tr("Progress", "Tiến độ"), col, p, a);
+    let year = cx.info.ymd.0;
+    for (i, (name, k)) in [(tr("Today", "Hôm nay").to_string(), v.progress.0), (format!("{} {year}", tr("Year", "Năm")), v.progress.1)].iter().enumerate() {
+        let ry = p.1 + 38.0 + i as f32 * 25.0;
+        c.text(name, p.0 + 12.0, ry, 11.0, 0.0, 0.5, WHITE, a * 0.75);
+        c.text(&format!("{:.0}%", k * 100.0), p.0 + cw - 12.0, ry, 11.0, 1.0, 0.5, WHITE, a * 0.9);
+        seg_bar(c, (p.0 + 12.0, ry + 8.0, cw - 24.0), *k, 12, col, a);
+    }
+
+    // this computer's address on the local network: a click copies it
+    let p = cell(1, 2);
+    plate(c, p);
+    let col = [120, 200, 255];
+    widget_head(c, wd::IC_IP, tr("Local address", "Địa chỉ IP"), col, p, a);
+    let hov = cx.hv(Hit::WCopyIp);
+    if hov > 0.0 {
+        c.rrect(p.0, p.1, cw, ch, 14.0, WHITE, a * 0.05 * hov);
+    }
+    let ip = v.ip.clone().unwrap_or_else(|| tr("Offline", "Không có mạng").to_string());
+    let px = if c.text_width(&ip, 17.0) > cw - 24.0 { 13.0 } else { 17.0 };
+    c.text(&ip, p.0 + 12.0, p.1 + 47.0, px, 0.0, 0.5, WHITE, a);
+    if v.ip.is_some() {
+        c.text(tr("Click to copy", "Bấm để copy"), p.0 + 12.0, p.1 + 70.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
+        hits.add(p.0, p.1, cw, ch, Hit::WCopyIp);
     }
 }

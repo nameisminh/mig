@@ -230,3 +230,12 @@ pub fn open_url(url: &str) {
         ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
     }
 }
+
+/// Open the file's folder in Explorer with the file selected. The argument goes as is: Rust's own
+/// quoting would wrap all of `/select,…` and Explorer then opens the wrong folder when the path
+/// has spaces.
+pub fn show_in_folder(path: &str) {
+    use std::os::windows::process::CommandExt;
+    let path = path.replace('/', "\\");
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+}

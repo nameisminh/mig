@@ -27,6 +27,8 @@ pub enum Event {
     OfferClosed(u32),
     /// text or a link shared from the phone, for the clipboard
     PhoneText(String),
+    /// the phone's play / next / prev buttons (sent to the media session)
+    PhoneMedia(String),
     /// images converted (convert.rs): the new files, how many failed, the format
     Converted { done: Vec<String>, failed: usize, format: &'static str },
     /// screenshot finished (saved or copied)
@@ -49,6 +51,8 @@ pub enum Event {
     TextFound(Option<String>),
     /// a screen recording ended: the saved file, or None if it failed
     Recorded(Option<String>),
+    /// a frame of a just-recorded video for its tray card: (path, premultiplied RGBA of CLIP_W x CLIP_H)
+    ClipThumb(String, Vec<u8>),
     /// mig's own update: download percent (100: the installer started, mig should close),
     /// or None when it failed
     Updating(Option<u8>),

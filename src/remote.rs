@@ -350,10 +350,11 @@ impl Link for Lan {
 /// What the computer plays, for the phone's music tab: (change number, JSON message).
 static NOW: Mutex<(usize, String)> = Mutex::new((0, String::new()));
 
-/// The song (title, artist, playing) now; only a change goes out to the phones.
-pub fn now_playing(m: Option<(&str, &str, bool)>) {
+/// The song (title, artist, playing, the player, how many players are open) now; only a change
+/// goes out to the phones.
+pub fn now_playing(m: Option<(&str, &str, bool, &str, u8)>) {
     let msg = match m {
-        Some((t, a, p)) => serde_json::json!({"t": "np", "ti": t, "ar": a, "pl": p}).to_string(),
+        Some((t, a, p, so, n)) => serde_json::json!({"t": "np", "ti": t, "ar": a, "pl": p, "so": so, "n": n}).to_string(),
         None => r#"{"t":"np"}"#.to_string(),
     };
     let mut n = NOW.lock().unwrap();
@@ -934,9 +935,13 @@ fn command(msg: &str) {
                         "right" => 0x27,
                         "down" => 0x28,
                         "win" => 0x5B,
-                        "play" => 0xB3,
-                        "next" => 0xB0,
-                        "prev" => 0xB1,
+                        // play / next / previous: through Windows' media session like the island's own
+                        // buttons (a faked media key never reaches some players); the key only
+                        // when there is no media session (main.rs: Event::PhoneMedia)
+                        "play" | "next" | "prev" | "player" => {
+                            crate::events::emit(crate::events::Event::PhoneMedia(k.to_string()));
+                            0
+                        }
                         "volup" => 0xAF,
                         "voldown" => 0xAE,
                         "mute" => 0xAD,

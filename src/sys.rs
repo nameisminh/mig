@@ -26,6 +26,12 @@ pub struct Media {
     pub sampled: std::time::Instant,
     /// album art, square RGBA (premultiplied), COVER_PX on each side
     pub cover: Option<Arc<Vec<u8>>>,
+    /// the player: "Spotify", "YouTube Music · Chrome", …, and how many are open (the card offers a switch)
+    pub source: String,
+    pub players: u8,
+    /// shuffle and repeat (0 off, 1 this song, 2 the list), when the player lets them be changed
+    pub shuffle: Option<bool>,
+    pub repeat: Option<u8>,
 }
 
 pub const COVER_PX: u32 = 96;
@@ -64,6 +70,12 @@ pub enum MediaCmd {
     Prev,
     /// jump to this many seconds into the track
     Seek(f64),
+    /// shuffle on / off
+    Shuffle,
+    /// repeat: off → list → track
+    Repeat,
+    /// follow the next open player (several playing at once)
+    Switch,
 }
 
 pub fn spawn() -> (Shared, Sender<MediaCmd>) {
@@ -130,47 +142,189 @@ pub fn is_music_app(id: &str) -> bool {
         .any(|b| id.contains(b))
 }
 
-/// The player the island follows: Windows' current one, or with MUSIC_ONLY the first
-/// music app (a playing one first).
-fn session(m: &Manager) -> windows::core::Result<windows::Media::Control::GlobalSystemMediaTransportControlsSession> {
+type Session = windows::Media::Control::GlobalSystemMediaTransportControlsSession;
+
+/// The player the user picked on the music card (its AppUserModelID; empty: follow Windows).
+static PICK: Mutex<String> = Mutex::new(String::new());
+
+fn app_id(s: &Session) -> String {
+    s.SourceAppUserModelId().map(|id| id.to_string_lossy()).unwrap_or_default()
+}
+
+fn is_browser(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    !id.contains("_crx_") && !is_music_app(&id)
+}
+
+/// A player the island may follow. With MUSIC_ONLY a browser tab counts only when it plays
+/// music: Spotify and YouTube Music on the web tell the album, a video or a feed does not.
+fn allowed(s: &Session) -> bool {
+    if !MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let id = app_id(s);
+    if is_music_app(&id) {
+        return true;
+    }
+    s.TryGetMediaPropertiesAsync()
+        .and_then(|op| op.join())
+        .and_then(|p| p.AlbumTitle())
+        .is_ok_and(|al| !al.is_empty())
+}
+
+fn players(m: &Manager) -> Vec<Session> {
+    m.GetSessions().map(|v| v.into_iter().filter(allowed).collect()).unwrap_or_default()
+}
+
+/// The player the island follows: the one picked on the music card while it is open, else
+/// Windows' current one, or with MUSIC_ONLY the first music player (a playing one first).
+fn session(m: &Manager) -> windows::core::Result<Session> {
+    {
+        let mut pick = PICK.lock().unwrap();
+        if !pick.is_empty() {
+            match m.GetSessions()?.into_iter().find(|s| app_id(s) == *pick) {
+                Some(s) => return Ok(s),
+                None => pick.clear(), // that player closed: back to following Windows
+            }
+        }
+    }
     let cur = m.GetCurrentSession();
     if !MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
         return cur;
     }
-    let ok = |s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| {
-        s.SourceAppUserModelId().map(|id| is_music_app(&id.to_string_lossy())).unwrap_or(false)
-    };
-    let playing = |s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| {
-        s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|st| st == Status::Playing)
-    };
+    let playing = |s: &Session| s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|st| st == Status::Playing);
     if let Ok(c) = &cur {
-        if ok(c) && playing(c) {
+        if allowed(c) && playing(c) {
             return cur;
         }
     }
-    let all: Vec<_> = m.GetSessions()?.into_iter().filter(|s| ok(s)).collect();
+    let all = players(m);
     if let Some(s) = all.iter().find(|s| playing(s)).or(all.first()) {
         return Ok(s.clone());
     }
     Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
 }
 
+/// The music card's player button: on to the next open player (Spotify app → YouTube Music
+/// in Chrome → …), and keep to it.
+fn switch_player(m: &Manager) {
+    let all: Vec<Session> = players(m)
+        .into_iter()
+        .filter(|s| s.TryGetMediaPropertiesAsync().and_then(|op| op.join()).and_then(|p| p.Title()).is_ok_and(|t| !t.is_empty()))
+        .collect();
+    if all.len() < 2 {
+        return;
+    }
+    let cur = session(m).map(|s| app_id(&s)).unwrap_or_default();
+    let at = all.iter().position(|s| app_id(s) == cur).map_or(0, |i| i + 1);
+    *PICK.lock().unwrap() = app_id(&all[at % all.len()]);
+}
+
+/// What to call the player on the card: Spotify / YouTube Music (the app, or on the web in a
+/// browser, told by the browser window's title), else the app's own name.
+fn source_name(id: &str, title: &str, artist: &str, album: bool) -> String {
+    let low = id.to_ascii_lowercase();
+    if low.contains("spotify") {
+        return "Spotify".into();
+    }
+    if low.contains("cinhimbnkkaeohfgghhklpknlkffjgod") || low.contains("youtube") || low.contains("ytm") {
+        return "YouTube Music".into();
+    }
+    if low.contains("_crx_") {
+        return "Web app".into();
+    }
+    if is_browser(id) {
+        // only a tab that plays music (it tells the album) can be one of them
+        // Spotify's tab reads "Song • Artist", YouTube Music's ends in "YouTube Music"
+        let spotify = format!("{title} \u{2022} {artist}");
+        let mut web = None;
+        for t in if album { window_titles() } else { Vec::new() } {
+            if t.contains("YouTube Music") {
+                web = Some("YouTube Music");
+            } else if !title.is_empty() && t.starts_with(&spotify) {
+                web = Some("Spotify");
+            }
+            if web.is_some() {
+                break;
+            }
+        }
+        let browser = [("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
+            .iter()
+            .find(|(k, _)| low.contains(k))
+            .map_or("Web", |(_, n)| n);
+        return match web {
+            Some(w) => format!("{w} \u{00B7} {browser}"),
+            None => browser.to_string(),
+        };
+    }
+    // a desktop app: its exe or package name, made readable
+    let name = id.rsplit(|c| c == '\\' || c == '!').next().unwrap_or(id);
+    let name = name.trim_end_matches(".exe").trim_end_matches(".EXE");
+    let name = name.split('.').next_back().unwrap_or(name);
+    let mut c = name.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The titles of the visible top-level windows.
+fn window_titles() -> Vec<String> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let out = unsafe { &mut *(l.0 as *mut Vec<String>) };
+        if unsafe { IsWindowVisible(h) }.as_bool() {
+            let mut buf = [0u16; 256];
+            let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
+            if n > 0 {
+                out.push(String::from_utf16_lossy(&buf[..n]));
+            }
+        }
+        true.into()
+    }
+    let mut out: Vec<String> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
 fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
+    use windows::Media::MediaPlaybackAutoRepeatMode as Repeat;
+    if cmd == MediaCmd::Switch {
+        switch_player(m);
+        return Ok(());
+    }
     let s = session(m)?;
-    let op = match cmd {
-        MediaCmd::Toggle => s.TryTogglePlayPauseAsync()?,
-        MediaCmd::Next => s.TrySkipNextAsync()?,
-        MediaCmd::Prev => s.TrySkipPreviousAsync()?,
+    let ok = match cmd {
+        MediaCmd::Toggle => s.TryTogglePlayPauseAsync()?.join()?,
+        MediaCmd::Next => s.TrySkipNextAsync()?.join()?,
+        MediaCmd::Prev => s.TrySkipPreviousAsync()?.join()?,
         MediaCmd::Seek(secs) => {
             let start = s.GetTimelineProperties()?.StartTime()?.duration;
-            s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?
+            s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?.join()?
         }
+        MediaCmd::Shuffle => {
+            let on = s.GetPlaybackInfo()?.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false);
+            s.TryChangeShuffleActiveAsync(!on)?.join()?
+        }
+        MediaCmd::Repeat => {
+            // off → the whole list → this song → off, like the players' own button
+            let now = s.GetPlaybackInfo()?.AutoRepeatMode().and_then(|v| v.Value()).unwrap_or(Repeat::None);
+            let next = match now {
+                Repeat::None => Repeat::List,
+                Repeat::List => Repeat::Track,
+                _ => Repeat::None,
+            };
+            s.TryChangeAutoRepeatModeAsync(next)?.join()?
+        }
+        MediaCmd::Switch => true,
     };
-    op.join()?;
+    let _ = ok;
     Ok(())
 }
 
 fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
+    // the player's name, worked out once per player and song (it reads the window titles)
+    static SOURCE: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
     let Ok(s) = session(m) else {
         return Ok(None);
     };
@@ -179,16 +333,44 @@ fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
     if title.is_empty() {
         return Ok(None);
     }
-    let playing = s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
+    let artist = props.Artist()?.to_string_lossy();
+    let info = s.GetPlaybackInfo()?;
+    let playing = info.PlaybackStatus()? == Status::Playing;
     let (position, duration) = timeline(&s, playing).unwrap_or((0.0, 0.0));
+    let id = app_id(&s);
+    let source = {
+        let mut c = SOURCE.lock().unwrap();
+        let key = format!("{id}|{title}");
+        if c.0 != key {
+            let album = props.AlbumTitle().is_ok_and(|a| !a.is_empty());
+            *c = (key, source_name(&id, &title, &artist, album));
+        }
+        c.1.clone()
+    };
+    let ctl = info.Controls()?;
+    let shuffle = if ctl.IsShuffleEnabled().unwrap_or(false) {
+        Some(info.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false))
+    } else {
+        None
+    };
+    let repeat = if ctl.IsRepeatEnabled().unwrap_or(false) {
+        Some(info.AutoRepeatMode().and_then(|v| v.Value()).map_or(0, |r| r.0.clamp(0, 2) as u8))
+    } else {
+        None
+    };
+    let players = m.GetSessions().map_or(1, |v| v.into_iter().filter(allowed).count()).min(9) as u8;
     Ok(Some(Media {
         title,
-        artist: props.Artist()?.to_string_lossy(),
+        artist,
         playing,
         position,
         duration,
         sampled: std::time::Instant::now(),
         cover: None,
+        source,
+        players,
+        shuffle,
+        repeat,
     }))
 }
 

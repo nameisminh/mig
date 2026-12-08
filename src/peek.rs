@@ -859,3 +859,40 @@ pub fn app_icon(aumid: &str, side: u32) -> Option<Vec<u8>> {
     }
     out.chunks(4).any(|p| p[3] > 0).then_some(out)
 }
+
+/// A frame of a video (what Explorer shows), cropped to fill `w` x `h` and premultiplied: for the
+/// tray card a screen recording leaves. None while Windows can't read it yet.
+pub fn video_frame(path: &str, w: u32, h: u32) -> Option<Vec<u8>> {
+    let _com = shell::init();
+    let (sw, sh, px) = shell::thumbnail(path, (w.max(h) * 2) as i32)?;
+    if sw == 0 || sh == 0 {
+        return None;
+    }
+    // cover: scale so the frame fills the box, cut what sticks out (centered)
+    let k = (sw as f32 / w as f32).min(sh as f32 / h as f32);
+    let (ox, oy) = ((sw as f32 - w as f32 * k) / 2.0, (sh as f32 - h as f32 * k) / 2.0);
+    let n = k.ceil().max(1.0) as u32;
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 4];
+            for j in 0..n {
+                for i in 0..n {
+                    let sx = ((ox + (x as f32 + (i as f32 + 0.5) / n as f32) * k) as u32).min(sw - 1);
+                    let sy = ((oy + (y as f32 + (j as f32 + 0.5) / n as f32) * k) as u32).min(sh - 1);
+                    let p = &px[((sy * sw + sx) * 4) as usize..][..4];
+                    for c in 0..4 {
+                        acc[c] += p[c] as u32;
+                    }
+                }
+            }
+            let d = &mut out[((y * w + x) * 4) as usize..][..4];
+            let al = acc[3] / (n * n);
+            for c in 0..3 {
+                d[c] = (acc[c] / (n * n) * al / 255) as u8;
+            }
+            d[3] = al as u8;
+        }
+    }
+    Some(out)
+}

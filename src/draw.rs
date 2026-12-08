@@ -110,10 +110,15 @@ impl Canvas {
 
     /// Draw a square premultiplied RGBA image (`side` px) into a rounded rect.
     pub fn image(&mut self, px: &[u8], side: u32, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
-        let Some(size) = tiny_skia::IntSize::from_wh(side, side) else { return };
+        self.image_wh(px, side, side, x, y, w, h, r, a);
+    }
+
+    /// Like `image`, for a picture `pw` x `ph` px.
+    pub fn image_wh(&mut self, px: &[u8], pw: u32, ph: u32, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
+        let Some(size) = tiny_skia::IntSize::from_wh(pw, ph) else { return };
         let Some(img) = Pixmap::from_vec(px.to_vec(), size) else { return };
         let Some(path) = rrect_path(x, y, w, h, r) else { return };
-        let k = (w / side as f32, h / side as f32);
+        let k = (w / pw as f32, h / ph as f32);
         let shader = tiny_skia::Pattern::new(
             img.as_ref(),
             SpreadMode::Pad,
@@ -204,11 +209,29 @@ impl Canvas {
         self.pm.stroke_path(&path, &paint, &stroke, Transform::from_scale(s, s), None);
     }
 
+    /// A line from (x0, y0) to (x1, y1), round ends.
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Rgb, a: f32) {
+        self.polyline(&[(x0, y0), (x1, y1)], width, c, a);
+    }
+
+    /// A ring of radius `r`, drawn from the top clockwise for `k` of a full turn (a gauge).
+    pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, c: Rgb, a: f32, k: f32) {
+        let k = k.clamp(0.0, 1.0);
+        let n = ((48.0 * k).ceil() as usize).max(2);
+        let pts: Vec<(f32, f32)> = (0..=n)
+            .map(|i| {
+                let t = (i as f32 / n as f32 * k) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                (cx + r * t.cos(), cy + r * t.sin())
+            })
+            .collect();
+        self.polyline(&pts, width, c, a);
+    }
+
     /// The music wave hanging off the island: filled in the island's own color through a smooth
     /// curve (so it reads as the island itself rippling), with a thin rim in `rim` along the
     /// wave that fades out toward both ends, so it melts into the island's outline.
     /// `outer` is the wave, `base` the island's outline under it (same count), round the corners.
-    pub fn wave(&mut self, outer: &[(f32, f32)], base: &[(f32, f32)], body: Rgb, img: Option<(&Pixmap, (f32, f32, f32, f32))>, rim: Rgb, rim_a: f32) {
+    pub fn wave(&mut self, outer: &[(f32, f32)], base: &[(f32, f32)], body: Option<Rgb>, img: Option<(&Pixmap, (f32, f32, f32, f32))>, rim: Rgb, rim_a: f32) {
         if outer.len() < 4 || base.len() != outer.len() {
             return;
         }
@@ -231,7 +254,11 @@ impl Canvas {
         // a background picture carries on into the wave (stretched the same way), else the plain color
         match img {
             Some((pm, rect)) => self.fill_pixmap(pb.finish(), pm, rect, 1.0),
-            None => self.fill(pb.finish(), body, 1.0),
+            None => {
+                if let Some(col) = body {
+                    self.fill(pb.finish(), col, 1.0);
+                }
+            }
         }
         if rim_a <= 0.0 {
             return;

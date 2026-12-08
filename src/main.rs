@@ -42,6 +42,7 @@ mod tray;
 mod update;
 mod wave;
 mod weather;
+mod widgets;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -108,8 +109,8 @@ const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 const ACCENT: Rgb = [150, 120, 255];
 const PILL_LINE_MIN: f32 = 200.0;
 const PILL_LINE_MAX: f32 = 360.0;
-const FOCUS: Duration = Duration::from_secs(25 * 60);
-const BREAK: Duration = Duration::from_secs(5 * 60);
+
+
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
 const SQUARE: (f32, f32) = (340.0, 358.0);
 /// The Home tab while music is on: wide, two columns (player on the left, lyrics on the right)
@@ -171,7 +172,13 @@ enum Act {
     Offer { id: u32, name: String, count: usize, size: u64 },
     /// a download or a file copy (progress::DOWNLOAD / COPY): pct None = size unknown; done: finished, `path` the file
     Progress { kind: u8, name: String, pct: Option<f32>, detail: String, done: bool, path: Option<String> },
+    /// a screen recording just saved: its tray card (a frame of it, open, show in folder, drag it out)
+    Clip { path: String, name: String, info: String, thumb: Option<Arc<Vec<u8>>> },
 }
+
+/// The video frame on a recording's tray card: logical size, and its pixels (2x for sharp screens).
+const CLIP_BOX: (f32, f32) = (107.0, 60.0);
+const CLIP_PX: (u32, u32) = (214, 120);
 
 impl Act {
     fn size(&self) -> (f32, f32) {
@@ -186,6 +193,7 @@ impl Act {
             Act::Rec { .. } => (250.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
             Act::Progress { .. } => (340.0, 40.0),
+            Act::Clip { .. } => (390.0, 84.0),
         }
     }
     fn duration(&self) -> Duration {
@@ -197,6 +205,7 @@ impl Act {
             Act::Offer { .. } => remote::OFFER_SECS * 1000,
             Act::Progress { done: true, .. } => 4000,
             Act::Progress { .. } => 2500,
+            Act::Clip { .. } => 9000,
             _ => 2200,
         })
     }
@@ -212,6 +221,7 @@ impl Act {
             Act::Rec { .. } => 7,
             Act::Offer { .. } => 8,
             Act::Progress { .. } => 9,
+            Act::Clip { .. } => 10,
         }
     }
 }
@@ -393,7 +403,16 @@ struct App {
     lyr_old: String,                  // the line before it, rolling away
     lyr_shifts: std::collections::HashMap<String, f64>, // lyrics shown this many seconds sooner, per song (title + artist)
     lyr_k: f32,                       // karaoke: how much of the current line is sung (0..1)
-    timer: Option<(Instant, Duration, bool)>, // Pomodoro: ends at, length, focus round
+    timer: Option<(Instant, Duration, bool)>, // the timer: ends at, length, focus round
+    timer_len: (usize, usize), // the timer's focus and break lengths (panel::FOCUS_MIN, BREAK_MIN)
+    w_pins: [u8; widgets::ITEMS],          // Widget tab: how each item shows on the closed island
+    w_cities: [usize; widgets::CLOCKS],    // the world clock's cities
+    w_note: String,                        // the note
+    w_edit: Option<u8>,                    // being typed: the note (0), the countdown's name (1) or date (2)
+    w_text: String,                        // ... and what is typed so far
+    w_pinned: Vec<widgets::Pinned>,          // what the closed island shows for the pinned items
+    w_pinned_at: Instant,                  // when those were last worked out (twice a second at most)
+    w_page: u8,                            // the Widget tab's page
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
     ask_focus: bool,    // ... and whether it takes the keyboard
@@ -465,7 +484,8 @@ impl App {
             self.mouse = Some(p);
         }
         let Some(m) = self.mouse else { return };
-        let Some(r) = self.hits.at(m) else {
+        // a pinned widget is only there to be pointed at: pressing it acts on the island itself
+        let Some(r) = self.hits.at(m).filter(|r| !matches!(r.hit, Hit::Pin(_))) else {
             self.press = None;
             // pressing on the closed island may start dragging it sideways
             if !self.open {
@@ -555,6 +575,8 @@ impl App {
                 }
             }
         }
+        // typing in a widget ends with the focus too: keep what was typed
+        self.widget_save();
         // renaming the alarm ends with the focus: keep what was typed (empty keeps the old name)
         if std::mem::take(&mut self.label_edit) && !self.alarm_text.trim().is_empty() {
             remind::save_alarm_label(&self.alarm_text);
@@ -576,7 +598,7 @@ impl App {
                 self.field().pop();
             }
             0x0D => {
-                if self.label_edit || self.tab == panel::T_CLIP {
+                if self.label_edit || self.tab == panel::T_CLIP || self.w_edit.is_some() {
                     self.ask_blur(); // saves the alarm's new name
                 } else if self.tab == panel::T_TODO {
                     self.todo_submit()
@@ -585,7 +607,8 @@ impl App {
                 }
             }
             0x1B => {
-                // Esc while renaming the alarm: keep the old name
+                // Esc while renaming the alarm or typing in a widget: keep the old text
+                self.w_edit = None;
                 self.label_edit = false;
                 self.field().clear();
                 self.ask_answer.clear();
@@ -851,6 +874,18 @@ impl App {
                 }
             }
         }
+        // ... and on a recording's tray card: the video itself
+        if let Some((Hit::ClipCard, p)) = self.press {
+            if (m.0 - p.0).abs() + (m.1 - p.1).abs() > 6.0 && sys::left_down() {
+                self.press = None;
+                if let Some((Act::Clip { path, .. }, _)) = &self.act {
+                    let path = path.clone();
+                    shelf::drag_out(&path);
+                    self.act = None;
+                    self.dirty = true;
+                }
+            }
+        }
         // ... and on a clipboard row: it goes on the clipboard and is dragged out from there
         if let Some((Hit::Clip(i), p)) = self.press {
             if (m.0 - p.0).abs() + (m.1 - p.1).abs() > 6.0 && sys::left_down() {
@@ -976,10 +1011,23 @@ impl App {
                 self.stop_alarm();
                 return;
             }
+            // a recording's tray card: the button shows it in its folder, the rest plays it
+            if let Some((Act::Clip { path, .. }, _)) = &self.act {
+                let path = path.clone();
+                match self.hovered().filter(|h| pressed == Some(*h)) {
+                    Some(Hit::ClipFolder) => {
+                        controls::show_in_folder(&path);
+                    }
+                    Some(Hit::ClipCard) => controls::open_url(&path),
+                    _ => return,
+                }
+                self.act = None;
+                return;
+            }
             // a finished download: show the file in its folder
             if let Some((Act::Progress { path, .. }, _)) = &self.act {
                 if let Some(p) = path.clone() {
-                    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{p}")).spawn();
+                    controls::show_in_folder(&p);
                 }
                 self.act = None;
                 return;
@@ -1082,6 +1130,32 @@ impl App {
                     self.ask_text = q.to_string();
                     self.ask_submit();
                     self.ask_focus_on();
+                }
+            }
+            Hit::WPin(i) => {
+                self.w_pins[i] = (self.w_pins[i] + 1) % 3;
+                widgets::save_pins(&self.w_pins);
+            }
+            Hit::WEdit(k) => self.widget_edit(k),
+            Hit::WPage(next) => {
+                self.ask_blur();
+                self.menu = None;
+                self.w_page = if next { (self.w_page + 1).min(panel::WIDGET_PAGES as u8 - 1) } else { self.w_page.saturating_sub(1) };
+            }
+            Hit::WWatch(reset) => {
+                if reset { widgets::watch_reset() } else { widgets::watch_toggle() }
+                self.w_pinned_at -= Duration::from_secs(1);
+            }
+            Hit::WWater(more) => {
+                let ymd = self.info.lock().unwrap().ymd;
+                widgets::water_add((ymd.0, ymd.1, ymd.2), more);
+                self.w_pinned_at -= Duration::from_secs(1);
+            }
+            Hit::WCopyIp => {
+                if let Some(ip) = widgets::local_ip() {
+                    if clip::write_text(self.hwnd, &ip) {
+                        self.show(Act::Info { icon: widgets::IC_IP, label: tr("Copied", "Đã copy").into(), state: ip, on: true });
+                    }
                 }
             }
             Hit::TodoField => {
@@ -1295,7 +1369,7 @@ impl App {
             }
             Hit::ConvCancel => self.conv = None,
             Hit::ConvBlock => {}
-            Hit::Offer(_) | Hit::AlarmBtn(_) | Hit::NotifMute => {}
+            Hit::Offer(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::Pin(_) => {}
             Hit::Phone => {
                 if remote::info().is_some() {
                     remote::stop();
@@ -1719,7 +1793,9 @@ impl App {
     }
 
     fn field(&mut self) -> &mut String {
-        if self.label_edit {
+        if self.w_edit.is_some() && self.tab == panel::T_WIDGET {
+            &mut self.w_text
+        } else if self.label_edit {
             &mut self.alarm_text
         } else if self.tab == panel::T_CLIP {
             self.clip_scroll = 0;
@@ -1949,12 +2025,55 @@ impl App {
                 if self.act.as_ref().is_some_and(|a| matches!(a.0, Act::Rec { .. })) {
                     self.act = None;
                 }
-                self.show(Act::Info {
-                    icon: IC_VIDEO,
-                    label: tr("Screen recording", "Quay màn hình").into(),
-                    state: if path.is_some() { tr("Saved to Videos", "Đã lưu vào Videos") } else { tr("Failed", "Lỗi") }.into(),
-                    on: path.is_some(),
+                let Some(path) = path else {
+                    self.show(Act::Info { icon: IC_VIDEO, label: tr("Screen recording", "Quay màn hình").into(), state: tr("Failed", "Lỗi").into(), on: false });
+                    return;
+                };
+                // the video waits in a tray card (and on the shelf, for later)
+                shelf::add(path.clone());
+                let p = std::path::Path::new(&path);
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let size = std::fs::metadata(p).map_or(0, |m| m.len());
+                let info = format!("{} · {}", panel::size_text(size), tr("drag it out to send", "kéo ra để gửi"));
+                self.open = false;
+                self.show(Act::Clip { path: path.clone(), name, info, thumb: None });
+                // a frame of it: Windows may need a moment to read the new file
+                std::thread::spawn(move || {
+                    for wait in [150u64, 600, 1500] {
+                        std::thread::sleep(Duration::from_millis(wait));
+                        if let Some(px) = peek::video_frame(&path, CLIP_PX.0, CLIP_PX.1) {
+                            events::emit(Event::ClipThumb(path, px));
+                            return;
+                        }
+                    }
                 });
+            }
+            Event::PhoneMedia(k) => {
+                // the media session the island shows, or the media key when there is none
+                let has = self.info.lock().unwrap().media.is_some();
+                let cmd = match k.as_str() {
+                    "next" => MediaCmd::Next,
+                    "prev" => MediaCmd::Prev,
+                    "player" => MediaCmd::Switch,
+                    _ => MediaCmd::Toggle,
+                };
+                if k == "player" {
+                    let _ = self.cmd.send(cmd); // nothing to switch to without a player
+                } else if !has || self.cmd.send(cmd).is_err() {
+                    input::key(match k.as_str() {
+                        "next" => 0xB0,
+                        "prev" => 0xB1,
+                        _ => 0xB3,
+                    });
+                }
+            }
+            Event::ClipThumb(path, px) => {
+                if let Some((Act::Clip { path: p, thumb, .. }, _)) = &mut self.act {
+                    if *p == path {
+                        *thumb = Some(Arc::new(px));
+                        self.dirty = true;
+                    }
+                }
             }
         }
     }
@@ -2190,31 +2309,117 @@ impl App {
         }
     }
 
-    /// Pomodoro: seconds left and whether this is a focus round.
+    /// What the Widget tab shows now.
+    fn widget_view(&self, info: &SysInfo) -> panel::WidgetView {
+        let today = (info.ymd.0, info.ymd.1, info.ymd.2);
+        let (name, date) = widgets::countdown(today);
+        let left = if today.0 > 0 { widgets::days_left(today, date) } else { 0 };
+        panel::WidgetView {
+            stats: widgets::stats(),
+            count: (name, widgets::date_text(date), left),
+            cities: std::array::from_fn(|i| (self.w_cities[i], widgets::city_time(self.w_cities[i]))),
+            note: self.w_note.clone(),
+            devices: bt::devices(),
+            pins: self.w_pins,
+            edit: self.w_edit.map(|k| (k, self.w_text.clone())),
+            page: self.w_page,
+            water: widgets::water(today),
+            watch: widgets::watch(),
+            drives: if self.w_page == 1 { widgets::drives() } else { Vec::new() },
+            uptime: widgets::uptime(),
+            progress: widgets::progress(today, info.clock.get(0..2).and_then(|s| s.parse().ok()).unwrap_or(0), info.clock.get(3..5).and_then(|s| s.parse().ok()).unwrap_or(0)),
+            ip: if self.w_page == 1 { widgets::local_ip() } else { None },
+        }
+    }
+
+    /// Start typing into a widget's field, starting from what it holds.
+    fn widget_edit(&mut self, which: u8) {
+        let info = self.info.lock().unwrap().clone();
+        let today = (info.ymd.0, info.ymd.1, info.ymd.2);
+        let (name, date) = widgets::countdown(today);
+        self.w_text = match which {
+            0 => self.w_note.clone(),
+            1 => name,
+            _ => widgets::date_text(date),
+        };
+        self.label_edit = false;
+        self.w_edit = Some(which);
+        self.ask_focus_on();
+    }
+
+    /// Typing in a widget ended: keep what was typed (a date only when it is a real one).
+    fn widget_save(&mut self) {
+        let Some(which) = self.w_edit.take() else { return };
+        let t = std::mem::take(&mut self.w_text);
+        match which {
+            0 => {
+                self.w_note = t.trim().to_string();
+                widgets::save_note(&self.w_note);
+            }
+            1 if !t.trim().is_empty() => reg::set_string("CountName", t.trim()),
+            2 => match widgets::parse_date(&t) {
+                Some(d) => reg::set_string("CountDate", &widgets::date_text(d)),
+                None => self.show(Act::Info { icon: widgets::IC_CAL, label: tr("Countdown", "Đếm ngược").into(), state: tr("Use dd/mm/yyyy", "Nhập dạng dd/mm/yyyy").into(), on: false }),
+            },
+            _ => {}
+        }
+    }
+
+    /// The pinned items for the closed island, and the load readings they need.
+    fn step_widgets(&mut self, info: &SysInfo) {
+        let p = &self.w_pins;
+        let load = [widgets::CPU, widgets::RAM, widgets::GPU, widgets::NET].iter().any(|i| p[*i] != widgets::OFF);
+        let tab = self.open && self.tab == panel::T_WIDGET;
+        if load || tab {
+            widgets::want(tab || p[widgets::GPU] != widgets::OFF);
+        }
+        // worked out twice a second at most: a frame only draws what is already there
+        if self.w_pinned_at.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        self.w_pinned_at = Instant::now();
+        let pinned = if p.iter().any(|m| *m != widgets::OFF) {
+            widgets::pins(p, (info.ymd.0, info.ymd.1, info.ymd.2), &self.w_cities, &self.w_note)
+        } else {
+            Vec::new()
+        };
+        if pinned != self.w_pinned {
+            self.w_pinned = pinned;
+            self.dirty = true;
+        }
+    }
+
+    /// The timer: seconds left and whether this is a focus round.
     fn timer_left(&self) -> Option<(u64, bool)> {
         self.timer.map(|(end, _, focus)| (end.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64, focus))
     }
 
-    /// Pomodoro button: start a 25 minute focus round, or stop the one running.
+    /// The timer button: start a focus round of the chosen length, or stop the one running.
     fn toggle_timer(&mut self) {
+        let len = Duration::from_secs(panel::FOCUS_MIN[self.timer_len.0.min(panel::FOCUS_MIN.len() - 1)] as u64 * 60);
         self.timer = match self.timer {
             Some(_) => None,
-            None => Some((Instant::now() + FOCUS, FOCUS, true)),
+            None => Some((Instant::now() + len, len, true)),
         };
     }
 
-    /// A focus round ends in a 5 minute break; the break ends the timer.
+    /// A focus round ends in the chosen break (or the timer just stops); the break ends the timer.
     fn step_timer(&mut self) {
         let Some((end, _, focus)) = self.timer else { return };
         if Instant::now() < end {
             return;
         }
-        if focus {
-            self.timer = Some((Instant::now() + BREAK, BREAK, false));
+        let rest = panel::BREAK_MIN[self.timer_len.1.min(panel::BREAK_MIN.len() - 1)];
+        if focus && rest == 0 {
+            self.timer = None;
+            self.show(Act::Info { icon: '\u{E916}', label: tr("Timer", "Hẹn giờ").into(), state: tr("Time's up", "Hết giờ").into(), on: true });
+        } else if focus {
+            let len = Duration::from_secs(rest as u64 * 60);
+            self.timer = Some((Instant::now() + len, len, false));
             self.show(Act::Info {
                 icon: '\u{E916}',
-                label: tr("Focus done", "Xong phiên tập trung").into(),
-                state: tr("5 min break", "Nghỉ 5 phút").into(),
+                label: tr("Time's up", "Hết giờ").into(),
+                state: format!("{} {rest} {}", tr("Break", "Nghỉ"), tr("min", "phút")),
                 on: true,
             });
         } else {
@@ -2596,12 +2801,19 @@ impl App {
             self.act = None;
             return Motion::Still;
         }
+        // a recording's tray card waits while the cursor is on it
+        let over = self.mouse.is_some_and(|m| self.contains(m, 0.0));
+        if let Some((Act::Clip { .. }, until)) = &mut self.act {
+            if over {
+                *until = (*until).max(Instant::now() + Duration::from_secs(2));
+            }
+        }
         if self.act.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
             self.act = None;
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
         // (waiting for a new hotkey on the settings page holds the keyboard too)
-        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
+        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
         if self.ask_focus && (!self.open || !typing_tab) {
             self.ask_blur();
         }
@@ -2655,6 +2867,10 @@ impl App {
                 duration: 0.0,
                 sampled: Instant::now(),
                 cover: Some(std::sync::Arc::new(cover)),
+                source: "Spotify".into(),
+                players: 2,
+                shuffle: Some(true),
+                repeat: Some(2),
             });
         }
         // the song hidden by the user: the island acts as if nothing played (media keys still work)
@@ -2709,6 +2925,7 @@ impl App {
         self.step_recording();
         self.step_timer();
         self.step_reminders(&info);
+        self.step_widgets(&info);
         // the ringing alarm also runs across the screen, over full-screen games and videos too
         let ring = match &self.act {
             Some((Act::Alarm { label, time }, _)) if self.ringing => Some((time.clone(), label.clone())),
@@ -2742,7 +2959,8 @@ impl App {
                 PILL_IDLE_W
             };
             let base = if self.ctrl_on { base.max(PILL_CTRL_W) } else { base };
-            (View::Pill, (base + DOT_W * dots as f32, PILL_H))
+            let pins_w = widgets::pins_width(&self.canvas, &self.w_pinned);
+            (View::Pill, (base + DOT_W * dots as f32 + pins_w, PILL_H))
         };
 
         // taskbar mode: the open panel floats above the taskbar
@@ -2858,7 +3076,7 @@ impl App {
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
             "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
-            format!("{eyes_key}|{}|{:?}|{:?}|{}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some())),
+            format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some()), self.w_pinned),
             self.w.pos,
             self.h.pos,
             self.lift.pos,
@@ -2875,7 +3093,7 @@ impl App {
             i18n::is_vi(),
         );
         if key != self.last_key || bars_moving || lyric_rolling || liquid_moving || self.dirty || periodic {
-            remote::now_playing(info.media.as_ref().map(|m| (m.title.as_str(), m.artist.as_str(), m.playing)));
+            remote::now_playing(info.media.as_ref().map(|m| (m.title.as_str(), m.artist.as_str(), m.playing, m.source.as_str(), m.players)));
             let t0 = Instant::now();
             self.render(&info);
             let t1 = Instant::now();
@@ -3086,9 +3304,10 @@ impl App {
             // rim in the album art's color that fades out into the outline at both ends
             if let Some((acc, edge, dir, r)) = liquid {
                 let (outer, base) = self.liquid.around(x, edge, w, r, dir);
-                // the see-through taskbar pill has no fill of its own: the wave stays dark there
-                let fill = if blend.is_some() && k == 0.0 { BLACK } else { body_col };
-                let img = bd.as_ref().map(|pm| (pm.as_ref(), bd_rect));
+                // the see-through taskbar pill has no fill of its own: the wave is left clear too, so the
+                // live taskbar shows through it and only the rim draws the wave (no dark band)
+                let fill = if blend.is_some() && k == 0.0 { None } else { Some(body_col) };
+                let img = bd.as_ref().filter(|_| fill.is_some()).map(|pm| (pm.as_ref(), bd_rect));
                 c.wave(&outer, &base, fill, img, acc, 0.8);
             }
             // the music effect (Settings → Music)
@@ -3120,7 +3339,7 @@ impl App {
                         .filter(|r| r.1 < 1.0);
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
                     let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal };
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal, pins: &self.w_pinned, pins_w: widgets::pins_width(&self.canvas, &self.w_pinned) };
                     if self.pull > 16.0 {
                         draw_pull_hint(&mut self.canvas, (x, y, w, h), a, self.pull, self.taskbar);
                     } else {
@@ -3163,6 +3382,8 @@ impl App {
                         slider: self.slider,
                         seek: self.seek_drag,
                         taskbar: self.taskbar,
+                        timer_len: self.timer_len,
+                        widgets: (self.tab == panel::T_WIDGET).then(|| self.widget_view(info)),
                         notif: (if !self.notif_on.load(Ordering::Relaxed) { 2 } else if self.notif_private { 1 } else { 0 }, self.notif_muted.len()),
                         settings: if self.tab == panel::T_SETTINGS {
                             (self.notif_on.load(Ordering::Relaxed), reg::autostart(), self.capture)
@@ -3241,6 +3462,17 @@ impl App {
                                 self.canvas.text(&label, bx + bw / 2.0, by + bh / 2.0, 13.0, 0.5, 0.5, if snooze { WHITE } else { BLACK }, a);
                                 hits.add(bx, by, bw, bh, Hit::AlarmBtn(snooze));
                             }
+                        }
+                        if let Act::Clip { .. } = act {
+                            // the whole card opens the video (or drags it out); the button shows it in its folder
+                            hits.add(x, r.1, w, h, Hit::ClipCard);
+                            let (bx, by, br) = clip_folder_btn(r);
+                            let lit = self.hovered() == Some(Hit::ClipFolder);
+                            self.canvas.circle(bx, by, br, WHITE, a * if lit { 0.24 } else { 0.12 });
+                            if !self.canvas.icon('\u{E838}', bx, by, br * 0.9, WHITE, a * if lit { 1.0 } else { 0.8 }) {
+                                self.canvas.circle(bx, by, 4.0, WHITE, a * 0.8);
+                            }
+                            hits.add(bx - br - 3.0, by - br - 3.0, 2.0 * br + 6.0, 2.0 * br + 6.0, Hit::ClipFolder);
                         }
                         if let Act::Notif { .. } = act {
                             // the bell with a slash: no more from this app (the rest of the card opens it)
@@ -3457,6 +3689,18 @@ impl App {
                 self.rec_prefs.region = on;
                 record::save(&self.rec_prefs);
             }
+            Setting::WCity(slot, i) => {
+                self.w_cities[slot.min(widgets::CLOCKS - 1)] = i.min(widgets::CITIES.len() - 1);
+                widgets::save_cities(&self.w_cities);
+            }
+            Setting::TimerFocus(i) => {
+                self.timer_len.0 = i;
+                reg::set_string("TimerFocus", &panel::FOCUS_MIN[i.min(panel::FOCUS_MIN.len() - 1)].to_string());
+            }
+            Setting::TimerBreak(i) => {
+                self.timer_len.1 = i;
+                reg::set_string("TimerBreak", &panel::BREAK_MIN[i.min(panel::BREAK_MIN.len() - 1)].to_string());
+            }
             Setting::RecFps(i) => {
                 self.rec_prefs.fps = i;
                 record::save(&self.rec_prefs);
@@ -3662,6 +3906,9 @@ struct PillOpts<'a> {
     accent: Option<Rgb>,
     /// Pomodoro: seconds left and whether it is a focus (not a break) round
     timer: Option<(u64, bool)>,
+    /// the Widget tab's pinned items, drawn at the right end, and how wide they are
+    pins: &'a [widgets::Pinned],
+    pins_w: f32,
     /// minimal notch: the idle eyes alone, no clock
     minimal: bool,
 }
@@ -3672,7 +3919,17 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
     let cy = y + h / 2.0;
     let dots = (info.mic as u8 + info.cam as u8) as f32;
     draw_dots(c, info, x + w - 16.0, cy, a);
-    let right = x + w - dots * DOT_W; // content area ends here
+    // the pinned widgets sit at the right end, before the mic / camera dots
+    let right = x + w - dots * DOT_W - o.pins_w; // content area ends here
+    widgets::draw_pins(c, o.pins, right, (y, h), a, hits);
+    // the cursor on a pinned item: its name and value in full where the clock or lyric was
+    if let Some(Hit::Pin(i)) = o.hover {
+        if let Some((_, tip)) = o.pins.get(i) {
+            let t = c.fit(tip, 12.5, right - x - 28.0);
+            c.text(&t, (x + right) / 2.0, cy, 12.5, 0.5, 0.5, WHITE, a);
+            return;
+        }
+    }
     // the clock, or the Pomodoro countdown while one runs
     let (clock, clock_col) = match o.timer {
         Some((left, focus)) => (mmss(left as f64), if focus { TIMER_FOCUS } else { GREEN }),
@@ -3881,6 +4138,33 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             let name = c.fit(label, 12.5, room);
             c.text(&name, x + 74.0, cy + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.65);
         }
+        Act::Clip { name, info, thumb, .. } => {
+            // the video's frame on the left with a play mark, what it is, the folder button on the right
+            let (tw, th) = CLIP_BOX;
+            let (tx, ty) = (x + 12.0, cy - th / 2.0);
+            match thumb {
+                Some(px) => c.image_wh(px, CLIP_PX.0, CLIP_PX.1, tx, ty, tw, th, 10.0, a),
+                None => {
+                    c.rrect(tx, ty, tw, th, 10.0, WHITE, a * 0.10);
+                    let _ = c.icon(IC_VIDEO, tx + tw / 2.0, cy, 20.0, WHITE, a * 0.45);
+                }
+            }
+            if thumb.is_some() {
+                c.circle(tx + tw / 2.0, cy, 14.0, BLACK, a * 0.45);
+                if !c.icon('\u{E768}', tx + tw / 2.0 + 1.0, cy, 13.0, WHITE, a) {
+                    c.circle(tx + tw / 2.0, cy, 4.0, WHITE, a);
+                }
+            }
+            let (fx, _, fr) = clip_folder_btn((x, y, w, h));
+            let lx = tx + tw + 14.0;
+            let room = fx - fr - 12.0 - lx;
+            c.circle(lx + 5.0, cy - 13.0, 4.0, GREEN, a);
+            c.text(tr("Recording saved", "Đã quay xong"), lx + 15.0, cy - 13.0, 14.0, 0.0, 0.5, WHITE, a);
+            let shown = c.fit(name, 12.0, room);
+            c.text(&shown, lx, cy + 6.0, 12.0, 0.0, 0.5, WHITE, a * 0.75);
+            let info = c.fit(info, 11.5, room);
+            c.text(&info, lx, cy + 23.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
+        }
         Act::Rec { secs } => {
             // red dot, "Recording", the time; a click stops it
             c.circle(x + 26.0, cy, 9.0, RED, a * 0.3);
@@ -4053,7 +4337,7 @@ fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32, a: f32, k:
             c.poly(&[p(8.0, -8.0), p(8.0, 8.0), p(-4.0, 0.0)], WHITE, a);
             c.rrect(x - 7.0 * k, y - 8.0 * k, 3.0 * k, 16.0 * k, k, WHITE, a);
         }
-        MediaCmd::Seek(_) => {}
+        _ => {}
     }
 }
 
@@ -4166,11 +4450,17 @@ fn frame_log(moving: bool) {
     });
 }
 
-/// The tab-bar order saved as "0,1,2,3,4"; anything that isn't every group once is the default.
+/// The tab-bar order saved as "0,1,2,3,4"; groups added since it was saved go at the end, and
+/// anything else that isn't every group once is the default.
 fn load_tab_order() -> [u8; panel::GROUPS] {
     let mut order: [u8; panel::GROUPS] = std::array::from_fn(|i| i as u8);
     if let Some(s) = reg::get_string("TabOrder") {
-        let v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        let mut v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).filter(|g| (*g as usize) < panel::GROUPS).collect();
+        for g in 0..panel::GROUPS as u8 {
+            if !v.contains(&g) {
+                v.push(g);
+            }
+        }
         let mut seen = v.clone();
         seen.sort();
         if seen == order {
@@ -4203,6 +4493,13 @@ fn snap(c: &Canvas) {
 
 /// Debug: with env ISLAND_DEMO=1, cycle through every activity (for testing / screenshots).
 fn spawn_demo() {
+    // Debug: env ISLAND_CLIP=<video> acts as if that recording just ended (its tray card)
+    if let Ok(p) = std::env::var("ISLAND_CLIP") {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            events::emit(Event::Recorded(Some(p)));
+        });
+    }
     if std::env::var("ISLAND_DEMO").is_err() {
         return;
     }
@@ -4609,6 +4906,15 @@ fn main() -> windows::core::Result<()> {
             lyr_k: 0.0,
             lyr_shifts: load_shifts(),
             timer: None,
+            timer_len: timer_lengths(),
+            w_pins: widgets::load_pins(),
+            w_cities: widgets::load_cities(),
+            w_note: widgets::load_note(),
+            w_edit: None,
+            w_text: String::new(),
+            w_pinned: Vec::new(),
+            w_pinned_at: Instant::now(),
+            w_page: 0,
             wheel_acc: 0,
             pulled: false,
             ask_text: String::new(),
@@ -4653,6 +4959,9 @@ fn main() -> windows::core::Result<()> {
                 a.open = true;
                 a.tab = it.next().unwrap_or(0).min(panel::TABS - 1);
                 a.settings_page = it.next().unwrap_or(0);
+                if a.tab == panel::T_WIDGET {
+                    a.w_page = a.settings_page as _; // the widget page (0 or 1)
+                }
                 a.menu = it.next().and_then(|m| m.checked_sub(1));
             }
             // Debug: env ISLAND_DEMO_CLIPS=1 fills the clipboard history with samples
@@ -4975,6 +5284,11 @@ fn count_dot(c: &mut Canvas, count: u32, x: f32, y: f32, a: f32) {
     c.text(&t, x, y, 10.0, 0.5, 0.5, WHITE, a);
 }
 
+/// The "show in folder" button on a recording's tray card: center and radius.
+fn clip_folder_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32) {
+    (x + w - 32.0, y + h / 2.0, 16.0)
+}
+
 /// The "mute this app" button on a notification card: center and radius.
 fn notif_mute_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32) {
     if h < 50.0 { (x + w - 22.0, y + h / 2.0, 11.0) } else { (x + w - 28.0, y + h / 2.0, 13.0) }
@@ -5026,4 +5340,13 @@ fn settings_file(save: bool) {
         let r = if save { reg::export_to(&path).map(|_| 0) } else { reg::import_from(&path) };
         events::emit(Event::SettingsFile(save, r.map_err(|e| e.to_string())));
     });
+}
+
+/// The timer's saved lengths as indexes into panel::FOCUS_MIN and BREAK_MIN (25 and 5 min at first).
+fn timer_lengths() -> (usize, usize) {
+    let pick = |key: &str, all: &[u32], first: u32| {
+        let m = reg::get_string(key).and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(first);
+        all.iter().position(|&v| v == m).or_else(|| all.iter().position(|&v| v == first)).unwrap_or(0)
+    };
+    (pick("TimerFocus", &panel::FOCUS_MIN, 25), pick("TimerBreak", &panel::BREAK_MIN, 5))
 }
