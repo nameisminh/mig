@@ -65,8 +65,52 @@ fn read(area: RECT) -> windows::core::Result<String> {
     let max = OcrEngine::MaxImageDimension().unwrap_or(2600) as i32;
     let k = if w * 2 <= max && h * 2 <= max && w * h <= 2_000_000 { 2 } else { 1 };
     let (w, h) = (w.min(max / k), h.min(max / k));
-    let mut px = unsafe { grab(area.left, area.top, w, h, k) }.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+    let px = unsafe { grab(area.left, area.top, w, h, k) }.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+    recognize(px, w * k, h * k)
+}
+
+/// Read the text in a copied picture (top-down straight RGBA) on a background thread; the
+/// answer comes as Event::TextFound like a screen area's.
+pub fn start_image(w: u32, h: u32, rgba: Vec<u8>) {
+    std::thread::spawn(move || {
+        let text = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let t = image_text(w, h, rgba);
+            CoUninitialize();
+            t
+        };
+        if let Err(e) = &text {
+            events::log(&format!("ocr: {e}"));
+        }
+        events::emit(Event::TextFound(text.ok()));
+    });
+}
+
+fn image_text(w: u32, h: u32, rgba: Vec<u8>) -> windows::core::Result<String> {
+    let max = OcrEngine::MaxImageDimension().unwrap_or(2600);
+    // small text reads better enlarged (twice, nearest), big pictures are cut to OCR's limit
+    let k = if w * 2 <= max && h * 2 <= max && w * h <= 2_000_000 { 2 } else { 1 };
+    let (tw, th) = ((w * k).min(max), (h * k).min(max));
+    let mut px = vec![0u8; (tw * th * 4) as usize];
+    for y in 0..th {
+        for x in 0..tw {
+            let s = (((y / k) * w + x / k) * 4) as usize;
+            let o = ((y * tw + x) * 4) as usize;
+            // straight RGBA over white, as BGRA
+            let a = rgba[s + 3] as u32;
+            for c in 0..3 {
+                px[o + 2 - c] = ((rgba[s + c] as u32 * a + 255 * (255 - a)) / 255) as u8;
+            }
+            px[o + 3] = 255;
+        }
+    }
+    recognize(px, tw as i32, th as i32)
+}
+
+/// The text in top-down BGRA pixels: Tesseract when it is bundled, else Windows' OCR.
+fn recognize(mut px: Vec<u8>, w: i32, h: i32) -> windows::core::Result<String> {
     clarify(&mut px);
+    let k = 1;
     // Debug: env ISLAND_OCR_DUMP=<file.bmp> saves the picture OCR gets
     if let Ok(p) = std::env::var("ISLAND_OCR_DUMP") {
         dump_bmp(&p, &px, w * k, h * k);
@@ -234,5 +278,20 @@ mod tests {
     #[test]
     fn plain_letters_drops_wrong_accents() {
         assert_eq!(super::plain_letters("Tåt cå · Video ngån · Mua såm · Đà"), "Tat ca · Video ngan · Mua sam · Đa");
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    /// OCR_IMG=<picture> cargo test --release reads_a_picture -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn reads_a_picture() {
+        let p = std::env::var("OCR_IMG").unwrap();
+        let (w, h, px) = crate::convert::load_rgba(&p).unwrap();
+        unsafe {
+            let _ = super::CoInitializeEx(None, super::COINIT_MULTITHREADED);
+        }
+        println!("text: {:?}", super::image_text(w, h, px));
     }
 }

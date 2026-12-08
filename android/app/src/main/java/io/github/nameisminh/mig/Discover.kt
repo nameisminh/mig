@@ -24,17 +24,30 @@ object Discover {
     private const val PORT = 8765
     private val PORTS = 8765..8768
 
-    /** Blocking. The saved address if it still answers, else the computer's new one, or null. */
+    /**
+     * Blocking. A way in that answers (see Pairing): the saved Wi-Fi address, the computer's new
+     * one (UDP), the relay (any network), and last the slow sweep of the Wi-Fi. Null if none.
+     * Save `Pairing.merge(saved, result)` after.
+     */
     fun find(ctx: Context, saved: String, checkSaved: Boolean = true): String? {
         val key = Pairing.key(saved) ?: return null
-        if (checkSaved && ping(Pairing.host(saved), key, 1500)) return saved
-        val hosts = udp(ctx)
-        hosts.firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(saved, it) }
-        return scan(ctx, key)?.let { Pairing.at(saved, it) }
+        val lan = Pairing.lan(saved)
+        if (lan != null) {
+            if (checkSaved && ping(Pairing.host(lan), key, 1500)) return lan
+            udp(ctx).firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(lan, it) }
+        }
+        Pairing.relay(saved)?.let { if (reachable(it, 8000)) return it }
+        if (lan == null) return null
+        return scan(ctx, key)?.let { Pairing.at(lan, it) }
     }
 
-    fun ping(host: String, key: String, timeout: Int): Boolean = runCatching {
-        val c = URL("http://$host/ping?k=$key").openConnection() as HttpURLConnection
+    fun ping(host: String, key: String, timeout: Int): Boolean = get("http://$host/ping?k=$key", timeout)
+
+    /** The relay passes /ping down to the computer: 200 only while it is online. */
+    fun reachable(base: String, timeout: Int): Boolean = get(Pairing.endpoint(base, "/ping"), timeout)
+
+    private fun get(url: String, timeout: Int): Boolean = runCatching {
+        val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeout
         c.readTimeout = timeout
         try { c.responseCode == 200 } finally { c.disconnect() }

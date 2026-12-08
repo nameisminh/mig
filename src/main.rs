@@ -24,9 +24,11 @@ mod net;
 mod notify;
 mod ocr;
 mod panel;
+mod peek;
 mod record;
 mod reg;
 mod remind;
+mod relay;
 mod remote;
 mod select;
 mod shelf;
@@ -338,6 +340,20 @@ struct App {
     meter: fx::Meter,             // the music's loudness and beats, for the effects
     fx_on: bool,                  // an effect is drawn this frame (a song plays)
     pick_rx: Option<Receiver<String>>,
+    sheet: Option<peek::Peek>,             // the preview sheet's content (None while a file is read)
+    peek_rx: Option<Receiver<peek::Peek>>, // ... a file being read on a worker thread
+    peek_src: Option<PeekSrc>,            // what is being looked at (the sheet is open while Some)
+    peek_scroll: f32,
+    peek_max: std::cell::Cell<f32>,       // how far the sheet can scroll (the panel measures it)
+    peek_stack: Vec<(peek::Peek, f32)>,   // sheets to go back to (an archive, copied files), with their scroll
+    peek_zoom: f32,                       // an image: 1 = fitted
+    peek_pan: (f32, f32),                 // ... the image point (0..1) at the middle
+    peek_geom: std::cell::Cell<[f32; 6]>, // ... where the panel drew it: x, y, w, h, fitted w, fitted h
+    peek_drag: Option<((f32, f32), (f32, f32), bool)>, // dragging it: press point, pan then, moved
+    peek_qr: Option<(Vec<bool>, usize)>, // the QR code of a clip, shown instead of its text
+    clip_query: String,                   // the clipboard search
+    clip_scroll: usize,                   // the first clipboard entry shown
+    clip_max: std::cell::Cell<usize>,     // ... how far it can go (the panel measures it)
     bd_sprite: (String, Option<(tiny_skia::Pixmap, i32, i32)>), // the background cut to the island's shape (and the shape it was cut for) // the picture picked for the background (the dialog runs on its own thread)
     liquid_dir: f32,              // ... which way it hangs (1 down, -1 up): a flip starts it flat
     accent: (String, Rgb),        // the glow color, from the playing track's album art
@@ -448,6 +464,10 @@ impl App {
         if self.open {
             self.hover_opened = false;
         }
+        if r.hit == Hit::PeekImage {
+            self.peek_drag = Some((m, self.peek_pan, false));
+            unsafe { SetCapture(self.hwnd) };
+        }
         if matches!(r.hit, Hit::TabChip(_) | Hit::CtrlChip(_)) {
             self.chip_drag = Some((r.hit, m.0, false));
             unsafe { SetCapture(self.hwnd) };
@@ -538,7 +558,7 @@ impl App {
                 self.field().pop();
             }
             0x0D => {
-                if self.label_edit {
+                if self.label_edit || self.tab == panel::T_CLIP {
                     self.ask_blur(); // saves the alarm's new name
                 } else if self.tab == panel::T_TODO {
                     self.todo_submit()
@@ -585,8 +605,143 @@ impl App {
         }
     }
 
+    /// The preview sheet goes away.
+    fn close_peek(&mut self) {
+        self.sheet = None;
+        self.peek_rx = None;
+        self.peek_src = None;
+        self.peek_scroll = 0.0;
+        self.peek_stack.clear();
+        self.peek_qr = None;
+        self.peek_zoom = 1.0;
+        self.peek_drag = None;
+        self.dirty = true;
+    }
+
+    /// The quick changes offered for the clip in the sheet (none once a file from it is open).
+    fn peek_tools(&self) -> Vec<u8> {
+        use panel::*;
+        let Some(PeekSrc::Clip(it)) = &self.peek_src else { return Vec::new() };
+        if !self.peek_stack.is_empty() || it.files {
+            return Vec::new();
+        }
+        if it.image.is_some() {
+            return vec![TOOL_OCR];
+        }
+        let t = &it.text;
+        let mut v = Vec::new();
+        if !it.rich.is_empty() {
+            v.push(TOOL_PLAIN);
+        }
+        if t.chars().any(char::is_lowercase) {
+            v.push(TOOL_UPPER);
+        }
+        if t.chars().any(char::is_uppercase) {
+            v.push(TOOL_LOWER);
+        }
+        if t.chars().any(|c| !c.is_ascii() && c.is_alphabetic()) {
+            v.push(TOOL_NO_ACCENTS);
+        }
+        if t.trim().lines().count() > 1 {
+            v.push(TOOL_JOIN);
+        }
+        if t.len() <= 1500 {
+            v.push(TOOL_QR);
+        }
+        v
+    }
+
+    /// Do a quick change: the new text goes on the clipboard as plain text, or the QR shows,
+    /// or the picture's text is read.
+    fn peek_tool(&mut self, t: u8) {
+        use panel::*;
+        let Some(PeekSrc::Clip(it)) = self.peek_src.clone() else { return };
+        if t == TOOL_QR {
+            self.peek_qr = if self.peek_qr.is_some() { None } else { Some(remote::qr(it.text.trim())) };
+            return;
+        }
+        if t == TOOL_OCR {
+            if let Some((w, h, px)) = it.image.as_ref().and_then(|img| clip::dib_rgba(&img.dib)) {
+                ocr::start_image(w, h, px);
+                self.show(Act::Info { icon: '\u{E8C8}', label: tr("Copy text", "Copy chữ").into(), state: tr("Reading…", "Đang đọc chữ…").into(), on: true });
+            }
+            self.close_peek();
+            self.open = false;
+            return;
+        }
+        let text = match t {
+            TOOL_UPPER => it.text.to_uppercase(),
+            TOOL_LOWER => it.text.to_lowercase(),
+            TOOL_NO_ACCENTS => no_accents(&it.text),
+            TOOL_JOIN => join_lines(&it.text),
+            _ => it.text.clone(),
+        };
+        if clip::write_text(self.hwnd, &text) {
+            let first: String = text.lines().next().unwrap_or_default().chars().take(40).collect();
+            self.show(Act::Info { icon: '\u{E8C8}', label: tr("Copied", "Đã copy").into(), state: first, on: true });
+        }
+        self.close_peek();
+        self.open = false;
+    }
+
+    /// Open a sheet on top of the one shown (Back returns to it).
+    fn peek_push(&mut self, rx: Receiver<peek::Peek>) {
+        if let Some(cur) = self.sheet.take() {
+            self.peek_stack.push((cur, self.peek_scroll));
+        }
+        self.peek_rx = Some(rx);
+        self.peek_scroll = 0.0;
+        self.peek_zoom = 1.0;
+        self.peek_pan = (0.5, 0.5);
+    }
+
+    /// Zoom the image in the sheet by `k` keeping the point under `m` where it is.
+    fn peek_zoom_at(&mut self, k: f32, m: (f32, f32)) {
+        let [bx, by, bw, bh, dw0, dh0] = self.peek_geom.get();
+        if dw0 <= 0.0 {
+            return;
+        }
+        let z0 = self.peek_zoom;
+        let z1 = (z0 * k).clamp(1.0, 8.0);
+        let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
+        // the image point under the pointer stays under it
+        let u = self.peek_pan.0 + (m.0 - cx) / (dw0 * z0);
+        let v = self.peek_pan.1 + (m.1 - cy) / (dh0 * z0);
+        self.peek_zoom = z1;
+        self.peek_pan = (u - (m.0 - cx) / (dw0 * z1), v - (m.1 - cy) / (dh0 * z1));
+        self.peek_clamp_pan();
+        self.dirty = true;
+    }
+
+    /// Keep the zoomed image covering the body (centered on a side that fits).
+    fn peek_clamp_pan(&mut self) {
+        let [_, _, bw, bh, dw0, dh0] = self.peek_geom.get();
+        let (dw, dh) = (dw0 * self.peek_zoom, dh0 * self.peek_zoom);
+        let fit = |p: f32, d: f32, b: f32| if d <= b { 0.5 } else { p.clamp(b / 2.0 / d, 1.0 - b / 2.0 / d) };
+        self.peek_pan = (fit(self.peek_pan.0, dw, bw), fit(self.peek_pan.1, dh, bh));
+    }
+
     /// Wheel over the closed island: volume; with Shift: previous / next track.
+    /// Over the preview sheet: scroll it (three lines a notch).
     fn on_wheel(&mut self, delta: i16) {
+        if self.open && self.peek_src.is_none() && self.tab == panel::T_CLIP {
+            let up = delta > 0;
+            self.clip_scroll = if up { self.clip_scroll.saturating_sub(1) } else { (self.clip_scroll + 1).min(self.clip_max.get()) };
+            self.dirty = true;
+            return;
+        }
+        if self.open && self.peek_src.is_some() {
+            if matches!(self.sheet.as_ref().map(|p| &p.body), Some(peek::Body::Image(_))) {
+                let [bx, by, bw, bh, _, _] = self.peek_geom.get();
+                if let Some(m) = self.mouse.filter(|m| m.0 >= bx && m.0 < bx + bw && m.1 >= by && m.1 < by + bh) {
+                    self.peek_zoom_at(1.25f32.powf(delta as f32 / 120.0), m);
+                    return;
+                }
+            }
+            self.peek_scroll = (self.peek_scroll - delta as f32 / 120.0 * 51.0).clamp(0.0, self.peek_max.get());
+            self.dirty = true;
+            return;
+        }
         if self.open || !self.cursor_over(2.0) {
             return;
         }
@@ -638,6 +793,16 @@ impl App {
         }
         if self.dragging.is_some() {
             self.slide(m);
+            return;
+        }
+        if let Some((m0, p0, moved)) = self.peek_drag {
+            let [_, _, _, _, dw0, dh0] = self.peek_geom.get();
+            if !moved && (m.0 - m0.0).abs() + (m.1 - m0.1).abs() < 4.0 || dw0 <= 0.0 {
+                return;
+            }
+            self.peek_drag = Some((m0, p0, true));
+            self.peek_pan = (p0.0 - (m.0 - m0.0) / (dw0 * self.peek_zoom), p0.1 - (m.1 - m0.1) / (dh0 * self.peek_zoom));
+            self.peek_clamp_pan();
             return;
         }
         // dragging a chip in settings (tab bar or Controls buttons): it swaps places with the
@@ -713,6 +878,23 @@ impl App {
                     keys::save_control_hidden(self.ctrl_hidden);
                 }
                 _ => {}
+            }
+            self.press = None;
+            self.dirty = true;
+            return;
+        }
+        if let Some((m0, _, moved)) = self.peek_drag.take() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            // a click on the image: zoom in there, or back to fitted
+            if !moved {
+                if self.peek_zoom > 1.01 {
+                    self.peek_zoom = 1.0;
+                    self.peek_pan = (0.5, 0.5);
+                } else {
+                    self.peek_zoom_at(2.5, m0);
+                }
             }
             self.press = None;
             self.dirty = true;
@@ -917,6 +1099,92 @@ impl App {
                 }
             }
             Hit::ClipClear => self.clips.retain(|c| c.pinned),
+            Hit::ClipSearch => self.ask_focus_on(),
+            Hit::PeekTool(t) => self.peek_tool(t),
+            Hit::ClipView(i) => {
+                if let Some(it) = self.clips.get(i).cloned() {
+                    self.sheet = Some(peek::clip(&it));
+                    self.peek_rx = None;
+                    self.peek_src = Some(PeekSrc::Clip(it));
+                    self.peek_scroll = 0.0;
+                }
+            }
+            Hit::ShelfView(id) => {
+                if let Some(it) = shelf::get(id) {
+                    self.sheet = None;
+                    self.peek_rx = Some(peek::file(it.path.clone(), it.name));
+                    self.peek_src = Some(PeekSrc::File(it.path));
+                    self.peek_scroll = 0.0;
+                }
+            }
+            Hit::PeekClose | Hit::PeekX => self.close_peek(),
+            Hit::PeekBack => {
+                if let Some((p, scroll)) = self.peek_stack.pop() {
+                    self.sheet = Some(p);
+                    self.peek_rx = None;
+                    self.peek_scroll = scroll;
+                    self.peek_zoom = 1.0;
+                }
+            }
+            Hit::PeekImage => {}
+            Hit::PeekEntry(k) => {
+                let next = match self.sheet.as_ref().map(|p| &p.body) {
+                    Some(peek::Body::Files { list, archive, .. }) => list.get(k).map(|e| (e.name.clone(), e.dir, e.path.clone(), archive.clone())),
+                    _ => None,
+                };
+                match next {
+                    // a folder on disk opens in Explorer
+                    Some((_, true, Some(path), _)) => {
+                        controls::open_url(&path);
+                        self.close_peek();
+                        self.open = false;
+                    }
+                    Some((name, false, Some(path), _)) => {
+                        let leaf = name.rsplit(['/', '\\']).next().unwrap_or(&name).to_string();
+                        self.peek_push(peek::file(path, leaf));
+                    }
+                    Some((name, false, None, Some(archive))) => self.peek_push(peek::entry(archive, name)),
+                    _ => {}
+                }
+            }
+            Hit::PeekLink => {
+                if let Some((_, url)) = self.sheet.as_ref().and_then(|p| p.link.clone()) {
+                    controls::open_url(&url);
+                    self.close_peek();
+                    self.open = false;
+                }
+            }
+            // a file opened from a list (or a shelf file): open what the sheet shows
+            Hit::PeekAct if !self.peek_stack.is_empty() || matches!(self.peek_src, Some(PeekSrc::File(_))) => {
+                if let Some(path) = self.sheet.as_ref().and_then(|p| p.path.clone()) {
+                    self.close_peek();
+                    controls::open_url(&path);
+                    self.open = false;
+                }
+            }
+            Hit::PeekAct => match self.peek_src.take() {
+                Some(PeekSrc::Clip(it)) => {
+                    self.close_peek();
+                    // the list may have moved since: find the same item again
+                    if let Some(i) = self.clips.iter().position(|c| c.same(&it)) {
+                        if self.copy_clip(i) {
+                            self.show(Act::Info {
+                                icon: '\u{E8C8}',
+                                label: tr("Copied", "Đã copy").into(),
+                                state: tr("Ready to paste", "Sẵn sàng dán").into(),
+                                on: true,
+                            });
+                            self.open = false;
+                        }
+                    }
+                }
+                Some(PeekSrc::File(path)) => {
+                    self.close_peek();
+                    controls::open_url(&path);
+                    self.open = false;
+                }
+                None => {}
+            },
             Hit::Shelf(_) => {}
             Hit::ShelfDel(id) => shelf::remove(id),
             Hit::ShelfPhone(id) => {
@@ -963,24 +1231,19 @@ impl App {
                 }
             }
             Hit::PhoneKey => remote::new_key(),
+            Hit::PhoneRelay => self.toggle_relay(),
             Hit::Volume | Hit::Bright | Hit::Seek => {}
         }
     }
 
-    /// Something new on the clipboard: text, or else an image, goes to the top of the history.
+    /// Something new on the clipboard: files, text (with its formatting), or an image goes to
+    /// the top of the history.
     fn on_clipboard(&mut self) {
-        let item = match clip::read_text(self.hwnd) {
-            Some(text) => {
-                if text.trim().is_empty() || text.len() > 200_000 {
-                    return;
-                }
-                clip::Item::text(text)
-            }
-            None => match clip::read_image(self.hwnd) {
-                Some(img) => clip::Item { text: String::new(), image: Some(std::sync::Arc::new(img)), pinned: false },
-                None => return,
-            },
-        };
+        let Some(item) = clip::read(self.hwnd) else { return };
+        // the phone page shows the computer's clipboard, ready to copy there
+        if item.image.is_none() && !item.files {
+            remote::clip_changed(&item.text);
+        }
         // a pinned copy stays where it is
         if self.clips.iter().any(|c| c.pinned && c.same(&item)) {
             return;
@@ -1002,13 +1265,37 @@ impl App {
         self.dirty = true;
     }
 
+    /// The phone remote over the internet: the first press takes the relay's address from the
+    /// clipboard (copied after deploying relay/), later presses switch it off and on.
+    fn toggle_relay(&mut self) {
+        let info = |s: &str, on: bool| Act::Info { icon: '\u{E774}', label: tr("Over the internet", "Qua internet").into(), state: s.into(), on };
+        if relay::url().is_none() {
+            let copied = clip::read_text(self.hwnd).unwrap_or_default();
+            let copied = copied.trim();
+            if relay::valid(copied) {
+                relay::set_url(Some(copied));
+                relay::set_on(true);
+                remote::refresh();
+                self.show(info(tr("Connecting to the relay…", "Đang nối relay…"), true));
+            } else {
+                self.show(info(tr("Copy the Worker address first (https://….workers.dev)", "Copy địa chỉ Worker trước (https://….workers.dev)"), false));
+            }
+        } else if relay::enabled() {
+            relay::set_on(false);
+            relay::stop();
+            remote::refresh();
+            self.show(info(tr("Off · same Wi-Fi only", "Đã tắt · chỉ chung Wi-Fi"), false));
+        } else {
+            relay::set_on(true);
+            remote::refresh();
+            self.show(info(tr("Connecting to the relay…", "Đang nối relay…"), true));
+        }
+    }
+
     /// Put history item `i` back on the clipboard.
     fn copy_clip(&mut self, i: usize) -> bool {
         let Some(item) = self.clips.get(i) else { return false };
-        match &item.image {
-            Some(img) => clip::write_dib(self.hwnd, &img.dib),
-            None => clip::write_text(self.hwnd, &item.text),
-        }
+        clip::write_item(self.hwnd, item)
     }
 
     /// Pin or unpin history item `i`; pins stay on top and are saved (text only).
@@ -1351,6 +1638,9 @@ impl App {
     fn field(&mut self) -> &mut String {
         if self.label_edit {
             &mut self.alarm_text
+        } else if self.tab == panel::T_CLIP {
+            self.clip_scroll = 0;
+            &mut self.clip_query
         } else if self.tab == panel::T_TODO {
             &mut self.todo_text
         } else {
@@ -2157,7 +2447,7 @@ impl App {
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
         // (waiting for a new hotkey on the settings page holds the keyboard too)
-        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
+        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
         if self.ask_focus && (!self.open || !typing_tab) {
             self.ask_blur();
         }
@@ -2177,6 +2467,14 @@ impl App {
         }
         self.was_down = down;
 
+        // a shelf file read for the preview sheet
+        if let Some(p) = self.peek_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.peek_rx = None;
+            self.sheet = Some(p);
+            self.peek_zoom = 1.0;
+            self.peek_pan = (0.5, 0.5);
+            self.dirty = true;
+        }
         // the background picture picked in the file dialog
         if let Some(path) = self.pick_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pick_rx = None;
@@ -2438,6 +2736,11 @@ impl App {
         // the converter lives in the open panel; folding the panel drops it
         if !self.open {
             self.conv = None;
+            if self.peek_src.is_some() {
+                self.sheet = None;
+                self.peek_rx = None;
+                self.peek_src = None;
+            }
         }
         let (x, y, w, h) = self.shape();
         let a = smoothstep(0.0, 1.0, self.content_a);
@@ -2648,10 +2951,27 @@ impl App {
                 View::Call | View::Square => {
                     let audio = audio::state();
                     let accent = music_acc;
+                    let tools = self.peek_tools();
                     let ctx = panel::Ctx {
                         accent,
                         music_hidden: self.music_masked,
                         liquid: self.liquid_pref,
+                        peek: self.peek_src.as_ref().map(|src| panel::PeekView {
+                            peek: self.sheet.as_ref(),
+                            scroll: self.peek_scroll,
+                            max: &self.peek_max,
+                            action: match src {
+                                PeekSrc::Clip(_) if self.peek_stack.is_empty() => tr("Copy", "Copy"),
+                                _ if self.sheet.as_ref().is_some_and(|p| p.path.is_some()) => tr("Open", "Mở file"),
+                                _ => "",
+                            },
+                            back: !self.peek_stack.is_empty(),
+                            zoom: self.peek_zoom,
+                            pan: self.peek_pan,
+                            geom: &self.peek_geom,
+                            tools: &tools,
+                            qr: self.peek_qr.as_ref(),
+                        }),
                         music: self.music.clone(),
                         info,
                         tab: self.tab,
@@ -2682,6 +3002,8 @@ impl App {
                         bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                         dark: self.dark,
                         clips: &self.clips,
+                        clip_find: (&self.clip_query, self.ask_focus && self.tab == panel::T_CLIP, self.clip_scroll),
+                        clip_max: &self.clip_max,
                         conv: self.conv.as_ref().map(|(src, opts)| panel::ConvView {
                             label: match src {
                                 ConvSrc::Files(f) if f.len() == 1 => std::path::Path::new(&f[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -3947,6 +4269,20 @@ fn main() -> windows::core::Result<()> {
             meter: fx::Meter::default(),
             fx_on: false,
             pick_rx: None,
+            sheet: None,
+            peek_rx: None,
+            peek_src: None,
+            peek_scroll: 0.0,
+            peek_max: std::cell::Cell::new(0.0),
+            peek_stack: Vec::new(),
+            peek_zoom: 1.0,
+            peek_pan: (0.5, 0.5),
+            peek_geom: std::cell::Cell::new([0.0; 6]),
+            peek_drag: None,
+            peek_qr: None,
+            clip_query: String::new(),
+            clip_scroll: 0,
+            clip_max: std::cell::Cell::new(0),
             bd_sprite: (String::new(), None),
             accent: (String::new(), ACCENT),
             pill_side: None,
@@ -4010,6 +4346,54 @@ fn main() -> windows::core::Result<()> {
                 a.tab = it.next().unwrap_or(0).min(panel::TABS - 1);
                 a.settings_page = it.next().unwrap_or(0);
                 a.menu = it.next().and_then(|m| m.checked_sub(1));
+            }
+            // Debug: env ISLAND_DEMO_CLIPS=1 fills the clipboard history with samples
+            if std::env::var("ISLAND_DEMO_CLIPS").is_ok() {
+                let samples = [
+                    "Tiếng Việt có dấu đầy đủ",
+                    "https://github.com/nameisminh/mig",
+                    "#FF5733",
+                    "Hello World from mig",
+                    "ai@example.com",
+                    "0912 345 678",
+                    "fn main() {\n    println!(\"hi\");\n}",
+                    "Dòng một bị ngắt\ngiữa câu khi copy từ PDF\nnày",
+                    "Cuộc họp lúc 3 giờ chiều",
+                    "rgb(40, 200, 120)",
+                    "Mật khẩu wifi nhà",
+                    "Một ghi chú nữa",
+                ];
+                for s in samples.iter().rev() {
+                    a.clips.insert(0, clip::Item::text(s.to_string()));
+                }
+            }
+            // Debug: env ISLAND_PEEK=<clip index | file path>[|<scroll px>] opens the preview sheet
+            if let Ok(v) = std::env::var("ISLAND_PEEK") {
+                let (what, scroll) = v.split_once('|').unwrap_or((&v, "0"));
+                // "shelf:a;b": only put these files on the shelf
+                if let Some(fs) = what.strip_prefix("shelf:") {
+                    fs.split(';').for_each(|f| shelf::add(f.to_string()));
+                } else {
+                match what.strip_prefix("clip:") {
+                    // a clip with the text of this file
+                    Some(f) => {
+                        // "clip:files:a;b" copies those files
+                        let it = match f.strip_prefix("files:") {
+                            Some(fs) => clip::Item::files(&fs.split(';').map(str::to_string).collect::<Vec<_>>()),
+                            None => clip::Item::text(std::fs::read_to_string(f).unwrap_or_default()),
+                        };
+                        a.sheet = Some(peek::clip(&it));
+                        a.clips.insert(0, it.clone());
+                        a.peek_src = Some(PeekSrc::Clip(it));
+                    }
+                    None => {
+                        let name = what.rsplit(['/', '\\']).next().unwrap_or(what).to_string();
+                        a.peek_rx = Some(peek::file(what.to_string(), name));
+                        a.peek_src = Some(PeekSrc::File(what.to_string()));
+                    }
+                }
+                }
+                a.peek_scroll = scroll.parse().unwrap_or(0.0);
             }
             // Debug: env ISLAND_REC=<seconds>[,x,y,w,h] records that long right away (for testing)
             // Debug: env ISLAND_OCR=x,y,w,h copies the text in that screen area right away
@@ -4098,6 +4482,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quick_text_fixes() {
+        assert_eq!(no_accents("Tiếng Việt đẹp ĐÂU"), "Tieng Viet dep DAU");
+        assert_eq!(join_lines("dòng một\nnối tiếp\n\nđoạn hai"), "dòng một nối tiếp\n\nđoạn hai");
+    }
+
+    #[test]
     fn see_through_taskbar() {
         let solid = vec![[32u8, 32, 36]; 400];
         let desk: Vec<Rgb> = (0..400).map(|i| [(i / 4) as u8, 20, 90]).collect();
@@ -4160,6 +4550,58 @@ fn paint_backdrop(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap
             c.fill_pixmap(Some(shape.clone()), pm, rect, 1.0);
         }
     }
+}
+
+/// Vietnamese (and other Latin) accents taken off, case kept: "Tiếng Việt" → "Tieng Viet".
+fn no_accents(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii() {
+                return c;
+            }
+            let low: String = c.to_lowercase().collect();
+            let base = panel::fold(&low).chars().next().unwrap_or(c);
+            if base.is_ascii() && c.is_uppercase() { base.to_ascii_uppercase() } else if base.is_ascii() { base } else { c }
+        })
+        .collect()
+}
+
+/// Lines broken in the middle of sentences (text copied from a PDF) joined back: each paragraph
+/// (lines between blank ones) becomes one line, "-" at a line's end joins the word.
+fn join_lines(s: &str) -> String {
+    let mut out = String::new();
+    let mut para = String::new();
+    let flush = |para: &mut String, out: &mut String| {
+        if !para.is_empty() {
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(para.trim());
+            para.clear();
+        }
+    };
+    for l in s.lines() {
+        let l = l.trim();
+        if l.is_empty() {
+            flush(&mut para, &mut out);
+            continue;
+        }
+        if para.ends_with('-') && !para.ends_with(" -") {
+            para.pop();
+        } else if !para.is_empty() {
+            para.push(' ');
+        }
+        para.push_str(l);
+    }
+    flush(&mut para, &mut out);
+    out
+}
+
+/// What the preview sheet is showing: a clip (Copy puts it back) or a shelf file (Open).
+#[derive(Clone)]
+enum PeekSrc {
+    Clip(clip::Item),
+    File(String),
 }
 
 /// Ask for a picture (Settings → Music → background). The dialog runs on its own thread so

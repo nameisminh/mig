@@ -7,7 +7,7 @@
     <string name="step1">Trên máy tính, mở island và vào tab Điện thoại</string>
     <string name="step2">Bấm Bật: mã QR sẽ hiện ra</string>
     <string name="step3">Quét mã ở đây một lần, mig sẽ nhớ máy</string>
-    <string name="same_wifi">Điện thoại và máy tính phải chung mạng Wi-Fi</string>
+    <string name="same_wifi">Chung Wi-Fi, hoặc mạng bất kỳ khi island bật “dùng internet”</string>
     <string name="scan">Quét mã QR</string>
     <string name="scan_prompt">Hướng camera vào mã QR trên island</string>
     <string name="enter_addr">Nhập địa chỉ bằng tay</string>
@@ -18,7 +18,7 @@
     <string name="key_changed">Máy tính đã đổi mã. Hãy quét lại mã QR.</string>
 
     <string name="cant_reach">Không tới được máy tính</string>
-    <string name="cant_reach_hint">Remote điện thoại trên island đã bật chưa, và điện thoại có chung Wi-Fi với máy không?</string>
+    <string name="cant_reach_hint">Remote điện thoại trên island đã bật chưa? Khác Wi-Fi thì bật “dùng internet” trên island rồi quét lại.</string>
     <string name="retry">Thử lại</string>
     <string name="rescan">Quét lại</string>
 
@@ -37,6 +37,7 @@
     <string name="finding">Đang tìm máy tính…</string>
     <string name="finding_hint">Máy tính có thể vừa đổi địa chỉ trong Wi-Fi, mig đang tìm lại.</string>
     <string name="found_again">Đã tìm lại máy tính (%1$s)</string>
+    <string name="via_internet">Đã kết nối qua internet</string>
     <string name="copy_title">Chép vào máy tính</string>
     <string name="copied">Đã chép vào clipboard máy ✓</string>
     <string name="waiting_ok">Chờ máy tính bấm Nhận…</string>

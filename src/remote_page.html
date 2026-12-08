@@ -81,6 +81,10 @@ a.f .dl{color:var(--acc);font-size:18px}
 #app{background:linear-gradient(135deg,#1d3b8f,#0a84ff);border:0}
 #app .ico{background:rgba(255,255,255,.18)}
 #app small{color:rgba(255,255,255,.75)}
+/* the computer clipboard */
+.cb{padding:12px 14px 14px}.cbh{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:rgba(255,255,255,.4)}
+.chip{padding:7px 14px;border-radius:999px;background:var(--acc);font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;transition:transform .12s}.chip:active{transform:scale(.93)}
+.cbt{margin-top:8px;font-size:14px;max-height:6.6em;overflow:hidden;white-space:pre-wrap;word-break:break-word;color:rgba(255,255,255,.88);-webkit-user-select:text;user-select:text}
 </style></head><body>
 <header>
  <div class="brand"><div class="logo"><i></i><i></i></div>mig</div>
@@ -99,6 +103,8 @@ a.f .dl{color:var(--acc);font-size:18px}
  <button class="round ghost" id="clip" aria-label="copy to computer"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2"/></svg></button>
  <button class="round" id="send" aria-label="send"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button>
 </div>
+
+<div class="card cb" id="cb" style="display:none"><div class="cbh"><span data-t="pcc"></span><button class="chip" id="cbc" data-t="cpy"></button></div><div class="cbt" id="cbt"></div></div>
 
 <div class="keys">
  <button class="key" data-k="back">⌫</button><button class="key" data-k="enter">⏎</button><button class="key" data-k="esc"><small>Esc</small></button><button class="key" data-k="tab"><small>Tab</small></button><button class="key" data-k="alttab"><small>Alt⇥</small></button>
@@ -132,15 +138,29 @@ a.f .dl{color:var(--acc);font-size:18px}
 <div id="files"></div>
 
 <script>
-const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer"},
-vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này"}}["{{LANG}}"];
+const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",net:"via internet",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer",pcc:"Computer clipboard",cpy:"Copy",cpd:"Copied to the phone ✓",weak:"Weak network, retrying…"},
+vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",net:"qua internet",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này",pcc:"Clipboard máy tính",cpy:"Chép",cpd:"Đã chép vào điện thoại ✓",weak:"Mạng yếu, đang thử lại…"}}["{{LANG}}"];
 const K=new URLSearchParams(location.search).get("k");const $=id=>document.getElementById(id);
+// "" on the Wi-Fi, "/r/<room>" through the relay: every address below is relative to it
+const B=location.pathname.replace(/\/[^/]*$/,""),NET=location.protocol=="https:";
+const U=(p,q="")=>`${B}${p}?k=${K}${q}`;
 document.querySelectorAll("[data-t]").forEach(e=>e.textContent=L[e.dataset.t]);$("tx").placeholder=L.ph;
 // inside the mig app: a chip to scan another computer's QR code
 if(window.MigApp){const r=$("rs");r.style.display="flex";r.onclick=()=>{buzz();MigApp.rescan()}}
 const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(8)}catch(e){}};
 const st=$("st"),stt=st.querySelector("span");stt.textContent=L.off;
-let ws;function conn(){ws=new WebSocket(`ws://${location.host}/ws?k=${K}`);ws.onopen=()=>{st.className="st on";stt.textContent=L.on};ws.onclose=()=>{st.className="st";stt.textContent=L.off;setTimeout(conn,1500)};ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.t=="file")incoming(m)}catch(x){}}}conn();
+// the live connection: reconnects with a growing pause, and a "ping" every 15 s finds a dead
+// line (no answer in 40 s) that the phone would otherwise think is still open
+let ws,rx=0,wait=800,live=false;
+function conn(){
+ try{ws=new WebSocket(`${NET?"wss":"ws"}://${location.host}${U("/ws")}`)}catch(e){return setTimeout(conn,wait)}
+ ws.onopen=()=>{live=true;wait=800;rx=Date.now();st.className="st on";stt.textContent=NET?`${L.on} · ${L.net}`:L.on;
+  ws.send(JSON.stringify({t:"clipsub",on:localStorage.migClip!="0"}))};
+ ws.onclose=()=>{live=false;st.className="st";stt.textContent=L.off;setTimeout(conn,wait);wait=Math.min(wait*1.7,10000)};
+ ws.onmessage=e=>{rx=Date.now();if(e.data=="pong")return;try{const m=JSON.parse(e.data);if(m.t=="file")incoming(m);else if(m.t=="clip")clip(m.s)}catch(x){}}}
+conn();
+setInterval(()=>{if(!ws||ws.readyState!=1)return;if(Date.now()-rx>40000){ws.close();return}try{ws.send("ping")}catch(e){}},15000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&ws&&ws.readyState==1&&Date.now()-rx>20000)ws.close()});
 const S=o=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))};
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{buzz();S({t:"key",k:b.dataset.k})});
 document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{buzz();S({t:"click",b:+b.dataset.c})});
@@ -149,13 +169,25 @@ $("send").onclick=()=>{buzz();sendText()};
 $("clip").onclick=()=>{const v=$("tx").value;if(v){buzz();S({t:"clip",s:v});$("tx").value="";toast(L.cp)}};
 const toast=t=>{const e=$("toast");e.textContent=t;e.className="toast show";clearTimeout(toast.h);toast.h=setTimeout(()=>e.className="toast",2200)};
 $("tx").onkeydown=e=>{if(e.key=="Enter"){sendText();S({t:"key",k:"enter"})}};
-// touchpad: a glow follows the finger
-const pad=$("pad"),dot=$("dot");let pts=new Map(),moved=0,t0=0,acc=[0,0],sacc=0;
+// the computer's clipboard, ready to copy on the phone
+let cliptext="";
+function clip(s){cliptext=s||"";$("cb").style.display=cliptext?"block":"none";$("cbt").textContent=cliptext.length>600?cliptext.slice(0,600)+"…":cliptext}
+async function copyPhone(s){
+ if(window.MigApp&&MigApp.copy){MigApp.copy(s);return true}
+ try{await navigator.clipboard.writeText(s);return true}catch(e){}
+ const t=document.createElement("textarea");t.value=s;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();
+ let ok=false;try{ok=document.execCommand("copy")}catch(e){}t.remove();return ok}
+$("cbc").onclick=async()=>{buzz();if(await copyPhone(cliptext))toast(L.cpd)};
+// touchpad: a glow follows the finger; moves go out at most ~40 times a second, added up,
+// so a slow line gets fewer, bigger moves instead of a queue that lags behind the finger
+const pad=$("pad"),dot=$("dot");let pts=new Map(),moved=0,t0=0,acc=[0,0],sacc=0,out=[0,0],flushAt=0;
 const glow=(e,on)=>{const r=pad.getBoundingClientRect();dot.style.left=(e.clientX-r.left)+"px";dot.style.top=(e.clientY-r.top)+"px";dot.style.opacity=on?1:0};
+function flush(){flushAt=0;if(out[0]||out[1]){if(ws&&ws.readyState==1&&ws.bufferedAmount<4096)S({t:"move",x:out[0],y:out[1]});out=[0,0]}}
 pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);glow(e,1);if(pts.size==1){moved=0;t0=Date.now()}};
 pad.onpointermove=e=>{const p=pts.get(e.pointerId);if(!p)return;glow(e,1);const dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
  if(pts.size>=2){sacc+=dy;if(Math.abs(sacc)>=4){S({t:"scroll",y:Math.round(sacc*-6)});sacc=0}return}
- const sp=Math.hypot(dx,dy),g=sp>12?2.6:sp>5?1.9:1.3;acc[0]+=dx*g;acc[1]+=dy*g;const mx=Math.trunc(acc[0]),my=Math.trunc(acc[1]);if(mx||my){S({t:"move",x:mx,y:my});acc[0]-=mx;acc[1]-=my}};
+ const sp=Math.hypot(dx,dy),g=sp>12?2.6:sp>5?1.9:1.3;acc[0]+=dx*g;acc[1]+=dy*g;const mx=Math.trunc(acc[0]),my=Math.trunc(acc[1]);
+ if(mx||my){out[0]+=mx;out[1]+=my;acc[0]-=mx;acc[1]-=my;if(!flushAt)flushAt=setTimeout(flush,NET?25:8)}};
 pad.onpointerup=pad.onpointercancel=e=>{const n=pts.size;pts.delete(e.pointerId);if(!pts.size)glow(e,0);
  if(n==1&&moved<8&&Date.now()-t0<300){buzz();S({t:"click",b:0})}if(n==2&&moved<10&&Date.now()-t0<300){buzz();S({t:"click",b:1})}};
 // shelf files
@@ -167,25 +199,39 @@ function row(href,name,sub,icon){const a=document.createElement("a");a.className
  const t=document.createElement("div");t.textContent=name;const s=document.createElement("small");s.textContent=sub;n.append(t,s);
  const d=document.createElement("span");d.className="dl";d.textContent="↓";a.append(i,n,d);return a}
 let last="";
-async function files(){try{const r=await fetch(`/files?k=${K}`);const l=await r.json();const key=JSON.stringify(l);if(key==last)return;last=key;const box=$("files");box.innerHTML="";
+async function files(){if(document.hidden)return;try{const r=await fetch(U("/files"));const l=await r.json();const key=JSON.stringify(l);if(key==last)return;last=key;const box=$("files");box.innerHTML="";
  if(!l.length){const d=document.createElement("div");d.className="empty";d.textContent=L.nf;box.appendChild(d)}
- for(const f of l)box.appendChild(row(`/f/${f.id}?k=${K}`,f.name,sz(f.size),kind(f.name)))}catch(e){}}
-files();setInterval(files,4000);
+ for(const f of l)box.appendChild(row(U(`/f/${f.id}`),f.name,sz(f.size),kind(f.name)))}catch(e){}}
+files();setInterval(files,NET?10000:4000);document.addEventListener("visibilitychange",files);
 // a file the island sent this way: downloads at once, and stays listed at the top
-function incoming(m){const a=row(`/f/${m.id}?k=${K}`,m.name,`${L.got} · ${sz(m.size)}`,kind(m.name));const box=$("inbox");box.prepend(a);while(box.children.length>4)box.lastChild.remove();buzz();a.click()}
-if("{{APK}}"&&/Android/i.test(navigator.userAgent)&&!/migApp/.test(navigator.userAgent)){const a=$("app");a.href=`/mig.apk?k=${K}`;a.download="mig.apk";a.style.display="flex"}
-// send files up
+function incoming(m){const a=row(U(`/f/${m.id}`),m.name,`${L.got} · ${sz(m.size)}`,kind(m.name));const box=$("inbox");box.prepend(a);while(box.children.length>4)box.lastChild.remove();buzz();a.click()}
+if("{{APK}}"&&/Android/i.test(navigator.userAgent)&&!/migApp/.test(navigator.userAgent)){const a=$("app");a.href=U("/mig.apk");a.download="mig.apk";a.style.display="flex"}
+// send files up, in pieces: a piece lost on a weak line is sent again from where the
+// computer says it got to, so a big file never starts over
 const up=$("up"),ups=$("ups"),bar=$("bar"),upt=up.querySelector(".t");let busy=false;
 up.onclick=()=>{if(!busy){buzz();$("pick").click()}};
-function send1(f,i,n,t){return new Promise(ok=>{if(f.size>4*2**30){ok(L.big);return}
- const x=new XMLHttpRequest();x.open("POST",`/up?k=${K}&t=${t}&n=${encodeURIComponent(f.name)}`);
+const PIECE=(NET?4:16)*2**20,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function post(url,blob,prog){return new Promise(ok=>{const x=new XMLHttpRequest();x.open("POST",url);x.timeout=120000;
+ x.upload.onprogress=e=>prog(e.loaded);x.onload=()=>{let o=null;try{o=JSON.parse(x.responseText)}catch(e){}ok({s:x.status,o})};
+ x.onerror=x.ontimeout=()=>ok({s:0,o:null});x.send(blob)})}
+async function send1(f,i,n,t){if(f.size>4*2**30)return L.big;
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,"0")).join("");
+ const q=`&t=${t}&u=${id}&z=${f.size}&n=${encodeURIComponent(f.name)}`;
  upt.textContent=n>1?`${i} / ${n}`:L.up;ups.textContent=f.name;
- x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);bar.style.width=p+"%";upt.textContent=`${n>1?`${i} / ${n} · `:""}${p}%`}};
- x.onload=()=>ok(x.status==200?null:x.status==413?L.big:L.fail);x.onerror=()=>ok(L.fail);x.send(f)})}
+ const show=d=>{const p=f.size?Math.floor(d*100/f.size):100;bar.style.width=p+"%";upt.textContent=`${n>1?`${i} / ${n} · `:""}${p}%`};
+ let off=0,tries=0;
+ for(;;){const end=Math.min(off+PIECE,f.size);
+  const r=await post(U("/up",`${q}&o=${off}`),f.slice(off,end),d=>show(off+d));
+  if(r.s==200&&r.o){if(r.o.ok)return null;off=r.o.o;tries=0;continue}
+  if(r.s==413)return L.big;if(r.s==401)return L.fail;
+  if(r.s==409&&r.o){off=r.o.o;continue}
+  // the line dropped: wait a little longer each time, then ask where the computer got to
+  if(++tries>12)return L.fail;ups.textContent=L.weak;await sleep(Math.min(1000*2**tries,15000));ups.textContent=f.name;
+  try{const s=await(await fetch(U("/up",`&u=${id}`))).json();off=s.o}catch(e){}}}
 $("pick").onchange=async e=>{const l=[...e.target.files];e.target.value="";if(!l.length)return;busy=true;up.className="card up";let err=null;
  // the computer says yes first (when it asks), like LocalSend
  upt.textContent=L.wait;ups.textContent=l.length>1?`${l[0].name} +${l.length-1}`:l[0].name;let t="";
- try{const r=await fetch(`/ask?k=${K}&c=${l.length}&s=${l.reduce((a,f)=>a+f.size,0)}&n=${encodeURIComponent(l[0].name)}`);if(r.status==409)err=L.no;else if(r.ok)t=(await r.json()).t;else err=L.fail}catch(e){err=L.fail}
+ try{const r=await fetch(U("/ask",`&c=${l.length}&s=${l.reduce((a,f)=>a+f.size,0)}&n=${encodeURIComponent(l[0].name)}`));if(r.status==409)err=L.no;else if(r.ok)t=(await r.json()).t;else err=L.fail}catch(e){err=L.fail}
  if(!err)for(let i=0;i<l.length;i++){bar.style.width="0";const r=await send1(l[i],i+1,l.length,t);if(r)err=r}
  bar.style.width="0";up.className="card up "+(err?"bad":"done");upt.textContent=err||L.ok;ups.textContent=err?L.ups:L.okn;buzz();files();
  setTimeout(()=>{busy=false;up.className="card up";upt.textContent=L.up;ups.textContent=L.ups},3000)};

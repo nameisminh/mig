@@ -101,7 +101,7 @@ class ShareActivity : Activity() {
                 runOnUiThread { stop(getString(R.string.send_failed)) }
                 return@Thread
             }
-            if (base != saved) Pairing.save(this, base)
+            Pairing.merge(saved, base).let { if (it != saved) Pairing.save(this, it) }
             if (text != null) {
                 val ok = runCatching { Upload.text(base, text) }.isSuccess
                 runOnUiThread { if (ok) done(getString(R.string.copied)) else stop(getString(R.string.send_failed)) }

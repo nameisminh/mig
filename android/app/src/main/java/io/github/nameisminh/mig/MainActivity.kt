@@ -80,11 +80,13 @@ class MainActivity : Activity() {
         val key = Pairing.key(url) ?: return pairScreen(null)
         waiting(getString(R.string.connecting), Pairing.host(url))
         val token = ++attempt
+        val lan = Pairing.lan(url)
         Thread {
-            val up = Discover.ping(Pairing.host(url), key, 1200)
+            // the Wi-Fi first (fastest); else the search, which ends with the relay
+            val up = lan != null && Discover.ping(Pairing.host(lan), key, 1200)
             runOnUiThread {
                 if (isFinishing || token != attempt) return@runOnUiThread
-                if (up) remote(url) else reconnect(skipSaved = true)
+                if (up) remote(lan!!) else reconnect(skipSaved = lan != null)
             }
         }.start()
     }
@@ -160,7 +162,7 @@ class MainActivity : Activity() {
             pairScreen(getString(R.string.bad_qr))
         } else {
             Pairing.save(this, url)
-            remote(url)
+            connect(url)
         }
     }
 
@@ -284,6 +286,13 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun host(): String = Pairing.url(this@MainActivity)?.let(Pairing::host) ?: ""
+
+        /** The computer's clipboard, copied on the phone (the page's "Copy" button). */
+        @JavascriptInterface
+        fun copy(text: String) = runOnUiThread {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("mig", text))
+        }
     }
 
     /** The page did not load: the computer may have a new address on the Wi-Fi, so look for it. */
@@ -299,9 +308,12 @@ class MainActivity : Activity() {
                 if (found == null) {
                     unreachable()
                 } else {
-                    if (found != saved) {
-                        Pairing.save(this, found)
+                    val merged = Pairing.merge(saved, found)
+                    if (merged != saved) {
+                        Pairing.save(this, merged)
                         Toast.makeText(this, getString(R.string.found_again, Pairing.host(found)), Toast.LENGTH_SHORT).show()
+                    } else if (Pairing.isRelay(found)) {
+                        Toast.makeText(this, R.string.via_internet, Toast.LENGTH_SHORT).show()
                     }
                     remote(found)
                 }

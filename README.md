@@ -14,7 +14,7 @@
   - 🎚️ **Điều khiển nhanh:** thanh âm lượng, thanh độ sáng màn hình (màn rời có DDC/CI), tắt mic, chế độ tối, chụp màn hình (lưu vào Pictures\Screenshots và copy luôn), quay màn hình có tiếng (trình quay riêng, ra MP4 trong Videos\mig; cả màn hình hoặc chọn vùng, 15–60 fps, tiếng máy và mic bật tắt, chỉnh âm riêng; bấm island để dừng), **copy chữ trên màn hình** (Ctrl + Alt + T ở bất cứ đâu rồi kéo chọn vùng; đọc tiếng Việt có dấu đầy đủ và tiếng Anh bằng Tesseract đi kèm, chạy trên máy, không cần mạng), hẹn giờ Pomodoro (25 phút tập trung, 5 phút nghỉ, viên thuốc đếm ngược).
   - 📋 **Lịch sử clipboard:** 7 mục copy gần nhất, cả chữ lẫn ảnh (kèm hình nhỏ), mỗi loại một vạch màu. Bấm để copy lại, **nhấn giữ để dán thẳng** vào app đang mở, **kéo ra** thả vào app khác, bấm icon ghim để giữ mục đó trên cùng (tối đa 5, chữ đã ghim được lưu lại khi tắt máy). Mục chưa ghim chỉ nằm trong RAM; bỏ qua nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.
   - 📁 **Kệ file:** kéo file thả vào island để để tạm, sau đó kéo ra chỗ khác (Explorer, Discord, trình duyệt…). Chỉ lưu đường dẫn, không copy file. Nút "Xoá hết" dọn kệ một lần. Ảnh trên kệ có nút **Đổi** để **đổi định dạng** sang PNG / JPG / WEBP và thu nhỏ (file mới nằm cạnh file gốc); thả ảnh vào island hoặc chuột phải vào ảnh trong Explorer → "Đổi định dạng với mig" cũng mở được.
-  - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, và **tải được các file trên kệ**. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
+  - 📱 **Điện thoại làm remote:** bật lên, quét mã QR bằng camera điện thoại (chung Wi-Fi, hoặc mọi mạng khi bật relay, xem phần Cài đặt). Điện thoại có bàn di chuột, ô gõ chữ (gõ được tiếng Việt), phím tắt, nút nhạc/âm lượng, **tải được các file trên kệ**, và xem clipboard máy tính để chép sang điện thoại. Tắt sẵn; mỗi lần bật tạo một mã khoá ngẫu nhiên mới. Lần đầu bật Windows Firewall sẽ hỏi, chọn cho phép mạng riêng (Private).
   - ⚙️ **Cài đặt:** kích thước island và chữ (100 / 115 / 130 / 150 %, mặc định 115 %), đổi ngôn ngữ (English / Tiếng Việt), vị trí (mép trên / taskbar, trái / giữa / phải), khoá vị trí, bật tắt thông báo, khởi động cùng Windows, hiện khi chụp / quay màn hình, notch gọn khi nghỉ (chỉ còn đôi mắt); trang **Quay video** chọn vùng quay, fps và nguồn tiếng; trang **Giao diện** có 6 chủ đề màu (Cổ điển, Đêm xanh, Tím nho, Rừng, Hoàng hôn, Sáng), 4 kiểu dáng (Notch, Đảo nổi, Thẻ, Viền sáng), kiểu mắt và màu mắt; trang **Nút** đổi phím tắt, chọn bấm / bấm chuột giữa / bấm chuột phải vào island làm gì (mở bảng, phát / dừng nhạc, chụp màn hình, Copy chữ…) và ẩn / sắp xếp nút ở tab Điều khiển. Tất cả ngay trong island không cần mở menu khay. Bấm vào icon tab để chuyển trang (chế độ Rê chuột thì chỉ cần đưa chuột lên icon).
   - 🔍 **Hỏi nhanh:** gõ rồi Enter. Trả lời ngay giờ, ngày, phép tính ("(3+4)^2 * 15%", "15% của 200") đổi tiền ("100 usd", "50k vnd sang yên") và **dịch Anh ↔ Việt** ("dịch hello"; chỉ gõ "dịch" thì dịch chữ trong clipboard, bản dịch tự vào clipboard); câu khác thì mở tìm kiếm Google trong trình duyệt. Bấm **Ctrl + Alt + M** ở bất cứ đâu để mở thẳng tab này (đổi được ở Cài đặt → Nút).
   - ✅ **Nhắc việc:** báo thức hằng ngày (tắt sẵn; bấm vào tên để đặt tên, chỉnh giờ bằng − / +, mỗi lần 5 phút; khi tới giờ thì kêu chuông nhỏ và lời nhắc chạy ngang trên island, bấm island để tắt), nhắc nghỉ mắt sau 30 / 45 / 60 phút dùng máy liền (tắt sẵn), và danh sách việc cần làm (gõ rồi Enter, bấm để đánh dấu xong, × để xoá; lưu lại khi tắt máy).
@@ -62,6 +62,21 @@ Island chỉ gửi dữ liệu ra ngoài cho các việc sau, không có tài kh
 3. Tùy chọn trong bộ cài: tự chạy khi mở máy (bật sẵn), tạo shortcut ngoài Desktop.
 
 Gỡ cài đặt: **Settings → Apps → mig → Uninstall** (bản cài trước v0.12.1 có tên "Dynamic Island").
+
+### Dùng điện thoại ở mọi mạng (không cần chung Wi-Fi)
+
+Mặc định điện thoại phải chung Wi-Fi với máy. Muốn dùng ở bất kỳ đâu (4G, Wi-Fi khác), bạn dựng một relay nhỏ trên Cloudflare của chính mình, miễn phí, làm một lần:
+
+1. Tạo tài khoản miễn phí ở [dash.cloudflare.com](https://dash.cloudflare.com/sign-up).
+2. Cài [Node.js](https://nodejs.org), tải mã nguồn mig về, mở terminal trong thư mục `relay` rồi chạy:
+   ```
+   npx wrangler login
+   npx wrangler deploy
+   ```
+   Lệnh cuối in ra địa chỉ dạng `https://mig-relay.<tên>.workers.dev`.
+3. Copy địa chỉ đó, mở tab **Điện thoại** trên island, bấm **Dùng qua internet**. Chấm xanh "Mọi mạng" là xong; quét lại mã QR bằng điện thoại.
+
+Ở nhà app vẫn đi thẳng qua Wi-Fi cho nhanh, ra ngoài tự chuyển qua relay. Relay chỉ chuyển tiếp; máy tính vẫn kiểm tra mã như cũ. Kết nối tới relay là HTTPS, nhưng relay (Worker của bạn) đọc được nội dung đi qua nó, nên đừng chia sẻ địa chỉ QR. Bấm lại chip để tắt; **Mã mới** để đổi mã.
 
 ## Yêu cầu
 

@@ -1,3 +1,5 @@
 /target
 /installer/Output
 /third_party
+/relay/.wrangler
+/relay/node_modules

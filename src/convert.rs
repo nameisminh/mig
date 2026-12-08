@@ -144,6 +144,22 @@ pub fn load_rgba(path: &str) -> Result<(u32, u32, Vec<u8>), String> {
     decode(&bytes, 3).or_else(|e| decode_webp(&bytes, 3).ok_or(e))
 }
 
+/// A picture file's size as shown (rotation applied), without decoding its pixels.
+pub fn image_size(path: &str) -> Option<(u32, u32)> {
+    let bytes = std::fs::read(path).ok()?;
+    let r = (|| -> windows::core::Result<(u32, u32)> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let wr = DataWriter::CreateDataWriter(&stream)?;
+        wr.WriteBytes(&bytes)?;
+        wr.StoreAsync()?.join()?;
+        wr.DetachStream()?;
+        stream.Seek(0)?;
+        let dec = BitmapDecoder::CreateAsync(&stream)?.join()?;
+        Ok((dec.OrientedPixelWidth()?, dec.OrientedPixelHeight()?))
+    })();
+    r.ok()
+}
+
 /// The output size for a `w` x `h` picture.
 fn target(w: u32, h: u32, size: usize) -> (u32, u32) {
     let k = match size {

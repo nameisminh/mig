@@ -21,7 +21,11 @@ use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BC
 use crate::{input, shelf};
 
 pub struct Info {
+    /// What the QR code holds: the relay address when that is on, else the Wi-Fi one.
+    #[allow(dead_code)]
     pub url: String,
+    /// "192.168.1.5:8765"
+    pub lan: String,
     pub qr: Vec<bool>,
     pub qr_size: usize,
     ip: std::net::IpAddr,
@@ -144,6 +148,7 @@ pub fn stop() {
     if let Some(i) = SERVER.lock().unwrap().take() {
         i.stop.store(true, Ordering::Relaxed);
     }
+    GEN.fetch_add(1, Ordering::Relaxed);
     crate::reg::set_bool("RemoteOn", false);
 }
 
@@ -166,12 +171,24 @@ pub fn new_key() {
     crate::reg::set_string("RemoteKey", &k);
     *KEY.lock().unwrap() = k.clone();
     GEN.fetch_add(1, Ordering::Relaxed);
+    refresh();
+}
+
+/// Build the QR code again (a new key, the relay turned on or off).
+pub fn refresh() {
     let mut server = SERVER.lock().unwrap();
-    if let Some(old) = server.as_ref() {
-        let url = format!("http://{}:{}/?k={k}", old.ip, old.port);
-        let (qr, qr_size) = qr(&url);
-        *server = Some(Arc::new(Info { url, qr, qr_size, ip: old.ip, port: old.port, stop: old.stop.clone() }));
+    if let Some(old) = server.clone() {
+        *server = Some(make_info(old.ip, old.port, old.stop.clone()));
+        crate::relay::start(old.port, old.stop.clone());
     }
+}
+
+fn make_info(ip: std::net::IpAddr, port: u16, stop: Arc<AtomicBool>) -> Arc<Info> {
+    let key = KEY.lock().unwrap().clone();
+    let lan = format!("{ip}:{port}");
+    let url = crate::relay::phone_url(&key, &lan).unwrap_or_else(|| format!("http://{lan}/?k={key}"));
+    let (qr, qr_size) = qr(&url);
+    Arc::new(Info { url, lan, qr, qr_size, ip, port, stop })
 }
 
 /// At launch: turn the remote back on if it was on when mig last ran. The network may not
@@ -201,12 +218,10 @@ pub fn start() -> bool {
     };
     let key = saved_key();
     *KEY.lock().unwrap() = key.clone();
-    let url = format!("http://{ip}:{port}/?k={key}");
     crate::events::log(&format!("remote: on at {ip}:{port}"));
-    let (qr, qr_size) = qr(&url);
     let stop = Arc::new(AtomicBool::new(false));
-    let info = Arc::new(Info { url, qr, qr_size, ip, port, stop: stop.clone() });
-    *SERVER.lock().unwrap() = Some(info);
+    *SERVER.lock().unwrap() = Some(make_info(ip, port, stop.clone()));
+    crate::relay::start(port, stop.clone());
     crate::reg::set_bool("RemoteOn", true);
     {
         let stop = stop.clone();
@@ -217,11 +232,10 @@ pub fn start() -> bool {
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((s, _)) => {
-                    let stop = stop.clone();
                     std::thread::spawn(move || {
                         let _ = s.set_nonblocking(false);
                         let key = KEY.lock().unwrap().clone();
-                        handle(s, &key, &stop);
+                        handle(s, &key);
                     });
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(120)),
@@ -267,7 +281,7 @@ fn lan_ip() -> Option<std::net::IpAddr> {
     (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
-fn token() -> String {
+pub(crate) fn token() -> String {
     let mut b = [0u8; 12];
     unsafe {
         let _ = BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
@@ -275,7 +289,7 @@ fn token() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn qr(text: &str) -> (Vec<bool>, usize) {
+pub fn qr(text: &str) -> (Vec<bool>, usize) {
     use qrcodegen::{QrCode, QrCodeEcc};
     match QrCode::encode_text(text, QrCodeEcc::Medium) {
         Ok(q) => {
@@ -298,7 +312,101 @@ fn query<'a>(target: &'a str, name: &str) -> Option<&'a str> {
     q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v))
 }
 
-fn handle(mut s: TcpStream, key: &str, stop: &AtomicBool) {
+/// A request target for `path` carrying the current key (relayed WebSockets are checked here).
+pub fn accepts(target: &str, path: &str) -> bool {
+    let key = KEY.lock().unwrap().clone();
+    target.split('?').next() == Some(path) && !key.is_empty() && query(target, "k") == Some(key.as_str())
+}
+
+/// One open phone page, on the Wi-Fi (tungstenite) or through the relay.
+pub trait Link {
+    fn send(&mut self, text: &str) -> bool;
+    /// The next message: Some(Some(text)), Some(None) when nothing came in about half a second,
+    /// None once the phone is gone.
+    fn recv(&mut self) -> Option<Option<String>>;
+}
+
+struct Lan(tungstenite::WebSocket<TcpStream>);
+
+impl Link for Lan {
+    fn send(&mut self, text: &str) -> bool {
+        self.0.send(tungstenite::Message::text(text)).is_ok()
+    }
+
+    fn recv(&mut self) -> Option<Option<String>> {
+        match self.0.read() {
+            Ok(tungstenite::Message::Text(t)) => Some(Some(t.as_str().to_string())),
+            Ok(tungstenite::Message::Close(_)) => None,
+            Ok(_) => Some(None),
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                Some(None)
+            }
+            Err(_) => None,
+        }
+    }
+}
+
+/// The computer's clipboard for the phone page: (change number, text).
+static CLIP: Mutex<(usize, String)> = Mutex::new((0, String::new()));
+
+/// The computer's clipboard changed (text only; never what apps mark private, see clip.rs).
+/// Phones that asked for it get it on their page, ready to copy.
+pub fn clip_changed(text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let mut c = CLIP.lock().unwrap();
+    c.0 += 1;
+    c.1 = text.chars().take(100_000).collect();
+}
+
+/// The life of one phone page: its commands in, the island's files and clipboard out.
+pub fn session(link: &mut dyn Link) {
+    CLIENTS.fetch_add(1, Ordering::Relaxed);
+    crate::events::emit(crate::events::Event::Phone(true));
+    let generation = GEN.load(Ordering::Relaxed);
+    let mut pushed = PUSH_SEQ.load(Ordering::Relaxed);
+    // the page asks for the clipboard ({"t":"clipsub"}); usize::MAX: not asked
+    let mut clip_seen = usize::MAX;
+    while info().is_some() && GEN.load(Ordering::Relaxed) == generation {
+        // files the island sent this way since the last look
+        let now = PUSH_SEQ.load(Ordering::Relaxed);
+        if now != pushed {
+            let ids: Vec<u32> = PUSHES.lock().unwrap().iter().filter(|p| p.0 > pushed).map(|p| p.1).collect();
+            pushed = now;
+            for item in ids.into_iter().filter_map(shelf::get) {
+                let msg = serde_json::json!({"t": "file", "id": item.id, "name": item.name, "size": item.size});
+                link.send(&msg.to_string());
+            }
+        }
+        if clip_seen != usize::MAX {
+            let c = CLIP.lock().unwrap();
+            if c.0 != clip_seen {
+                clip_seen = c.0;
+                let msg = serde_json::json!({"t": "clip", "s": c.1}).to_string();
+                drop(c);
+                link.send(&msg);
+            }
+        }
+        match link.recv() {
+            None => break,
+            Some(None) => {}
+            // keepalive from the page (on the relay the worker answers it itself)
+            Some(Some(t)) if t == "ping" => {
+                link.send("pong");
+            }
+            Some(Some(t)) if t.contains("\"clipsub\"") => {
+                // 0 never matches a change number, so the current clipboard goes out at once
+                clip_seen = if t.contains("false") { usize::MAX } else { 0 };
+            }
+            Some(Some(t)) => command(&t),
+        }
+    }
+    CLIENTS.fetch_sub(1, Ordering::Relaxed);
+    crate::events::emit(crate::events::Event::Phone(false));
+}
+
+fn handle(mut s: TcpStream, key: &str) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     // Peek the request line to route; the WebSocket handshake reads the request itself.
     let mut peek = [0u8; 1024];
@@ -307,39 +415,18 @@ fn handle(mut s: TcpStream, key: &str, stop: &AtomicBool) {
     let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
     let path = target.split('?').next().unwrap_or("/");
     if query(&target, "k") != Some(key) {
+        // take the request off the line first: closing with it unread resets the connection,
+        // and the answer can be lost on the way (the relay saw half of it)
+        let _ = s.read(&mut peek[..n]);
         return respond(&mut s, "403 Forbidden", "text/plain", b"forbidden", None);
     }
     if path == "/ws" {
         let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-        let Ok(mut ws) = tungstenite::accept(s) else { return };
-        CLIENTS.fetch_add(1, Ordering::Relaxed);
-        crate::events::emit(crate::events::Event::Phone(true));
-        let generation = GEN.load(Ordering::Relaxed);
-        let mut pushed = PUSH_SEQ.load(Ordering::Relaxed);
-        while !stop.load(Ordering::Relaxed) && GEN.load(Ordering::Relaxed) == generation {
-            // files the island sent this way since the last look
-            let now = PUSH_SEQ.load(Ordering::Relaxed);
-            if now != pushed {
-                let ids: Vec<u32> = PUSHES.lock().unwrap().iter().filter(|p| p.0 > pushed).map(|p| p.1).collect();
-                pushed = now;
-                for item in ids.into_iter().filter_map(shelf::get) {
-                    let msg = serde_json::json!({"t": "file", "id": item.id, "name": item.name, "size": item.size});
-                    let _ = ws.send(tungstenite::Message::text(msg.to_string()));
-                }
-            }
-            match ws.read() {
-                Ok(tungstenite::Message::Text(t)) => command(t.as_str()),
-                Ok(tungstenite::Message::Close(_)) => break,
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(e))
-                    if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                Err(_) => break,
-            }
-        }
-        let _ = ws.close(None);
-        let _ = ws.flush();
-        CLIENTS.fetch_sub(1, Ordering::Relaxed);
-        crate::events::emit(crate::events::Event::Phone(false));
+        let Ok(ws) = tungstenite::accept(s) else { return };
+        let mut link = Lan(ws);
+        session(&mut link);
+        let _ = link.0.close(None);
+        let _ = link.0.flush();
         return;
     }
     // plain HTTP: drain the headers first
@@ -383,6 +470,8 @@ fn handle(mut s: TcpStream, key: &str, stop: &AtomicBool) {
             crate::events::emit(crate::events::Event::PhoneText(text));
             respond(&mut s, "200 OK", "application/json", b"{\"ok\":true}", None);
         }
+    } else if path == "/up" && query(&target, "u").is_some() {
+        piece(&mut s, &mut r, &target, head.starts_with("POST "), len.unwrap_or(0));
     } else if path == "/up" && head.starts_with("POST ") && !use_grant(query(&target, "t")) {
         respond(&mut s, "401 Unauthorized", "text/plain", b"ask first", None);
     } else if path == "/up" && head.starts_with("POST ") {
@@ -464,10 +553,6 @@ const MAX_UP: u64 = 4 << 30;
 fn receive(r: &mut impl Read, name: &str, len: u64) -> std::io::Result<String> {
     let dir = downloads().ok_or_else(|| std::io::Error::other("no Downloads folder"))?;
     let name = safe_name(name);
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")),
-        _ => (name.clone(), String::new()),
-    };
     let tmp = format!("{dir}\\.{}.part", token());
     let res = (|| {
         let mut f = std::fs::File::create(&tmp)?;
@@ -476,20 +561,157 @@ fn receive(r: &mut impl Read, name: &str, len: u64) -> std::io::Result<String> {
             return Err(std::io::Error::other("upload cut off"));
         }
         drop(f);
-        // never overwrite: "x.jpg", "x (2).jpg", "x (3).jpg"...
-        for i in 1..1000 {
-            let path = if i == 1 { format!("{dir}\\{name}") } else { format!("{dir}\\{stem} ({i}){ext}") };
-            if !std::path::Path::new(&path).exists() {
-                std::fs::rename(&tmp, &path)?;
-                return Ok(path);
-            }
-        }
-        Err(std::io::Error::other("no free name"))
+        place(&tmp, &dir, &name)
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     res
+}
+
+/// Move a finished upload to Downloads\mig under `name`, never overwriting:
+/// "x.jpg", "x (2).jpg", "x (3).jpg"...
+fn place(tmp: &str, dir: &str, name: &str) -> std::io::Result<String> {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")),
+        _ => (name.to_string(), String::new()),
+    };
+    for i in 1..1000 {
+        let path = if i == 1 { format!("{dir}\\{name}") } else { format!("{dir}\\{stem} ({i}){ext}") };
+        if !std::path::Path::new(&path).exists() {
+            std::fs::rename(tmp, &path)?;
+            return Ok(path);
+        }
+    }
+    Err(std::io::Error::other("no free name"))
+}
+
+/// An upload that comes in pieces: each request is a few MB, so a weak line only resends the
+/// piece it lost, and the relay's request size limit never matters.
+struct Part {
+    id: String,
+    tmp: String,
+    name: String,
+    total: u64,
+    got: u64,
+    at: Instant,
+}
+
+static PARTS: Mutex<Vec<Part>> = Mutex::new(Vec::new());
+
+/// POST /up?u=<upload id>&o=<offset>&z=<total>&n=<name>&t=<token>: one piece.
+/// GET  /up?u=<upload id>: how much has arrived. Both answer {"o": bytes so far}.
+fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u64) {
+    let json = |s: &mut TcpStream, status: &str, got: u64, done: bool| {
+        let body = format!("{{\"o\":{got},\"ok\":{done}}}");
+        respond(s, status, "application/json", body.as_bytes(), None)
+    };
+    let id = query(target, "u").unwrap_or("").to_string();
+    if id.is_empty() || id.len() > 40 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return respond(s, "400 Bad Request", "text/plain", b"bad id", None);
+    }
+    let off: u64 = query(target, "o").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let total: u64 = query(target, "z").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let tmp = {
+        let mut parts = PARTS.lock().unwrap();
+        // forgotten uploads go after half an hour
+        parts.retain(|p| {
+            let keep = p.at.elapsed() < Duration::from_secs(30 * 60);
+            if !keep {
+                let _ = std::fs::remove_file(&p.tmp);
+            }
+            keep
+        });
+        let found = parts.iter().position(|p| p.id == id);
+        if !post {
+            let got = found.map_or(0, |i| parts[i].got);
+            drop(parts);
+            return json(s, "200 OK", got, false);
+        }
+        let i = match found {
+            Some(i) => i,
+            None if off != 0 => {
+                drop(parts);
+                return json(s, "409 Conflict", 0, false);
+            }
+            None if total > MAX_UP => {
+                drop(parts);
+                return respond(s, "413 Payload Too Large", "text/plain", b"too large", None);
+            }
+            None => {
+                if !use_grant(query(target, "t")) {
+                    drop(parts);
+                    return respond(s, "401 Unauthorized", "text/plain", b"ask first", None);
+                }
+                let Some(dir) = downloads() else {
+                    drop(parts);
+                    return respond(s, "500 Internal Server Error", "text/plain", b"no Downloads", None);
+                };
+                let tmp = format!("{dir}\\.{}.part", token());
+                if std::fs::File::create(&tmp).is_err() {
+                    drop(parts);
+                    return respond(s, "500 Internal Server Error", "text/plain", b"failed", None);
+                }
+                let name = safe_name(&query(target, "n").map(dec).unwrap_or_default());
+                parts.push(Part { id: id.clone(), tmp, name, total, got: 0, at: Instant::now() });
+                parts.len() - 1
+            }
+        };
+        let p = &mut parts[i];
+        p.at = Instant::now();
+        if p.total != total || off != p.got || off + len > total {
+            let got = p.got;
+            drop(parts);
+            return json(s, "409 Conflict", got, false);
+        }
+        p.tmp.clone()
+    };
+    // append what arrives; a piece cut off halfway still keeps the bytes that came
+    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+    let mut wrote = 0u64;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&tmp) {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut body = r.take(len);
+        loop {
+            match body.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if f.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                    wrote += n as u64;
+                }
+            }
+        }
+    }
+    let mut parts = PARTS.lock().unwrap();
+    let Some(i) = parts.iter().position(|p| p.id == id) else {
+        drop(parts);
+        return respond(s, "409 Conflict", "text/plain", b"gone", None);
+    };
+    parts[i].got += wrote;
+    parts[i].at = Instant::now();
+    let got = parts[i].got;
+    if got < parts[i].total {
+        drop(parts);
+        return json(s, if wrote == len { "200 OK" } else { "500 Internal Server Error" }, got, false);
+    }
+    let p = parts.remove(i);
+    drop(parts);
+    let dir = downloads().unwrap_or_default();
+    match place(&p.tmp, &dir, &p.name) {
+        Ok(saved) => {
+            let shown = std::path::Path::new(&saved).file_name().map(|n| n.to_string_lossy().into_owned());
+            shelf::add(saved);
+            crate::events::emit(crate::events::Event::Received(shown.unwrap_or_default()));
+            json(s, "200 OK", got, true)
+        }
+        Err(e) => {
+            crate::events::log(&format!("remote: upload {e}"));
+            let _ = std::fs::remove_file(&p.tmp);
+            respond(s, "500 Internal Server Error", "text/plain", b"failed", None)
+        }
+    }
 }
 
 /// Downloads\mig, created if needed.
@@ -558,8 +780,10 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8], extra: Opt
         body.len(),
         extra.unwrap_or("")
     );
-    let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(body);
+    // one write: head and body in separate packets wait on each other (Nagle, delayed ACK)
+    let mut all = head.into_bytes();
+    all.extend_from_slice(body);
+    let _ = s.write_all(&all);
 }
 
 fn command(msg: &str) {

@@ -88,6 +88,9 @@ const IC_TASKBAR: char = '\u{E7C4}'; // Task View
 const IC_TIMER: char = '\u{E916}'; // Stopwatch
 const IC_GEAR: char = '\u{E713}';
 const IC_PIN: char = '\u{E718}';
+const IC_VIEW: char = '\u{E890}';
+const IC_BACK: char = '\u{E72B}';
+const IC_FILE: char = '\u{E8A5}';
 const IC_PINNED: char = '\u{E840}';
 /// clipboard kinds: text (blue), pinned (pink); images use GREEN
 /// The QR code stays black on white whatever the theme (one step off the base colors, so the
@@ -135,6 +138,23 @@ pub enum Hit {
     Clip(usize),
     /// pin / unpin a clip
     ClipPin(usize),
+    /// the clipboard search box
+    ClipSearch,
+    /// look at a clip / a shelf file in full (the eye button)
+    ClipView(usize),
+    ShelfView(u32),
+    /// the preview sheet: close it (also a click beside it), its action (Copy / Open)
+    PeekClose,
+    PeekAct,
+    /// the sheet's close button, back (to the archive it was opened from), the image (drag
+    /// to move it when zoomed), one file in the list, the link / mail / call button
+    PeekX,
+    PeekBack,
+    PeekImage,
+    PeekEntry(usize),
+    PeekLink,
+    /// a quick change of a clip (TOOL_*)
+    PeekTool(u8),
     ClipClear,
     Shelf(u32),
     ShelfDel(u32),
@@ -154,6 +174,7 @@ pub enum Hit {
     Phone,
     /// phone remote: replace the key (unpairs every phone)
     PhoneKey,
+    PhoneRelay,
     CallMute,
     /// the Ask box: click to type
     AskField,
@@ -319,6 +340,10 @@ pub struct Ctx<'a> {
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
     pub clips: &'a [crate::clip::Item],
+    /// the clipboard search: what is typed, typing in it, the first entry shown
+    pub clip_find: (&'a str, bool, usize),
+    /// the panel tells how far the clipboard list can scroll
+    pub clip_max: &'a std::cell::Cell<usize>,
     /// the image converter sheet, when open
     pub conv: Option<ConvView>,
     /// a clip being held down to paste it: (index, 0..1)
@@ -351,6 +376,8 @@ pub struct Ctx<'a> {
     pub accent: Rgb,
     /// settings → music
     pub music: MusicPrefs,
+    /// the preview sheet over the panel (clipboard item / shelf file)
+    pub peek: Option<PeekView<'a>>,
     /// settings: the choice row whose drop-down list is open
     pub menu: Option<u8>,
     pub shelf: Vec<shelf::Item>,
@@ -442,6 +469,9 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     }
     if let Some(cv) = &cx.conv {
         conv_sheet(c, cx, cv, (x, y, w, h), a, hits);
+    }
+    if let Some(pv) = &cx.peek {
+        peek_sheet(c, cx, pv, (x, y, w, h), a, hits);
     }
 }
 
@@ -986,8 +1016,8 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
 // ---------------------------------------------------------------- clipboard history
 
 fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    c.text(tr("Clipboard", "Clipboard"), x, y + 2.0, 12.0, 0.0, 0.0, WHITE, a * 0.5);
     if cx.clips.is_empty() {
+        c.text(tr("Clipboard", "Clipboard"), x, y + 2.0, 12.0, 0.0, 0.0, WHITE, a * 0.5);
         let t = tr("Copy some text, it shows up here", "Copy chữ bất kỳ, nó sẽ hiện ở đây");
         c.text(t, x + w / 2.0, y + h / 2.0, 13.0, 0.5, 0.5, WHITE, a * 0.45);
         return;
@@ -1000,10 +1030,49 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     c.text(clear, x + w - 8.0, y + 8.0, 12.0, 1.0, 0.5, WHITE, a * 0.8);
     hits.add(x + w - cw, y - 3.0, cw, 22.0, Hit::ClipClear);
 
+    // the search box: typing keeps the entries that have it (accents and case don't matter)
+    let (query, focus, scroll) = cx.clip_find;
+    let (sx, sw) = (x, w - cw - 8.0);
+    c.rrect(sx, y - 3.0, sw, 22.0, 11.0, WHITE, a * if focus { 0.16 } else { mix(0.07, 0.12, cx.hv(Hit::ClipSearch)) });
+    ic(c, IC_SEARCH, "", sx + 13.0, y + 8.0, 10.0, WHITE, a * 0.6);
+    if query.is_empty() && !focus {
+        let t = format!("{} {} {}", tr("Search", "Tìm trong"), cx.clips.len(), tr("items", "mục"));
+        c.text(&t, sx + 26.0, y + 8.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+    } else {
+        let mut shown: &str = query;
+        while c.text_width(shown, 12.0) > sw - 40.0 {
+            let mut ch = shown.char_indices();
+            ch.next();
+            shown = ch.next().map_or("", |(i, _)| &shown[i..]);
+        }
+        c.text(shown, sx + 26.0, y + 8.0, 12.0, 0.0, 0.5, WHITE, a);
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if focus && blink {
+            c.rrect(sx + 27.0 + c.text_width(shown, 12.0), y + 2.0, 1.4, 12.0, 0.7, WHITE, a * 0.9);
+        }
+    }
+    hits.add(sx, y - 3.0, sw, 22.0, Hit::ClipSearch);
+
     let row = 29.0;
-    for (i, it) in cx.clips.iter().enumerate().take(crate::clip::MAX_ITEMS) {
-        let ry = y + 26.0 + i as f32 * (row + 2.0);
-        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) | Some(Hit::ClipConvert(j)) if j == i);
+    let q = fold(query.trim());
+    let found: Vec<usize> = (0..cx.clips.len()).filter(|&i| q.is_empty() || fold(&cx.clips[i].text).contains(&q)).collect();
+    if found.is_empty() {
+        c.text(tr("Nothing has that", "Không có mục nào khớp"), x + w / 2.0, y + 60.0, 12.5, 0.5, 0.5, WHITE, a * 0.45);
+    }
+    // as many rows as fit above the hint; the wheel moves through the rest
+    let fit = (((h - 26.0 - 18.0) / (row + 2.0)).floor() as usize).max(1);
+    cx.clip_max.set(found.len().saturating_sub(fit));
+    let first = scroll.min(found.len().saturating_sub(fit));
+    if found.len() > fit {
+        let total = found.len();
+        let th = (h - 44.0) * fit as f32 / total as f32;
+        let ty = y + 26.0 + (h - 44.0 - th) * first as f32 / (total - fit) as f32;
+        c.rrect(x + w + 5.0, ty, 3.0, th, 1.5, WHITE, a * 0.3);
+    }
+    for (k, &i) in found.iter().skip(first).take(fit).enumerate() {
+        let it = &cx.clips[i];
+        let ry = y + 26.0 + k as f32 * (row + 2.0);
+        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) | Some(Hit::ClipConvert(j)) | Some(Hit::ClipView(j)) if j == i);
         c.rrect(x, ry, w, row, 9.0, WHITE, a * mix(0.07, 0.16, cx.hv(Hit::Clip(i)).max(cx.hv(Hit::ClipPin(i)))));
         // held down: the row fills up until it pastes
         if let Some((j, k)) = cx.hold {
@@ -1012,7 +1081,7 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             }
         }
         // a bar in the color of the kind: text, image, pinned
-        let bar = if it.pinned { CLIP_PIN } else if it.image.is_some() { GREEN } else { CLIP_TEXT };
+        let bar = if it.pinned { CLIP_PIN } else if it.image.is_some() { GREEN } else if it.files { [255, 196, 70] } else { CLIP_TEXT };
         c.rrect(x + 8.0, ry + 7.0, 3.0, row - 14.0, 1.5, bar, a);
         let mut tx = x + 18.0;
         let label = match &it.image {
@@ -1021,12 +1090,36 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
                 tx += row - 2.0;
                 format!("{} · {}×{}", tr("Image", "Ảnh"), img.w, img.h)
             }
-            None => it.text.split_whitespace().collect::<Vec<_>>().join(" "),
+            None if it.files => {
+                // copied files: a folder / file mark, then the names
+                let paths = it.paths();
+                let leaf = |p: &str| p.rsplit(['\\', '/']).next().unwrap_or(p).to_string();
+                let dir = paths.len() == 1 && std::path::Path::new(paths[0]).is_dir();
+                ic(c, if dir { IC_FOLDER } else { IC_FILE }, "", tx + 7.0, ry + row / 2.0, 13.0, [255, 196, 70], a);
+                tx += 20.0;
+                match paths.len() {
+                    1 => leaf(paths[0]),
+                    n => format!("{n} file · {}", paths.iter().map(|p| leaf(p)).collect::<Vec<_>>().join(", ")),
+                }
+            }
+            None => match color_of(&it.text) {
+                // a color code: a dot of that color in front
+                Some(col) => {
+                    c.circle(tx + 7.0, ry + row / 2.0, 8.0, WHITE, a * 0.3);
+                    c.circle(tx + 7.0, ry + row / 2.0, 7.0, col, a);
+                    tx += 20.0;
+                    it.text.trim().to_string()
+                }
+                None => it.text.split_whitespace().collect::<Vec<_>>().join(" "),
+            },
         };
         let pin_w = 26.0;
         let tag = if it.pinned { tr(" · Pinned", " · Đã ghim") } else { "" };
         let tag_w = if tag.is_empty() { 0.0 } else { c.text_width(tag, 12.0) };
-        let one = c.fit(&label, 13.0, x + w - pin_w - 6.0 - tx - tag_w);
+        // the eye (left of Save on an image, left of the pin otherwise); on hover the text makes room
+        let ex = if it.image.is_some() { x + w - pin_w * 1.5 - 6.0 - 22.0 - 17.0 } else { x + w - pin_w - 18.0 };
+        let room = if hov { ex - 15.0 } else { x + w - pin_w - 6.0 };
+        let one = c.fit(&label, 13.0, room - tx - tag_w);
         c.text(&one, tx, ry + row / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.9);
         if !tag.is_empty() {
             let after = tx + c.text_width(&one, 13.0);
@@ -1044,6 +1137,16 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             ic(c, code, "^", px, ry + row / 2.0, 12.0, col, a * if it.pinned || on { 1.0 } else { 0.6 });
             hits.add(px - pin_w / 2.0, ry, pin_w, row, Hit::ClipPin(i));
         }
+        // look at it in full
+        if hov {
+            let on = cx.hover == Some(Hit::ClipView(i));
+            c.circle(ex, ry + row / 2.0, 11.0, [44, 44, 50], a);
+            if on {
+                c.circle(ex, ry + row / 2.0, 11.0, WHITE, a * 0.14);
+            }
+            ic(c, IC_VIEW, "o", ex, ry + row / 2.0, 12.0, WHITE, a * if on { 1.0 } else { 0.75 });
+            hits.add(ex - 13.0, ry, 26.0, row, Hit::ClipView(i));
+        }
         // an image: save it as PNG / JPG / WEBP
         if it.image.is_some() && hov {
             let px = x + w - pin_w * 1.5 - 6.0;
@@ -1057,6 +1160,63 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         let hint = tr("Hold to paste right away, or drag it out", "Nhấn giữ để dán ngay, hoặc kéo ra ngoài");
         c.text(hint, x + w / 2.0, y + h - 6.0, 11.0, 0.5, 0.5, WHITE, a * 0.35);
     }
+}
+
+/// Lowercase, Vietnamese accents taken off (đ → d): "Tiếng Việt" and "tieng viet" match.
+pub fn fold(s: &str) -> String {
+    const GROUPS: [(&str, char); 7] = [
+        ("àáạảãâầấậẩẫăằắặẳẵ", 'a'),
+        ("èéẹẻẽêềếệểễ", 'e'),
+        ("ìíịỉĩ", 'i'),
+        ("òóọỏõôồốộổỗơờớợởỡ", 'o'),
+        ("ùúụủũưừứựửữ", 'u'),
+        ("ỳýỵỷỹ", 'y'),
+        ("đ", 'd'),
+    ];
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c.is_ascii() { c } else { GROUPS.iter().find(|g| g.0.contains(c)).map_or(c, |g| g.1) })
+        .collect()
+}
+
+/// A copied color code: #RGB, #RRGGBB, #RRGGBBAA, rgb(r, g, b) / rgba(...).
+pub fn color_of(text: &str) -> Option<Rgb> {
+    let t = text.trim();
+    if t.len() > 40 {
+        return None;
+    }
+    if let Some(h) = t.strip_prefix('#') {
+        let v: Vec<u8> = h.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
+        return match v.len() {
+            3 | 4 => Some([v[0] * 17, v[1] * 17, v[2] * 17]),
+            6 | 8 => Some([v[0] * 16 + v[1], v[2] * 16 + v[3], v[4] * 16 + v[5]]),
+            _ => None,
+        };
+    }
+    let low = t.to_ascii_lowercase();
+    let inner = low.strip_prefix("rgba(").or_else(|| low.strip_prefix("rgb("))?.strip_suffix(')')?;
+    let n: Vec<u8> = inner.split([',', ' ', '/']).filter(|s| !s.is_empty()).take(3).map(|s| s.parse::<f32>().ok().map(|v| v.clamp(0.0, 255.0) as u8)).collect::<Option<_>>()?;
+    (n.len() == 3).then(|| [n[0], n[1], n[2]])
+}
+
+/// The preview sheet: what it shows (None while the file is read), how far it is scrolled,
+/// and where it tells how far it can scroll.
+pub struct PeekView<'a> {
+    pub peek: Option<&'a crate::peek::Peek>,
+    pub scroll: f32,
+    pub max: &'a std::cell::Cell<f32>,
+    /// the button: "Copy" for a clip, "Open" for a file
+    pub action: &'a str,
+    /// opened from a list (an archive, copied files): a back button
+    pub back: bool,
+    /// an image: how far zoomed (1 = fitted), and the image point (0..1) at the middle
+    pub zoom: f32,
+    pub pan: (f32, f32),
+    /// the panel tells where the image body is: x, y, w, h, fitted width, fitted height
+    pub geom: &'a std::cell::Cell<[f32; 6]>,
+    /// quick changes offered for a clip (TOOL_* ids), and a QR code shown instead of the body
+    pub tools: &'a [u8],
+    pub qr: Option<&'a (Vec<bool>, usize)>,
 }
 
 /// Settings → Music.
@@ -1111,7 +1271,7 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         let (r, k) = (i / 4, i % 4);
         let tx = x + col * k as f32;
         let ty = y + 4.0 + r as f32 * 104.0;
-        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) | Some(Hit::ShelfPhone(id)) | Some(Hit::ShelfConvert(id)) if id == it.id);
+        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) | Some(Hit::ShelfPhone(id)) | Some(Hit::ShelfConvert(id)) | Some(Hit::ShelfView(id)) if id == it.id);
         if hov || cx.hv(Hit::Shelf(it.id)) > 0.0 {
             c.rrect(tx + 2.0, ty - 2.0, col - 4.0, 98.0, 14.0, WHITE, a * 0.08 * cx.hv(Hit::Shelf(it.id)).max(cx.hv(Hit::ShelfDel(it.id))));
         }
@@ -1133,6 +1293,15 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.circle(qx, qy, 9.0, [60, 60, 64], a);
             ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
             hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(it.id));
+            // look inside (bottom-right corner of the document)
+            let (vx, vy) = (dx + dw, ty + 6.0 + dh);
+            let lit = cx.hover == Some(Hit::ShelfView(it.id));
+            c.circle(vx, vy, 11.0, [60, 60, 64], a);
+            if lit {
+                c.circle(vx, vy, 11.0, WHITE, a * 0.18);
+            }
+            ic(c, IC_VIEW, "o", vx, vy, 11.0, WHITE, a);
+            hits.add(vx - 12.0, vy - 12.0, 24.0, 24.0, Hit::ShelfView(it.id));
             // an image: convert it (the button sits over the extension label)
             if crate::convert::is_image(&it.path) {
                 let (bx, by) = (dx + dw / 2.0, ty + 6.0 + dh / 2.0);
@@ -1210,7 +1379,7 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         let lines = [
             tr("Touchpad, keyboard and media keys,", "Bàn di chuột, gõ phím, nút nhạc,"),
             tr("plus download files from the shelf.", "và tải file trên kệ sang điện thoại."),
-            tr("Phone must be on the same Wi-Fi.", "Điện thoại phải chung mạng Wi-Fi."),
+            tr("Same Wi-Fi, or anywhere via internet.", "Chung Wi-Fi, hoặc mọi nơi qua internet."),
         ];
         for (i, l) in lines.iter().enumerate() {
             c.text(l, x + w / 2.0, y + 108.0 + i as f32 * 19.0, 12.0, 0.5, 0.5, WHITE, a * 0.55);
@@ -1236,7 +1405,24 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     let tw = w - card - 16.0;
     c.text(tr("Scan with", "Quét bằng"), tx, y + 10.0, 13.0, 0.0, 0.0, WHITE, a);
     c.text(tr("the phone camera", "camera điện thoại"), tx, y + 28.0, 13.0, 0.0, 0.0, WHITE, a);
-    c.text(tr("Same Wi-Fi only", "Chung mạng Wi-Fi"), tx, y + 54.0, 11.0, 0.0, 0.0, WHITE, a * 0.5);
+    // over the internet (the user's relay): a chip that sets it up / switches it
+    let (dot, label) = match (crate::relay::url().is_some(), crate::relay::enabled(), crate::relay::online()) {
+        (false, ..) => (None, tr("Use internet ›", "Dùng qua internet ›")),
+        (true, false, _) => (None, tr("Wi-Fi only · internet off", "Chỉ Wi-Fi · internet tắt")),
+        (true, true, true) => (Some(GREEN), tr("Any network", "Mọi mạng · qua internet")),
+        (true, true, false) => (Some(MIC_ORANGE), tr("Internet: connecting…", "Internet: đang nối…")),
+    };
+    let label = c.fit(label, 11.0, tw - 24.0);
+    let (chx, chy, chh) = (tx - 2.0, y + 45.0, 22.0);
+    let chw = c.text_width(&label, 11.0) + if dot.is_some() { 30.0 } else { 18.0 };
+    c.rrect(chx, chy, chw, chh, chh / 2.0, WHITE, a * mix(0.08, 0.16, cx.hv(Hit::PhoneRelay)));
+    let mut lx = chx + 9.0;
+    if let Some(d) = dot {
+        c.circle(lx + 3.0, chy + chh / 2.0, 3.5, d, a);
+        lx += 12.0;
+    }
+    c.text(&label, lx, chy + chh / 2.0, 11.0, 0.0, 0.5, WHITE, a * 0.75);
+    hits.add(chx, chy, chw, chh, Hit::PhoneRelay);
     let (dot, txt) = if cx.clients > 0 {
         (GREEN, tr("Phone connected", "Đã kết nối"))
     } else {
@@ -1245,8 +1431,7 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     c.circle(tx + 4.0, y + 90.0, 4.0, dot, a);
     let txt = c.fit(txt, 12.0, tw - 14.0);
     c.text(&txt, tx + 14.0, y + 90.0, 12.0, 0.0, 0.5, WHITE, a * 0.85);
-    let host = info.url.split("/?").next().unwrap_or("").trim_start_matches("http://").to_string();
-    let host = c.fit(&host, 10.0, tw);
+    let host = c.fit(&info.lan, 10.0, tw);
     c.text(&host, tx, y + 112.0, 10.0, 0.0, 0.0, WHITE, a * 0.4);
     let _ = CAM_GREEN;
     let bw = (tw - 8.0) / 2.0;
@@ -2541,6 +2726,406 @@ fn toggle(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a:
     let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
     c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
     hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, hit);
+}
+
+// ---------------------------------------------------------------- preview sheet
+
+/// A clip or a shelf file in full, over the panel: the whole text (scrolls), the image (zooms),
+/// the files inside an archive (each one opens), a color. A click beside the card closes it.
+fn peek_sheet(c: &mut Canvas, cx: &Ctx, pv: &PeekView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::peek::Body;
+    c.rrect(x, y, w, h, 48.0, BLACK, a * 0.72);
+    hits.add(x, y, w, h, Hit::PeekClose);
+    let (sx, sy, sw, sh) = (x + 12.0, y + 12.0, w - 24.0, h - 24.0);
+    c.rrect(sx, sy, sw, sh, 22.0, [28, 28, 32], a);
+    hits.add(sx, sy, sw, sh, Hit::ConvBlock); // the card itself: no-op
+    let (mut lx, right) = (sx + 18.0, sx + sw - 18.0);
+    // back to the archive / the copied files this was opened from
+    if pv.back {
+        let (bx, by) = (lx + 9.0, sy + 32.0);
+        c.circle(bx, by, 13.0, WHITE, a * mix(0.08, 0.18, cx.hv(Hit::PeekBack)));
+        ic(c, IC_BACK, "<", bx, by, 11.0, WHITE, a * 0.85);
+        hits.add(bx - 15.0, by - 15.0, 30.0, 30.0, Hit::PeekBack);
+        lx += 32.0;
+    }
+    // header: name, what it is, close
+    let (title, sub) = match pv.peek {
+        Some(p) => (p.title.as_str(), p.sub.as_str()),
+        None => (tr("Opening…", "Đang mở…"), ""),
+    };
+    let t = c.fit(title, 14.0, right - 40.0 - lx);
+    bold(c, &t, lx, sy + 24.0, 14.0, 0.0, 0.5, WHITE, a);
+    let s = c.fit(sub, 11.0, right - 30.0 - lx);
+    c.text(&s, lx, sy + 42.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    let (qx, qy) = (right - 4.0, sy + 26.0);
+    c.circle(qx, qy, 13.0, WHITE, a * mix(0.08, 0.18, cx.hv(Hit::PeekX)));
+    ic(c, IC_X, "x", qx, qy, 10.0, WHITE, a * 0.85);
+    hits.add(qx - 15.0, qy - 15.0, 30.0, 30.0, Hit::PeekX);
+    // the body, between the header and the button row
+    let lx = sx + 18.0;
+    let tools_h = if pv.tools.is_empty() || pv.peek.is_none() { 0.0 } else { 34.0 };
+    let (bx, by, bw, bh) = (lx, sy + 58.0, sw - 36.0, sh - 58.0 - 46.0 - tools_h);
+    c.rect(bx, by - 6.0, bw, 1.0, WHITE, a * 0.08);
+    let mut max = 0.0;
+    let mut hint = "";
+    // the quick changes: chips under the body (the QR one stays lit while its code shows)
+    if tools_h > 0.0 {
+        let mut tx = bx;
+        let ty = by + bh + 8.0;
+        for &t in pv.tools {
+            let name = tool_name(t);
+            let tw = c.text_width(name, 11.5) + 22.0;
+            let on = t == TOOL_QR && pv.qr.is_some();
+            c.rrect(tx, ty, tw, 24.0, 12.0, WHITE, a * if on { 0.9 } else { mix(0.09, 0.2, cx.hv(Hit::PeekTool(t))) });
+            c.text(name, tx + tw / 2.0, ty + 12.0, 11.5, 0.5, 0.5, if on { BLACK } else { WHITE }, a * 0.9);
+            hits.add(tx, ty, tw, 24.0, Hit::PeekTool(t));
+            tx += tw + 6.0;
+        }
+    }
+    let body = if pv.qr.is_some() { None } else { pv.peek.map(|p| &p.body) };
+    if let Some((mods, n)) = pv.qr {
+        // black on white with a quiet border, as big as fits
+        let n = *n as f32;
+        let side = bh.min(bw) - 4.0;
+        let m = ((side / (n + 4.0)).floor()).max(1.0);
+        let full = m * (n + 4.0);
+        let (qx, qy) = (bx + (bw - full) / 2.0, by + (bh - full) / 2.0);
+        c.rrect(qx, qy, full, full, 10.0, WHITE, a);
+        let nn = n as usize;
+        for row in 0..nn {
+            // a run of dark modules is one rectangle
+            let mut col = 0;
+            while col < nn {
+                if mods[row * nn + col] {
+                    let start = col;
+                    while col < nn && mods[row * nn + col] {
+                        col += 1;
+                    }
+                    c.rect(qx + (2.0 + start as f32) * m, qy + (2.0 + row as f32) * m, (col - start) as f32 * m, m, BLACK, a);
+                } else {
+                    col += 1;
+                }
+            }
+        }
+        hint = tr("Scan with the phone's camera", "Quét bằng camera điện thoại");
+    }
+    match body {
+        None if pv.qr.is_some() => {}
+        None => {
+            c.text(tr("Opening…", "Đang mở…"), bx + bw / 2.0, by + bh / 2.0, 13.0, 0.5, 0.5, WHITE, a * 0.5);
+        }
+        Some(Body::Note(line)) => {
+            ic(c, IC_FILE, "", bx + bw / 2.0, by + bh / 2.0 - 24.0, 28.0, WHITE, a * 0.45);
+            for (i, l) in wrap(c, line, 12.5, bw - 20.0, 3).iter().enumerate() {
+                c.text(l, bx + bw / 2.0, by + bh / 2.0 + 16.0 + i as f32 * 17.0, 12.5, 0.5, 0.5, WHITE, a * 0.7);
+            }
+        }
+        Some(Body::Image(pm)) => {
+            // fitted (at most 2x), then zoomed around `pan` (the image point at the middle)
+            let (iw, ih) = (pm.width() as f32, pm.height() as f32);
+            let k0 = (bw / iw).min(bh / ih).min(2.0);
+            let (dw0, dh0) = (iw * k0, ih * k0);
+            pv.geom.set([bx, by, bw, bh, dw0, dh0]);
+            let (dw, dh) = (dw0 * pv.zoom, dh0 * pv.zoom);
+            let (dx, dy) = (bx + bw / 2.0 - pv.pan.0 * dw, by + bh / 2.0 - pv.pan.1 * dh);
+            // only what falls inside the body shows
+            let (vx0, vy0) = (dx.max(bx), dy.max(by));
+            let (vx1, vy1) = ((dx + dw).min(bx + bw), (dy + dh).min(by + bh));
+            if vx1 > vx0 && vy1 > vy0 {
+                let r = if pv.zoom > 1.01 { 0.0 } else { 8.0 };
+                c.rrect(vx0, vy0, vx1 - vx0, vy1 - vy0, r, [60, 60, 66], a);
+                c.fill_pixmap(draw::rrect_path(vx0, vy0, vx1 - vx0, vy1 - vy0, r), pm, (dx, dy, dw, dh), a);
+            }
+            hits.add(bx, by, bw, bh, Hit::PeekImage);
+            hint = if pv.zoom > 1.01 { "zoom" } else { tr("Scroll to zoom in", "Cuộn chuột để phóng to") };
+        }
+        Some(Body::Color(col, names)) => {
+            let side = (bh - 20.0).min(110.0);
+            c.rrect(bx + 2.0, by + 6.0, side, side, 18.0, WHITE, a * 0.12);
+            c.rrect(bx + 3.0, by + 7.0, side - 2.0, side - 2.0, 17.0, *col, a);
+            for (i, n) in names.iter().enumerate() {
+                let ty = by + 22.0 + i as f32 * 30.0;
+                let (k, v) = n.split_once("   ").unwrap_or(("", n));
+                c.text(k, bx + side + 26.0, ty, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+                c.text(v, bx + side + 66.0, ty, 13.5, 0.0, 0.5, WHITE, a * 0.92);
+            }
+        }
+        Some(Body::Text { text, more, code, wrapped }) => {
+            const PX: f32 = 12.5;
+            const LH: f32 = 17.0;
+            {
+                let mut wr = wrapped.borrow_mut();
+                if wr.0 != bw {
+                    let mut lines = wrap_all(c, text, PX, bw - 8.0, *code);
+                    if *more {
+                        lines.push(String::new());
+                        lines.push(tr("… there's more: open the file to read it all", "… còn nữa, mở file để đọc hết").to_string());
+                    }
+                    *wr = (bw, lines);
+                }
+            }
+            let wr = wrapped.borrow();
+            let lines = &wr.1;
+            let rows = (bh / LH).floor().max(1.0) as usize;
+            max = ((lines.len() as f32 - rows as f32) * LH).max(0.0);
+            let first = (pv.scroll.min(max) / LH).round() as usize;
+            for (i, l) in lines.iter().skip(first).take(rows).enumerate() {
+                let ly = by + LH / 2.0 + i as f32 * LH;
+                if *code {
+                    // color the whole source line, draw this piece of it (a wrapped comment stays gray)
+                    let idx = first + i;
+                    let mut head = idx;
+                    while head > 0 && lines[head].starts_with('\u{1}') {
+                        head -= 1;
+                    }
+                    let mut joined = String::new();
+                    let mut start = 0;
+                    for (k, piece) in lines[head..=idx].iter().enumerate() {
+                        if k > 0 {
+                            joined.push(' ');
+                        }
+                        if head + k == idx {
+                            start = joined.len();
+                        }
+                        joined.push_str(piece.trim_start_matches('\u{1}'));
+                    }
+                    let mut tx = bx;
+                    let mut off = 0;
+                    for (seg, col, al) in code_tokens(&joined) {
+                        let (s0, s1) = (off, off + seg.len());
+                        off = s1;
+                        if s1 <= start {
+                            continue;
+                        }
+                        let piece = &joined[s0.max(start)..s1];
+                        c.text(piece, tx, ly, PX, 0.0, 0.5, col, a * al);
+                        tx += c.text_width(piece, PX);
+                    }
+                } else {
+                    c.text(l, bx, ly, PX, 0.0, 0.5, WHITE, a * 0.9);
+                }
+            }
+            scrollbar(c, (bx + bw + 6.0, by, bh), first, rows, lines.len(), a);
+        }
+        Some(Body::Files { list, more, archive }) => {
+            const LH: f32 = 22.0;
+            let total = list.len() + (*more > 0) as usize;
+            let rows = (bh / LH).floor().max(1.0) as usize;
+            max = ((total as f32 - rows as f32) * LH).max(0.0);
+            let first = (pv.scroll.min(max) / LH).round() as usize;
+            for i in 0..rows.min(total.saturating_sub(first)) {
+                let k = first + i;
+                let top = by + i as f32 * LH;
+                let mid = top + LH / 2.0;
+                let Some(e) = list.get(k) else {
+                    let t = format!("… {} {}", more, tr("more", "mục nữa"));
+                    c.text(&t, bx, mid, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+                    continue;
+                };
+                // a file (inside the archive, or on disk) opens in the sheet
+                let opens = !e.dir || e.path.is_some();
+                if opens {
+                    if cx.hover == Some(Hit::PeekEntry(k)) {
+                        c.rrect(bx - 6.0, top + 1.0, bw + 12.0, LH - 2.0, 7.0, WHITE, a * 0.08);
+                    }
+                    hits.add(bx - 6.0, top, bw + 12.0, LH, Hit::PeekEntry(k));
+                }
+                // nested entries step in, like a tree (copied files: just their names)
+                let (depth, leaf) = match archive {
+                    Some(_) => (e.name.matches(['/', '\\']).count().min(5) as f32, e.name.rsplit(['/', '\\']).next().unwrap_or(&e.name)),
+                    None => (0.0, e.name.rsplit(['/', '\\']).next().unwrap_or(&e.name)),
+                };
+                let ix = bx + 8.0 + depth * 12.0;
+                let (code, col) = if e.dir { (IC_FOLDER, [255, 196, 70]) } else { (IC_FILE, ext_color(leaf)) };
+                ic(c, code, "", ix, mid, 12.0, col, a * 0.9);
+                let size = if e.dir { String::new() } else { size_text(e.size) };
+                let sw_ = c.text_width(&size, 11.0);
+                let name = c.fit(leaf, 12.0, bx + bw - sw_ - 12.0 - (ix + 12.0));
+                c.text(&name, ix + 12.0, mid, 12.0, 0.0, 0.5, WHITE, a * if e.dir { 0.95 } else { 0.85 });
+                c.text(&size, bx + bw, mid, 11.0, 1.0, 0.5, WHITE, a * 0.45);
+            }
+            scrollbar(c, (bx + bw + 6.0, by, bh), first, rows, total, a);
+            if max <= 0.0 && list.iter().any(|e| !e.dir) {
+                hint = tr("Click a file to look at it", "Bấm vào một file để xem");
+            }
+        }
+    }
+    pv.max.set(max);
+    // the button row: a hint, and Copy / Open (and Open link / Mail / Call)
+    let fy = sy + sh - 34.0;
+    if max > 0.0 {
+        hint = tr("Scroll for more · click a file to look at it", "Cuộn chuột để xem tiếp");
+        if !matches!(pv.peek.map(|p| &p.body), Some(Body::Files { .. })) {
+            hint = tr("Scroll for more", "Cuộn chuột để xem tiếp");
+        }
+    }
+    if hint == "zoom" {
+        let z = format!("{:.0}%", pv.zoom * 100.0);
+        c.text(&format!("{z} · {}", tr("drag to move", "kéo để di chuyển")), lx, fy + 12.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    } else if !hint.is_empty() {
+        c.text(hint, lx, fy + 12.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+    }
+    let mut bxr = right;
+    if !pv.action.is_empty() && pv.peek.is_some() {
+        let bw2 = c.text_width(pv.action, 12.0) + 34.0;
+        bxr -= bw2;
+        button(c, cx, pv.action, bxr, fy, bw2, 26.0, Hit::PeekAct, true, a, hits);
+    }
+    if let Some((label, _)) = pv.peek.and_then(|p| p.link.as_ref()) {
+        let bw2 = c.text_width(label, 12.0) + 34.0;
+        bxr -= bw2 + 8.0;
+        button(c, cx, label, bxr, fy, bw2, 26.0, Hit::PeekLink, false, a, hits);
+    }
+}
+
+/// One line of code in colored pieces: comments, strings, numbers, keywords, the rest.
+fn code_tokens(l: &str) -> Vec<(&str, Rgb, f32)> {
+    let l: &str = l;
+    const KW: &[&str] = &[
+        "fn", "let", "mut", "pub", "use", "mod", "impl", "struct", "enum", "match", "if", "else", "for", "while", "loop", "return", "in",
+        "const", "static", "def", "class", "import", "from", "as", "function", "var", "export", "async", "await", "try", "catch", "new",
+        "public", "private", "void", "int", "true", "false", "null", "None", "True", "False", "self", "this", "and", "or", "not", "elif",
+        "with", "yield", "break", "continue", "type", "interface", "package", "func", "val", "fun", "override", "where", "trait",
+    ];
+    const KEY: Rgb = [198, 140, 255];
+    const STR: Rgb = [152, 215, 121];
+    const NUM: Rgb = [240, 170, 100];
+    const DIM: Rgb = [150, 155, 165];
+    let mut out = Vec::new();
+    let b = l.as_bytes();
+    let mut i = 0;
+    let mut plain = 0;
+    fn flush<'a>(out: &mut Vec<(&'a str, Rgb, f32)>, l: &'a str, from: usize, to: usize) {
+        if to > from {
+            out.push((&l[from..to], WHITE, 0.9));
+        }
+    }
+    while i < b.len() {
+        let ch = b[i];
+        let rest = &l[i..];
+        // a comment runs to the end of the line
+        if rest.starts_with("//") || rest.starts_with('#') && (i == 0 || b[i - 1] == b' ') && !rest.starts_with("#[") || rest.starts_with("--") && i == l.len() - l.trim_start().len() {
+            flush(&mut out, l, plain, i);
+            out.push((rest, DIM, 0.8));
+            return out;
+        }
+        if ch == b'"' || ch == b'\'' || ch == b'`' {
+            // a quoted string (a lone ' in Rust lifetimes ends at the line end; fine)
+            let mut j = i + 1;
+            while j < b.len() && b[j] != ch {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            let j = (j + 1).min(b.len());
+            if ch == b'\'' && j - i > 4 && !l[i..j].ends_with('\'') {
+                i += 1;
+                continue;
+            }
+            flush(&mut out, l, plain, i);
+            out.push((&l[i..j], STR, 0.95));
+            i = j;
+            plain = i;
+            continue;
+        }
+        if ch.is_ascii_alphanumeric() || ch == b'_' {
+            let mut j = i;
+            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'.' && ch.is_ascii_digit()) {
+                j += 1;
+            }
+            let word = &l[i..j];
+            let col = if ch.is_ascii_digit() { Some(NUM) } else if KW.contains(&word) { Some(KEY) } else { None };
+            if let Some(col) = col {
+                flush(&mut out, l, plain, i);
+                out.push((word, col, 1.0));
+                plain = j;
+            }
+            i = j;
+            continue;
+        }
+        // other characters: step over a whole UTF-8 character
+        i += l[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    flush(&mut out, l, plain, b.len());
+    out
+}
+
+/// Quick changes of a clip in the preview sheet.
+pub const TOOL_PLAIN: u8 = 0;
+pub const TOOL_UPPER: u8 = 1;
+pub const TOOL_LOWER: u8 = 2;
+pub const TOOL_NO_ACCENTS: u8 = 3;
+pub const TOOL_JOIN: u8 = 4;
+pub const TOOL_QR: u8 = 5;
+pub const TOOL_OCR: u8 = 6;
+
+fn tool_name(t: u8) -> &'static str {
+    match t {
+        TOOL_PLAIN => tr("Plain text", "Chữ trơn"),
+        TOOL_UPPER => tr("UPPER", "VIẾT HOA"),
+        TOOL_LOWER => tr("lower", "viết thường"),
+        TOOL_NO_ACCENTS => tr("No accents", "Bỏ dấu"),
+        TOOL_JOIN => tr("Join lines", "Gộp dòng"),
+        TOOL_QR => "QR",
+        _ => tr("Copy its text", "Lấy chữ"),
+    }
+}
+
+/// A thin bar on the right when there is more than fits.
+fn scrollbar(c: &mut Canvas, (x, y, h): (f32, f32, f32), first: usize, rows: usize, total: usize, a: f32) {
+    if total <= rows {
+        return;
+    }
+    let k = rows as f32 / total as f32;
+    let th = (h * k).max(18.0);
+    let ty = y + (h - th) * (first as f32 / (total - rows) as f32).min(1.0);
+    c.rrect(x - 1.5, y, 3.0, h, 1.5, WHITE, a * 0.06);
+    c.rrect(x - 1.5, ty, 3.0, th, 1.5, WHITE, a * 0.35);
+}
+
+/// All of `text` in lines at most `w` wide: paragraphs kept, broken at spaces, words longer
+/// than a line broken anywhere. Measured a character at a time (cached), so a long text is cheap.
+/// `mark`: lines that go on from the one before start with U+0001 (code colors them as one).
+fn wrap_all(c: &Canvas, text: &str, px: f32, w: f32, mark: bool) -> Vec<String> {
+    let mut widths: std::collections::HashMap<char, f32> = std::collections::HashMap::new();
+    let mut out: Vec<String> = Vec::new();
+    for para in text.split('\n') {
+        let p0 = out.len();
+        let para = para.trim_end_matches('\r').replace('\t', "    ");
+        let mut line = String::new();
+        let mut lw = 0.0;
+        let mut space: Option<(usize, f32)> = None;
+        for ch in para.chars() {
+            let cw = *widths.entry(ch).or_insert_with(|| {
+                let mut b = [0u8; 4];
+                c.text_width(ch.encode_utf8(&mut b), px)
+            });
+            if lw + cw > w && !line.is_empty() {
+                match space.take() {
+                    Some((i, wi)) if i < line.len() => {
+                        let rest = line.split_off(i);
+                        out.push(line.trim_end().to_string());
+                        line = rest;
+                        lw -= wi;
+                    }
+                    _ => {
+                        out.push(std::mem::take(&mut line));
+                        lw = 0.0;
+                    }
+                }
+            }
+            line.push(ch);
+            lw += cw;
+            if ch == ' ' {
+                space = Some((line.len(), lw));
+            }
+        }
+        out.push(line);
+        if mark {
+            for l in &mut out[p0 + 1..] {
+                l.insert(0, '\u{1}');
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- image converter

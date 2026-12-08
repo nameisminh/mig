@@ -44,6 +44,15 @@
                 <data android:port="8768" />
                 <data android:path="/" />
             </intent-filter>
+            <!-- the same with the relay on (the user's own Cloudflare Worker) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="*.workers.dev" />
+                <data android:pathPrefix="/r/" />
+            </intent-filter>
         </activity>
 
         <!-- "Share → mig" from the gallery, Zalo, Files... -->

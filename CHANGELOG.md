@@ -10,6 +10,52 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
+## Phiên bản 0.16.3 · Chưa phát hành
+
+- **Mới · Điện thoại dùng được ở mọi mạng, chỉ cần quét QR**
+  Trước đây điện thoại phải chung Wi-Fi với máy. Giờ bật **Dùng qua internet** trong tab Điện thoại là quét QR một lần, đi đâu (4G, Wi-Fi khác) cũng điều khiển, gửi và nhận file được. Ở nhà thì app vẫn đi thẳng qua Wi-Fi cho nhanh, ra ngoài tự chuyển sang internet. Đường nối qua một relay nhỏ chạy trên Cloudflare của chính bạn (miễn phí, cách cài trong README); máy tính vẫn kiểm tra mã như cũ.
+
+- **Mới · Clipboard máy tính hiện trên điện thoại**
+  Trang điện thoại có thẻ **Clipboard máy tính**: chữ vừa copy trên máy hiện ngay, bấm **Chép** là có trên điện thoại. Chiều ngược lại vẫn là nút chép trong ô gõ chữ. Mục mà trình quản lý mật khẩu đánh dấu riêng tư thì không gửi.
+
+- **Cải thiện · Mạng yếu vẫn dùng được**
+  Di chuột gửi gộp (tối đa khoảng 40 lần mỗi giây), nên mạng chậm không còn bị trễ dồn. Mất mạng thì tự nối lại, chờ lâu dần; mỗi 15 giây kiểm tra đường còn sống không. File gửi lên máy chia thành từng phần, rớt mạng giữa chừng thì gửi tiếp từ chỗ đã tới chứ không gửi lại từ đầu (cả trang web lẫn app).
+
+- **Mới · Đọc chữ trong ảnh đã copy**
+  Xem trước một ảnh đã copy có nút **Đọc chữ**: chữ trong ảnh (cả tiếng Việt) được copy luôn.
+
+- **Mới · Sửa nhanh chữ đã copy**
+  Xem trước một đoạn chữ có hàng nút: **Chữ trơn** (bỏ định dạng), **HOA**, **thường**, **Bỏ dấu**, **Nối dòng** (gộp chữ copy từ PDF bị xuống dòng lung tung). Bấm là copy luôn bản đã sửa.
+
+- **Mới · Mã QR cho chữ và link**
+  Nút **QR** trong xem trước hiện mã QR của link hay đoạn chữ, quét bằng điện thoại là có.
+
+- **Cải thiện · Lịch sử clipboard dài hơn, có ô tìm**
+  Giữ 30 mục (trước là 7), cuộn được, và có ô tìm ở trên: gõ "viet" là ra cả "Tiếng Việt".
+
+- **Cải thiện · Copy lại giữ nguyên như lúc copy**
+  Trước đây mig chỉ giữ chữ trơn: copy từ Word hay trang web rồi copy lại qua mig thì mất in đậm, link, bảng. Giờ mig giữ cả bản có định dạng (HTML, RTF) và trả lại đủ khi bạn copy lại, nhấn giữ để dán hay kéo ra. Copy file trong Explorer giờ cũng vào lịch sử (biểu tượng file màu vàng, ví dụ "2 file · a.pdf, b.zip"), copy lại là dán được cả file vào Explorer, Zalo, Discord, mail; ghim file thì tắt máy mở lại vẫn còn. Chữ dài tới khoảng 4 triệu ký tự (trước là 200.000). Mục nào mà trình quản lý mật khẩu đánh dấu "không lưu vào lịch sử clipboard" thì mig cũng bỏ qua như Windows.
+
+- **Mới · Nhận ra loại nội dung đã copy**
+  Mã màu (#3B82F6, rgb(…)) có chấm màu trên dòng, xem trước hiện ô màu lớn kèm HEX, RGB, HSL. Link có nút **Mở link**, email có nút **Gửi mail**, số điện thoại có nút **Gọi**. Đoạn code được tô màu (từ khoá, chuỗi, số, chú thích).
+
+- **Mới · Xem trước PDF, video, Word, Excel…**
+  File không đọc được trực tiếp giờ hiện ảnh thu nhỏ y như Explorer (trang đầu PDF, khung hình video, trang tài liệu), lấy từ chính Windows nên không tốn thêm gì.
+
+- **Mới · Xem file bên trong file nén**
+  Trong danh sách file nén, bấm vào một file để xem luôn (chữ, ảnh, code…) mà không phải giải nén; nút ← để quay lại danh sách, **Mở file** mở bản lấy ra. File đã copy trong Explorer cũng bấm vào từng file để xem được. Tên tiếng Việt trong 7Z, TAR, GZ giờ cũng hiện đúng (đọc qua Windows thay vì tar.exe).
+
+- **Mới · Phóng to ảnh khi xem trước**
+  Cuộn chuột trên ảnh để phóng to tới 800 % ngay chỗ con trỏ, kéo để di chuyển, bấm một lần để phóng to / về vừa khung.
+
+- **Mới · Xem trước nội dung đã copy**
+  Di chuột lên một dòng trong tab Clipboard sẽ hiện nút con mắt. Bấm vào thì một tấm lớn phủ lên bảng, hiện toàn bộ chữ đã copy (xuống dòng đầy đủ, cuộn chuột để đọc tiếp, tối đa 30.000 ký tự) hoặc ảnh ở cỡ lớn. Có nút **Copy** để copy lại, bấm ✕ hoặc bấm ra ngoài tấm để đóng.
+
+- **Mới · Xem trước file trên kệ, kể cả file nén**
+  File trên Kệ file cũng có nút con mắt (góc dưới bên phải biểu tượng). File nén ZIP, RAR, 7Z, TAR, GZ, CAB, ISO hiện cả cây thư mục bên trong: thư mục trước, file sau, kèm dung lượng từng file, tổng số file và dung lượng sau khi giải nén; tên tiếng Việt hiện đúng, RAR có mật khẩu thì báo "File nén này có mật khẩu". Ảnh hiện cỡ lớn kèm kích thước thật, file chữ và code hiện nội dung, loại khác hiện loại file, dung lượng và ngày sửa. Nút **Mở file** mở bằng app mặc định. File được đọc ngầm nên bảng không bị khựng, file lớn cũng không sao.
+
+---
+
 ## Phiên bản 0.16.2 · Mới nhất
 
 **6 tháng 12, 2026**

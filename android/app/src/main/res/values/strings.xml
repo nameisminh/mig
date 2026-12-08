@@ -8,7 +8,7 @@
     <string name="step1">On the computer, open the island and go to the Phone tab</string>
     <string name="step2">Press Turn on: a QR code shows up</string>
     <string name="step3">Scan it here, once. mig remembers the computer</string>
-    <string name="same_wifi">The phone and the computer must be on the same Wi-Fi</string>
+    <string name="same_wifi">Same Wi-Fi, or any network when “use internet” is on in the island</string>
     <string name="scan">Scan QR code</string>
     <string name="scan_prompt">Point at the QR code on the island</string>
     <string name="enter_addr">Type the address instead</string>
@@ -20,7 +20,7 @@
     <string name="key_changed">The computer made a new code. Scan the QR code again.</string>
 
     <string name="cant_reach">Can\'t reach the computer</string>
-    <string name="cant_reach_hint">Is the phone remote turned on in the island, and is the phone on the same Wi-Fi?</string>
+    <string name="cant_reach_hint">Is the phone remote turned on in the island? Not on the same Wi-Fi: turn on “use internet” there and scan again.</string>
     <string name="retry">Try again</string>
     <string name="rescan">Scan again</string>
 
@@ -39,6 +39,7 @@
     <string name="finding">Looking for your computer…</string>
     <string name="finding_hint">It may have a new address on the Wi-Fi; mig is finding it again.</string>
     <string name="found_again">Found your computer again (%1$s)</string>
+    <string name="via_internet">Connected over the internet</string>
     <string name="copy_title">Copy to computer</string>
     <string name="copied">Copied to the computer clipboard ✓</string>
     <string name="waiting_ok">Waiting for the computer to accept…</string>
