@@ -10,7 +10,12 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.17.0 · Mới nhất
+## Phiên bản 0.17.1 · Mới nhất
+
+- **Mới:** khi báo thức reo, một dải chữ chạy ngang cả màn hình (giờ và tên báo thức) cùng tiếng chuông, hiện cả trên game và video toàn màn hình. Chữ chạy mượt theo tần số màn hình mà tốn rất ít CPU. Bấm vào dải chữ để tắt.
+- **Sửa lỗi:** thẻ báo thức trên island không còn hai biểu tượng đồng hồ chồng lên nhau khi rung.
+
+## Phiên bản 0.17.0
 
 - **Mới:** điện thoại xem được video và ảnh trong Kệ file ngay trên trang, tua được (kể cả qua internet).
 - **Mới:** trang điện thoại hiện độ trễ (ping) tới máy tính, đổi màu khi mạng chậm.

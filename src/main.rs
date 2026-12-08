@@ -6,6 +6,7 @@
 mod ask;
 mod audio;
 mod backdrop;
+mod banner;
 mod bt;
 mod clip;
 mod controls;
@@ -1796,6 +1797,7 @@ impl App {
                     }
                 }
             }
+            Event::AlarmStop => self.stop_alarm(),
             Event::BtLevel { name, percent } => {
                 let state = format!("{} {percent}%", tr("Battery", "Pin"));
                 self.show(Act::Device { usb: false, name, state, on: percent >= bt::LOW })
@@ -2707,6 +2709,12 @@ impl App {
         self.step_recording();
         self.step_timer();
         self.step_reminders(&info);
+        // the ringing alarm also runs across the screen, over full-screen games and videos too
+        let ring = match &self.act {
+            Some((Act::Alarm { label, time }, _)) if self.ringing => Some((time.clone(), label.clone())),
+            _ => None,
+        };
+        banner::sync(ring.as_ref().map(|(t, l)| (t.as_str(), l.as_str())));
         let dots = info.mic as u8 + info.cam as u8;
         let (target_view, target) = if self.switch.is_some() {
             // switching edges: shrink to a dot on the way out
@@ -2879,7 +2887,8 @@ impl App {
             self.last_render = Instant::now();
         }
 
-        if animating || eyes_moving || lyric_rolling || liquid == 2 {
+        // the ringing alarm (its card and the banner across the screen) moves at the full frame rate too
+        if animating || eyes_moving || lyric_rolling || liquid == 2 || self.ringing || banner::busy() {
             Motion::Shape
         } else if bars_moving || liquid_moving {
             Motion::Bars
@@ -3854,17 +3863,13 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
         }
         Act::Alarm { label, time } => {
-            c.circle(x + 28.0, cy, 15.0, TIMER_FOCUS, a * 0.25);
-            if !c.icon(remind::IC_ALARM, x + 28.0, cy, 16.0, TIMER_FOCUS, a) {
-                c.circle(x + 28.0, cy, 5.0, TIMER_FOCUS, a);
-            }
             // hard to miss: a big pulsing clock, the time large, the name under it; Snooze and
             // Stop are drawn (and hit) by the caller on the right
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 3_600_000) as f32 / 1000.0);
             let p = 0.5 + 0.5 * (t * 5.0).sin();
             let wave = (t * 1.2).fract();
             let (ix, r) = (x + 40.0, 21.0);
-            c.circle(ix, cy, r + 10.0 * wave, TIMER_FOCUS, a * 0.35 * (1.0 - wave));
+            c.circle(ix, cy, r + 7.0 * wave, TIMER_FOCUS, a * 0.35 * (1.0 - wave));
             c.circle(ix, cy, r, TIMER_FOCUS, a * (0.22 + 0.18 * p));
             // the clock shakes a little, like a ringing bell
             let shake = (t * 38.0).sin() * 1.6;
