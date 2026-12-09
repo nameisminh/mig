@@ -346,7 +346,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rust-dynamic-island"
-version = "0.19.5"
+version = "0.19.6"
 dependencies = [
  "ab_glyph",
  "miniz_oxide 0.8.9",

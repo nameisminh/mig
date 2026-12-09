@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.5 · Mới nhất
+## Phiên bản 0.19.6 · Mới nhất
+
+**9 tháng 12, 2026**
+
+Lăn chuột không còn bị kẹt ở trang Clipboard.
+
+- **Sửa lỗi · Kẹt ở trang Clipboard**
+  Ở trang Clipboard, con lăn chỉ cuộn danh sách nên không lăn sang trang khác được. Giờ cuộn tới đầu hoặc cuối danh sách rồi, lăn tiếp (sau một nhịp ngắn) là sang trang như các trang khác. Cuộn nhanh xuống cuối sẽ dừng ở cuối danh sách chứ không nhảy trang luôn.
+
+- **Sửa lỗi · Chuyển file qua chuột phải khi chạy bằng quyền admin**
+  Khi mig chạy bằng quyền admin, Windows chặn lệnh **Chuyển đổi** từ menu chuột phải trong Explorer gửi file sang mig. Giờ mig cho phép riêng lệnh đó đi qua. Thêm lệnh `mig.exe --quit` để thoát mig từ bên ngoài (kể cả khi đang chạy quyền admin), giúp cài bản mới mà không phải tự tay thoát.
+
+---
+
+## Phiên bản 0.19.5
 
 **9 tháng 12, 2026**
 

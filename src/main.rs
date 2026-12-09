@@ -462,6 +462,8 @@ struct App {
     ask_focus: bool,    // ... and whether it takes the keyboard
     pulled: bool,                      // the island was just pulled open: ignore that release
     wheel_acc: i32,                    // Shift+wheel: delta collected toward one track skip
+    /// when the Clipboard list last scrolled: a wheel at its end turns the page only after a pause
+    clip_wheel_at: Option<Instant>,
     wheel_vol: Option<(f32, Instant)>, // volume set by the wheel, and when
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
@@ -927,9 +929,20 @@ impl App {
     fn on_wheel(&mut self, delta: i16) {
         if self.open && self.peek_src.is_none() && self.tab == panel::T_CLIP {
             let up = delta > 0;
-            self.clip_scroll = if up { self.clip_scroll.saturating_sub(1) } else { (self.clip_scroll + 1).min(self.clip_max.get()) };
-            self.dirty = true;
-            return;
+            let at_end = if up { self.clip_scroll == 0 } else { self.clip_scroll >= self.clip_max.get() };
+            if !at_end {
+                self.clip_scroll = if up { self.clip_scroll - 1 } else { self.clip_scroll + 1 };
+                self.clip_wheel_at = Some(Instant::now());
+                self.wheel_acc = 0;
+                self.dirty = true;
+                return;
+            }
+            // at the list's end: the wheel turns the page like on other pages, but not in the same
+            // flick that scrolled to the end (that would jump past the list's last rows)
+            if self.clip_wheel_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+                self.clip_wheel_at = Some(Instant::now());
+                return;
+            }
         }
         if self.open && self.peek_src.is_some() {
             if matches!(self.sheet.as_ref().map(|p| &p.body), Some(peek::Body::Image(_))) {
@@ -5046,6 +5059,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 return LRESULT(1);
             }
+            if data.dwData == COPY_QUIT {
+                with_app(|a| a.quit());
+                return LRESULT(1);
+            }
         }
         // Alt + a letter: the island has no menu for it, so no "ding"
         WM_SYSCHAR => return LRESULT(0),
@@ -5109,6 +5126,31 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 
 /// WM_COPYDATA tag for files to convert ("MIGC").
 const COPY_CONVERT: usize = 0x4D49_4743;
+/// WM_COPYDATA tag asking the island to quit ("MIGQ"): `mig.exe --quit`, e.g. to replace the exe
+/// while it runs as admin (a normal process can neither close nor kill it then).
+const COPY_QUIT: usize = 0x4D49_4751;
+
+/// `mig.exe --quit`: ask the running island to quit and wait until it has (exit code 0), or
+/// give up after 6 s (1). Nothing running: 0.
+fn quit_running() -> i32 {
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    let find = || unsafe { FindWindowW(w!("RustDynamicIsland"), None).ok() };
+    let Some(hwnd) = find() else { return 0 };
+    let data = COPYDATASTRUCT { dwData: COPY_QUIT, cbData: 0, lpData: std::ptr::null_mut() };
+    unsafe {
+        let _ = SendMessageW(hwnd, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&data as *const _ as isize)));
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(6) {
+        if find().is_none() {
+            // the window is gone; give the process (and its crash watcher) a moment to end
+            std::thread::sleep(Duration::from_millis(500));
+            return 0;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    1
+}
 
 /// Send files to the running island's converter (starting mig first if it isn't running).
 fn send_to_converter(files: &[String]) {
@@ -5147,6 +5189,10 @@ fn main() -> windows::core::Result<()> {
             let _ = std::fs::write(path, draw::app_icon_ico());
         }
         return Ok(());
+    }
+    // `mig.exe --quit`: ask the running island to leave (installing over it, even when it runs as admin)
+    if args.iter().any(|a| a == "--quit") {
+        std::process::exit(quit_running());
     }
     // `mig.exe --convert <file>` (Explorer's right-click entry): hand the file to the island
     if let Some(i) = args.iter().position(|a| a == "--convert") {
@@ -5219,6 +5265,9 @@ fn main() -> windows::core::Result<()> {
             Some(hinst.into()),
             None,
         )?;
+        // run as admin, the island would hear nothing from normal programs: let through what they
+        // send on purpose (files to convert from Explorer's menu, `mig --quit`)
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
         // keep the island out of screenshots, recordings and screen sharing (Windows 10 2004+)
         set_capture(hwnd, reg::get_bool("ShowInCapture", false));
         let dib_dc = CreateCompatibleDC(None);
@@ -5415,6 +5464,7 @@ fn main() -> windows::core::Result<()> {
             sw_typing: false,
             w_right: true,
             wheel_acc: 0,
+            clip_wheel_at: None,
             pulled: false,
             ask_text: String::new(),
             ask_answer: String::new(),
