@@ -114,6 +114,8 @@ unsafe fn capture() -> Result<(), String> {
         let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * 4) as i32);
         let k = (MAX_W as f32 / w.max(h) as f32).min(1.0);
         let (ow, oh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+        // the background behind the person (blurred, or a picture), when chosen
+        let mut bg = crate::camera_bg::Bg::new();
         while wanted() {
             let mut flags = 0u32;
             let mut sample: Option<IMFSample> = None;
@@ -144,6 +146,7 @@ unsafe fn capture() -> Result<(), String> {
                         out[o + 3] = 255;
                     }
                 }
+                bg.apply(ow, oh, &mut out);
                 set(View::Live(Arc::new((ow, oh, out))));
             }
             let _ = buf.Unlock();

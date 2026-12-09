@@ -125,6 +125,24 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
                 out.extend_from_slice(&px[s..s + (cw * 4) as usize]);
             }
             c.image_wh(&out, cw, ch, x, y, w, h, 20.0, a);
+            // the background behind the person: as it is, blurred, or a picture
+            use crate::camera_bg::{BLUR, NONE, PICTURE};
+            let mode = crate::camera_bg::mode();
+            let (right, mid, seg_w) = (x + w - 12.0, y + 22.0, 54.0);
+            c.rrect(right - seg_w * 3.0 - 3.0, mid - 14.0, seg_w * 3.0 + 6.0, 28.0, 14.0, BLACK, a * 0.5);
+            let items = [
+                (tr("Plain", "Gốc"), Setting::MirrorBg(NONE)),
+                (tr("Blur", "Mờ"), Setting::MirrorBg(BLUR)),
+                (tr("Picture", "Ảnh"), Setting::MirrorBg(PICTURE)),
+            ];
+            super::segments(c, cx, right, mid, seg_w, &items, Setting::MirrorBg(mode), a, hits);
+            if mode == PICTURE {
+                let t = tr("Change", "Đổi ảnh");
+                let bw = c.text_width(t, 11.0) + 22.0;
+                let bx = right - seg_w * 3.0 - 10.0 - bw;
+                c.rrect(bx - 3.0, mid - 14.0, bw + 6.0, 28.0, 14.0, BLACK, a * 0.5);
+                super::button_small(c, cx, t, bx, mid - 10.0, bw, Hit::Set(Setting::MirrorPick), a, hits);
+            }
             let t = tr("Only on your screen: nothing is saved or sent", "Chỉ hiện trên máy bạn, không lưu, không gửi đi");
             let tw = c.text_width(t, 10.0) + 18.0;
             c.rrect(x + w / 2.0 - tw / 2.0, y + h - 28.0, tw, 20.0, 10.0, BLACK, a * 0.55);

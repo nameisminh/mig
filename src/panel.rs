@@ -319,6 +319,10 @@ pub enum Setting {
     Backdrop(usize),
     /// pick a picture of your own for the background
     BackdropPick,
+    /// the camera mirror's background: camera_bg::NONE, BLUR or PICTURE
+    MirrorBg(usize),
+    /// ... pick its picture
+    MirrorPick,
     /// the island can't be dragged sideways
     DragLock,
     /// the Home page opens wide
@@ -1890,7 +1894,7 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             }
             _ => return None,
         },
-        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick => return None,
+        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick => return None,
         Setting::SettingsExport | Setting::SettingsImport => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,

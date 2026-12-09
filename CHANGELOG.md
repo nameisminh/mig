@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.2 · Mới nhất
+## Phiên bản 0.19.3 · Mới nhất
+
+**9 tháng 12, 2026**
+
+Gương camera làm mờ hoặc thay hậu cảnh, chỉ giữ lại bạn.
+
+- **Mới · Nền cho Gương camera**
+  Góc trên trang Gương có ba nút **Gốc / Mờ / Ảnh**. **Mờ** làm nhoè mọi thứ phía sau bạn, **Ảnh** đặt một ảnh bạn chọn ra sau lưng (nút **Đổi ảnh** để chọn ảnh khác). mig tìm khuôn mặt bằng bộ nhận diện có sẵn của Windows rồi đoán phần đầu, tóc, cổ và vai quanh đó, viền làm mềm để không lộ đường cắt; vì là đoán theo khuôn mặt nên tay giơ cao hoặc tóc dài xoã rộng có thể bị lẫn vào nền. Không thấy mặt trong khung thì hình giữ nguyên. Tất cả chạy trên máy bạn, không lưu, không gửi đi.
+
+---
+
+## Phiên bản 0.19.2
 
 **9 tháng 12, 2026**
 

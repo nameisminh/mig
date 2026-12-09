@@ -29,6 +29,7 @@ mod progress;
 mod quick;
 mod pins;
 mod camera;
+mod camera_bg;
 mod peek;
 mod record;
 mod setwin;
@@ -394,6 +395,8 @@ struct App {
     meter: fx::Meter,             // the music's loudness and beats, for the effects
     fx_on: bool,                  // an effect is drawn this frame (a song plays)
     pick_rx: Option<Receiver<String>>,
+    /// the mirror's background picture, picked in the file dialog
+    mirror_pick_rx: Option<Receiver<String>>,
     conv_rx: Option<Receiver<String>>, // a picture picked for the converter
     pin_rx: Option<Receiver<String>>,  // an app picked to pin on the wide Home page
     send_rx: Option<Receiver<Vec<String>>>, // files picked from the tray menu to send to the phone
@@ -3241,6 +3244,12 @@ impl App {
             self.open = true;
             self.dirty = true;
         }
+        if let Some(path) = self.mirror_pick_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.mirror_pick_rx = None;
+            camera_bg::set_file(&path);
+            camera_bg::set_mode(camera_bg::PICTURE);
+            self.dirty = true;
+        }
         // the background picture picked in the file dialog
         if let Some(path) = self.pick_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pick_rx = None;
@@ -4012,6 +4021,15 @@ impl App {
                 }
             }
             Setting::BackdropPick => self.pick_rx = Some(pick_picture(tr("Background picture", "Ảnh nền cho island"))),
+            Setting::MirrorBg(i) => {
+                if i == camera_bg::PICTURE && camera_bg::file().is_empty() {
+                    // no picture yet: pick one first (the mode is set once a file comes back)
+                    self.mirror_pick_rx = Some(pick_picture(tr("Mirror background", "Ảnh nền cho gương")));
+                } else {
+                    camera_bg::set_mode(i);
+                }
+            }
+            Setting::MirrorPick => self.mirror_pick_rx = Some(pick_picture(tr("Mirror background", "Ảnh nền cho gương"))),
             Setting::DragLock => {
                 self.drag_lock = !self.drag_lock;
                 reg::set_bool("DragLock", self.drag_lock);
@@ -5335,6 +5353,7 @@ fn main() -> windows::core::Result<()> {
             meter: fx::Meter::default(),
             fx_on: false,
             pick_rx: None,
+            mirror_pick_rx: None,
             conv_rx: None,
             pin_rx: None,
             send_rx: None,
