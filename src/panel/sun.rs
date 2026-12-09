@@ -136,6 +136,16 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
                 (tr("Picture", "Ảnh"), Setting::MirrorBg(PICTURE)),
             ];
             super::segments(c, cx, right, mid, seg_w, &items, Setting::MirrorBg(mode), a, hits);
+            if mode == BLUR {
+                // how frosted: a light blur .. thick milky glass
+                let t = tr("Frost", "Độ mờ");
+                let sw = 120.0;
+                let tw = c.text_width(t, 11.0);
+                let (bw, my) = (tw + sw + 36.0, mid + 34.0);
+                c.rrect(right - bw, my - 14.0, bw, 28.0, 14.0, BLACK, a * 0.5);
+                c.text(t, right - bw + 14.0, my, 11.0, 0.0, 0.5, WHITE, a * 0.85);
+                super::slider(c, cx, right - sw - 12.0, my, sw, crate::camera_bg::frost(), Hit::MirrorFrost, a, hits);
+            }
             if mode == PICTURE {
                 let t = tr("Change", "Đổi ảnh");
                 let bw = c.text_width(t, 11.0) + 22.0;

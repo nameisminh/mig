@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.3 · Mới nhất
+## Phiên bản 0.19.4 · Mới nhất
+
+**9 tháng 12, 2026**
+
+Nền gương mờ đục, chỉnh được độ mờ, bắt người sát hơn và theo kịp khi bạn cử động.
+
+- **Cải thiện · Mờ đục, chỉnh được**
+  Chế độ **Mờ** giờ như kính mờ: nhoè hơn, hơi trắng sữa và nhạt màu, nên phía sau bạn gọn gàng hẳn. Thanh **Độ mờ** ngay dưới ba nút chỉnh từ mờ nhẹ tới kính đục dày; mig nhớ mức bạn chọn.
+
+- **Cải thiện · Bắt người tốt hơn**
+  Viền không còn là một hình đoán cố định quanh khuôn mặt: mig học màu của bạn (phần chắc chắn là người) và màu căn phòng (phần chắc chắn là nền), rồi theo đó cắt dọc tóc và vai thật. Viền được làm mềm và nối êm giữa các khung nên không nhấp nháy. Áo hoặc tóc cùng màu với tường thì vẫn có thể lẫn một chút.
+
+- **Sửa lỗi · Mờ chạy chậm**
+  Khuôn mặt được tìm ở mọi khung thay vì cách 3 khung và bám sát hơn, nên vùng người không còn trễ theo sau khi bạn cử động; khung camera được trả lại trước khi xử lý nền.
+
+---
+
+## Phiên bản 0.19.3
 
 **9 tháng 12, 2026**
 

@@ -184,6 +184,8 @@ pub enum Hit {
     MusicBig(bool),
     /// Mirror page: open Windows' camera privacy settings
     CamPrivacy,
+    /// the mirror's frost slider
+    MirrorFrost,
     /// wide Home: a tool tile (home::TOOLS)
     Tool(u8),
     /// wide Home: what shows on the left (0 music, 1 recent copies, 2 sound)
@@ -404,7 +406,7 @@ pub enum Setting {
 
 impl Hit {
     pub fn is_slider(self) -> bool {
-        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_))
+        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_) | Hit::MirrorFrost)
     }
 }
 

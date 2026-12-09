@@ -129,6 +129,7 @@ unsafe fn capture() -> Result<(), String> {
             let mut len = 0u32;
             buf.Lock(&mut p, None, Some(&mut len)).map_err(e2s)?;
             let row = stride.unsigned_abs() as usize;
+            let mut frame = None;
             if !p.is_null() && len as usize >= row * h as usize {
                 let src = std::slice::from_raw_parts(p, len as usize);
                 let mut out = vec![0u8; (ow * oh * 4) as usize];
@@ -146,10 +147,14 @@ unsafe fn capture() -> Result<(), String> {
                         out[o + 3] = 255;
                     }
                 }
+                frame = Some(out);
+            }
+            // hand the camera its buffer back before the slower part
+            let _ = buf.Unlock();
+            if let Some(mut out) = frame {
                 bg.apply(ow, oh, &mut out);
                 set(View::Live(Arc::new((ow, oh, out))));
             }
-            let _ = buf.Unlock();
         }
         let _ = source.Shutdown();
         Ok(())

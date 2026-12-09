@@ -686,6 +686,7 @@ impl App {
             }
             Hit::Bright => controls::set_brightness(v),
             Hit::Seek => self.seek_drag = Some(v),
+            Hit::MirrorFrost => camera_bg::set_frost(v, false),
             Hit::RecVol(mic) => {
                 if mic {
                     self.rec_prefs.mic_vol = v;
@@ -1136,6 +1137,9 @@ impl App {
         if let Some(d) = self.dragging.take() {
             unsafe {
                 let _ = ReleaseCapture();
+            }
+            if d == Hit::MirrorFrost {
+                camera_bg::set_frost(camera_bg::frost(), true);
             }
             // the progress bar jumps when let go
             if let (Hit::Seek, Some(v)) = (d, self.seek_drag.take()) {
@@ -1624,7 +1628,7 @@ impl App {
             }
             Hit::PhoneKey => remote::new_key(),
             Hit::PhoneRelay => self.toggle_relay(),
-            Hit::Volume | Hit::Bright | Hit::Seek => {}
+            Hit::Volume | Hit::Bright | Hit::Seek | Hit::MirrorFrost => {}
         }
     }
 
