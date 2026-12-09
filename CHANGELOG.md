@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.8 · Mới nhất
+## Phiên bản 0.20.0 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Gương tách người bằng AI, hẹn giờ tắt máy, và cửa sổ Cài đặt không còn bị taskbar che.
+
+- **Mới · Gương tách người bằng AI**
+  Nền **Mờ** và **Ảnh** của Gương giờ dùng một mô hình AI nhỏ (MediaPipe Selfie Segmentation của Google, loại Google Meet dùng để làm mờ nền) để biết từng điểm ảnh có phải là bạn không. Tóc, tay, vai và cả đồ bạn cầm đều được giữ lại, không còn phải đoán theo khuôn mặt. Mô hình nằm sẵn trong mig (462 KB), chạy bằng Windows ML có sẵn trong Windows, mọi thứ ở trên máy bạn. Máy nào không chạy được mô hình thì Gương tự quay về cách cũ.
+
+- **Mới · Hẹn giờ tắt máy**
+  Trong Cài đặt, thẻ Hẹn giờ có thêm dòng **Tắt máy sau**: bấm − + để chọn 15, 30, 45 phút… hoặc bấm vào số để gõ số phút bất kỳ. Windows sẽ báo trước khi tắt. Đưa về **Tắt** (hoặc gõ 0) để huỷ.
+
+- **Sửa lỗi · Cửa sổ Cài đặt bị taskbar che**
+  Trên màn hình nhỏ hoặc phóng to chữ nhiều, phần dưới cửa sổ Cài đặt chui xuống dưới taskbar nên không đọc được, ví dụ giờ báo thức. Giờ cửa sổ tự thu nhỏ cho vừa phần màn hình phía trên taskbar.
+
+---
+
+## Phiên bản 0.19.8
 
 **9 tháng 12, 2026**
 

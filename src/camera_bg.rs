@@ -1,5 +1,7 @@
 //! The mirror's background: keep the person, frost what is behind them or put a picture there.
-//! There is no person cut-out model here. Windows' own face detector finds the face, and the
+//! The person comes from a small AI model (crate::segment, run by Windows ML). Where Windows
+//! can't run it, the person is guessed from the face as described below.
+//! The fallback: Windows' own face detector finds the face, and the
 //! person is first guessed from it (a head with room for hair, then neck and shoulders widening
 //! down to the bottom). The guess is then fitted to the picture: the colors that are surely the
 //! person (deep inside the guess) and surely the room (far outside it) are counted, and along
@@ -79,6 +81,9 @@ type Face = (f32, f32, f32, f32);
 
 /// Lives on the camera thread while the mirror runs.
 pub struct Bg {
+    /// the AI person model (crate::segment), loaded on first use; None: not loaded or failed
+    ai: Option<crate::segment::Segmenter>,
+    ai_tried: bool,
     detector: Option<FaceDetector>,
     face: Option<Face>,
     /// how far the face moved per frame lately (x, y): carries it on through a frame or two
@@ -98,6 +103,8 @@ impl Bg {
         let detector = FaceDetector::CreateAsync().and_then(|op| op.join()).map_err(|e| crate::events::log(&format!("mirror: face detector: {e}"))).ok();
         Bg {
             detector,
+            ai: None,
+            ai_tried: false,
             face: None,
             vel: (0.0, 0.0),
             seen: Instant::now() - Duration::from_secs(10),
@@ -105,6 +112,26 @@ impl Bg {
             colors: Colors::new(),
             motion: None,
             picture: None,
+        }
+    }
+
+    /// The person as the AI model sees them. Loaded the first time it is needed (~0.4 s); if
+    /// Windows can't load or run it, it is dropped and the face guess takes over for good.
+    fn ai_mask(&mut self, w: u32, h: u32, px: &[u8]) -> Option<Vec<u8>> {
+        if !self.ai_tried {
+            self.ai_tried = true;
+            self.ai = crate::segment::Segmenter::new().map_err(|e| crate::events::log(&format!("mirror: AI model: {e}"))).ok();
+        }
+        match self.ai.as_ref()?.person(w, h, px) {
+            Ok(mut m) => {
+                soften(w, h, &mut m);
+                Some(m)
+            }
+            Err(e) => {
+                crate::events::log(&format!("mirror: AI model: {e}"));
+                self.ai = None;
+                None
+            }
         }
     }
 
@@ -147,16 +174,23 @@ impl Bg {
             self.prev.clear();
             return;
         }
-        // the face, every frame (half size: ~4 ms), and what moved since the last frame
-        let found = self.detector.as_ref().and_then(|d| detect(d, w, h, px));
-        self.track(found);
+        // what moved since the last frame (keeps a moving edge from being eased)
         Motion::update(&mut self.motion, w, h, px);
-        // nobody there for a moment: show the room as it is rather than a guess
-        let Some(face) = self.face.filter(|_| self.seen.elapsed() < Duration::from_millis(1200)) else {
-            self.prev.clear();
-            return;
+        // the person from the AI model (~6 ms); without it, guessed from the face
+        let mut mask = match self.ai_mask(w, h, px) {
+            Some(m) => m,
+            None => {
+                // the face, every frame (half size: ~4 ms)
+                let found = self.detector.as_ref().and_then(|d| detect(d, w, h, px));
+                self.track(found);
+                // nobody there for a moment: show the room as it is rather than a guess
+                let Some(face) = self.face.filter(|_| self.seen.elapsed() < Duration::from_millis(1200)) else {
+                    self.prev.clear();
+                    return;
+                };
+                cut_out(w, h, px, face, &mut self.colors, self.motion.as_ref())
+            }
         };
-        let mut mask = cut_out(w, h, px, face, &mut self.colors, self.motion.as_ref());
         // ease over frames where nothing moves (steady edges); where it moves, this frame as it is
         if self.prev.len() == mask.len() {
             for y in 0..h {
@@ -577,7 +611,7 @@ mod tests {
 
     #[test]
     fn the_face_follows_a_fast_move_without_trailing() {
-        let mut bg = Bg { detector: None, face: None, vel: (0.0, 0.0), seen: Instant::now(), prev: Vec::new(), colors: Colors::new(), motion: None, picture: None };
+        let mut bg = Bg { ai: None, ai_tried: true, detector: None, face: None, vel: (0.0, 0.0), seen: Instant::now(), prev: Vec::new(), colors: Colors::new(), motion: None, picture: None };
         bg.track(Some((100.0, 50.0, 60.0, 70.0)));
         // a big move: taken whole
         bg.track(Some((140.0, 50.0, 60.0, 70.0)));

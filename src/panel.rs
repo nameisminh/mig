@@ -363,6 +363,8 @@ pub enum Setting {
     PingTarget(usize),
     PingAlert(usize),
     TimerBreak(usize),
+    /// shut the computer down in this many minutes (0: cancel)
+    ShutdownIn(usize),
     /// recording: index into record::FPS
     RecFps(usize),
     /// recording: the computer's sound on / off
@@ -460,6 +462,8 @@ pub struct Ctx<'a> {
     pub notif: (usize, usize),
     /// the timer's lengths, minutes: a round, the break (0 none)
     pub timer_len: (usize, usize),
+    /// minutes until the computer shuts down (mig set it), None: not set
+    pub shutdown_left: Option<u32>,
     /// the Widget tab's data (only while it shows)
     pub widgets: Option<WidgetView>,
     /// the field being typed into (Hit::WEdit id) and what is typed so far
@@ -752,6 +756,10 @@ pub const N_WATER: u8 = 108;
 pub const N_SEEK: u8 = 109;
 /// the alarm's time (hh:mm)
 pub const N_ALARM: u8 = 110;
+/// minutes until the computer shuts down
+pub const N_SHUTDOWN: u8 = 111;
+/// The − / + steps of the shutdown timer, minutes (0: off).
+pub const SHUTDOWN_MIN: [u32; 8] = [0, 15, 30, 45, 60, 90, 120, 180];
 
 /// A value that can be clicked and typed over: `text` with its anchor at `ax` (0 left .. 1 right
 /// edge of the text), vertically centered on `mid`. While typing, the typed digits and a caret.
@@ -2449,8 +2457,9 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
     }
     ry += GAP;
 
-    // the timer on the Controls tab: how long a round is, and the break after it
-    card(c, x, ry, w, &[ROW_H; 2], a);
+    // the timer on the Controls tab: how long a round is, and the break after it; and when the
+    // computer shuts itself down
+    card(c, x, ry, w, &[ROW_H; 3], a);
     // minutes: − / + step through the usual lengths, a click on the number types any
     let (focus, rest) = (cx.timer_len.0 as u32, cx.timer_len.1 as u32);
     let (dec, inc) = steps(focus, &FOCUS_MIN);
@@ -2460,6 +2469,12 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
     let (dec, inc) = steps(rest, &BREAK_MIN);
     let text = if rest == 0 { tr("No break", "Không nghỉ").to_string() } else { format!("{rest} {}", tr("min", "phút")) };
     num_row(c, cx, tr("Break after", "Nghỉ sau đó"), (x, ry, w), N_BREAK, &text, dec.map(|m| Setting::TimerBreak(m as usize)), inc.map(|m| Setting::TimerBreak(m as usize)), a, hits);
+    ry += ROW_H;
+    // shut the computer down in so many minutes (0: not); − / + from the minutes left now
+    let left = cx.shutdown_left.unwrap_or(0);
+    let (dec, inc) = steps(left, &SHUTDOWN_MIN);
+    let text = if left == 0 { tr("Off", "Tắt").to_string() } else { format!("{left} {}", tr("min", "phút")) };
+    num_row(c, cx, tr("Shut down in", "Tắt máy sau"), (x, ry, w), N_SHUTDOWN, &text, dec.map(|m| Setting::ShutdownIn(m as usize)), inc.map(|m| Setting::ShutdownIn(m as usize)), a, hits);
     ry += ROW_H + GAP;
 
     card(c, x, ry, w, &[ROW_H; 2], a);

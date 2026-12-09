@@ -105,7 +105,27 @@ impl Win {
     pub fn place(&mut self, suggested: Option<RECT>) {
         unsafe {
             let dpi = GetDpiForWindow(self.hwnd).max(96);
-            let scale = dpi as f32 / 96.0 * ZOOM;
+            // the screen's free area (without the taskbar): the window must fit in it whole, or
+            // its bottom rows hide under the taskbar; on a small or highly scaled screen it is
+            // drawn a bit smaller instead
+            let wa = {
+                let mut p = POINT::default();
+                let _ = GetCursorPos(&mut p);
+                let mon = match suggested {
+                    Some(s) => windows::Win32::Graphics::Gdi::MonitorFromRect(&s, MONITOR_DEFAULTTONEAREST),
+                    None => MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST),
+                };
+                let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let _ = GetMonitorInfoW(mon, &mut mi);
+                mi.rcWork
+            };
+            let mut frame = RECT::default();
+            let _ = AdjustWindowRectExForDpi(&mut frame, STYLE, false, WS_EX_APPWINDOW, dpi);
+            let (fw, fh) = ((frame.right - frame.left) as f32, (frame.bottom - frame.top) as f32);
+            let margin = 16.0 * dpi as f32 / 96.0;
+            let fit_h = ((wa.bottom - wa.top) as f32 - fh - margin) / crate::panel::SW_H;
+            let fit_w = ((wa.right - wa.left) as f32 - fw - margin) / crate::panel::SW_W;
+            let scale = (dpi as f32 / 96.0 * ZOOM).min(fit_h).min(fit_w).max(0.5);
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.canvas.resize(crate::panel::SW_W, crate::panel::SW_H, scale);
                 let _ = DeleteObject(self.bmp.into());
@@ -119,15 +139,9 @@ impl Win {
             let _ = AdjustWindowRectExForDpi(&mut r, STYLE, false, WS_EX_APPWINDOW, dpi);
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             let (x, y) = match suggested {
-                Some(s) => (s.left, s.top),
-                None => {
-                    let mut p = POINT::default();
-                    let _ = GetCursorPos(&mut p);
-                    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                    let _ = GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi);
-                    let wa = mi.rcWork;
-                    (wa.left + ((wa.right - wa.left - w) / 2).max(0), wa.top + ((wa.bottom - wa.top - h) / 2).max(0))
-                }
+                // where Windows suggests, but pulled back above the taskbar if it would reach under
+                Some(s) => (s.left.min(wa.right - w).max(wa.left), s.top.min(wa.bottom - h).max(wa.top)),
+                None => (wa.left + ((wa.right - wa.left - w) / 2).max(0), wa.top + ((wa.bottom - wa.top - h) / 2).max(0)),
             };
             let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         }

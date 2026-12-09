@@ -30,6 +30,7 @@ mod quick;
 mod pins;
 mod camera;
 mod camera_bg;
+mod segment;
 mod peek;
 mod record;
 mod setwin;
@@ -443,6 +444,7 @@ struct App {
     lyr_k: f32,                       // karaoke: how much of the current line is sung (0..1)
     timer: Option<(Instant, Duration, bool)>, // the timer: ends at, length, focus round
     timer_len: (usize, usize), // the timer's focus and break lengths (panel::FOCUS_MIN, BREAK_MIN)
+    shutdown_at: Option<Instant>,      // when mig set the computer to shut down
     w_pins: [u8; widgets::ITEMS],          // Widget tab: how each item shows on the closed island
     w_cities: [usize; widgets::CLOCKS],    // the world clock's cities
     w_note: String,                        // the note
@@ -530,6 +532,7 @@ macro_rules! panel_ctx {
                 seek: $s.seek_drag,
                 taskbar: $s.taskbar,
                 timer_len: $s.timer_len,
+                shutdown_left: $s.shutdown_at.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().div_ceil(60) as u32),
                 typing: $s.w_edit.map(|k| (k, $s.w_text.clone())),
                 widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && $s.settings_page == panel::SP_WIDGETS)).then(|| $s.widget_view(info)),
                 notif: (if !$s.notif_on.load(Ordering::Relaxed) { 2 } else if $s.notif_private { 1 } else { 0 }, $s.notif_muted.len()),
@@ -2744,6 +2747,28 @@ impl App {
         self.timer.map(|(end, _, focus)| (end.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64, focus))
     }
 
+    /// Shut the computer down in `minutes` (Windows' own `shutdown`, which warns before and can
+    /// be called off); 0 calls off the one mig set. Any shutdown already waiting is replaced.
+    fn shutdown_in(&mut self, minutes: u32) {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let run = |args: &[&str]| std::process::Command::new("shutdown.exe").args(args).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
+        // one waiting shutdown at a time: drop the old one (fails quietly if there is none)
+        let _ = run(&["/a"]);
+        let (state, on) = if minutes == 0 {
+            self.shutdown_at = None;
+            (tr("Called off", "Đã huỷ").to_string(), false)
+        } else if run(&["/s", "/t", &(minutes * 60).to_string(), "/c", "mig"]) {
+            self.shutdown_at = Some(Instant::now() + Duration::from_secs(minutes as u64 * 60));
+            (format!("{} {minutes} {}", tr("In", "Sau"), tr("min", "phút")), true)
+        } else {
+            self.shutdown_at = None;
+            (tr("Windows refused", "Windows không cho phép").to_string(), false)
+        };
+        self.show(Act::Info { icon: '\u{E7E8}', label: tr("Shut down", "Tắt máy").into(), state, on });
+        self.dirty = true;
+    }
+
     /// The timer button: start a focus round of the chosen length, or stop the one running.
     fn toggle_timer(&mut self) {
         let len = Duration::from_secs(self.timer_len.0.max(1) as u64 * 60);
@@ -4140,6 +4165,7 @@ impl App {
                 self.timer_len.1 = m.min(panel::TIMER_MAX);
                 reg::set_string("TimerBreak", &self.timer_len.1.to_string());
             }
+            Setting::ShutdownIn(m) => self.shutdown_in(m.min(24 * 60) as u32),
             Setting::RecFps(i) => {
                 self.rec_prefs.fps = i;
                 record::save(&self.rec_prefs);
@@ -5465,6 +5491,7 @@ fn main() -> windows::core::Result<()> {
             lyr_shifts: load_shifts(),
             timer: None,
             timer_len: timer_lengths(),
+            shutdown_at: None,
             w_pins: widgets::load_pins(),
             w_cities: widgets::load_cities(),
             w_note: widgets::load_note(),
