@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.7 · Mới nhất
+## Phiên bản 0.19.8 · Mới nhất
+
+**9 tháng 12, 2026**
+
+Gõ giờ báo thức thay vì bấm − + từng nấc.
+
+- **Mới · Gõ giờ báo thức**
+  Ở trang Nhắc việc, bấm vào giờ báo thức rồi gõ, ví dụ **7:30**, **0730**, **730** hoặc chỉ **6** cho 6 giờ đúng, nhấn **Enter** là xong. Gõ giờ xong báo thức tự bật. Giờ không hợp lệ (như 25:00) thì mig báo và giữ giờ cũ.
+
+---
+
+## Phiên bản 0.19.7
 
 **9 tháng 12, 2026**
 

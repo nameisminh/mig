@@ -750,6 +750,8 @@ pub const N_BREAK: u8 = 107;
 pub const N_WATER: u8 = 108;
 /// where the song is (m:ss)
 pub const N_SEEK: u8 = 109;
+/// the alarm's time (hh:mm)
+pub const N_ALARM: u8 = 110;
 
 /// A value that can be clicked and typed over: `text` with its anchor at `ax` (0 left .. 1 right
 /// edge of the text), vertically centered on `mid`. While typing, the typed digits and a caret.
@@ -2936,7 +2938,8 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         }
         hits.add(bx - 13.0, mid - 13.0, 26.0, 26.0, Hit::AlarmStep(up));
     }
-    c.text(&crate::remind::hhmm(at), tx + 22.0 + 26.0, mid, 17.0, 0.5, 0.5, if on { WHITE } else { [150, 150, 150] }, a);
+    // the time: click it and type one (7:30, 0730, or just the hour)
+    num_field(c, cx, N_ALARM, &crate::remind::hhmm(at), (tx + 22.0 + 26.0, mid), 0.5, 17.0, if on { 1.0 } else { 0.55 }, a, hits);
 
     // the break reminder
     let mid = y + 48.0;

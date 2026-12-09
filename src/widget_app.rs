@@ -62,6 +62,20 @@ impl App {
     pub(super) fn apply_number(&mut self, which: u8, typed: &str) {
         use panel::Setting;
         let t = typed.trim().replace(',', ".");
+        if which == panel::N_ALARM {
+            // a time typed for the alarm also turns it on
+            let Some(at) = parse_clock(&t) else {
+                if !t.is_empty() {
+                    self.show(Act::Info { icon: remind::IC_ALARM, label: tr("Alarm", "Báo thức").into(), state: tr("Type a time like 7:30", "Nhập giờ dạng 7:30").into(), on: false });
+                }
+                return;
+            };
+            self.alarm = (true, at);
+            self.alarm_fired = (0, 0, 0);
+            remind::save_alarm(true, at);
+            self.dirty = true;
+            return;
+        }
         if which == panel::N_SEEK {
             // where to jump in the song: m:ss, h:mm:ss, or seconds
             let Some(secs) = parse_time(&t) else { return };
@@ -154,6 +168,22 @@ impl App {
     }
 }
 
+/// A time of day typed for the alarm, in minutes after midnight: 7:30, 7.30, 0730, 730, or
+/// just the hour (7, 19). None when it isn't a real time.
+fn parse_clock(t: &str) -> Option<u32> {
+    let t = t.trim();
+    let (h, m) = match t.split_once([':', '.']) {
+        Some((h, m)) => (h.parse::<u32>().ok()?, if m.is_empty() { 0 } else { m.parse::<u32>().ok()? }),
+        None if !t.is_empty() && t.len() <= 2 => (t.parse().ok()?, 0),
+        None if t.len() <= 4 => {
+            let v: u32 = t.parse().ok()?;
+            (v / 100, v % 100)
+        }
+        None => return None,
+    };
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
 /// A time typed as m:ss, h:mm:ss or plain seconds, in seconds.
 fn parse_time(t: &str) -> Option<f64> {
     let t = t.trim();
@@ -170,6 +200,20 @@ fn parse_time(t: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn typed_alarm_times() {
+        use super::parse_clock;
+        assert_eq!(parse_clock("7:30"), Some(450));
+        assert_eq!(parse_clock("7.30"), Some(450));
+        assert_eq!(parse_clock("0730"), Some(450));
+        assert_eq!(parse_clock("730"), Some(450));
+        assert_eq!(parse_clock("19"), Some(19 * 60));
+        assert_eq!(parse_clock("6:"), Some(360));
+        assert_eq!(parse_clock("24:00"), None);
+        assert_eq!(parse_clock("7:61"), None);
+        assert_eq!(parse_clock(""), None);
+    }
+
     #[test]
     fn typed_times() {
         assert_eq!(super::parse_time("1:30"), Some(90.0));
