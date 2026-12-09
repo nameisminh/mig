@@ -369,6 +369,8 @@ pub enum Setting {
     ControlsReset,
     /// general: a watcher process restarts the island after a crash (mig starts over to apply it)
     AutoRestart,
+    /// general: run elevated (asks Windows once; mig starts over to apply it)
+    RunAsAdmin,
     /// general: notifications 0 shown, 1 without their text, 2 off
     NotifMode(usize),
     /// general: show the notifications of every app turned off again
@@ -1919,6 +1921,7 @@ fn preview_text(s: Setting) -> String {
         Setting::DragLock => t("The island stays put: it can't be dragged sideways", "Island đứng yên, không kéo sang ngang được"),
         Setting::HomeWide => t("Home opens wide: music (or recent copies, or the sound), eight tools and your pinned apps", "Trang Chính mở rộng: nhạc (hoặc mục vừa copy, âm lượng), 8 ô công cụ và app ghim"),
         Setting::AutoRestart => t("A small helper opens mig again if it ever crashes", "Một tiến trình nhỏ mở lại mig nếu nó tắt đột ngột"),
+        Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần"),
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
         Setting::NotifMode(_) => t("No notifications on the island", "Không hiện thông báo trên island"),
@@ -2096,6 +2099,10 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::AutoRestart => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E72C}', "R", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::RunAsAdmin => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            ic(c, '\u{E7EF}', "A", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::Theme(i) => {
             let p = &theme::THEMES[i.min(theme::THEMES.len() - 1)];
@@ -2300,12 +2307,13 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     menu = pick_row(c, cx, 4, tr("Notifications", "Thông báo"), (x, ry, w), &modes, Setting::NotifMode(cx.notif.0), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
-    card(c, x, ry, w, &[ROW_H; 5], a);
+    card(c, x, ry, w, &[ROW_H; 6], a);
     for (text, on, set) in [
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),
         (tr("Reopen after a crash", "Tự mở lại khi lỗi"), crate::guard::enabled(), Setting::AutoRestart),
+        (tr("Run as administrator", "Chạy bằng quyền admin"), crate::admin::wanted(), Setting::RunAsAdmin),
     ] {
         // the whole row flips the switch
         row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);

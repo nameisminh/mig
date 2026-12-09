@@ -47,6 +47,7 @@ mod tray;
 mod update;
 mod wave;
 mod weather;
+mod admin;
 mod ai;
 mod lunar;
 mod widget_app;
@@ -4122,6 +4123,20 @@ impl App {
                     self.quit();
                 }
             }
+            Setting::RunAsAdmin => {
+                // on: Windows asks (UAC), the elevated mig takes over; off: back to a normal app
+                let restart = if admin::wanted() { admin::turn_off() } else { admin::turn_on() };
+                if restart {
+                    self.quit();
+                } else if admin::wanted() != admin::elevated() {
+                    self.show(Act::Info {
+                        icon: '\u{E7EF}',
+                        label: tr("Run as administrator", "Chạy bằng quyền admin").into(),
+                        state: tr("Windows didn't allow it", "Windows không cho phép").into(),
+                        on: false,
+                    });
+                }
+            }
             Setting::GestureSet(g, i) => keys::set_action(g, i),
             Setting::PhoneAsk => remote::set_ask_first(!remote::ask_first()),
             Setting::ControlsReset => {
@@ -5118,16 +5133,38 @@ fn main() -> windows::core::Result<()> {
     }
     // a fresh start after switching "Restart after a crash": let the old mig leave first
     guard::wait_for_previous();
+    // "Run as administrator": the elevated start makes its task; a normal start hands over
+    if !args.iter().any(|a| a == "--island") {
+        admin::setup_if_asked();
+        if admin::hand_over() {
+            return Ok(());
+        }
+    }
     // this process may only watch the island (and restart it after a crash)
     if !guard::island_or_watch() {
         return Ok(());
     }
     unsafe {
-        // one island at a time
-        let _mutex = CreateMutexW(None, true, w!("Local\\RustDynamicIsland.SingleInstance"))?;
-        if windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
-            return Ok(());
-        }
+        // one island at a time. A mig handing over (a restart, switching admin on or off) is
+        // still fading out for a moment: wait up to 3 s for it before giving up.
+        let mut tries = 0;
+        let _mutex = loop {
+            let m = CreateMutexW(None, true, w!("Local\\RustDynamicIsland.SingleInstance"));
+            // an elevated mig's mutex can't even be opened by a normal one: taken all the same
+            let taken = matches!(&m, Err(e) if e.code() == windows::Win32::Foundation::E_ACCESSDENIED)
+                || windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
+            if !taken {
+                break m?;
+            }
+            if let Ok(h) = m {
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
+            tries += 1;
+            if tries > 15 {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
 
         i18n::set_vi(match reg::get_dword(reg::SETTINGS, "Language") {
             Some(v) => v == 1,

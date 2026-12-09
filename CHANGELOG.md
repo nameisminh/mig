@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.1 · Mới nhất
+## Phiên bản 0.19.2 · Mới nhất
+
+**9 tháng 12, 2026**
+
+mig chạy được bằng quyền admin.
+
+- **Mới · Chạy bằng quyền admin**
+  Cài đặt → Chung có công tắc **Chạy bằng quyền admin**. Bật lên thì Windows hỏi một lần, mig mở lại với quyền admin, nên phím tắt và island dùng được cả trên các app chạy bằng quyền admin (Task Manager, một số game và launcher). Từ đó về sau mig tự chạy admin mà không hỏi lại, kể cả khi mở cùng Windows (mig dùng một tác vụ trong Task Scheduler tên "mig (admin)"). Tắt công tắc thì tác vụ bị xoá và mig mở lại như app thường. Lưu ý: khi chạy admin, Windows không cho kéo thả file từ File Explorer vào island.
+
+- **Cải thiện · Mở lại mig không bị lỡ**
+  Khi mig khởi động lại (đổi cài đặt, cập nhật, bật tắt quyền admin), bản mới chờ bản cũ đóng xong thay vì tự thoát vì tưởng đã có mig đang chạy.
+
+---
+
+## Phiên bản 0.19.1
 
 - **Cải thiện · Island bật lên và tắt xuống mượt hơn:** khi mig mở hoặc hiện lại sau lúc ẩn từ khay, island mờ dần hiện ra và trượt nhẹ vào chỗ (từ taskbar lên, hoặc từ mép trên xuống) thay vì bật cái rụp. Khi ẩn từ khay, khi Thoát, khi mig tự khởi động lại hay cập nhật, nó mờ và trượt ra trong khoảng 0,2 giây rồi mới đóng. Giữ Ctrl để nhìn xuyên island cũng mờ dần thay vì nhảy. Chỉ dời và làm mờ hình đã vẽ, không vẽ lại, nên gần như không tốn thêm. Game toàn màn hình và lúc chụp màn hình vẫn giấu island ngay lập tức.
 

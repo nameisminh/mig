@@ -1,4 +1,4 @@
-# Tổng quan — mig v0.19.1
+# Tổng quan — mig v0.19.2
 
 **mig**: Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust (trước v0.12.1 tên là "Rust Dynamic Island"). Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Viên thuốc lúc thu gọn luôn có đôi mắt (lúc nghỉ cạnh đồng hồ, lúc phát nhạc cạnh đồng hồ hoặc giữa lời bài hát và sóng nhạc ở taskbar, lúc dùng mic, lúc hẹn giờ): mắt dịu dần theo con trỏ chuột, chớp theo nhịp (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Ba tốc độ ở Cài đặt → Giao diện: tốc độ chớp 380 / 240 / 150 ms (`EyeBlinkSpeed`), hay chớp 5–12 / 2,5–6,5 / 1,2–3,5 giây (`EyeBlinkOften`), nhìn theo chuột 4 / 12 / 28 mỗi giây (`EyeFollow`). Kiểu mắt (nhộng, tròn, vuông, **mèo**, tắt) và màu (5 màu) lưu trong file cài đặt (`EyeKind`, `EyeColor`); `EyeKind` thay `EyeStyle` cũ (3 = tắt thành 4). Mắt mèo: hình hạnh nhân (`eyes::almond`, khoé ngoài xếch lên), con ngươi dọc màu đen đảo theo chuột. Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -227,6 +227,7 @@ Chữ đã ghim trong clipboard được lưu trong file cài đặt trên máy 
 | `src/quick.rs` | Wi-Fi / Bluetooth bật tắt, chế độ nguồn Windows |
 | `src/keys.rs` | Phím tắt đổi được, việc của từng cú bấm vào island, thứ tự / ẩn nút tab Điều khiển |
 | `src/sys.rs` | Giờ, pin, nhạc, mic/camera |
+| `src/admin.rs` | Chạy bằng quyền admin: `hand_over()` lúc khởi động (bản thường chạy tác vụ "mig (admin)" hoặc hỏi UAC rồi thoát), `setup_if_asked()` (bản admin với `--admin-setup` tạo tác vụ từ XML), `turn_on` / `turn_off` từ công tắc trong Cài đặt |
 | `src/audio.rs` | Âm lượng, loa, mic |
 | `src/notify.rs` | Thông báo Windows |
 | `src/weather.rs` | Thời tiết Open-Meteo, định vị Windows + Nominatim |
@@ -306,6 +307,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.19.2**: công tắc Chạy bằng quyền admin (`admin.rs`: tác vụ "mig (admin)" không trigger, chạy HighestAvailable; bản thường gọi `schtasks /Run` rồi nhường); bản mới chờ tối đa 3 giây cho mutex của bản cũ.
 - **v0.19.1**: island mờ dần và trượt vào khi mở / hiện lại, mờ và trượt ra khi ẩn / thoát (`step_appear`, `push`: chỉ đổi độ mờ và vị trí, không vẽ lại); giữ Ctrl mờ dần.
 - **v0.15.0**: thanh tab gộp còn 6 nút, ẩn / kéo sắp xếp tab, bỏ nút nhạc khi rê chuột lên viên thuốc, chỉ bấm icon mới chuyển tab, nút tua 10 giây, báo thức nhẹ + chữ chạy ngang, cài đặt chuyển sang file `settings.ini`, hover mờ dần; 6 chủ đề màu, 4 kiểu dáng island, trang Cài đặt chia Chung / Giao diện; phím tắt Ctrl + Alt + M mở Hỏi nhanh từ bất cứ đâu.
 - **v0.14.0**: clipboard có ảnh, ghim, nhấn giữ để dán; vị trí trái / giữa / phải và khoá vị trí; bảng mở liền taskbar; animation đổi tab; khung hình nhanh ~2,5 lần (bỏ gradient phủ cả bảng, cache glyph).
