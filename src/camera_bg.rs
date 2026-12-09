@@ -81,9 +81,14 @@ type Face = (f32, f32, f32, f32);
 pub struct Bg {
     detector: Option<FaceDetector>,
     face: Option<Face>,
+    /// how far the face moved per frame lately (x, y): carries it on through a frame or two
+    /// the detector misses (fast moves blur the face)
+    vel: (f32, f32),
     seen: Instant,
-    /// last frame's cut-out (eased into the next)
+    /// last frame's cut-out (eased into the next where nothing moves)
     prev: Vec<u8>,
+    colors: Colors,
+    motion: Option<Motion>,
     /// the picture scaled to cover the frame: (its file, w, h, RGBA)
     picture: Option<(String, u32, u32, Vec<u8>)>,
 }
@@ -91,7 +96,48 @@ pub struct Bg {
 impl Bg {
     pub fn new() -> Self {
         let detector = FaceDetector::CreateAsync().and_then(|op| op.join()).map_err(|e| crate::events::log(&format!("mirror: face detector: {e}"))).ok();
-        Bg { detector, face: None, seen: Instant::now() - Duration::from_secs(10), prev: Vec::new(), picture: None }
+        Bg {
+            detector,
+            face: None,
+            vel: (0.0, 0.0),
+            seen: Instant::now() - Duration::from_secs(10),
+            prev: Vec::new(),
+            colors: Colors::new(),
+            motion: None,
+            picture: None,
+        }
+    }
+
+    /// Follow the face: straight to where it is when it moves (no trailing), smoothed only
+    /// while it is nearly still (no shaking); missed by the detector, carried on its way a bit.
+    fn track(&mut self, found: Option<Face>) {
+        let recent = self.seen.elapsed() < Duration::from_millis(500);
+        match (found, self.face) {
+            (Some(f), Some(o)) if recent => {
+                let (dx, dy) = ((f.0 + f.2 / 2.0) - (o.0 + o.2 / 2.0), (f.1 + f.3 / 2.0) - (o.1 + o.3 / 2.0));
+                // a move of over ~6% of the face is a real move: take it whole
+                let moved = (dx * dx + dy * dy).sqrt() / f.2.max(1.0);
+                let k = (0.35 + moved * 10.0).min(1.0);
+                // the center by k, the size slowly (it changes slowly anyway: keep it steady)
+                let (ocx, ocy) = (o.0 + o.2 / 2.0, o.1 + o.3 / 2.0);
+                let (cx, cy) = (ocx + dx * k, ocy + dy * k);
+                let (fw, fh) = (o.2 + (f.2 - o.2) * 0.35, o.3 + (f.3 - o.3) * 0.35);
+                self.face = Some((cx - fw / 2.0, cy - fh / 2.0, fw, fh));
+                self.vel = (self.vel.0 * 0.4 + dx * 0.6, self.vel.1 * 0.4 + dy * 0.6);
+                self.seen = Instant::now();
+            }
+            (Some(f), _) => {
+                self.face = Some(f);
+                self.vel = (0.0, 0.0);
+                self.seen = Instant::now();
+            }
+            (None, Some(o)) if recent => {
+                // carried on the way it was going, slowing down
+                self.face = Some((o.0 + self.vel.0, o.1 + self.vel.1, o.2, o.3));
+                self.vel = (self.vel.0 * 0.6, self.vel.1 * 0.6);
+            }
+            _ => {}
+        }
     }
 
     /// Change `px` (w x h RGBA, opaque) in place to the chosen background.
@@ -101,27 +147,26 @@ impl Bg {
             self.prev.clear();
             return;
         }
-        // the face, every frame (half size: ~4 ms), followed closely so the cut-out keeps up
-        if let Some(f) = self.detector.as_ref().and_then(|d| detect(d, w, h, px)) {
-            self.face = Some(match self.face {
-                Some(o) if self.seen.elapsed() < Duration::from_millis(600) => {
-                    let k = 0.7;
-                    (o.0 + (f.0 - o.0) * k, o.1 + (f.1 - o.1) * k, o.2 + (f.2 - o.2) * k, o.3 + (f.3 - o.3) * k)
-                }
-                _ => f,
-            });
-            self.seen = Instant::now();
-        }
+        // the face, every frame (half size: ~4 ms), and what moved since the last frame
+        let found = self.detector.as_ref().and_then(|d| detect(d, w, h, px));
+        self.track(found);
+        Motion::update(&mut self.motion, w, h, px);
         // nobody there for a moment: show the room as it is rather than a guess
         let Some(face) = self.face.filter(|_| self.seen.elapsed() < Duration::from_millis(1200)) else {
             self.prev.clear();
             return;
         };
-        let mut mask = cut_out(w, h, px, face);
-        // ease over frames: steadier edges, still quick to follow
+        let mut mask = cut_out(w, h, px, face, &mut self.colors, self.motion.as_ref());
+        // ease over frames where nothing moves (steady edges); where it moves, this frame as it is
         if self.prev.len() == mask.len() {
-            for (m, p) in mask.iter_mut().zip(&self.prev) {
-                *m = ((*m as u32 * 3 + *p as u32 * 2) / 5) as u8;
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) as usize;
+                    let still = 255 - self.motion.as_ref().map_or(0, |m| m.at(x, y)) as u32;
+                    // still: 3 parts new to 2 old; moving: all new
+                    let old = 2 * still;
+                    mask[i] = ((mask[i] as u32 * (1275 - old) + self.prev[i] as u32 * old) / 1275) as u8;
+                }
             }
         }
         self.prev.clone_from(&mask);
@@ -189,48 +234,124 @@ fn detect(d: &FaceDetector, w: u32, h: u32, px: &[u8]) -> Option<Face> {
         .map(|b| (b.X as f32 * 2.0, b.Y as f32 * 2.0, b.Width as f32 * 2.0, b.Height as f32 * 2.0))
 }
 
-/// The person, 0..255 per pixel: the guess from the face, fitted to the picture's colors.
-fn cut_out(w: u32, h: u32, px: &[u8], face: Face) -> Vec<u8> {
+/// Colors seen on the person and in the room, 4 bits per channel, kept across frames (older
+/// frames count less) so one dark or blurry frame doesn't throw the edge off.
+struct Colors {
+    fg: Vec<f32>,
+    bg: Vec<f32>,
+}
+
+impl Colors {
+    fn new() -> Self {
+        Colors { fg: vec![0.0; 4096], bg: vec![0.0; 4096] }
+    }
+}
+
+/// What moved since the last frame, at a quarter of the size: 0..255 per cell.
+struct Motion {
+    w: u32,
+    h: u32,
+    gray: Vec<u8>,
+    moved: Vec<u8>,
+}
+
+impl Motion {
+    /// The frame in gray at a quarter size (each cell the average of 4x4 pixels: little noise).
+    fn small_gray(w: u32, h: u32, px: &[u8]) -> (u32, u32, Vec<u8>) {
+        let (mw, mh) = ((w / 4).max(1), (h / 4).max(1));
+        let mut g = vec![0u8; (mw * mh) as usize];
+        for my in 0..mh {
+            for mx in 0..mw {
+                let mut acc = 0u32;
+                for y in my * 4..(my * 4 + 4).min(h) {
+                    for x in mx * 4..(mx * 4 + 4).min(w) {
+                        let p = &px[((y * w + x) * 4) as usize..][..3];
+                        acc += (p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8;
+                    }
+                }
+                g[(my * mw + mx) as usize] = (acc / 16) as u8;
+            }
+        }
+        (mw, mh, g)
+    }
+
+    /// Compare with the last frame; None the first time (nothing to compare with).
+    fn update(prev: &mut Option<Motion>, w: u32, h: u32, px: &[u8]) {
+        let (mw, mh, gray) = Self::small_gray(w, h, px);
+        match prev {
+            Some(m) if m.w == mw && m.h == mh => {
+                for (i, (g, o)) in gray.iter().zip(&m.gray).enumerate() {
+                    // camera noise stays under ~10 after averaging; a moving hand or head is far over
+                    let d = g.abs_diff(*o) as u32;
+                    let now = (d.saturating_sub(10) * 12).min(255) as u8;
+                    // a moving spot stays marked a little while, so the edge doesn't snap back at once
+                    m.moved[i] = now.max((m.moved[i] as u32 * 3 / 5) as u8);
+                }
+                m.gray = gray;
+            }
+            _ => *prev = Some(Motion { w: mw, h: mh, moved: vec![0; gray.len()], gray }),
+        }
+    }
+
+    fn at(&self, x: u32, y: u32) -> u8 {
+        self.moved[((y / 4).min(self.h - 1) * self.w + (x / 4).min(self.w - 1)) as usize]
+    }
+}
+
+/// The person, 0..255 per pixel: the guess from the face, fitted to the picture's colors; what
+/// moves close to the person (a raised hand, swinging hair) leans toward being the person.
+fn cut_out(w: u32, h: u32, px: &[u8], face: Face, colors: &mut Colors, motion: Option<&Motion>) -> Vec<u8> {
     // the guess, and a narrower and a wider one: inside the narrow one is surely the person,
-    // outside the wide one surely the room; the band between is decided by color
+    // outside the wide one surely the room; the band between is decided by color and motion.
+    // `reach`: how far a moving hand can be and still count
     let guess = person_mask(w, h, face, 1.0);
     let sure_in = person_mask(w, h, face, 0.72);
     let maybe = person_mask(w, h, face, 1.35);
-    // color counts, 4 bits per channel, from every other pixel
+    let reach = person_mask(w, h, face, 1.9);
     let bin = |p: &[u8]| ((p[0] as usize >> 4) << 8) | ((p[1] as usize >> 4) << 4) | (p[2] as usize >> 4);
-    let mut fg = vec![0u32; 4096];
-    let mut bg = vec![0u32; 4096];
-    let (mut nf, mut nb) = (0u32, 0u32);
+    // this frame's colors, from every other pixel, added to what the last frames taught
+    for v in colors.fg.iter_mut().chain(colors.bg.iter_mut()) {
+        *v *= 0.75;
+    }
     for y in (0..h).step_by(2) {
         for x in (0..w).step_by(2) {
             let i = (y * w + x) as usize;
+            let moving = motion.map_or(0, |m| m.at(x, y));
             let b = bin(&px[i * 4..i * 4 + 3]);
             if sure_in[i] == 255 {
-                fg[b] += 1;
-                nf += 1;
-            } else if maybe[i] == 0 {
-                bg[b] += 1;
-                nb += 1;
+                colors.fg[b] += 1.0;
+            } else if reach[i] == 0 && moving < 60 {
+                // the room: far from the person and still (someone walking behind isn't learned as room)
+                colors.bg[b] += 1.0;
             }
         }
     }
-    if nf < 50 || nb < 50 {
+    let (nf, nb): (f32, f32) = (colors.fg.iter().sum(), colors.bg.iter().sum());
+    if nf < 50.0 || nb < 50.0 {
         return guess; // too little to learn from (face at the frame's edge): the plain guess
     }
-    let (nf, nb) = (nf as f32, nb as f32);
     let mut out = guess;
-    for i in 0..(w * h) as usize {
-        if sure_in[i] == 255 || maybe[i] == 0 {
-            out[i] = if sure_in[i] == 255 { 255 } else { 0 };
-            continue;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if sure_in[i] == 255 || reach[i] == 0 {
+                out[i] = if sure_in[i] == 255 { 255 } else { 0 };
+                continue;
+            }
+            // how likely the guess says, raised where something moves next to the person
+            let mut prior = if maybe[i] > 0 { out[i] as f32 / 255.0 } else { 0.0 };
+            if let Some(m) = motion {
+                let mv = m.at(x, y) as f32 / 255.0;
+                prior = prior.max(mv * 0.8 * (reach[i] as f32 / 255.0));
+            }
+            let prior = prior.clamp(0.04, 0.94);
+            // ... weighed with how likely this color is the person's or the room's
+            let b = bin(&px[i * 4..i * 4 + 3]);
+            let pf = (colors.fg[b] + 0.5) / nf;
+            let pb = (colors.bg[b] + 0.5) / nb;
+            let post = pf * prior / (pf * prior + pb * (1.0 - prior));
+            out[i] = (post * 255.0).round() as u8;
         }
-        // how likely this color is the person, weighed with how likely the guess says
-        let b = bin(&px[i * 4..i * 4 + 3]);
-        let pf = (fg[b] as f32 + 0.5) / nf;
-        let pb = (bg[b] as f32 + 0.5) / nb;
-        let prior = (out[i] as f32 / 255.0).clamp(0.08, 0.92);
-        let post = pf * prior / (pf * prior + pb * (1.0 - prior));
-        out[i] = (post * 255.0).round() as u8;
     }
     soften(w, h, &mut out);
     out
@@ -410,12 +531,67 @@ mod tests {
                 px[o..o + 4].copy_from_slice(&[v, v / 2, v, 255]);
             }
         }
-        let m = cut_out(w, h, &px, (130.0, 50.0, 60.0, 70.0));
+        let m = cut_out(w, h, &px, (130.0, 50.0, 60.0, 70.0), &mut Colors::new(), None);
         let at = |x: u32, y: u32| m[(y * w + x) as usize];
         assert!(at(66, 220) > 180, "the person's side, past the guess: {}", at(66, 220));
         assert!(at(52, 220) < 60, "the room beside it: {}", at(52, 220));
         assert!(at(160, 90) > 240, "face");
         assert!(at(10, 10) < 10, "corner");
+    }
+
+    /// A frame: light room, dark person (head + shoulders), and maybe a dark raised hand.
+    fn scene(w: u32, h: u32, hand: Option<(u32, u32)>) -> Vec<u8> {
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let person = (y > 40 && (130..190).contains(&x)) || (y > 150 && (80..240).contains(&x));
+                let hand = hand.is_some_and(|(hx, hy)| (hx..hx + 24).contains(&x) && (hy..hy + 30).contains(&y));
+                let v = if person || hand { 40 } else { 220 };
+                let o = ((y * w + x) * 4) as usize;
+                px[o..o + 4].copy_from_slice(&[v, v / 2, v, 255]);
+            }
+        }
+        px
+    }
+
+    #[test]
+    fn a_moving_hand_beside_the_head_stays_with_the_person() {
+        let (w, h) = (320u32, 240u32);
+        let face = (130.0, 50.0, 60.0, 70.0);
+        let (mut colors, mut motion) = (Colors::new(), None);
+        // the hand comes up beside the head, outside the guess
+        let mut m = Vec::new();
+        for hy in [120u32, 100, 80] {
+            let px = scene(w, h, Some((70, hy)));
+            Motion::update(&mut motion, w, h, &px);
+            m = cut_out(w, h, &px, face, &mut colors, motion.as_ref());
+        }
+        let at = |x: u32, y: u32| m[(y * w + x) as usize];
+        assert!(at(82, 95) > 150, "the moving hand: {}", at(82, 95));
+        assert!(at(30, 95) < 30, "the still room beside it: {}", at(30, 95));
+        // and with nothing moving there, that spot is room
+        let still = scene(w, h, None);
+        let m = cut_out(w, h, &still, face, &mut Colors::new(), None);
+        assert!(m[(95 * w + 82) as usize] < 60, "no hand: room");
+    }
+
+    #[test]
+    fn the_face_follows_a_fast_move_without_trailing() {
+        let mut bg = Bg { detector: None, face: None, vel: (0.0, 0.0), seen: Instant::now(), prev: Vec::new(), colors: Colors::new(), motion: None, picture: None };
+        bg.track(Some((100.0, 50.0, 60.0, 70.0)));
+        // a big move: taken whole
+        bg.track(Some((140.0, 50.0, 60.0, 70.0)));
+        let f = bg.face.unwrap();
+        assert!((f.0 - 140.0).abs() < 1.0, "x {}", f.0);
+        // a tiny wobble: smoothed
+        bg.track(Some((141.0, 50.0, 60.0, 70.0)));
+        let g = bg.face.unwrap();
+        assert!(g.0 > 140.0 && g.0 < 140.9, "x {}", g.0);
+        // missed while moving: carried on the way it went
+        bg.track(Some((170.0, 50.0, 60.0, 70.0)));
+        let before = bg.face.unwrap().0;
+        bg.track(None);
+        assert!(bg.face.unwrap().0 > before + 5.0, "carried on");
     }
 
     #[test]
@@ -453,7 +629,11 @@ mod timing {
             println!("{name}: {:.1} ms", t.elapsed().as_secs_f32() * 100.0);
         };
         time("detect", &mut || { let _ = super::detect(&d, w, h, &px); });
-        time("cut_out", &mut || drop(super::cut_out(w, h, &px, (200.0, 80.0, 80.0, 95.0))));
+        let mut colors = super::Colors::new();
+        let mut motion = None;
+        super::Motion::update(&mut motion, w, h, &px);
+        time("motion", &mut || super::Motion::update(&mut motion, w, h, &px));
+        time("cut_out", &mut || drop(super::cut_out(w, h, &px, (200.0, 80.0, 80.0, 95.0), &mut colors, motion.as_ref())));
         time("frost 0", &mut || drop(super::frosted(w, h, &px, 0.0)));
         time("frost 1", &mut || drop(super::frosted(w, h, &px, 1.0)));
     }

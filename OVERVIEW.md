@@ -1,4 +1,4 @@
-# Tổng quan — mig v0.19.4
+# Tổng quan — mig v0.19.5
 
 **mig**: Dynamic Island kiểu iPhone cho Windows 10/11, viết bằng Rust (trước v0.12.1 tên là "Rust Dynamic Island"). Một notch màu đen dính liền giữa mép trên màn hình (màn hình chính, hoặc màn hình bạn chọn), hai góc trên cong lõm vào mép (`draw::hanging_path`), góc dưới bo 14 khi thu gọn và tròn dần tới 30 khi mở. Viên thuốc lúc thu gọn luôn có đôi mắt (lúc nghỉ cạnh đồng hồ, lúc phát nhạc cạnh đồng hồ hoặc giữa lời bài hát và sóng nhạc ở taskbar, lúc dùng mic, lúc hẹn giờ): mắt dịu dần theo con trỏ chuột, chớp theo nhịp (thỉnh thoảng chớp đôi), cười "^ ^" 1,5 giây sau mỗi hoạt động. Cú chớp theo đường cong `eyes::blink_curve` (nhắm trong 38 % đầu, mở chậm hơn, smoothstep hai đầu) và vẽ ở tần số quét màn hình; mắt đứng yên thì vòng lặp nghỉ. Ba tốc độ ở Cài đặt → Giao diện: tốc độ chớp 380 / 240 / 150 ms (`EyeBlinkSpeed`), hay chớp 5–12 / 2,5–6,5 / 1,2–3,5 giây (`EyeBlinkOften`), nhìn theo chuột 4 / 12 / 28 mỗi giây (`EyeFollow`). Kiểu mắt (nhộng, tròn, vuông, **mèo**, tắt) và màu (5 màu) lưu trong file cài đặt (`EyeKind`, `EyeColor`); `EyeKind` thay `EyeStyle` cũ (3 = tắt thành 4). Mắt mèo: hình hạnh nhân (`eyes::almond`, khoé ngoài xếch lên), con ngươi dọc màu đen đảo theo chuột. Tâm trạng: ngủ (nét ngang + "z") khi không chạm máy quá 180 giây hoặc từ 0–5 giờ sáng sau 20 giây; lim dim (nửa chiều cao) khi pin ≤ 20 % và chưa sạc; quầng sáng xanh lá khi đang sạc. Nó giãn ra khi có hoạt động và mở thành bảng điều khiển nhỏ khi bấm vào.
 
@@ -308,6 +308,7 @@ Biến môi trường để debug:
 
 Chi tiết từng bản nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+- **v0.19.5**: nền gương bắt chuyển động (`Motion`: so khung ¼ cỡ, vùng động gần người nghiêng về người; `track`: mặt di chuyển nhanh thì lấy nguyên, đứng yên mới làm mượt, mất mặt thì trượt tiếp theo vận tốc; `Colors` nhớ màu qua các khung; khung động không làm mượt viền; camera `MF_LOW_LATENCY`).
 - **v0.19.4**: nền gương bắt người theo màu (`cut_out`: đoán từ mặt rồi chia vùng viền theo màu chắc-là-người / chắc-là-phòng, làm mềm, nối qua các khung), tìm mặt mọi khung, mờ đục chỉnh được (`frosted`, thanh Độ mờ, `MirrorFrost`), trả buffer camera trước khi xử lý.
 - **v0.19.3**: nền cho Gương camera: Gốc / Mờ / Ảnh (`camera_bg.rs`: FaceDetector của Windows tìm mặt mỗi 3 khung trên ảnh nửa cỡ, đoán vùng người = đầu + cổ + vai mép mềm, hậu cảnh làm mờ thu 8 lần hoặc ảnh tự chọn).
 - **v0.19.2**: công tắc Chạy bằng quyền admin (`admin.rs`: tác vụ "mig (admin)" không trigger, chạy HighestAvailable; bản thường gọi `schtasks /Run` rồi nhường); bản mới chờ tối đa 3 giây cho mutex của bản cũ.

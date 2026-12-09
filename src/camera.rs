@@ -98,6 +98,8 @@ unsafe fn capture() -> Result<(), String> {
         MFCreateAttributes(&mut rattrs, 1).map_err(e2s)?;
         let rattrs = rattrs.ok_or("no attributes")?;
         rattrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(e2s)?;
+        // hand over the newest frame, not a queued one: the mirror follows you without delay
+        let _ = rattrs.SetUINT32(&MF_LOW_LATENCY, 1);
         let reader = MFCreateSourceReaderFromMediaSource(&source, &rattrs).map_err(e2s)?;
         let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
         let t = MFCreateMediaType().map_err(e2s)?;

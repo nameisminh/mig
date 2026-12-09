@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.4 · Mới nhất
+## Phiên bản 0.19.5 · Mới nhất
+
+**9 tháng 12, 2026**
+
+Nền gương bám theo bạn khi cử động: quay đầu, nghiêng người hay giơ tay đều không bị nền nuốt mất.
+
+- **Cải thiện · Bắt chuyển động**
+  mig để ý chỗ nào trong khung đang chuyển động: tay giơ lên cạnh đầu, tóc vung, vai xoay, nếu ở gần bạn thì được tính là bạn chứ không bị làm mờ. Người đi lại phía sau xa bạn vẫn là nền.
+
+- **Cải thiện · Theo kịp khi di chuyển nhanh**
+  Khi bạn di chuyển, vùng người nhảy thẳng tới chỗ mới thay vì trôi theo sau; chỉ khi bạn ngồi yên viền mới được làm mượt để khỏi rung. Lúc chuyển động nhanh làm mặt bị nhoè và mất nhận diện trong giây lát, vùng người vẫn trượt tiếp theo hướng bạn đang đi. Viền ở chỗ đang chuyển động không còn để lại vệt mờ phía sau.
+
+- **Cải thiện · Ổn định hơn**
+  mig nhớ màu của bạn và màu căn phòng qua nhiều khung, nên một khung tối hay nhoè không làm viền chập chờn. Camera luôn đưa khung mới nhất thay vì khung đang xếp hàng, nên hình trong gương ít trễ hơn.
+
+---
+
+## Phiên bản 0.19.4
 
 **9 tháng 12, 2026**
 
