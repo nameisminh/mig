@@ -10,7 +10,13 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.0 · Mới nhất
+## Phiên bản 0.19.1 · Mới nhất
+
+- **Cải thiện · Island bật lên và tắt xuống mượt hơn:** khi mig mở hoặc hiện lại sau lúc ẩn từ khay, island mờ dần hiện ra và trượt nhẹ vào chỗ (từ taskbar lên, hoặc từ mép trên xuống) thay vì bật cái rụp. Khi ẩn từ khay, khi Thoát, khi mig tự khởi động lại hay cập nhật, nó mờ và trượt ra trong khoảng 0,2 giây rồi mới đóng. Giữ Ctrl để nhìn xuyên island cũng mờ dần thay vì nhảy. Chỉ dời và làm mờ hình đã vẽ, không vẽ lại, nên gần như không tốn thêm. Game toàn màn hình và lúc chụp màn hình vẫn giấu island ngay lập tức.
+
+---
+
+## Phiên bản 0.19.0
 
 - **Mới · Chuyển đổi tệp:** ngoài PNG, JPG, WEBP, ảnh còn chuyển được sang **PDF** (nhiều ảnh gộp thành một file, mỗi ảnh một trang) và **TXT** (đọc chữ trong ảnh ra file .txt). Video và nhạc (MP4, MOV, MKV, AVI, WMV, MP3, WAV, FLAC…) chuyển sang **MP4** (1080p / 720p / 480p, giữ khung hình gốc, không phóng to), **MP3** hoặc **M4A** (chỉ lấy tiếng), bằng bộ chuyển mã có sẵn của Windows. Mở từ ô Chuyển đổi ở trang Lối tắt, nút Đổi trên kệ file, hoặc thả file vào island. File mới nằm cạnh file gốc.
 - **Mới · Gương camera** (trang mới cạnh Điều khiển và Lối tắt): hình camera lật như soi gương để chỉnh tóc, xem ánh sáng trước khi gọi video. Camera chỉ bật khi đang xem trang này và tắt sau khoảng 1,5 giây khi rời trang; không lưu, không gửi đi. Không có camera hoặc Windows chặn thì có nút mở quyền camera.

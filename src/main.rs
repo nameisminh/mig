@@ -90,6 +90,10 @@ use windows::core::{HSTRING, w};
 const WIN_W: f32 = 600.0; // room for the wide music panel
 const WIN_H: f32 = 432.0; // room for the open square above the taskbar, with its wave on top
 const LYRIC_ROLL: f32 = 0.45; // seconds a lyric line takes to roll into place
+const APPEAR_IN: f32 = 0.32; // seconds the island takes to fade and slide in (start, shown again)
+const APPEAR_OUT: f32 = 0.2; // ... and out (hidden from the tray, quitting)
+const APPEAR_SLIDE: f32 = 10.0; // ... how far it slides meanwhile (logical px)
+const PEEK_FADE: f32 = 0.15; // seconds the Ctrl peek takes to fade
 const FLOAT_GAP: f32 = 10.0; // taskbar mode: space between a floating card and the taskbar
 const CARD_RADIUS: f32 = 22.0; // taskbar mode: corners of floating cards
 /// Pulling the closed island this far from its edge and letting go moves it to the other edge
@@ -320,6 +324,13 @@ struct App {
     games_at: Instant,
     click_through: bool,
     peek: bool, // Ctrl on the island: faded and click-through until the cursor leaves
+    /// how far the island has appeared, 0 (gone) ..1: it fades and slides in at start and when
+    /// shown again, out when hidden from the tray or quitting
+    appear: f32,
+    /// the peek fade eased, 0 (normal) ..1 (faded)
+    peek_k: f32,
+    /// Quit asked: fade out, then close
+    quitting: bool,
     offset_x: f32, // island position: logical px right of the monitor's center (dragged sideways)
     moving: Option<(i32, i32, f32, bool)>, // dragging the island: start cursor x, y (screen), start offset, moved yet
     pull: f32, // ... pulled away from its edge by this much (px; 0: not pulling): see DOCK_PULL
@@ -332,6 +343,8 @@ struct App {
     /// Where the window starts inside the canvas (physical px): present() trims the window to
     /// what is drawn, so screenshot tools (ShareX) snap to the island, not a big clear box.
     crop: std::cell::Cell<(i32, i32)>,
+    /// ... and the size of what was last drawn, for `push`
+    crop_size: std::cell::Cell<(i32, i32)>,
     rows: (usize, usize),      // the pixel rows drawn last frame: only they (and this frame's) get cleared and copied
     rows_now: (usize, usize),  // ... this frame: last frame's and this frame's together
     home: (i32, i32), // window position place() picked, before the shift
@@ -2207,9 +2220,7 @@ impl App {
                 self.show(Act::Info { icon: '\u{E713}', label: tr("Settings", "Cài đặt").into(), state, on: ok });
                 // every part reads its settings at start: start over with the imported ones
                 if ok && !save && guard::restart() {
-                    unsafe {
-                        let _ = DestroyWindow(self.hwnd);
-                    }
+                    self.quit();
                 }
             }
             Event::AlarmStop => self.stop_alarm(),
@@ -2372,9 +2383,7 @@ impl App {
                 let label = tr("Updating mig", "Đang cập nhật mig");
                 match p {
                     // the installer is running: get out of its way (it starts the new mig)
-                    Some(100) => unsafe {
-                        let _ = DestroyWindow(self.hwnd);
-                    },
+                    Some(100) => self.quit(),
                     Some(p) => self.show(Act::Info { icon: remind::IC_UPDATE, label: label.into(), state: format!("{p}%"), on: true }),
                     None => self.show(Act::Info {
                         icon: remind::IC_UPDATE,
@@ -2948,9 +2957,46 @@ impl App {
         self.tb_row.get(usize::try_from(abs - self.tb_row_x0).ok()?).copied()
     }
 
+    /// Show or hide the island, fading and sliding: in at start and whenever it comes back, out
+    /// when hidden from the tray or quitting. A full-screen game or a screenshot hides it at
+    /// once (it must be gone in that very frame). True while it is still moving.
+    fn step_appear(&mut self, dt: f32) -> bool {
+        let at_once = self.fs_hidden || self.shot_at.is_some();
+        if at_once {
+            self.appear = 0.0;
+            self.set_shown(false);
+            return false;
+        }
+        let want = !self.user_hidden && !self.quitting;
+        if want {
+            self.set_shown(true);
+            if self.appear < 1.0 {
+                self.appear = (self.appear + dt / APPEAR_IN).min(1.0);
+                return true;
+            }
+            false
+        } else if self.appear > 0.0 {
+            self.appear = (self.appear - dt / APPEAR_OUT).max(0.0);
+            true
+        } else {
+            self.set_shown(false);
+            false
+        }
+    }
+
+    /// Quit softly: fade out first, then close the window (see `tick`).
+    fn quit(&mut self) {
+        self.quitting = true;
+        self.open = false;
+    }
+
     fn set_shown(&mut self, show: bool) {
         if show != self.shown {
             self.shown = show;
+            if show {
+                // the window still holds its last picture at the last fade: start from invisible
+                self.push();
+            }
             unsafe {
                 let _ = ShowWindow(self.hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
             }
@@ -3107,8 +3153,20 @@ impl App {
             self.shot_at = None;
             self.take_shot();
         }
-        self.set_shown(!self.user_hidden && !self.fs_hidden && self.shot_at.is_none());
+        let appearing = self.step_appear(dt);
+        if self.quitting && self.appear <= 0.0 {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            return Motion::Still;
+        }
         self.update_peek();
+        let peek_to = if self.peek { 1.0 } else { 0.0 };
+        let peeking = self.peek_k != peek_to;
+        if peeking {
+            let step = dt / PEEK_FADE;
+            self.peek_k = if peek_to > self.peek_k { (self.peek_k + step).min(1.0) } else { (self.peek_k - step).max(0.0) };
+        }
         // debug: ISLAND_CRASH=1 panics 3 s in, to try the crash log and the restart
         if std::env::var_os("ISLAND_CRASH").is_some() && self.start.elapsed() > Duration::from_secs(3) {
             panic!("ISLAND_CRASH test");
@@ -3449,10 +3507,13 @@ impl App {
             self.last_key = key;
             self.dirty = false;
             self.last_render = Instant::now();
+        } else if appearing || peeking {
+            // only the fade or slide changed: the same picture, moved and faded
+            self.push();
         }
 
         // the ringing alarm (its card and the banner across the screen) moves at the full frame rate too
-        if animating || self.ringing || banner::busy() {
+        if animating || appearing || peeking || self.ringing || banner::busy() {
             Motion::Shape
         } else if lyric_rolling || liquid == 2 {
             Motion::Soft
@@ -3809,11 +3870,27 @@ impl App {
         // nothing drawn (hidden): keep a 1 px clear window rather than none
         let (x0, y0, cw, ch) = if x1 < 0 { (0, 0, 1, 1) } else { (x0, y0, x1 - x0 + 1, y1 - y0 + 1) };
         self.crop.set((x0, y0));
+        self.crop_size.set((cw, ch));
+        self.push();
+    }
+
+    /// Put the last drawn picture on screen at the current fade and slide (no redraw: cheap
+    /// enough for every frame of the appear / peek fades).
+    fn push(&self) {
+        let (x0, y0) = self.crop.get();
+        let (cw, ch) = self.crop_size.get();
         let (ox, oy) = self.origin();
+        // ease out when coming in, in when going: quick to notice, soft to land
+        let a = self.appear.clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - a).powi(3);
+        // slide toward the edge it lives on: down into the taskbar, up into the screen's top
+        let slide = ((1.0 - e) * APPEAR_SLIDE * self.canvas.scale).round() as i32;
+        let oy = if self.taskbar { oy + slide } else { oy - slide };
+        let peek = 255.0 + (40.0 - 255.0) * self.peek_k;
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: if self.peek { 40 } else { 255 },
+            SourceConstantAlpha: (peek * e).round().clamp(0.0, 255.0) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         unsafe {
@@ -4042,9 +4119,7 @@ impl App {
                 // the watcher exists from the start or not at all: start mig over the new way
                 reg::set_bool("AutoRestart", !guard::enabled());
                 if guard::restart() {
-                    unsafe {
-                        let _ = DestroyWindow(self.hwnd);
-                    }
+                    self.quit();
                 }
             }
             Setting::GestureSet(g, i) => keys::set_action(g, i),
@@ -4089,9 +4164,7 @@ impl App {
             cmd if (tray::CMD_EYE_COLOR..tray::CMD_EYE_COLOR + eyes::COLORS.len()).contains(&cmd) => {
                 self.apply_setting(Setting::EyeColor(cmd - tray::CMD_EYE_COLOR))
             }
-            tray::CMD_QUIT => unsafe {
-                let _ = DestroyWindow(self.hwnd);
-            },
+            tray::CMD_QUIT => self.quit(),
             cmd if cmd >= tray::CMD_MON && cmd < tray::CMD_MON + mons.len() => {
                 let m = &mons[cmd - tray::CMD_MON];
                 // the primary is saved as 0 so the island follows it if the primary changes
@@ -5150,6 +5223,9 @@ fn main() -> windows::core::Result<()> {
             games_at: Instant::now() - Duration::from_secs(3600),
             click_through: false,
             peek: false,
+            appear: 0.0,
+            peek_k: 0.0,
+            quitting: false,
             offset_x: {
                 let key = if reg::get_bool("Taskbar", false) { "TaskbarX" } else { "IslandX" };
                 reg::get_dword(reg::SETTINGS, key).map(|v| v as i32 as f32).unwrap_or(f32::NAN)
@@ -5161,6 +5237,7 @@ fn main() -> windows::core::Result<()> {
             nudge: Spring::new(0.0),
             nudge_px: 0,
             crop: std::cell::Cell::new((0, 0)),
+            crop_size: std::cell::Cell::new((1, 1)),
             rows: (0, usize::MAX),
             rows_now: (0, usize::MAX),
             home: (0, 0),
