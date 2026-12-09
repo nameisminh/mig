@@ -6,8 +6,9 @@
 //! the asking before files and everything else work the same as on the Wi-Fi.
 //!
 //! Frames: [type u8][connection id u32 BE][payload], see relay/src/index.js.
-//! Weak networks: TLS and the proxy come from Windows (WinHTTP), a "ping" every 20 s keeps the
-//! line warm and finds a dead one (no answer in 60 s), and it reconnects with a growing pause.
+//! Weak networks: TLS and the proxy come from Windows (WinHTTP), a "ping" every 10 s keeps the
+//! line warm and finds a dead one (no answer in 25 s), and it reconnects with a growing pause
+//! (2, 4, 8, then every 10 s).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -122,7 +123,7 @@ pub fn start(port: u16, server_stop: Arc<AtomicBool>) {
                     crate::events::log("relay: offline");
                     pause = 2;
                 }
-                None => pause = (pause * 2).min(30),
+                None => pause = (pause * 2).min(10),
             }
             // wait, but notice a stop quickly
             for _ in 0..pause * 4 {
@@ -200,7 +201,7 @@ fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<Atomi
                     ws.close();
                     break;
                 }
-                if n % 80 == 0 && !ws.send(b"ping", false) {
+                if n % 40 == 0 && !ws.send(b"ping", false) {
                     ws.close();
                     break;
                 }
@@ -372,8 +373,9 @@ impl Ws {
             if session.is_null() {
                 return None;
             }
-            // connect, send, and wait for any frame: 60 s without even a "pong" is a dead line
-            let _ = WinHttpSetTimeouts(session, 10_000, 10_000, 15_000, 60_000);
+            // connect, send, and wait for any frame: a "ping" goes every 10 s, so 25 s without even
+            // a "pong" is a dead line (a weak network drops it without a word): reconnect
+            let _ = WinHttpSetTimeouts(session, 10_000, 10_000, 15_000, 25_000);
             let wurl: Vec<u16> = url.encode_utf16().collect();
             let mut host = vec![0u16; 256];
             let mut path = vec![0u16; 2048];

@@ -26,8 +26,13 @@ mod notify;
 mod ocr;
 mod panel;
 mod progress;
+mod quick;
+mod pins;
+mod camera;
 mod peek;
 mod record;
+mod setwin;
+mod voice;
 mod reg;
 mod remind;
 mod relay;
@@ -42,6 +47,9 @@ mod tray;
 mod update;
 mod wave;
 mod weather;
+mod ai;
+mod lunar;
+mod widget_app;
 mod widgets;
 
 use std::cell::RefCell;
@@ -115,6 +123,8 @@ const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
 const SQUARE: (f32, f32) = (340.0, 358.0);
 /// The Home tab while music is on: wide, two columns (player on the left, lyrics on the right)
 const MUSIC_WIDE: (f32, f32) = (500.0, 200.0);
+/// The wide Home page: music (or more) on the left, tools on the right, pinned apps below
+const HOME_WIDE: (f32, f32) = (500.0, 362.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
 /// on battery / Battery saver: animation frames at least this far apart (~60 fps)
@@ -151,6 +161,8 @@ struct DevBroadcastVolume {
 enum Motion {
     Still,
     Bars,
+    /// small motion (a lyric line rolling, the edge pulled by the cursor): on vsync, ~60 fps at most
+    Soft,
     Shape,
 }
 
@@ -168,6 +180,8 @@ enum Act {
     Alarm { label: String, time: String },
     /// a screen recording is running: seconds so far (click to stop)
     Rec { secs: u64 },
+    /// a voice note is being recorded: seconds so far (click to stop)
+    Voice { secs: u64 },
     /// the phone wants to send files: Accept / Decline (remote::answer)
     Offer { id: u32, name: String, count: usize, size: u64 },
     /// a download or a file copy (progress::DOWNLOAD / COPY): pct None = size unknown; done: finished, `path` the file
@@ -191,6 +205,7 @@ impl Act {
             Act::Info { .. } => (290.0, 40.0),
             Act::Alarm { .. } => (390.0, 76.0),
             Act::Rec { .. } => (250.0, 40.0),
+            Act::Voice { .. } => (260.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
             Act::Progress { .. } => (340.0, 40.0),
             Act::Clip { .. } => (390.0, 84.0),
@@ -202,6 +217,7 @@ impl Act {
             Act::Notif { .. } => 4500,
             Act::Alarm { .. } => remind::RING_SECS * 1000,
             Act::Rec { .. } => 24 * 3600 * 1000,
+            Act::Voice { .. } => 24 * 3600 * 1000,
             Act::Offer { .. } => remote::OFFER_SECS * 1000,
             Act::Progress { done: true, .. } => 4000,
             Act::Progress { .. } => 2500,
@@ -222,6 +238,7 @@ impl Act {
             Act::Offer { .. } => 8,
             Act::Progress { .. } => 9,
             Act::Clip { .. } => 10,
+            Act::Voice { .. } => 11,
         }
     }
 }
@@ -289,7 +306,6 @@ struct App {
     dragging: Option<Hit>,            // slider being dragged
     vol_drag: Option<f32>,
     seek_drag: Option<f32>, // dragging the progress bar: where it will jump to (0..1)
-    slider: Option<Hit>, // slider shown on the controls tab
     dirty: bool,
     last_render: Instant,
     last_key: String,
@@ -364,6 +380,10 @@ struct App {
     meter: fx::Meter,             // the music's loudness and beats, for the effects
     fx_on: bool,                  // an effect is drawn this frame (a song plays)
     pick_rx: Option<Receiver<String>>,
+    conv_rx: Option<Receiver<String>>, // a picture picked for the converter
+    pin_rx: Option<Receiver<String>>,  // an app picked to pin on the wide Home page
+    send_rx: Option<Receiver<Vec<String>>>, // files picked from the tray menu to send to the phone
+    shot_area: Option<RECT>,           // the next screenshot takes only this (desktop pixels)
     sheet: Option<peek::Peek>,             // the preview sheet's content (None while a file is read)
     peek_rx: Option<Receiver<peek::Peek>>, // ... a file being read on a worker thread
     peek_src: Option<PeekSrc>,            // what is being looked at (the sheet is open while Some)
@@ -380,6 +400,7 @@ struct App {
     clip_max: std::cell::Cell<usize>,     // ... how far it can go (the panel measures it)
     bd_sprite: (String, Option<(tiny_skia::Pixmap, i32, i32)>), // the background cut to the island's shape (and the shape it was cut for) // the picture picked for the background (the dialog runs on its own thread)
     liquid_dir: f32,              // ... which way it hangs (1 down, -1 up): a flip starts it flat
+    liquid_touch: Option<Instant>, // ... when the cursor last pulled a drop
     accent: (String, Rgb),        // the glow color, from the playing track's album art
     pill_side: Option<(String, Option<char>)>, // music pill: the time and temperature beside the lyric
     happy_until: Instant, // a passing expression on the idle eyes, until then
@@ -411,8 +432,14 @@ struct App {
     w_edit: Option<u8>,                    // being typed: the note (0), the countdown's name (1) or date (2)
     w_text: String,                        // ... and what is typed so far
     w_pinned: Vec<widgets::Pinned>,          // what the closed island shows for the pinned items
+    w_left: usize,                         // how many of those sit on its left
     w_pinned_at: Instant,                  // when those were last worked out (twice a second at most)
     w_page: u8,                            // the Widget tab's page
+    sw: Option<setwin::Win>,               // the settings window, while open
+    sw_hwnd: Option<HWND>,                 // its handle (kept here while `sw` is taken out to work on it)
+    in_sw: bool,                           // handling the settings window's mouse (hits and mouse swapped in)
+    sw_typing: bool,                       // typing in the settings window
+    w_right: bool,                         // settings → widgets: new pins go to the right of the island
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
     ask_focus: bool,    // ... and whether it takes the keyboard
@@ -444,6 +471,113 @@ struct App {
     shot_at: Option<Instant>,
     dark: bool,
 }
+
+/// What the open panel draws from: the island's state, for `tab` (the settings window passes
+/// its own hover and highlights). A macro, so it borrows only the fields it reads and the
+/// canvas stays free to draw on.
+macro_rules! panel_ctx {
+    ($s:expr, $info:expr, $tools:expr, $hover:expr, $lyric:expr, $accent:expr, $fx:expr, $tab:expr) => {{
+        let (info, tools, hover, lyric, accent, fx, tab): (&SysInfo, &[u8], Option<Hit>, Option<panel::LyricView>, Rgb, &[(Hit, f32)], u8) = ($info, $tools, $hover, $lyric, $accent, $fx, $tab);
+        let audio = audio::state();
+        panel::Ctx {
+                accent,
+                music_hidden: $s.music_masked,
+                liquid: $s.liquid_pref,
+                peek: $s.peek_src.as_ref().map(|src| panel::PeekView {
+                    peek: $s.sheet.as_ref(),
+                    scroll: $s.peek_scroll,
+                    max: &$s.peek_max,
+                    action: match src {
+                        PeekSrc::Clip(_) if $s.peek_stack.is_empty() => tr("Copy", "Copy"),
+                        _ if $s.sheet.as_ref().is_some_and(|p| p.path.is_some()) => tr("Open", "Mở file"),
+                        _ => "",
+                    },
+                    back: !$s.peek_stack.is_empty(),
+                    zoom: $s.peek_zoom,
+                    pan: $s.peek_pan,
+                    geom: &$s.peek_geom,
+                    tools: &tools,
+                    qr: $s.peek_qr.as_ref(),
+                }),
+                music: $s.music.clone(),
+                info,
+                tab,
+                hover,
+                lyric,
+                weather: if matches!(tab, panel::T_WEATHER | panel::T_HOME | panel::T_SUN) { $s.weather.lock().unwrap().clone() } else { None },
+                audio,
+                volume: $s.vol_drag.unwrap_or(audio.level),
+                bright: controls::brightness(),
+                seek: $s.seek_drag,
+                taskbar: $s.taskbar,
+                timer_len: $s.timer_len,
+                widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && $s.settings_page == panel::SP_WIDGETS)).then(|| $s.widget_view(info)),
+                notif: (if !$s.notif_on.load(Ordering::Relaxed) { 2 } else if $s.notif_private { 1 } else { 0 }, $s.notif_muted.len()),
+                settings: if tab == panel::T_SETTINGS {
+                    ($s.notif_on.load(Ordering::Relaxed), reg::autostart(), $s.capture)
+                } else {
+                    (false, false, false)
+                },
+                ui: (($s.ui_scale * 100.0).round() as u32, $s.minimal),
+                timer: $s.timer_left(),
+                ask: (&$s.ask_text, &$s.ask_answer, $s.ask_focus),
+                alarm: $s.alarm,
+                break_every: $s.break_every,
+                todos: &$s.todos,
+                todo: (&$s.todo_text, $s.ask_focus && !$s.label_edit),
+                fx,
+                alarm_name: if $s.label_edit { ($s.alarm_text.clone(), $s.ask_focus) } else { (remind::alarm_label(), false) },
+                update: if tab == panel::T_SETTINGS { update::available().map(|u| u.0) } else { None },
+                bt: if tab == panel::T_HOME { bt::devices() } else { Vec::new() },
+                dark: $s.dark,
+                radios: if tab == panel::T_CONTROLS { quick::radios() } else { (None, None) },
+                power: if tab == panel::T_CONTROLS { quick::power_mode() } else { None },
+                clips: &$s.clips,
+                mirror: (tab == panel::T_MIRROR && $s.open).then(camera::view),
+                pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
+                clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_scroll),
+                clip_max: &$s.clip_max,
+                conv: $s.conv.as_ref().map(|(src, opts)| panel::ConvView {
+                    label: match src {
+                        ConvSrc::Files(f) if f.len() == 1 => std::path::Path::new(&f[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                        ConvSrc::Files(f) => format!("{} {}", f.len(), tr("files", "tệp")),
+                        ConvSrc::Clip(img) => format!("{} · {}×{}", tr("Clipboard image", "Ảnh trong clipboard"), img.w, img.h),
+                    },
+                    opts: *opts,
+                    to_downloads: matches!(src, ConvSrc::Clip(_)),
+                    media: matches!(src, ConvSrc::Files(f) if !f.is_empty() && f.iter().all(|p| convert::is_media(p))),
+                }),
+                hold: $s.clip_hold(),
+                tab_anim: ($s.tab_from, $s.tab_progress()),
+                place: ($s.align_index(), $s.drag_lock),
+                settings_page: $s.settings_page,
+                hover_mode: $s.hover_mode,
+                rec: (record::since().map(|t| t.elapsed().as_secs()), $s.rec_prefs),
+                voice: voice::since().map(|t| t.elapsed().as_secs()),
+                ocr_vi: $s.ocr_vi,
+                tabs: ($s.tab_order, $s.tab_hidden, $s.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
+                    Hit::TabChip(g) => Some(g),
+                    _ => None,
+                })),
+                ctrls: ($s.ctrl_order, $s.ctrl_hidden, $s.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
+                    Hit::CtrlChip(g) => Some(g),
+                    _ => None,
+                })),
+                hotkeys: std::array::from_fn(|i| keys::hotkey(i)),
+                hk_edit: $s.hk_edit,
+                hk_fail: $s.hk_fail.filter(|f| f.1.elapsed() < Duration::from_secs(3)).map(|f| f.0),
+                menu: if tab == panel::T_SETTINGS { $s.menu } else { None },
+                shelf: if tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
+                phone: remote::info(),
+                clients: remote::clients(),
+                scale: $s.canvas.scale,
+                w_right: $s.w_right,
+        }
+    }};
+}
+
+// after panel_ctx!, which it uses
+mod settings_app;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -480,18 +614,20 @@ impl App {
     fn on_down(&mut self) {
         // a press can arrive without a move first (touch, pen, a jump of the pointer): take the
         // position from the cursor itself so it hits what is under it
-        if let Some(p) = self.local_cursor() {
-            self.mouse = Some(p);
+        if !self.in_sw {
+            if let Some(p) = self.local_cursor() {
+                self.mouse = Some(p);
+            }
         }
         let Some(m) = self.mouse else { return };
         // a pinned widget is only there to be pointed at: pressing it acts on the island itself
         let Some(r) = self.hits.at(m).filter(|r| !matches!(r.hit, Hit::Pin(_))) else {
             self.press = None;
             // pressing on the closed island may start dragging it sideways
-            if !self.open {
+            if !self.open && !self.in_sw {
                 if let Some((cx, cy)) = sys::cursor_pos() {
                     self.moving = Some((cx, cy, self.offset_x, false));
-                    unsafe { SetCapture(self.hwnd) };
+                    unsafe { SetCapture(self.cap_hwnd()) };
                 }
             }
             return;
@@ -504,16 +640,16 @@ impl App {
         }
         if r.hit == Hit::PeekImage {
             self.peek_drag = Some((m, self.peek_pan, false));
-            unsafe { SetCapture(self.hwnd) };
+            unsafe { SetCapture(self.cap_hwnd()) };
         }
         if matches!(r.hit, Hit::TabChip(_) | Hit::CtrlChip(_)) {
             self.chip_drag = Some((r.hit, m.0, false));
-            unsafe { SetCapture(self.hwnd) };
+            unsafe { SetCapture(self.cap_hwnd()) };
         }
         if r.hit.is_slider() {
             self.dragging = Some(r.hit);
             unsafe {
-                SetCapture(self.hwnd);
+                SetCapture(self.cap_hwnd());
             }
             self.slide(m);
         }
@@ -524,7 +660,8 @@ impl App {
     fn slide(&mut self, m: (f32, f32)) {
         let Some(hit) = self.dragging else { return };
         let Some(r) = self.hits.0.iter().find(|r| r.hit == hit).copied() else { return };
-        let v = ((m.0 - (r.x + 6.0)) / (r.w - 12.0)).clamp(0.0, 1.0);
+        // tall sliders (Controls tab) run from the bottom up
+        let v = if r.h > r.w { 1.0 - (m.1 - (r.y + 6.0)) / (r.h - 12.0) } else { (m.0 - (r.x + 6.0)) / (r.w - 12.0) }.clamp(0.0, 1.0);
         match hit {
             Hit::Volume => {
                 self.vol_drag = Some(v);
@@ -545,13 +682,17 @@ impl App {
         self.dirty = true;
     }
 
-    fn toggle_slider(&mut self, s: Hit) {
-        self.slider = if self.slider == Some(s) { None } else { Some(s) };
-    }
-
     /// Ask box: start typing (the island takes keyboard focus for as long as it is open).
     fn ask_focus_on(&mut self) {
         self.ask_focus = true;
+        // the settings window is a normal window: it takes the keys itself
+        if self.in_sw {
+            self.sw_typing = true;
+            unsafe {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.cap_hwnd()));
+            }
+            return;
+        }
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
@@ -566,6 +707,7 @@ impl App {
             return;
         }
         self.ask_focus = false;
+        self.sw_typing = false;
         // waiting for a new hotkey ends with the focus: the hotkeys work again
         if self.hk_edit.take().is_some() {
             for s in 0..keys::HOTKEYS {
@@ -783,7 +925,21 @@ impl App {
             self.dirty = true;
             return;
         }
-        if self.open || !self.cursor_over(2.0) {
+        if self.open {
+            // wheel over the open island: next / previous page, through every visible tab
+            if self.in_sw || self.conv.is_some() || self.menu.is_some() || self.dragging.is_some() {
+                return;
+            }
+            self.wheel_acc += delta as i32;
+            if self.wheel_acc.abs() < 120 {
+                return;
+            }
+            let step = if self.wheel_acc > 0 { -1 } else { 1 };
+            self.wheel_acc = 0;
+            self.step_page(step);
+            return;
+        }
+        if !self.cursor_over(2.0) {
             return;
         }
         if sys::shift_down() {
@@ -981,7 +1137,7 @@ impl App {
         let pressed = self.press.take().map(|p| p.0);
         let Some(m) = self.mouse else { return };
         self.dirty = true;
-        if !self.open {
+        if !self.open && !self.in_sw {
             if !self.contains(m, 0.0) {
                 return;
             }
@@ -997,6 +1153,10 @@ impl App {
             // a click on the island while recording stops the recording
             if matches!(self.act, Some((Act::Rec { .. }, _))) {
                 record::stop();
+                return;
+            }
+            if matches!(self.act, Some((Act::Voice { .. }, _))) {
+                voice::stop();
                 return;
             }
             // the ringing alarm: Snooze rings again in a few minutes; anywhere else stops it
@@ -1067,7 +1227,10 @@ impl App {
         }
         let hit = self.hovered();
         if hit.is_none() || hit != pressed {
-            if hit.is_none() && pressed.is_none() {
+            if self.in_sw {
+                // a click beside an open drop-down list closes it
+                self.menu = None;
+            } else if hit.is_none() && pressed.is_none() {
                 // click on empty space of the open island folds it back into the pill
                 self.open = false;
             }
@@ -1076,7 +1239,6 @@ impl App {
         match hit.unwrap() {
             Hit::Tab(t) => {
                 self.tab = t;
-                self.slider = None;
             }
             Hit::Group(g) => self.go_group(g),
             Hit::TabChip(_) | Hit::CtrlChip(_) => {}
@@ -1120,9 +1282,9 @@ impl App {
             Hit::AskField => self.ask_focus_on(),
             Hit::SetJump(i) => {
                 if let Some(&(_, _, page, _)) = panel::SETTINGS_INDEX.get(i) {
-                    self.settings_page = page;
                     self.ask_blur();
-                    self.go_group(panel::GROUPS as u8);
+                    self.open = false;
+                    self.open_settings(Some(page));
                 }
             }
             Hit::AskTry(i) => {
@@ -1140,7 +1302,13 @@ impl App {
             Hit::WPage(next) => {
                 self.ask_blur();
                 self.menu = None;
-                self.w_page = if next { (self.w_page + 1).min(panel::WIDGET_PAGES as u8 - 1) } else { self.w_page.saturating_sub(1) };
+                self.w_page = widgets::next_page(widgets::shown_page(self.w_page), next);
+            }
+            Hit::WSettings => {
+                self.ask_blur();
+                self.menu = None;
+                self.open = false;
+                self.open_settings(Some(panel::SP_WIDGETS));
             }
             Hit::WWatch(reset) => {
                 if reset { widgets::watch_reset() } else { widgets::watch_toggle() }
@@ -1201,8 +1369,6 @@ impl App {
                 self.open = false; // the island shows how the download goes
                 update::install();
             }
-            Hit::VolumeBtn => self.toggle_slider(Hit::Volume),
-            Hit::BrightBtn => self.toggle_slider(Hit::Bright),
             Hit::Media(c) => {
                 let _ = self.cmd.send(c);
             }
@@ -1212,6 +1378,28 @@ impl App {
                 self.dark = !self.dark;
                 let dark = self.dark;
                 std::thread::spawn(move || controls::set_dark_mode(dark));
+            }
+            Hit::Radio(wifi) => quick::toggle(wifi),
+            Hit::PowerMode(m) => quick::set_power_mode(m),
+            Hit::Snip => {
+                self.open = false;
+                controls::open_url("ms-screenclip:");
+            }
+            Hit::Launch(i) => {
+                let Some(&(_, _, _, _, url)) = panel::LAUNCH.get(i as usize) else { return };
+                if !url.is_empty() {
+                    self.open = false;
+                    controls::open_url(url);
+                } else if let Some(img) = self.clips.iter().take(1).find_map(|c| c.image.clone()) {
+                    // the converter: the newest copied picture, else pick a file
+                    self.conv = Some((ConvSrc::Clip(img), convert::Opts::load()));
+                } else {
+                    self.conv_rx = Some(pick_file(
+                        tr("File to convert", "Chọn tệp để chuyển đổi"),
+                        tr("Images, video, music", "Ảnh, video, nhạc"),
+                        "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff;*.mp4;*.m4v;*.mov;*.mkv;*.avi;*.wmv;*.3gp;*.webm;*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac",
+                    ));
+                }
             }
             Hit::Shot => {
                 self.open = false;
@@ -1228,11 +1416,35 @@ impl App {
                     self.rec_at = Some((Instant::now() + Duration::from_millis(350), None));
                 }
             }
-            Hit::RecFolder => record::open_folder(),
-            Hit::Ocr => {
+            Hit::Voice => {
                 self.open = false;
-                select::open(self.mon_rect, select::Purpose::Text);
+                if voice::since().is_some() {
+                    voice::stop();
+                } else {
+                    voice::start();
+                }
             }
+            Hit::RecFolder => record::open_folder(),
+            Hit::Ocr => self.pick_region(select::Purpose::Text),
+            Hit::Tool(t) => self.home_tool(t),
+            Hit::CamPrivacy => {
+                self.open = false;
+                controls::open_url("ms-settings:privacy-webcam");
+            }
+            Hit::MusicBig(big) => self.music.big = big,
+            Hit::PageStep(next) => self.step_page(if next { 1 } else { -1 }),
+            Hit::HomeLeft(n) => {
+                self.music.home_left = n.min(2);
+                reg::set_dword(reg::SETTINGS, "HomeLeft", self.music.home_left as u32);
+            }
+            Hit::AppPin(i) => {
+                if let Some(p) = pins::list().get(i) {
+                    self.open = false;
+                    controls::open_url(&p.path);
+                }
+            }
+            Hit::AppPinDel(i) => pins::remove(i),
+            Hit::AppPinAdd => self.pin_rx = Some(pick_file(tr("App to pin", "Chọn app để ghim"), tr("Apps", "Ứng dụng"), "*.exe;*.lnk;*.url;*.bat;*.cmd")),
             Hit::MusicHide(hide) => {
                 self.music_hidden = hide;
                 reg::set_bool("HideMusic", hide);
@@ -1357,6 +1569,16 @@ impl App {
                 if let Some((src, opts)) = self.conv.take() {
                     opts.save();
                     match src {
+                        ConvSrc::Files(paths) if paths.iter().all(|p| convert::is_media(p)) => {
+                            // video takes a while: say it started
+                            self.show(Act::Info {
+                                icon: '\u{E8B2}', // movie
+                                label: format!("{} {}", tr("Converting to", "Đang đổi sang"), convert::MEDIA[opts.media.min(convert::MEDIA.len() - 1)]),
+                                state: format!("{} {} · {}", paths.len(), tr("files", "tệp"), tr("it tells you when done", "xong sẽ báo")),
+                                on: true,
+                            });
+                            convert::spawn_media(paths, opts);
+                        }
                         ConvSrc::Files(paths) => convert::spawn(paths, opts),
                         ConvSrc::Clip(img) => match clip::dib_rgba(&img.dib) {
                             Some((w, h, px)) => convert::spawn_pixels(w, h, px, opts),
@@ -1377,7 +1599,7 @@ impl App {
                     self.show(Act::Info {
                         icon: '\u{E8EA}',
                         label: tr("Phone remote", "Remote điện thoại").into(),
-                        state: tr("No network", "Không có mạng").into(),
+                        state: tr("Couldn't open a port", "Không mở được cổng").into(),
                         on: false,
                     });
                     self.open = false;
@@ -1508,21 +1730,7 @@ impl App {
     /// Moves each hover highlight toward on (under the cursor) or off. True while any moves.
     fn step_hover_fx(&mut self, dt: f32) -> bool {
         let target = if self.mouse.is_some() { self.hovered() } else { None };
-        if let Some(t) = target {
-            if !self.hover_fx.iter().any(|f| f.0 == t) {
-                self.hover_fx.push((t, 0.0));
-            }
-        }
-        let mut moving = false;
-        for f in &mut self.hover_fx {
-            let (goal, speed) = if Some(f.0) == target { (1.0, 1.0 / 0.09) } else { (0.0, 1.0 / 0.16) };
-            if f.1 != goal {
-                f.1 = if goal > f.1 { (f.1 + dt * speed).min(1.0) } else { (f.1 - dt * speed).max(0.0) };
-                moving = true;
-            }
-        }
-        self.hover_fx.retain(|f| f.1 > 0.0 || Some(f.0) == target);
-        moving
+        step_fx(&mut self.hover_fx, target, dt)
     }
 
     /// "Hover" mode (settings: open by hovering): resting the cursor on the closed island opens
@@ -1556,7 +1764,8 @@ impl App {
         }
         // resting on a tab icon switches to that page
         match self.hovered() {
-            Some(Hit::Group(t)) if self.open && t != panel::group_of(self.tab) => match self.tab_hover {
+            // (not the gear: it opens the settings window, a click's job)
+            Some(Hit::Group(t)) if self.open && t != panel::group_of(self.tab) && t != panel::G_SETTINGS => match self.tab_hover {
                 Some((h, since)) if h == t => {
                     if since.elapsed() > Duration::from_millis(260) {
                         self.go_group(t);
@@ -1595,6 +1804,21 @@ impl App {
                 }
             }
         }
+        // a voice note: its pill with the time and the mic's level, redrawn while it runs
+        match voice::since() {
+            Some(t) => {
+                let secs = t.elapsed().as_secs();
+                if !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. }, _))) {
+                    self.act = Some((Act::Voice { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
+                    self.dirty = true;
+                }
+            }
+            None => {
+                if matches!(self.act, Some((Act::Voice { .. }, _))) {
+                    self.act = None;
+                }
+            }
+        }
     }
 
     /// A tab-bar button: its group opens on the page last shown there.
@@ -1604,9 +1828,13 @@ impl App {
                 let p = self.last_page[g as usize];
                 if pages.contains(&p) { p } else { pages[0] }
             }
-            None => panel::T_SETTINGS,
+            None => {
+                // the gear: settings live in their own window
+                self.open = false;
+                self.open_settings(None);
+                return;
+            }
         };
-        self.slider = None;
         self.menu = None;
     }
 
@@ -1623,20 +1851,122 @@ impl App {
         self.user_hidden = false;
         self.open = true;
         self.tab = panel::T_ASK;
-        self.slider = None;
         self.act = None;
         self.ask_focus_on();
     }
 
     /// Ctrl + Alt + T or the Copy text button: drag around some text on screen to copy it.
     fn pick_text(&mut self) {
+        self.pick_region(select::Purpose::Text);
+    }
+
+    /// The next (1) or previous (-1) page through every visible tab, round and round.
+    fn step_page(&mut self, step: i32) {
+        let pages = panel::page_list(&self.tab_order, self.tab_hidden);
+        if pages.is_empty() {
+            return;
+        }
+        let i = pages.iter().position(|&(_, p)| p == self.tab).unwrap_or(0) as i32;
+        let (g, p) = pages[(i + step).rem_euclid(pages.len() as i32) as usize];
+        self.tab = p;
+        self.last_page[g as usize] = p;
+        self.dirty = true;
+    }
+
+    /// Fold the island away and cover its monitor with the region picker.
+    fn pick_region(&mut self, p: select::Purpose) {
         if select::active() {
             return;
         }
         self.open = false;
         self.dirty = true;
         self.pick_mon = self.mon_rect;
-        select::open(self.mon_rect, select::Purpose::Text);
+        select::open(self.mon_rect, p);
+    }
+
+    /// Files from the tray menu: onto the shelf, and to every phone with mig open. With no phone
+    /// connected they wait on the shelf, and the Phone page shows how to connect one.
+    fn send_to_phone(&mut self, files: Vec<String>) {
+        if files.is_empty() {
+            return;
+        }
+        for f in files.iter().rev() {
+            shelf::add(f.clone());
+        }
+        let n = files.len();
+        let ids: Vec<u32> = shelf::items().iter().filter(|i| files.contains(&i.path)).map(|i| i.id).collect();
+        let sent = ids.iter().filter(|id| remote::push(**id)).count();
+        self.user_hidden = false;
+        if sent > 0 {
+            self.show(Act::Info {
+                icon: '', // phone
+                label: tr("Sent to the phone", "Đã gửi sang điện thoại").into(),
+                state: format!("{n} {}", tr("files", "tệp")),
+                on: true,
+            });
+        } else {
+            // no phone yet: show how to connect one, the files wait on the shelf
+            self.open = true;
+            self.tab = panel::T_PHONE;
+            self.show(Act::Info {
+                icon: '',
+                label: tr("Open mig on the phone", "Mở mig trên điện thoại").into(),
+                state: format!("{n} {} {}", tr("files", "tệp"), tr("wait on the shelf", "đang chờ trên kệ")),
+                on: false,
+            });
+        }
+        self.dirty = true;
+    }
+
+    /// A tool tile of the wide Home page (panel::home::TOOLS).
+    fn home_tool(&mut self, t: u8) {
+        match t {
+            0 => self.pick_region(select::Purpose::Shot),
+            1 => {
+                self.open = false;
+                self.shot_at = Some(Instant::now() + Duration::from_millis(350));
+            }
+            2 => self.pick_region(select::Purpose::Text),
+            3 => {
+                // a QR code of the newest copied text, on the preview sheet
+                let Some(it) = self.clips.iter().find(|c| c.image.is_none() && !c.files && !c.text.trim().is_empty()).cloned() else {
+                    self.show(Act::Info { icon: '', label: tr("QR code", "Mã QR").into(), state: tr("Copy some text first", "Copy một đoạn chữ trước đã").into(), on: false });
+                    return;
+                };
+                if it.text.len() > 1500 {
+                    self.show(Act::Info { icon: '', label: tr("QR code", "Mã QR").into(), state: tr("The text is too long", "Chữ dài quá").into(), on: false });
+                    return;
+                }
+                self.peek_qr = Some(remote::qr(it.text.trim()));
+                self.sheet = Some(peek::clip(&it));
+                self.peek_rx = None;
+                self.peek_src = Some(PeekSrc::Clip(it));
+                self.peek_scroll = 0.0;
+            }
+            4 => self.pick_region(select::Purpose::Color),
+            5 => {
+                // the clipboard's text again, without its formatting
+                let state = match clip::read_text(self.hwnd) {
+                    Some(t) if !t.is_empty() && clip::write_text(self.hwnd, &t) => tr("Formatting removed", "Đã bỏ định dạng"),
+                    _ => tr("No text on the clipboard", "Clipboard không có chữ"),
+                };
+                self.show(Act::Info { icon: '', label: tr("Plain text", "Chữ trơn").into(), state: state.into(), on: true });
+            }
+            6 => {
+                self.open = false;
+                if record::since().is_some() {
+                    record::stop();
+                } else if self.rec_prefs.region {
+                    select::open(self.mon_rect, select::Purpose::Record);
+                } else {
+                    self.rec_at = Some((Instant::now() + Duration::from_millis(350), None));
+                }
+            }
+            _ => {
+                self.tab = panel::T_ASK;
+                self.ask_focus_on();
+            }
+        }
     }
 
     /// What a click on the closed island does (set per mouse button in Settings → Buttons).
@@ -1721,7 +2051,7 @@ impl App {
         self.dirty = true;
         // only images dropped: offer to convert them (they are on the shelf already, Cancel keeps just that)
         let files = if dropped { shelf::take_dropped() } else { Vec::new() };
-        if !files.is_empty() && files.iter().all(|f| convert::is_image(f)) {
+        if !files.is_empty() && (files.iter().all(|f| convert::is_image(f)) || files.iter().all(|f| convert::is_media(f))) {
             self.open_converter(files);
         }
     }
@@ -1729,6 +2059,15 @@ impl App {
     /// Open the converter sheet on these files, on the shelf tab; files already waiting join them
     /// (Explorer sends each of several chosen files on its own).
     fn open_converter(&mut self, files: Vec<String>) {
+        // one kind at a time: the images if there are any, else the video / music
+        let files: Vec<String> = if files.iter().any(|f| convert::is_image(f)) {
+            files.into_iter().filter(|f| convert::is_image(f)).collect()
+        } else {
+            files.into_iter().filter(|f| convert::is_media(f)).collect()
+        };
+        if files.is_empty() {
+            return;
+        }
         self.user_hidden = false;
         self.open = true;
         self.act = None;
@@ -1793,7 +2132,7 @@ impl App {
     }
 
     fn field(&mut self) -> &mut String {
-        if self.w_edit.is_some() && self.tab == panel::T_WIDGET {
+        if self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
@@ -1943,8 +2282,8 @@ impl App {
                 }
                 let state = match (done.len(), failed) {
                     (n, 0) if n == 1 => std::path::Path::new(&done[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                    (n, 0) => format!("{n} {}", tr("images", "ảnh")),
-                    (0, _) => tr("Could not read the image", "Không đọc được ảnh").into(),
+                    (n, 0) => format!("{n} {}", tr("files", "tệp")),
+                    (0, _) => tr("Could not convert it", "Không chuyển được").into(),
                     (n, f) => format!("{n} ✓ · {f} {}", tr("failed", "lỗi")),
                 };
                 self.show(Act::Info {
@@ -1979,12 +2318,36 @@ impl App {
                 on: false,
             }),
             Event::Redraw => {}
+            Event::ColorPicked(col) => {
+                let (label, state, ok) = match col {
+                    Some([r, g, b]) => {
+                        let hex = format!("#{r:02X}{g:02X}{b:02X}");
+                        let ok = clip::write_text(self.hwnd, &hex);
+                        (hex, format!("rgb({r}, {g}, {b}) · {}", if ok { tr("copied", "đã copy") } else { tr("not copied", "chưa copy được") }), ok)
+                    }
+                    None => (tr("Color picker", "Lấy màu").into(), tr("Could not read the color", "Không đọc được màu").into(), false),
+                };
+                self.show(Act::Info { icon: '', label, state, on: ok });
+            }
             Event::RegionPicked(purpose, area) => match (purpose, area) {
                 (select::Purpose::Record, Some(a)) => self.rec_at = Some((Instant::now() + Duration::from_millis(120), Some(a))),
                 // the area is in the monitor's pixels; the screen grab wants the desktop's
                 (select::Purpose::Text, Some((x, y, w, h))) => {
                     let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
                     ocr::start(RECT { left: l, top: t, right: l + w, bottom: t + h });
+                }
+                (select::Purpose::Shot, Some((x, y, w, h))) => {
+                    let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
+                    self.shot_area = Some(RECT { left: l, top: t, right: l + w, bottom: t + h });
+                    // let the dimmed overlay leave the screen first
+                    self.shot_at = Some(Instant::now() + Duration::from_millis(150));
+                }
+                (select::Purpose::Color, Some((x, y, _, _))) => {
+                    let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(120));
+                        events::emit(Event::ColorPicked(controls::pixel_at(l, t)));
+                    });
                 }
                 _ => {}
             },
@@ -2019,6 +2382,27 @@ impl App {
                         state: tr("Couldn't download", "Không tải được").into(),
                         on: false,
                     }),
+                }
+            }
+            Event::VoiceSaved(saved) => {
+                if matches!(self.act, Some((Act::Voice { .. }, _))) {
+                    self.act = None;
+                }
+                let label = tr("Voice note", "Ghi âm").to_string();
+                match saved {
+                    // too short to be meant (a double click): nothing to keep
+                    Some((path, secs)) if secs == 0 => {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    Some((path, secs)) => {
+                        // on the clipboard as a file: paste it into a chat to send it; and on the shelf
+                        let copied = clip::write_item(self.hwnd, &clip::Item::files(std::slice::from_ref(&path)));
+                        shelf::add(path);
+                        let len = format!("{}:{:02}", secs / 60, secs % 60);
+                        let state = if copied { format!("{len} · {}", tr("copied, paste to send", "đã copy, dán để gửi")) } else { len };
+                        self.show(Act::Info { icon: '\u{E720}', label, state, on: true });
+                    }
+                    None => self.show(Act::Info { icon: '\u{E720}', label, state: tr("No microphone", "Không thấy mic").into(), on: false }),
                 }
             }
             Event::Recorded(path) => {
@@ -2066,6 +2450,10 @@ impl App {
                         _ => 0xB3,
                     });
                 }
+            }
+            Event::PingHigh(ms) => {
+                let state = if ms == 0 { tr("No answer", "Không phản hồi").to_string() } else { format!("{ms} ms") };
+                self.show(Act::Info { icon: widgets::IC_PING, label: tr("High ping", "Ping cao").into(), state, on: false });
             }
             Event::ClipThumb(path, px) => {
                 if let Some((Act::Clip { path: p, thumb, .. }, _)) = &mut self.act {
@@ -2210,7 +2598,6 @@ impl App {
         self.switch = Some(on);
         self.open = false;
         self.act = None;
-        self.slider = None;
     }
 
     fn finish_switch(&mut self, on: bool) {
@@ -2306,86 +2693,6 @@ impl App {
         if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) && !(self.capture && self.open) {
             self.tb_sampled = Instant::now();
             self.sample_taskbar_color();
-        }
-    }
-
-    /// What the Widget tab shows now.
-    fn widget_view(&self, info: &SysInfo) -> panel::WidgetView {
-        let today = (info.ymd.0, info.ymd.1, info.ymd.2);
-        let (name, date) = widgets::countdown(today);
-        let left = if today.0 > 0 { widgets::days_left(today, date) } else { 0 };
-        panel::WidgetView {
-            stats: widgets::stats(),
-            count: (name, widgets::date_text(date), left),
-            cities: std::array::from_fn(|i| (self.w_cities[i], widgets::city_time(self.w_cities[i]))),
-            note: self.w_note.clone(),
-            devices: bt::devices(),
-            pins: self.w_pins,
-            edit: self.w_edit.map(|k| (k, self.w_text.clone())),
-            page: self.w_page,
-            water: widgets::water(today),
-            watch: widgets::watch(),
-            drives: if self.w_page == 1 { widgets::drives() } else { Vec::new() },
-            uptime: widgets::uptime(),
-            progress: widgets::progress(today, info.clock.get(0..2).and_then(|s| s.parse().ok()).unwrap_or(0), info.clock.get(3..5).and_then(|s| s.parse().ok()).unwrap_or(0)),
-            ip: if self.w_page == 1 { widgets::local_ip() } else { None },
-        }
-    }
-
-    /// Start typing into a widget's field, starting from what it holds.
-    fn widget_edit(&mut self, which: u8) {
-        let info = self.info.lock().unwrap().clone();
-        let today = (info.ymd.0, info.ymd.1, info.ymd.2);
-        let (name, date) = widgets::countdown(today);
-        self.w_text = match which {
-            0 => self.w_note.clone(),
-            1 => name,
-            _ => widgets::date_text(date),
-        };
-        self.label_edit = false;
-        self.w_edit = Some(which);
-        self.ask_focus_on();
-    }
-
-    /// Typing in a widget ended: keep what was typed (a date only when it is a real one).
-    fn widget_save(&mut self) {
-        let Some(which) = self.w_edit.take() else { return };
-        let t = std::mem::take(&mut self.w_text);
-        match which {
-            0 => {
-                self.w_note = t.trim().to_string();
-                widgets::save_note(&self.w_note);
-            }
-            1 if !t.trim().is_empty() => reg::set_string("CountName", t.trim()),
-            2 => match widgets::parse_date(&t) {
-                Some(d) => reg::set_string("CountDate", &widgets::date_text(d)),
-                None => self.show(Act::Info { icon: widgets::IC_CAL, label: tr("Countdown", "Đếm ngược").into(), state: tr("Use dd/mm/yyyy", "Nhập dạng dd/mm/yyyy").into(), on: false }),
-            },
-            _ => {}
-        }
-    }
-
-    /// The pinned items for the closed island, and the load readings they need.
-    fn step_widgets(&mut self, info: &SysInfo) {
-        let p = &self.w_pins;
-        let load = [widgets::CPU, widgets::RAM, widgets::GPU, widgets::NET].iter().any(|i| p[*i] != widgets::OFF);
-        let tab = self.open && self.tab == panel::T_WIDGET;
-        if load || tab {
-            widgets::want(tab || p[widgets::GPU] != widgets::OFF);
-        }
-        // worked out twice a second at most: a frame only draws what is already there
-        if self.w_pinned_at.elapsed() < Duration::from_millis(500) {
-            return;
-        }
-        self.w_pinned_at = Instant::now();
-        let pinned = if p.iter().any(|m| *m != widgets::OFF) {
-            widgets::pins(p, (info.ymd.0, info.ymd.1, info.ymd.2), &self.w_cities, &self.w_note)
-        } else {
-            Vec::new()
-        };
-        if pinned != self.w_pinned {
-            self.w_pinned = pinned;
-            self.dirty = true;
         }
     }
 
@@ -2497,7 +2804,13 @@ impl App {
         let cursor = if demo && std::env::var_os("ISLAND_DEMO_CURSOR").is_some() { Some((0.5 + 0.45 * (self.start.elapsed().as_secs_f32() * 0.7).sin(), 1.0)) } else { cursor };
         let level = audio::peak();
         self.liquid.step(dt, &wave::Pull { cursor, level, width: wave::perimeter(w, r), amount: self.liquid_pref, bands: Some(spectrum::bands()) });
-        if cursor.is_some() || self.liquid.pulled() { 2 } else { 1 }
+        // full frame rate only for the cursor's drop (and while it swings back); the music alone
+        // ripples at 30 fps, however deep (it was 60 at the "lots" level, where it ran deep)
+        if cursor.is_some() {
+            self.liquid_touch = Some(Instant::now());
+        }
+        let swinging = self.liquid_touch.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) && self.liquid.pulled();
+        if cursor.is_some() || swinging { 2 } else { 1 }
     }
 
     /// Where along the edge the liquid starts and ends: past the bottom corners (the card
@@ -2690,7 +3003,11 @@ impl App {
 
     /// Screenshot: the island hides itself first, then grabs every monitor.
     fn take_shot(&mut self) {
-        let Some((w, h, px)) = controls::capture_screen() else {
+        let grab = match self.shot_area.take() {
+            Some(r) => controls::capture_area(r.left, r.top, r.right - r.left, r.bottom - r.top),
+            None => controls::capture_screen(),
+        };
+        let Some((w, h, px)) = grab else {
             events::emit(Event::Screenshot(false));
             return;
         };
@@ -2778,6 +3095,14 @@ impl App {
         }
         self.poll_keys();
         self.check_fullscreen();
+        // Debug: env ISLAND_CLOSE=<ms> (with ISLAND_SNAP) closes the panel once, that long after start
+        if std::env::var_os("ISLAND_SNAP").is_some() {
+            static DONE: AtomicBool = AtomicBool::new(false);
+            thread_local!(static AT: Option<Instant> = std::env::var("ISLAND_CLOSE").ok().and_then(|v| v.parse().ok()).map(|ms| Instant::now() + Duration::from_millis(ms)));
+            if AT.with(|t| t.is_some_and(|t| Instant::now() >= t)) && !DONE.swap(true, Ordering::Relaxed) {
+                self.open = false;
+            }
+        }
         if self.shot_at.is_some_and(|t| Instant::now() >= t) {
             self.shot_at = None;
             self.take_shot();
@@ -2814,7 +3139,7 @@ impl App {
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
         // (waiting for a new hotkey on the settings page holds the keyboard too)
         let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
-        if self.ask_focus && (!self.open || !typing_tab) {
+        if self.ask_focus && !self.sw_typing && (!self.open || !typing_tab) {
             self.ask_blur();
         }
         if let Some((r, copy)) = ask::take_result() {
@@ -2839,6 +3164,22 @@ impl App {
             self.sheet = Some(p);
             self.peek_zoom = 1.0;
             self.peek_pan = (0.5, 0.5);
+            self.dirty = true;
+        }
+        if let Some(files) = self.send_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.send_rx = None;
+            self.send_to_phone(files);
+        }
+        if let Some(path) = self.pin_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.pin_rx = None;
+            pins::add(path);
+            self.open = true;
+            self.dirty = true;
+        }
+        if let Some(path) = self.conv_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.conv_rx = None;
+            self.open_converter(vec![path]);
+            self.open = true;
             self.dirty = true;
         }
         // the background picture picked in the file dialog
@@ -2937,8 +3278,9 @@ impl App {
             // switching edges: shrink to a dot on the way out
             (View::Pill, (PILL_H, PILL_H))
         } else if self.open {
-            let wide = self.tab == panel::T_HOME && info.media.is_some();
-            (View::Square, if wide { MUSIC_WIDE } else { SQUARE })
+            let home = self.tab == panel::T_HOME;
+            let big = self.music.big || !self.music.home_wide;
+            (View::Square, if home && info.media.is_some() && big { MUSIC_WIDE } else if home && self.music.home_wide { HOME_WIDE } else { SQUARE })
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
@@ -3050,7 +3392,11 @@ impl App {
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
-        let eyes_on = matches!(self.view, View::Pill | View::Call) && !eyes::off();
+        // only while they show: beside a lyric (unless Settings → Music asks for them) or under the
+        // media buttons they are not drawn, so they need no frames
+        let lyric_calm = self.tb_line.is_some() && self.music.extras & 4 == 0;
+        let hidden = self.view == View::Pill && (lyric_calm || self.ctrl_on);
+        let eyes_on = matches!(self.view, View::Pill | View::Call) && !eyes::off() && !hidden;
         let eyes_moving = eyes_on && self.step_eyes(dt, &info);
         let liquid = self.step_liquid(dt, &info);
         let liquid_moving = liquid > 0;
@@ -3076,7 +3422,7 @@ impl App {
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
             "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
-            format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some()), self.w_pinned),
+            format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some()), (&self.w_pinned, self.w_left)),
             self.w.pos,
             self.h.pos,
             self.lift.pos,
@@ -3106,9 +3452,12 @@ impl App {
         }
 
         // the ringing alarm (its card and the banner across the screen) moves at the full frame rate too
-        if animating || eyes_moving || lyric_rolling || liquid == 2 || self.ringing || banner::busy() {
+        if animating || self.ringing || banner::busy() {
             Motion::Shape
-        } else if bars_moving || liquid_moving {
+        } else if lyric_rolling || liquid == 2 {
+            Motion::Soft
+        } else if bars_moving || liquid_moving || eyes_moving || voice::since().is_some() {
+            // the eyes, the bars, the rippling edge and a voice note's level: 30 fps is plenty
             Motion::Bars
         } else {
             Motion::Still
@@ -3195,6 +3544,8 @@ impl App {
             // the island's outline, for the background picture and the effects' rims
             let mut body: Option<tiny_skia::Path> = None;
             let mut bd_done = false;
+            // no picture at all this frame (closing into the taskbar)
+            let mut bd_off = false;
             // the island's fill color, for the music wave to continue it
             let mut body_col = BLACK;
             // where the background picture is stretched over (the wave carries it on)
@@ -3247,6 +3598,10 @@ impl App {
                 } else if k > 0.0 {
                     c.rrect(x, y, w, h, r, col, 1.0);
                     body = draw::rrect_path(x, y, w, h, r);
+                    // the last frames of closing into the taskbar: no picture (it would flash over
+                    // the taskbar for a moment, then the see-through island shows)
+                    bd_done = true;
+                    bd_off = true;
                     let mid = y + h / 2.0;
                     c.rect(x, mid, w, (jy - mid).max(0.0), col, 1.0);
                     c.rect(x, jy.max(mid), w, WIN_H - jy.max(mid), BLACK, CLEAR);
@@ -3307,7 +3662,7 @@ impl App {
                 // the see-through taskbar pill has no fill of its own: the wave is left clear too, so the
                 // live taskbar shows through it and only the rim draws the wave (no dark band)
                 let fill = if blend.is_some() && k == 0.0 { None } else { Some(body_col) };
-                let img = bd.as_ref().filter(|_| fill.is_some()).map(|pm| (pm.as_ref(), bd_rect));
+                let img = bd.as_ref().filter(|_| fill.is_some() && !bd_off).map(|pm| (pm.as_ref(), bd_rect));
                 c.wave(&outer, &base, fill, img, acc, 0.8);
             }
             // the music effect (Settings → Music)
@@ -3339,7 +3694,7 @@ impl App {
                         .filter(|r| r.1 < 1.0);
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
                     let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal, pins: &self.w_pinned, pins_w: widgets::pins_width(&self.canvas, &self.w_pinned) };
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal, pins: &self.w_pinned, pins_left: self.w_left };
                     if self.pull > 16.0 {
                         draw_pull_hint(&mut self.canvas, (x, y, w, h), a, self.pull, self.taskbar);
                     } else {
@@ -3347,97 +3702,9 @@ impl App {
                     }
                 }
                 View::Call | View::Square => {
-                    let audio = audio::state();
                     let accent = music_acc;
                     let tools = self.peek_tools();
-                    let ctx = panel::Ctx {
-                        accent,
-                        music_hidden: self.music_masked,
-                        liquid: self.liquid_pref,
-                        peek: self.peek_src.as_ref().map(|src| panel::PeekView {
-                            peek: self.sheet.as_ref(),
-                            scroll: self.peek_scroll,
-                            max: &self.peek_max,
-                            action: match src {
-                                PeekSrc::Clip(_) if self.peek_stack.is_empty() => tr("Copy", "Copy"),
-                                _ if self.sheet.as_ref().is_some_and(|p| p.path.is_some()) => tr("Open", "Mở file"),
-                                _ => "",
-                            },
-                            back: !self.peek_stack.is_empty(),
-                            zoom: self.peek_zoom,
-                            pan: self.peek_pan,
-                            geom: &self.peek_geom,
-                            tools: &tools,
-                            qr: self.peek_qr.as_ref(),
-                        }),
-                        music: self.music.clone(),
-                        info,
-                        tab: self.tab,
-                        hover,
-                        lyric,
-                        weather: if matches!(self.tab, panel::T_WEATHER | panel::T_HOME) { self.weather.lock().unwrap().clone() } else { None },
-                        audio,
-                        volume: self.vol_drag.unwrap_or(audio.level),
-                        bright: controls::brightness(),
-                        slider: self.slider,
-                        seek: self.seek_drag,
-                        taskbar: self.taskbar,
-                        timer_len: self.timer_len,
-                        widgets: (self.tab == panel::T_WIDGET).then(|| self.widget_view(info)),
-                        notif: (if !self.notif_on.load(Ordering::Relaxed) { 2 } else if self.notif_private { 1 } else { 0 }, self.notif_muted.len()),
-                        settings: if self.tab == panel::T_SETTINGS {
-                            (self.notif_on.load(Ordering::Relaxed), reg::autostart(), self.capture)
-                        } else {
-                            (false, false, false)
-                        },
-                        ui: ((self.ui_scale * 100.0).round() as u32, self.minimal),
-                        timer: self.timer_left(),
-                        ask: (&self.ask_text, &self.ask_answer, self.ask_focus),
-                        alarm: self.alarm,
-                        break_every: self.break_every,
-                        todos: &self.todos,
-                        todo: (&self.todo_text, self.ask_focus && !self.label_edit),
-                        fx: &self.hover_fx,
-                        alarm_name: if self.label_edit { (self.alarm_text.clone(), self.ask_focus) } else { (remind::alarm_label(), false) },
-                        update: if self.tab == panel::T_SETTINGS { update::available().map(|u| u.0) } else { None },
-                        bt: if self.tab == panel::T_HOME { bt::devices() } else { Vec::new() },
-                        dark: self.dark,
-                        clips: &self.clips,
-                        clip_find: (&self.clip_query, self.ask_focus && self.tab == panel::T_CLIP, self.clip_scroll),
-                        clip_max: &self.clip_max,
-                        conv: self.conv.as_ref().map(|(src, opts)| panel::ConvView {
-                            label: match src {
-                                ConvSrc::Files(f) if f.len() == 1 => std::path::Path::new(&f[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                                ConvSrc::Files(f) => format!("{} {}", f.len(), tr("images", "ảnh")),
-                                ConvSrc::Clip(img) => format!("{} · {}×{}", tr("Clipboard image", "Ảnh trong clipboard"), img.w, img.h),
-                            },
-                            opts: *opts,
-                            to_downloads: matches!(src, ConvSrc::Clip(_)),
-                        }),
-                        hold: self.clip_hold(),
-                        tab_anim: (self.tab_from, self.tab_progress()),
-                        place: (self.align_index(), self.drag_lock),
-                        settings_page: self.settings_page,
-                        hover_mode: self.hover_mode,
-                        rec: (record::since().map(|t| t.elapsed().as_secs()), self.rec_prefs),
-                        ocr_vi: self.ocr_vi,
-                        tabs: (self.tab_order, self.tab_hidden, self.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
-                            Hit::TabChip(g) => Some(g),
-                            _ => None,
-                        })),
-                        ctrls: (self.ctrl_order, self.ctrl_hidden, self.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
-                            Hit::CtrlChip(g) => Some(g),
-                            _ => None,
-                        })),
-                        hotkeys: std::array::from_fn(|i| keys::hotkey(i)),
-                        hk_edit: self.hk_edit,
-                        hk_fail: self.hk_fail.filter(|f| f.1.elapsed() < Duration::from_secs(3)).map(|f| f.0),
-                        menu: if self.tab == panel::T_SETTINGS { self.menu } else { None },
-                        shelf: if self.tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
-                        phone: remote::info(),
-                        clients: remote::clients(),
-                        scale: self.canvas.scale,
-                    };
+                    let ctx = panel_ctx!(self, info, &tools, hover, lyric, accent, &self.hover_fx, self.tab);
                     if view == View::Call {
                         let secs = self.mic_since.map(|s| s.elapsed().as_secs()).unwrap_or(0);
                         let w2 = w - DOT_W * info.cam as u8 as f32;
@@ -3639,6 +3906,10 @@ impl App {
                 self.music.extras ^= bit & 7;
                 reg::set_dword(reg::SETTINGS, "LyricExtras", self.music.extras as u32);
             }
+            Setting::HomeWide => {
+                self.music.home_wide = !self.music.home_wide;
+                reg::set_bool("HomeWide", self.music.home_wide);
+            }
             Setting::MusicOnly => {
                 self.music.only = !self.music.only;
                 sys::MUSIC_ONLY.store(self.music.only, Ordering::Relaxed);
@@ -3656,13 +3927,13 @@ impl App {
                 let i = i.min(backdrop::COUNT - 1);
                 if i == backdrop::OWN && self.music.file.is_empty() {
                     // no picture yet: pick one first (it is chosen once a file comes back)
-                    self.pick_rx = Some(pick_picture());
+                    self.pick_rx = Some(pick_picture(tr("Background picture", "Ảnh nền cho island")));
                 } else {
                     self.music.backdrop = i;
                     reg::set_dword(reg::SETTINGS, "Backdrop", i as u32);
                 }
             }
-            Setting::BackdropPick => self.pick_rx = Some(pick_picture()),
+            Setting::BackdropPick => self.pick_rx = Some(pick_picture(tr("Background picture", "Ảnh nền cho island"))),
             Setting::DragLock => {
                 self.drag_lock = !self.drag_lock;
                 reg::set_bool("DragLock", self.drag_lock);
@@ -3689,6 +3960,45 @@ impl App {
                 self.rec_prefs.region = on;
                 record::save(&self.rec_prefs);
             }
+            Setting::WShow(i) => {
+                widgets::toggle_shown(i);
+                self.w_page = widgets::shown_page(self.w_page);
+            }
+            Setting::WGal(i) if i >= widgets::ITEMS => {
+                widgets::toggle_shown(i);
+                self.w_page = widgets::shown_page(self.w_page);
+            }
+            Setting::WGal(i) => {
+                // pinned on the chosen side already: off; else pinned there (as a number at first)
+                let left = !self.w_right;
+                let here = self.w_pins[i] != widgets::OFF && (widgets::left() & (1 << i) != 0) == left;
+                if here {
+                    self.w_pins[i] = widgets::OFF;
+                } else {
+                    if self.w_pins[i] == widgets::OFF {
+                        self.w_pins[i] = widgets::NUMBER;
+                    }
+                    widgets::set_left(i, left);
+                }
+                widgets::save_pins(&self.w_pins);
+                self.w_pinned_at -= Duration::from_secs(1);
+            }
+            Setting::WSide(right) => self.w_right = right,
+            Setting::WPinMode(i) => {
+                self.w_pins[i] = if self.w_pins[i] == widgets::NUMBER { widgets::ICON } else { widgets::NUMBER };
+                widgets::save_pins(&self.w_pins);
+                self.w_pinned_at -= Duration::from_secs(1);
+            }
+            Setting::WTab => {
+                self.tab_hidden ^= 1 << panel::group_of(panel::T_WIDGET);
+                reg::set_dword(reg::SETTINGS, "TabHidden", self.tab_hidden as u32);
+            }
+            Setting::WaterGoal(n) => {
+                reg::set_string("WaterGoal", &n.to_string());
+                self.w_pinned_at -= Duration::from_secs(1);
+            }
+            Setting::PingTarget(i) => reg::set_string("PingTarget", &i.to_string()),
+            Setting::PingAlert(i) => reg::set_string("PingAlert", &ai::PING_ALERTS[i.min(ai::PING_ALERTS.len() - 1)].to_string()),
             Setting::WCity(slot, i) => {
                 self.w_cities[slot.min(widgets::CLOCKS - 1)] = i.min(widgets::CITIES.len() - 1);
                 widgets::save_cities(&self.w_cities);
@@ -3717,11 +4027,12 @@ impl App {
                 self.hover_mode = on;
                 reg::set_bool("HoverMode", on);
             }
-            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) => {
+            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) => {
                 if let Some((_, o)) = self.conv.as_mut() {
                     match s {
                         Setting::ConvFormat(_) => o.format = i,
                         Setting::ConvSize(_) => o.size = i,
+                        Setting::ConvMedia(_) => o.media = i,
                         _ => o.quality = i,
                     }
                 }
@@ -3763,11 +4074,9 @@ impl App {
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
             // always a way in, even when no click on the island opens it any more
             tray::CMD_SETTINGS => {
-                self.user_hidden = false;
-                self.open = true;
-                self.act = None;
-                self.go_group(panel::G_SETTINGS);
+                self.open_settings(None);
             }
+            tray::CMD_SEND => self.send_rx = Some(pick_files(tr("Files to send to the phone", "Chọn file gửi sang điện thoại"))),
             tray::CMD_NOTIF => self.apply_setting(Setting::Notif),
             tray::CMD_LANG_EN => self.apply_setting(Setting::Lang(false)),
             tray::CMD_LANG_VI => self.apply_setting(Setting::Lang(true)),
@@ -3906,9 +4215,9 @@ struct PillOpts<'a> {
     accent: Option<Rgb>,
     /// Pomodoro: seconds left and whether it is a focus (not a break) round
     timer: Option<(u64, bool)>,
-    /// the Widget tab's pinned items, drawn at the right end, and how wide they are
+    /// the Widget tab's pinned items: the first `pins_left` at the left end, the rest at the right
     pins: &'a [widgets::Pinned],
-    pins_w: f32,
+    pins_left: usize,
     /// minimal notch: the idle eyes alone, no clock
     minimal: bool,
 }
@@ -3919,9 +4228,17 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
     let cy = y + h / 2.0;
     let dots = (info.mic as u8 + info.cam as u8) as f32;
     draw_dots(c, info, x + w - 16.0, cy, a);
-    // the pinned widgets sit at the right end, before the mic / camera dots
-    let right = x + w - dots * DOT_W - o.pins_w; // content area ends here
-    widgets::draw_pins(c, o.pins, right, (y, h), a, hits);
+    // the pinned widgets: some at the left end, the rest at the right end before the mic /
+    // camera dots; what the island shows goes between them
+    let (lp, rp) = o.pins.split_at(o.pins_left.min(o.pins.len()));
+    let right = x + w - dots * DOT_W - widgets::pins_width(c, rp); // content area ends here
+    widgets::draw_pins(c, rp, lp.len(), right, (y, h), a, hits);
+    let x = if lp.is_empty() {
+        x
+    } else {
+        widgets::draw_pins(c, lp, 0, x + 14.0, (y, h), a, hits);
+        x + widgets::pins_width(c, lp)
+    };
     // the cursor on a pinned item: its name and value in full where the clock or lyric was
     if let Some(Hit::Pin(i)) = o.hover {
         if let Some((_, tip)) = o.pins.get(i) {
@@ -4164,6 +4481,22 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             c.text(&shown, lx, cy + 6.0, 12.0, 0.0, 0.5, WHITE, a * 0.75);
             let info = c.fit(info, 11.5, room);
             c.text(&info, lx, cy + 23.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
+        }
+        Act::Voice { secs } => {
+            // a red mic, "Voice note", bars that follow the voice, the time; a click stops it
+            c.circle(x + 26.0, cy, 13.0, RED, a * 0.25);
+            if !c.icon('\u{E720}', x + 26.0, cy, 13.0, RED, a) {
+                c.circle(x + 26.0, cy, 5.0, RED, a);
+            }
+            c.text(tr("Recording voice", "Đang ghi âm"), x + 48.0, cy, 13.0, 0.0, 0.5, WHITE, a);
+            let lv = voice::level();
+            let bx = right - 52.0 - 5.0 * 5.0;
+            for i in 0..5 {
+                let wob = [0.55, 0.85, 1.0, 0.75, 0.5][i];
+                let bh = 3.0 + 14.0 * (lv * wob).min(1.0);
+                c.rrect(bx + i as f32 * 5.0, cy - bh / 2.0, 3.0, bh, 1.5, RED, a * 0.9);
+            }
+            c.text(&format!("{}:{:02}", secs / 60, secs % 60), right, cy, 13.0, 1.0, 0.5, RED, a);
         }
         Act::Rec { secs } => {
             // red dot, "Recording", the time; a click stops it
@@ -4530,6 +4863,25 @@ fn spawn_demo() {
     });
 }
 
+/// Moves each hover highlight toward on (`target`, under the cursor) or off. True while any moves.
+fn step_fx(fx: &mut Vec<(Hit, f32)>, target: Option<Hit>, dt: f32) -> bool {
+    if let Some(t) = target {
+        if !fx.iter().any(|f| f.0 == t) {
+            fx.push((t, 0.0));
+        }
+    }
+    let mut moving = false;
+    for f in fx.iter_mut() {
+        let (goal, speed) = if Some(f.0) == target { (1.0, 1.0 / 0.09) } else { (0.0, 1.0 / 0.16) };
+        if f.1 != goal {
+            f.1 = if goal > f.1 { (f.1 + dt * speed).min(1.0) } else { (f.1 - dt * speed).max(0.0) };
+            moving = true;
+        }
+    }
+    fx.retain(|f| f.1 > 0.0 || Some(f.0) == target);
+    moving
+}
+
 fn with_app(f: impl FnOnce(&mut App)) {
     APP.with(|cell| {
         if let Ok(mut b) = cell.try_borrow_mut() {
@@ -4578,7 +4930,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             if data.dwData == COPY_CONVERT && !data.lpData.is_null() {
                 let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
                 let files: Vec<String> =
-                    String::from_utf16_lossy(units).split('\n').filter(|f| convert::is_image(f) && std::path::Path::new(f).is_file()).map(String::from).collect();
+                    String::from_utf16_lossy(units).split('\n').filter(|f| (convert::is_image(f) || convert::is_media(f)) && std::path::Path::new(f).is_file()).map(String::from).collect();
                 if !files.is_empty() {
                     with_app(|a| a.open_converter(files));
                 }
@@ -4784,7 +5136,6 @@ fn main() -> windows::core::Result<()> {
             dragging: None,
             vol_drag: None,
             seek_drag: None,
-            slider: None,
             dirty: true,
             last_render: Instant::now(),
             last_key: String::new(),
@@ -4860,15 +5211,20 @@ fn main() -> windows::core::Result<()> {
             liquid_pref: reg::get_dword(reg::SETTINGS, "LiquidLevel")
                 .map_or(if reg::get_bool("Liquid", true) { 2 } else { 0 }, |v| (v as usize).min(wave::LEVELS - 1)),
             liquid_dir: 1.0,
+            liquid_touch: None,
             music: {
                 let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
                 let only = reg::get_bool("MusicOnly", true);
                 sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
-                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7 }
+                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: false }
             },
             meter: fx::Meter::default(),
             fx_on: false,
             pick_rx: None,
+            conv_rx: None,
+            pin_rx: None,
+            send_rx: None,
+            shot_area: None,
             sheet: None,
             peek_rx: None,
             peek_src: None,
@@ -4913,8 +5269,14 @@ fn main() -> windows::core::Result<()> {
             w_edit: None,
             w_text: String::new(),
             w_pinned: Vec::new(),
+            w_left: 0,
             w_pinned_at: Instant::now(),
             w_page: 0,
+            sw: None,
+            sw_hwnd: None,
+            in_sw: false,
+            sw_typing: false,
+            w_right: true,
             wheel_acc: 0,
             pulled: false,
             ask_text: String::new(),
@@ -4959,8 +5321,15 @@ fn main() -> windows::core::Result<()> {
                 a.open = true;
                 a.tab = it.next().unwrap_or(0).min(panel::TABS - 1);
                 a.settings_page = it.next().unwrap_or(0);
+                // settings: their window (the island stays closed)
+                if a.tab == panel::T_SETTINGS {
+                    a.open = false;
+                    a.tab = panel::T_HOME;
+                    let p = a.settings_page;
+                    a.open_settings(Some(p));
+                }
                 if a.tab == panel::T_WIDGET {
-                    a.w_page = a.settings_page as _; // the widget page (0 or 1)
+                    a.w_page = a.settings_page.min(3) as _;
                 }
                 a.menu = it.next().and_then(|m| m.checked_sub(1));
             }
@@ -5065,17 +5434,24 @@ fn main() -> windows::core::Result<()> {
             }
             let mut motion = Motion::Still;
             with_app(|a| motion = a.tick());
-            frame_log(motion == Motion::Shape);
+            // the settings window's highlights fade at the music bars' pace
+            with_app(|a| {
+                if a.sw_tick() && motion == Motion::Still {
+                    motion = Motion::Bars;
+                }
+            });
+            frame_log(matches!(motion, Motion::Shape | Motion::Soft));
+            events::thread_cpu("main");
             // on battery / Battery saver: ~60 fps animations, slower bars and idle polling
             let saving = sys::power_saving();
             match motion {
                 // island resizing: one frame per display refresh
-                Motion::Shape => {
+                Motion::Shape | Motion::Soft => {
                     if DwmFlush().is_err() {
                         std::thread::sleep(Duration::from_millis(8));
                     }
                     // a 120-180 Hz screen: skip refreshes so frames land ~16 ms apart, still on vsync
-                    while saving && last_frame.elapsed() < Duration::from_micros(SAVER_FRAME_US) {
+                    while (saving || motion == Motion::Soft) && last_frame.elapsed() < Duration::from_micros(SAVER_FRAME_US) {
                         if DwmFlush().is_err() {
                             break;
                         }
@@ -5223,7 +5599,44 @@ enum PeekSrc {
 
 /// Ask for a picture (Settings → Music → background). The dialog runs on its own thread so
 /// the island keeps drawing; the path comes back on the channel (nothing if cancelled).
-fn pick_picture() -> Receiver<String> {
+fn pick_picture(title: &'static str) -> Receiver<String> {
+    pick_file(title, tr("Pictures", "Ảnh"), "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff")
+}
+
+/// Ask for any files, several at once (the dialog on its own thread, like pick_picture).
+fn pick_files(title: &'static str) -> Receiver<Vec<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+        use windows::Win32::UI::Shell::{FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let r = (|| -> windows::core::Result<Vec<String>> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST)?;
+            d.SetTitle(&HSTRING::from(title))?;
+            d.Show(None)?;
+            let items = d.GetResults()?;
+            let mut out = Vec::new();
+            for i in 0..items.GetCount()? {
+                let p = items.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                out.push(p.to_string().unwrap_or_default());
+                CoTaskMemFree(Some(p.0 as _));
+            }
+            Ok(out)
+        })();
+        if let Ok(v) = r {
+            let v: Vec<String> = v.into_iter().filter(|s| !s.is_empty()).collect();
+            if !v.is_empty() {
+                let _ = tx.send(v);
+            }
+        }
+        CoUninitialize();
+    });
+    rx
+}
+
+/// Ask for a file of the kinds in `spec` ("*.exe;*.lnk"); same as pick_picture otherwise.
+fn pick_file(title: &'static str, kind: &'static str, spec: &'static str) -> Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
@@ -5232,9 +5645,10 @@ fn pick_picture() -> Receiver<String> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let r = (|| -> windows::core::Result<String> {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let spec = [COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff") }];
+            let (kind, spec) = (HSTRING::from(kind), HSTRING::from(spec));
+            let spec = [COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(kind.as_ptr()), pszSpec: windows::core::PCWSTR(spec.as_ptr()) }];
             d.SetFileTypes(&spec)?;
-            d.SetTitle(&HSTRING::from(tr("Background picture", "Ảnh nền cho island")))?;
+            d.SetTitle(&HSTRING::from(title))?;
             d.Show(None)?;
             let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let s = p.to_string().unwrap_or_default();

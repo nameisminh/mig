@@ -192,18 +192,22 @@ fn make_info(ip: std::net::IpAddr, port: u16, stop: Arc<AtomicBool>) -> Arc<Info
 }
 
 /// At launch: turn the remote back on if it was on when mig last ran. The network may not
-/// be up yet right after sign-in, so keep trying for a minute.
+/// be up yet (right after sign-in, or a weak one that comes and goes), so keep trying: every
+/// 2 s for the first minute, then every 15 s, for as long as the remote is meant to be on.
 pub fn resume() {
     if !crate::reg::get_bool("RemoteOn", false) {
         return;
     }
     std::thread::spawn(|| {
-        for _ in 0..30 {
+        for i in 0u32.. {
+            if !crate::reg::get_bool("RemoteOn", false) {
+                return;
+            }
             if start() {
                 crate::events::emit(crate::events::Event::Redraw);
                 return;
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(if i < 30 { 2 } else { 15 }));
         }
     });
 }
@@ -212,7 +216,9 @@ pub fn start() -> bool {
     if info().is_some() {
         return true;
     }
-    let Some(ip) = lan_ip() else { return false };
+    // no Wi-Fi address (a weak or odd network): run the server anyway, so the phone can get
+    // in over the internet (the relay), and the switch for that shows
+    let ip = lan_ip().unwrap_or(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
     let Some((listener, port)) = (8765..8785).find_map(|p| TcpListener::bind(("0.0.0.0", p)).ok().map(|l| (l, p))) else {
         return false;
     };
@@ -273,12 +279,16 @@ fn discovery(ip: std::net::IpAddr, port: u16, stop: &AtomicBool) {
     }
 }
 
-/// Local network address (no packet is sent: connect() on UDP only picks the route).
+/// Local network address (no packet is sent: connect() on UDP only picks the route). Tries the
+/// usual home ranges and the internet, so a network with no route to one of them (a phone
+/// hotspot, a 10.x office, a flaky link) still finds its address.
 fn lan_ip() -> Option<std::net::IpAddr> {
-    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
-    s.connect("192.168.0.1:9").ok()?;
-    let ip = s.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+    ["192.168.0.1:9", "10.0.0.1:9", "172.16.0.1:9", "8.8.8.8:9", "1.1.1.1:9"].iter().find_map(|t| {
+        let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.connect(t).ok()?;
+        let ip = s.local_addr().ok()?.ip();
+        (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+    })
 }
 
 pub(crate) fn token() -> String {

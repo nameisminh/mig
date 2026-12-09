@@ -86,7 +86,7 @@ pub fn start_image(w: u32, h: u32, rgba: Vec<u8>) {
     });
 }
 
-fn image_text(w: u32, h: u32, rgba: Vec<u8>) -> windows::core::Result<String> {
+pub fn image_text(w: u32, h: u32, rgba: Vec<u8>) -> windows::core::Result<String> {
     let max = OcrEngine::MaxImageDimension().unwrap_or(2600);
     // small text reads better enlarged (twice, nearest), big pictures are cut to OCR's limit
     let k = if w * 2 <= max && h * 2 <= max && w * h <= 2_000_000 { 2 } else { 1 };

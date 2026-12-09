@@ -1,0 +1,261 @@
+//! The settings window's side of the app: opening and closing it, drawing it, and its mouse and
+//! keys. Its clicks go through the island's own handlers (on_down / on_move / on_up) with the
+//! window's hits and pointer swapped in, so every setting works the same in both.
+
+use super::*;
+
+impl App {
+    /// The window mouse capture goes to: the settings window while its input is handled.
+    pub(super) fn cap_hwnd(&self) -> HWND {
+        if self.in_sw { self.sw_hwnd.unwrap_or(self.hwnd) } else { self.hwnd }
+    }
+
+    /// Open the settings window on `page` (or where it was), or bring it forward.
+    pub(super) fn open_settings(&mut self, page: Option<u8>) {
+        if let Some(p) = page {
+            self.settings_page = p.min(panel::SETTINGS_PAGES - 1);
+        }
+        self.menu = None;
+        if let Some(sw) = self.sw.as_mut() {
+            if page.is_some() {
+                sw.scroll = 0.0;
+            }
+            sw.dirty = true;
+            let h = sw.hwnd;
+            unsafe {
+                if IsIconic(h).as_bool() {
+                    let _ = ShowWindow(h, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(h);
+            }
+            return;
+        }
+        let title = format!("mig · {}", tr("Settings", "Cài đặt"));
+        let Some(mut sw) = setwin::create(Some(sw_proc), &title) else { return };
+        if let Some(s) = std::env::var("ISLAND_SW_SCROLL").ok().and_then(|v| v.parse().ok()) {
+            sw.scroll = s;
+        }
+        let h = sw.hwnd;
+        self.sw_hwnd = Some(h);
+        self.sw = Some(sw);
+        self.sw_draw();
+        unsafe {
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = SetForegroundWindow(h);
+        }
+    }
+
+    /// Close the settings window (what was being typed is kept).
+    pub(super) fn close_settings(&mut self) {
+        if self.sw_typing {
+            self.ask_blur();
+        }
+        self.menu = None;
+        self.sw_hwnd = None;
+        // dropping it destroys the window and frees its canvas
+        self.sw = None;
+    }
+
+    /// Run an input handler of the island for the settings window: its hits and pointer stand in
+    /// for the island's meanwhile. `moved`: only the pointer moved (the island needn't redraw).
+    pub(super) fn with_sw(&mut self, moved: bool, f: impl FnOnce(&mut App)) {
+        let Some(mut sw) = self.sw.take() else { return };
+        std::mem::swap(&mut self.hits, &mut sw.hits);
+        let mouse = std::mem::replace(&mut self.mouse, sw.mouse);
+        let dirty = self.dirty;
+        let page = self.settings_page;
+        self.in_sw = true;
+        f(self);
+        self.in_sw = false;
+        // a new page starts at its top
+        if self.settings_page != page {
+            sw.scroll = 0.0;
+        }
+        sw.mouse = std::mem::replace(&mut self.mouse, mouse);
+        std::mem::swap(&mut self.hits, &mut sw.hits);
+        if moved {
+            self.dirty = dirty;
+        }
+        sw.dirty = true;
+        if self.sw.is_none() {
+            self.sw = Some(sw);
+        }
+    }
+
+    /// Draw the settings window and put it on screen.
+    pub(super) fn sw_draw(&mut self) {
+        let Some(mut sw) = self.sw.take() else { return };
+        let info = self.info.lock().unwrap().clone();
+        let hover = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
+        let mut hits = Hits(Vec::new());
+        {
+            let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
+            sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.scroll, (panel::SW_W, panel::SW_H), &mut hits);
+        }
+        sw.hits = hits;
+        sw.present();
+        // debug: ISLAND_SW_SNAP=<file.png> saves each frame of the window (for screenshots
+        // without the screen); ISLAND_SW_SCROLL=<px> scrolls the page first
+        if let Ok(path) = std::env::var("ISLAND_SW_SNAP") {
+            let _ = sw.canvas.pm.save_png(path);
+        }
+        sw.dirty = false;
+        sw.drawn_at = Instant::now();
+        self.sw = Some(sw);
+    }
+
+    /// The settings window's frame: hover highlights fade, and it redraws when something
+    /// changed (live values, like the gallery's CPU, once a second). True while it animates.
+    pub(super) fn sw_tick(&mut self) -> bool {
+        let Some(sw) = self.sw.as_mut() else { return false };
+        let dt = sw.ticked.elapsed().as_secs_f32().min(0.05);
+        sw.ticked = Instant::now();
+        // minimized: nothing to see, nothing to draw
+        if unsafe { IsIconic(sw.hwnd).as_bool() } {
+            return false;
+        }
+        let target = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
+        let moving = step_fx(&mut sw.fx, target, dt);
+        let stale = sw.drawn_at.elapsed() > Duration::from_secs(1);
+        if moving || sw.dirty || stale {
+            self.sw_draw();
+        }
+        moving
+    }
+
+    /// The wheel over the settings window scrolls its page.
+    pub(super) fn sw_wheel(&mut self, delta: i16) {
+        let Some(sw) = self.sw.as_mut() else { return };
+        let room = (sw.height - (panel::SW_H - panel::SW_TOP)).max(0.0);
+        sw.scroll = (sw.scroll - delta as f32 / 120.0 * 60.0).clamp(0.0, room);
+        sw.dirty = true;
+        self.menu = None;
+    }
+}
+
+/// The settings window's messages.
+pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let at = |a: &App| {
+        let s = a.sw.as_ref().map_or(1.0, |w| w.canvas.scale);
+        (((lp.0 & 0xffff) as i16 as f32) / s, (((lp.0 >> 16) & 0xffff) as i16 as f32) / s)
+    };
+    match msg {
+        WM_MOUSEMOVE => {
+            with_app(|a| {
+                let m = at(a);
+                if let Some(sw) = a.sw.as_mut() {
+                    if !sw.tracking {
+                        let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        unsafe { TrackMouseEvent(&mut tme).ok() };
+                        sw.tracking = true;
+                    }
+                }
+                a.with_sw(true, |a| a.on_move(m));
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            with_app(|a| {
+                if let Some(sw) = a.sw.as_mut() {
+                    sw.tracking = false;
+                    if a.dragging.is_none() && a.chip_drag.is_none() {
+                        sw.mouse = None;
+                        sw.dirty = true;
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            with_app(|a| {
+                let m = at(a);
+                a.with_sw(false, |a| {
+                    a.mouse = Some(m);
+                    a.on_down();
+                });
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            with_app(|a| a.with_sw(false, |a| a.on_up()));
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => with_app(|a| {
+            a.dragging = None;
+            a.vol_drag = None;
+        }),
+        WM_MOUSEWHEEL => {
+            with_app(|a| a.sw_wheel((wp.0 >> 16) as u16 as i16));
+            return LRESULT(0);
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let mut taken = false;
+            with_app(|a| {
+                // Esc closes the window when nothing is being typed
+                if wp.0 as u32 == 0x1B && !a.ask_focus && a.menu.is_none() {
+                    a.close_settings();
+                    taken = true;
+                    return;
+                }
+                if wp.0 as u32 == 0x1B && a.menu.is_some() {
+                    a.menu = None;
+                    taken = true;
+                } else {
+                    taken = a.on_key(wp.0 as u32);
+                }
+                if let Some(sw) = a.sw.as_mut() {
+                    sw.dirty = true;
+                }
+            });
+            if taken {
+                return LRESULT(0);
+            }
+        }
+        WM_CHAR => {
+            with_app(|a| {
+                a.on_char(wp.0 as u32);
+                if let Some(sw) = a.sw.as_mut() {
+                    sw.dirty = true;
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_KILLFOCUS => with_app(|a| {
+            if a.sw_typing {
+                a.ask_blur();
+            }
+            if let Some(sw) = a.sw.as_mut() {
+                sw.dirty = true;
+            }
+        }),
+        WM_PAINT => {
+            let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
+            unsafe {
+                let hdc = windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps);
+                with_app(|a| {
+                    if let Some(sw) = a.sw.as_ref() {
+                        sw.repaint(hdc);
+                    }
+                });
+                let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
+            }
+            return LRESULT(0);
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_DPICHANGED => {
+            let r = unsafe { *(lp.0 as *const RECT) };
+            with_app(|a| {
+                if let Some(sw) = a.sw.as_mut() {
+                    sw.place(Some(r));
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            with_app(|a| a.close_settings());
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}

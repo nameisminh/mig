@@ -227,15 +227,21 @@ pub fn set_action(g: usize, i: usize) {
 // ---------------------------------------------------------------- Controls tab buttons
 
 /// Buttons of the Controls tab, by id: volume, brightness, mic, dark mode, screenshot, record,
-/// taskbar / top edge, timer, copy text.
-pub const CONTROLS: usize = 9;
+/// taskbar / top edge, timer, copy text, voice note, Wi-Fi, Bluetooth.
+pub const CONTROLS: usize = 12;
 
-/// The user's order of the Controls buttons, saved as "0,1,...,8"; anything that isn't every
-/// button once is the default order.
+/// The user's order of the Controls buttons, saved as "0,1,...,9"; buttons added since it was saved
+/// go at the end; anything else odd is the default order.
 pub fn control_order() -> [u8; CONTROLS] {
     let mut order: [u8; CONTROLS] = std::array::from_fn(|i| i as u8);
     if let Some(s) = reg::get_string("ControlOrder") {
-        let v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        let mut v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        // an order saved before a button was added: the new ones at the end
+        for id in 0..CONTROLS as u8 {
+            if !v.contains(&id) && v.iter().all(|n| (*n as usize) < CONTROLS) {
+                v.push(id);
+            }
+        }
         let mut seen = v.clone();
         seen.sort();
         if seen == order {

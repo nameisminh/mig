@@ -153,6 +153,7 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
             st.mic_muted = mic.as_ref().and_then(|m| m.GetMute().ok()).map(|m| m.as_bool());
             *STATE.lock().unwrap() = st;
 
+            crate::events::thread_cpu("audio");
             n = n.wrapping_add(1);
             std::thread::sleep(Duration::from_millis(50));
         }

@@ -1,0 +1,427 @@
+//! The settings window: a sidebar of pages on the left, the chosen page on the right. The pages
+//! are the same rows the island's settings tab used to draw, with room to breathe, plus the
+//! widget gallery and the phone.
+
+use super::widget::{card_preview, edit_text};
+use super::*;
+
+/// The window's size (logical px).
+pub const WIN_W: f32 = 720.0;
+pub const WIN_H: f32 = 520.0;
+const SIDEBAR: f32 = 184.0;
+/// where a page's rows start (its title above)
+pub const TOP: f32 = 76.0;
+const CONTENT_W: f32 = 500.0;
+
+/// The pages: name, icon, its square's color.
+fn page_list() -> [(&'static str, char, Rgb); SETTINGS_PAGES as usize] {
+    [
+        (tr("General", "Chung"), '\u{E713}', [142, 142, 152]),
+        (tr("Look", "Giao diện"), '\u{E790}', [175, 82, 222]),
+        (tr("Eyes", "Mắt"), '\u{E7B3}', [48, 176, 199]),
+        (tr("Music", "Nhạc"), '\u{EC4F}', [255, 55, 95]),
+        (tr("Buttons & keys", "Nút & phím tắt"), '\u{E765}', [255, 149, 0]),
+        (tr("Screen recording", "Quay màn hình"), '\u{E714}', [255, 69, 58]),
+        (tr("Widgets", "Widget"), '\u{ECA5}', [10, 132, 255]),
+        (tr("Phone", "Điện thoại"), '\u{E8EA}', [52, 199, 89]),
+        (tr("Alarm", "Báo thức"), crate::remind::IC_ALARM, [94, 92, 230]),
+    ]
+}
+
+/// The pages in the sidebar, top to bottom.
+const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, 4, 5, 6, SP_PHONE];
+
+/// Draw the whole window. Returns how tall the page is (logical px, for scrolling).
+pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
+    let a = 1.0;
+    backdrop(c, (0.0, 0.0, ww, wh), (ww, wh), a);
+    let page = cx.settings_page.min(SETTINGS_PAGES - 1);
+    let pages = page_list();
+    let (x, w) = (SIDEBAR + 18.0, CONTENT_W);
+    let top = TOP - scroll;
+    set_buttons(true);
+    let menu = match page {
+        1 => look_page(c, cx, (x, top, w), a, hits),
+        2 => eyes_page(c, cx, (x, top, w), a, hits),
+        3 => music_page(c, cx, (x, top, w), a, hits),
+        4 => buttons_page(c, cx, (x, top, w), a, hits),
+        5 => rec_page(c, cx, (x, top, w), a, hits),
+        SP_WIDGETS => widgets_page(c, cx, (x, top, w), a, hits),
+        SP_PHONE => phone_page(c, cx, (x, top, w), a, hits),
+        SP_ALARM => alarm_page(c, cx, (x, top, w), a, hits),
+        _ => general_page(c, cx, (x, top, w), a, hits),
+    };
+    set_buttons(false);
+    // how far the page reaches (its lowest control), unscrolled
+    let height = hits.0.iter().map(|r| r.y + r.h).fold(top, f32::max) + scroll - TOP + 28.0;
+    // rows scrolled up under the title can't be clicked there
+    hits.0.retain(|r| r.y + r.h / 2.0 > TOP - 16.0);
+
+    // the title, over what scrolled under it
+    backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a);
+    home::bold(c, pages[page as usize].0, x + 2.0, 36.0, 22.0, 0.0, 0.5, WHITE, a);
+    if scroll > 1.0 {
+        c.rect(SIDEBAR, TOP - 18.0, ww - SIDEBAR, 1.0, WHITE, a * 0.08);
+    }
+
+    // the sidebar
+    // the sidebar: a pane of frosted glass over the same light
+    backdrop(c, (0.0, 0.0, SIDEBAR, wh), (ww, wh), a);
+    c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.35);
+    c.rect(0.0, 0.0, SIDEBAR, wh, WHITE, a * 0.04);
+    c.rect(SIDEBAR - 1.0, 0.0, 1.0, wh, WHITE, a * 0.07);
+    home::bold(c, "mig", 24.0, 36.0, 17.0, 0.0, 0.5, WHITE, a);
+    c.text(tr("Settings", "Cài đặt"), 24.0 + c.text_width("mig", 17.0) + 10.0, 37.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+    for (row, &i) in ORDER.iter().enumerate() {
+        let (name, icon, col) = &pages[i as usize];
+        let (ix, iy, iw, ih) = (8.0, 60.0 + row as f32 * 34.0, SIDEBAR - 16.0, 31.0);
+        let hit = Hit::Set(Setting::Page(i));
+        let on = i == page;
+        let k = if on { 1.0 } else { cx.hv(hit) * 0.5 };
+        if k > 0.0 {
+            c.rrect(ix, iy, iw, ih, 9.0, WHITE, a * 0.10 * k);
+        }
+        let mid = iy + ih / 2.0;
+        // a colored square with the icon, like a phone's settings
+        c.rrect(ix + 9.0, mid - 11.0, 22.0, 22.0, 6.0, *col, a);
+        if !c.icon(*icon, ix + 20.0, mid, 12.0, [255, 255, 254], a) {
+            c.circle(ix + 20.0, mid, 3.0, [255, 255, 254], a);
+        }
+        c.text(name, ix + 42.0, mid, 13.0, 0.0, 0.5, WHITE, a * if on { 1.0 } else { 0.8 });
+        hits.add(ix, iy, iw, ih, hit);
+    }
+
+    // an open drop-down list lies over everything; the preview of a hovered choice in the
+    // sidebar, under the pages
+    if let Some(m) = menu {
+        draw_menu(c, cx, &m, (TOP - 10.0, wh - 10.0), a, hits);
+    }
+    let low = 60.0 + pages.len() as f32 * 34.0 + 12.0;
+    preview_card(c, cx, (SIDEBAR - 120.0) / 2.0, (low + 40.0, wh - 52.0 - low), a, hits);
+    height
+}
+
+/// The window's background over `(x, y, w, h)`: the theme's base lit by soft pools of light
+/// (the accent from the top right, a deep blue from the bottom left) and a faint sheen at the
+/// top. Always the same light at the same place, so a part can be redrawn alone.
+fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), (ww, wh): (f32, f32), a: f32) {
+    c.rect(x, y, w, h, BLACK, 1.0);
+    let Some(path) = draw::rrect_path(x, y, w, h, 0.0) else { return };
+    let accent = crate::theme::BASE_ACCENT;
+    c.glow_pools(&path, &[
+        (ww * 0.92, -wh * 0.10, wh * 0.95, accent, a * 0.26),
+        (ww * 0.05, wh * 1.05, wh * 0.85, [70, 90, 230], a * 0.34),
+        (ww * 0.55, wh * 0.45, wh * 0.70, [120, 80, 220], a * 0.10),
+    ]);
+    c.fill_vgrad(Some(path), 0.0, WHITE, a * 0.035, wh * 0.4, WHITE, 0.0);
+}
+
+// ---------------------------------------------------------------- alarm
+
+/// The daily alarm (on, time, name) and the break reminder.
+fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    let right = x + w - IN;
+    let (on, at) = cx.alarm;
+    caption(c, tr("Daily alarm", "Báo thức hằng ngày"), x, ry, a);
+    ry += 16.0;
+    let (r1, r2, r3) = (44.0, 52.0, 40.0);
+    card(c, x, ry, w, &[r1, r2, r3], a);
+
+    // on / off
+    let mid = ry + r1 / 2.0;
+    row_hover(c, x, ry, w, r1, cx.hv(Hit::AlarmToggle), a);
+    let col = if on { crate::TIMER_FOCUS } else { WHITE };
+    ic(c, crate::remind::IC_ALARM, "A", x + IN + 8.0, mid, 15.0, col, a * if on { 1.0 } else { 0.55 });
+    c.text(tr("Ring every day", "Kêu mỗi ngày"), x + IN + 26.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    toggle(c, cx, right, mid, on, Hit::AlarmToggle, a, hits);
+    hits.add(x, ry, w - 60.0, r1, Hit::AlarmToggle);
+    ry += r1;
+
+    // the time, big, with - / +
+    let mid = ry + r2 / 2.0;
+    row_label(c, tr("Time", "Giờ"), x, mid - ROW_H / 2.0, a);
+    let (bw, tw) = (30.0, 92.0);
+    let x0 = right - (2.0 * bw + tw);
+    for (up, bx) in [(false, x0 + bw / 2.0), (true, right - bw / 2.0)] {
+        let hov = cx.hv(Hit::AlarmStep(up));
+        c.circle(bx, mid, 14.0, WHITE, a * mix(0.10, 0.22, hov));
+        c.rrect(bx - 6.0, mid - 1.0, 12.0, 2.0, 1.0, WHITE, a);
+        if up {
+            c.rrect(bx - 1.0, mid - 6.0, 2.0, 12.0, 1.0, WHITE, a);
+        }
+        hits.add(bx - 16.0, mid - 16.0, 32.0, 32.0, Hit::AlarmStep(up));
+    }
+    let t = crate::remind::hhmm(at);
+    home::bold(c, &t, x0 + bw + tw / 2.0, mid, 24.0, 0.5, 0.5, if on { WHITE } else { [150, 150, 150] }, a);
+    ry += r2;
+
+    // the name: click to rename, Enter to keep
+    let mid = ry + r3 / 2.0;
+    row_label(c, tr("Name", "Tên"), x, mid - ROW_H / 2.0, a);
+    let (name, typing) = &cx.alarm_name;
+    let fw = 220.0;
+    let fx = right - fw;
+    let hov = cx.hv(Hit::AlarmLabel);
+    c.rrect(fx, mid - 13.0, fw, 26.0, 8.0, WHITE, a * if *typing { 0.16 } else { mix(0.07, 0.12, hov) });
+    let shown = if *typing { name.clone() } else { c.fit(name, 12.5, fw - 24.0) };
+    c.text(&shown, fx + 10.0, mid, 12.5, 0.0, 0.5, WHITE, a * 0.95);
+    if *typing {
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if blink {
+            let cx_ = fx + 10.0 + c.text_width(&shown, 12.5) + 1.5;
+            c.rrect(cx_, mid - 7.0, 1.4, 14.0, 0.7, WHITE, a * 0.9);
+        }
+    }
+    hits.add(fx, mid - 15.0, fw, 30.0, Hit::AlarmLabel);
+    ry += r3 + 6.0;
+    let hint = c.fit(
+        tr("At that minute the island rings; click it to stop.", "Đúng giờ island hiện chuông và kêu, bấm vào island để tắt."),
+        11.0,
+        w - 8.0,
+    );
+    c.text(&hint, x + 4.0, ry + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    ry += 26.0;
+
+    // the break reminder
+    caption(c, tr("Break reminder", "Nhắc nghỉ mắt"), x, ry, a);
+    ry += 16.0;
+    card(c, x, ry, w, &[44.0], a);
+    let mid = ry + 22.0;
+    ic(c, crate::remind::IC_EYE, "E", x + IN + 8.0, mid, 15.0, WHITE, a * 0.8);
+    c.text(tr("Rest your eyes every", "Nhắc nghỉ sau mỗi"), x + IN + 26.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    let seg_w = 52.0;
+    let n = crate::remind::BREAKS.len() as f32;
+    let x0 = right + 6.0 - seg_w * n;
+    c.rrect(x0, mid - 11.0, seg_w * n, 22.0, 11.0, WHITE, a * 0.07);
+    for (i, m) in crate::remind::BREAKS.iter().enumerate() {
+        let sx = x0 + seg_w * i as f32;
+        let chosen = cx.break_every == *m;
+        let hv = cx.hv(Hit::Break(*m));
+        let t = if *m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m} {}", tr("min", "phút")) };
+        if chosen {
+            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92);
+        } else if hv > 0.0 {
+            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.12 * hv);
+        }
+        c.text(&t, sx + seg_w / 2.0, mid, 11.5, 0.5, 0.5, if chosen { BLACK } else { WHITE }, a * if chosen { 1.0 } else { 0.75 });
+        hits.add(sx, mid - 14.0, seg_w, 28.0, Hit::Break(*m));
+    }
+    ry += 50.0;
+    let todo = cx.todos.iter().filter(|t| !t.done).count();
+    let line = format!(
+        "{} {} · {}",
+        todo,
+        tr("to-dos left", "việc chưa xong"),
+        tr("the list is in the Reminders tab of the island", "danh sách ở tab Nhắc việc trên island")
+    );
+    let line = c.fit(&line, 11.0, w - 8.0);
+    c.text(&line, x + 4.0, ry + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    None
+}
+
+// ---------------------------------------------------------------- widgets
+
+/// The Widget tab on or off, the gallery of widgets (pin to a side of the island, show in the
+/// tab), and the widgets' own choices.
+fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    use crate::widgets as wd;
+    let Some(v) = cx.widgets.as_ref() else { return None };
+    let mut menu = None;
+
+    // ---- the tab
+    caption(c, tr("Widget tab", "Tab Widget"), x, ry, a);
+    ry += 16.0;
+    let rh = 48.0;
+    card(c, x, ry, w, &[rh], a);
+    let mid = ry + rh / 2.0;
+    let shown = cx.tabs.1 & (1 << group_of(T_WIDGET)) == 0;
+    row_hover(c, x, ry, w, rh, cx.hv(Hit::Set(Setting::WTab)), a);
+    c.text(tr("Show the Widget tab", "Hiện tab Widget"), x + IN, mid - 8.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    let sub = c.fit(tr("The widgets you pick, a page each, when the island opens", "Các widget bạn chọn, mở island là thấy"), 11.0, w - 90.0);
+    c.text(&sub, x + IN, mid + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    switch(c, cx, x + w - IN, mid, shown, Setting::WTab, a, hits);
+    hits.add(x, ry, w - 60.0, rh, Hit::Set(Setting::WTab));
+    ry += rh + 22.0;
+
+    // ---- the gallery
+    let accent = crate::theme::BASE_ACCENT;
+    // text on the accent: dark on a bright accent, light on a deep one
+    let on_acc = {
+        let m = crate::theme::map(accent);
+        if 0.299 * m[0] as f32 + 0.587 * m[1] as f32 + 0.114 * m[2] as f32 > 150.0 { BLACK } else { [255, 255, 254] }
+    };
+    caption(c, tr("Choose widgets", "Chọn widget"), x, ry, a);
+    ry += 18.0;
+    // the side new pins go to: two pills, the chosen one lit
+    let (l, r) = (tr("Left", "Trái"), tr("Right", "Phải"));
+    let (pw, ph) = (78.0, 28.0);
+    for (i, (t, right)) in [(l, false), (r, true)].into_iter().enumerate() {
+        let (sx, on) = (x + i as f32 * (pw + 8.0), cx.w_right == right);
+        let hit = Hit::Set(Setting::WSide(right));
+        if on {
+            for (g, al) in [(6.0, 0.06), (3.5, 0.10), (1.5, 0.18)] {
+                c.rrect(sx - g, ry - g, pw + 2.0 * g, ph + 2.0 * g, ph / 2.0 + g, accent, a * al);
+            }
+            c.rrect(sx, ry, pw, ph, ph / 2.0, accent, a);
+            home::bold(c, t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, on_acc, a);
+        } else {
+            let hv = cx.hv(hit);
+            c.rrect(sx, ry, pw, ph, ph / 2.0, WHITE, a * mix(0.14, 0.24, hv));
+            c.rrect(sx + 1.0, ry + 1.0, pw - 2.0, ph - 2.0, ph / 2.0 - 1.0, BLACK, a);
+            c.rrect(sx + 1.0, ry + 1.0, pw - 2.0, ph - 2.0, ph / 2.0 - 1.0, WHITE, a * mix(0.05, 0.10, hv));
+            c.text(t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, WHITE, a * mix(0.75, 1.0, hv));
+            hits.add(sx, ry - 4.0, pw, ph + 8.0, hit);
+        }
+    }
+    ry += ph + 12.0;
+    let hint = format!(
+        "{} {} · {}",
+        tr("Click a card to pin it to the closed island, on the", "Bấm thẻ để ghim lên island thu gọn, bên"),
+        if cx.w_right { r.to_lowercase() } else { l.to_lowercase() },
+        tr("the eye: show it in the Widget tab", "con mắt: hiện trong tab Widget")
+    );
+    let hint = c.fit(&hint, 11.0, w - 8.0);
+    c.text(&hint, x + 4.0, ry + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    ry += 18.0;
+    let (cols, gap) = (4usize, 10.0);
+    let cw = (w - gap * (cols - 1) as f32) / cols as f32;
+    let (pv_h, ch) = (64.0, 106.0);
+    let lefts = wd::left();
+    for id in 0..wd::CARDS {
+        let (col, row) = (id % cols, id / cols);
+        let (bx, by) = (x + col as f32 * (cw + gap), ry + row as f32 * (ch + gap));
+        let pinnable = id < wd::ITEMS;
+        let mode = if pinnable { v.pins[id] } else { wd::OFF };
+        let pinned = mode != wd::OFF;
+        let in_tab = v.hidden & (1 << id) == 0;
+        let hit = Hit::Set(Setting::WGal(id));
+        let hov = cx.hv(hit);
+        // a thin light edge (the accent, glowing, when pinned), then a soft top-lit face
+        if pinned {
+            for (g, al) in [(7.0, 0.05), (4.5, 0.08), (2.5, 0.14)] {
+                c.rrect(bx - g, by - g, cw + 2.0 * g, ch + 2.0 * g, 16.0 + g, accent, a * al);
+            }
+            c.rrect(bx - 1.5, by - 1.5, cw + 3.0, ch + 3.0, 17.0, accent, a);
+        } else {
+            c.rrect(bx - 1.0, by - 1.0, cw + 2.0, ch + 2.0, 16.0, WHITE, a * mix(0.10, 0.22, hov));
+        }
+        c.rrect(bx, by, cw, ch, 15.0, BLACK, a * 0.6);
+        c.fill_vgrad(draw::rrect_path(bx, by, cw, ch, 15.0), by, WHITE, a * (0.11 + 0.04 * hov), by + ch, WHITE, a * 0.035);
+        if pinned {
+            c.rrect(bx, by, cw, ch, 15.0, accent, a * 0.10);
+        }
+        hits.add(bx, by, cw, ch, hit);
+        // the picture on its own dark plate: dimmed when the card is out of the tab
+        let (px, py, pw) = (bx + 7.0, by + 7.0, cw - 14.0);
+        c.rrect(px - 1.0, py - 1.0, pw + 2.0, pv_h + 2.0, 11.0, WHITE, a * 0.09);
+        c.rrect(px, py, pw, pv_h, 10.0, BLACK, a * 0.85);
+        card_preview(c, cx, v, id, (px, py, pw, pv_h), a * if in_tab || pinned { 1.0 } else { 0.45 });
+        // its side on the island
+        if pinned {
+            let left = lefts & (1 << id) != 0;
+            let (kx, ky) = (bx + cw - 6.0, by + 6.0);
+            c.circle(kx, ky, 13.0, accent, a * 0.18);
+            c.circle(kx, ky, 10.0, accent, a);
+            let t = if left { tr("L", "T") } else { tr("R", "P") };
+            home::bold(c, t, kx, ky, 10.0, 0.5, 0.5, on_acc, a);
+        }
+        // the name, then (right) how it pins and whether it shows in the tab
+        let ny = by + 7.0 + pv_h + 18.0;
+        let mut right = bx + cw - 6.0;
+        let eye = Hit::Set(Setting::WShow(id));
+        let ek = cx.hv(eye);
+        if ek > 0.0 {
+            c.circle(right - 11.0, ny, 11.0, WHITE, a * 0.12 * ek);
+        }
+        ic(c, if in_tab { '\u{E7B3}' } else { '\u{ED1A}' }, if in_tab { "o" } else { "-" }, right - 11.0, ny, 12.0, WHITE, a * if in_tab { 0.85 } else { 0.35 });
+        hits.add(right - 23.0, ny - 12.0, 24.0, 24.0, eye);
+        right -= 26.0;
+        if pinned {
+            // icon or number on the island: a click switches
+            let m = Hit::Set(Setting::WPinMode(id));
+            let mk = cx.hv(m);
+            let (mw, mh) = (28.0, 18.0);
+            c.rrect(right - mw, ny - mh / 2.0, mw, mh, mh / 2.0, accent, a * (0.22 + 0.15 * mk));
+            if mode == wd::NUMBER {
+                c.text("123", right - mw / 2.0, ny, 9.5, 0.5, 0.5, WHITE, a);
+            } else {
+                c.circle(right - mw / 2.0, ny, 3.5, WHITE, a);
+            }
+            hits.add(right - mw - 2.0, ny - 12.0, mw + 4.0, 24.0, m);
+            right -= mw + 4.0;
+        }
+        let name = c.fit(wd::card_name(id), 13.0, right - bx - 12.0);
+        home::bold(c, &name, bx + 10.0, ny, 13.0, 0.0, 0.5, WHITE, a * if in_tab || pinned { 1.0 } else { 0.5 });
+        if !pinnable && hov > 0.0 {
+            // these can only show in the tab: say so where the side would be
+            c.text(tr("tab only", "chỉ ở tab"), bx + cw - 10.0, by + 14.0, 9.0, 1.0, 0.5, WHITE, a * 0.5 * hov);
+        }
+    }
+    ry += wd::CARDS.div_ceil(cols) as f32 * (ch + gap) + 12.0;
+
+    // ---- the widgets' own choices
+    caption(c, tr("Options", "Tuỳ chọn"), x, ry, a);
+    ry += 16.0;
+    let custom = v.ping.0 == 3;
+    let rows = 6 + custom as usize;
+    card(c, x, ry, w, &vec![ROW_H + 6.0; rows], a);
+    let rh = ROW_H + 6.0;
+    let names: Vec<&str> = (0..wd::CITIES.len()).map(wd::city_name).collect();
+    for (i, (city, _)) in v.cities.iter().enumerate() {
+        let items: Vec<(&str, Setting)> = names.iter().enumerate().map(|(k, n)| (*n, Setting::WCity(i, k))).collect();
+        let label = format!("{} {}", tr("World clock, city", "Giờ thế giới, thành phố"), i + 1);
+        menu = menu.or(pick_row(c, cx, 53 + i as u8, &label, (x, ry + 3.0, w), &items, Setting::WCity(i, *city), "", a, hits));
+        ry += rh;
+    }
+    let goals: Vec<String> = wd::WATER_GOALS.iter().map(|n| format!("{n} {}", tr("glasses", "cốc"))).collect();
+    let items: Vec<(&str, Setting)> = goals.iter().zip(wd::WATER_GOALS).map(|(s, n)| (s.as_str(), Setting::WaterGoal(n))).collect();
+    menu = menu.or(pick_row(c, cx, 50, tr("Water a day", "Uống nước mỗi ngày"), (x, ry + 3.0, w), &items, Setting::WaterGoal(v.water_goal), "", a, hits));
+    ry += rh;
+    let targets = [tr("Modem / router", "Modem / router"), "1.1.1.1 (Cloudflare)", "8.8.8.8 (Google)", tr("Type an address…", "Tự nhập địa chỉ…")];
+    let items: Vec<(&str, Setting)> = targets.iter().enumerate().take(crate::ai::PING_TARGETS.len()).map(|(i, s)| (*s, Setting::PingTarget(i))).collect();
+    menu = menu.or(pick_row(c, cx, 51, tr("Ping to", "Ping tới"), (x, ry + 3.0, w), &items, Setting::PingTarget(v.ping.0), "", a, hits));
+    ry += rh;
+    if custom {
+        // the address: a game server's IP or a name
+        row_label(c, tr("Address", "Địa chỉ"), x, ry + 3.0, a);
+        let fx = x + w * 0.42;
+        edit_text(c, cx, 3, &v.ping.1, tr("e.g. 103.10.4.1 or a name", "vd. 103.10.4.1 hoặc tên miền"), (fx, ry + 3.0 + ROW_H / 2.0, x + w - IN - fx), 12.0, 0.9, a, hits);
+        ry += rh;
+    }
+    let alerts: Vec<String> = crate::ai::PING_ALERTS.iter().map(|ms| if *ms == 0 { tr("Never", "Không báo").to_string() } else { format!("≥ {ms} ms") }).collect();
+    let items: Vec<(&str, Setting)> = alerts.iter().enumerate().map(|(i, s)| (s.as_str(), Setting::PingAlert(i))).collect();
+    let chosen = crate::ai::PING_ALERTS.iter().position(|ms| *ms == v.ping.2).unwrap_or(0);
+    menu = menu.or(pick_row(c, cx, 52, tr("Warn on high ping", "Báo khi ping cao"), (x, ry + 3.0, w), &items, Setting::PingAlert(chosen), "", a, hits));
+    menu
+}
+
+// ---------------------------------------------------------------- phone
+
+/// The phone remote: on or off, over the internet, files from the phone.
+fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    caption(c, tr("Remote", "Điều khiển"), x, ry, a);
+    ry += 16.0;
+    let rh = 48.0;
+    card(c, x, ry, w, &[rh], a);
+    let mid = ry + rh / 2.0;
+    let on = cx.phone.is_some();
+    row_hover(c, x, ry, w, rh, cx.hv(Hit::Phone), a);
+    c.text(tr("Phone remote", "Điều khiển bằng điện thoại"), x + IN, mid - 8.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    let sub = match &cx.phone {
+        Some(info) if info.lan.starts_with("127.") => tr("On · no Wi-Fi address, use Over the internet", "Đang bật · không thấy Wi-Fi, dùng Qua internet").to_string(),
+        Some(info) => format!("{} · {}", tr("On", "Đang bật"), info.lan),
+        None => tr("Music, volume, files and the clipboard from your phone", "Nhạc, âm lượng, file và clipboard từ điện thoại").to_string(),
+    };
+    let sub = c.fit(&sub, 11.0, w - 90.0);
+    c.text(&sub, x + IN, mid + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    toggle(c, cx, x + w - IN, mid, on, Hit::Phone, a, hits);
+    hits.add(x, ry, w - 60.0, rh, Hit::Phone);
+    ry += rh + 22.0;
+    caption(c, tr("Connection", "Kết nối"), x, ry, a);
+    ry += 16.0;
+    phone_prefs(c, cx, (x, ry, w), a, hits);
+    ry += 2.0 * 44.0 + 16.0;
+    let t = c.fit(tr("Pair your phone from the Phone tab on the island: scan its code with the mig app.", "Ghép điện thoại ở tab Điện thoại trên island: quét mã bằng app mig."), 11.0, w - 8.0);
+    c.text(&t, x + 4.0, ry, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    None
+}

@@ -21,6 +21,7 @@ pub const CMD_LANG_VI: usize = 6;
 pub const CMD_TASKBAR: usize = 8;
 pub const CMD_CAPTURE: usize = 9;
 pub const CMD_SETTINGS: usize = 10;
+pub const CMD_SEND: usize = 11;
 /// "Display" submenu: CMD_MON + index into MenuState::monitors.
 pub const CMD_MON: usize = 100;
 pub const CMD_EYE_STYLE: usize = 200; // + style index
@@ -77,6 +78,8 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         let Ok(m) = CreatePopupMenu() else { return 0 };
         item(m, MF_STRING, CMD_TOGGLE, if s.hidden { tr("Show island", "Hiện island") } else { tr("Hide island", "Ẩn island") });
         item(m, MF_STRING, CMD_SETTINGS, tr("Settings…", "Cài đặt…"));
+        item(m, MF_STRING, CMD_SEND, tr("Send files to the phone…", "Gửi file sang điện thoại…"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         item(m, MF_STRING | check(s.notif), CMD_NOTIF, tr("Show notifications", "Hiện thông báo"));
         item(m, MF_STRING | check(s.taskbar), CMD_TASKBAR, tr("Put island in the taskbar", "Đặt island trong taskbar"));
         item(m, MF_STRING | check(s.capture), CMD_CAPTURE, tr("Show in screenshots and recordings", "Hiện trong ảnh chụp và quay màn hình"));

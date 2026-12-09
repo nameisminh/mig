@@ -26,6 +26,10 @@ pub enum Purpose {
     #[default]
     Record,
     Text,
+    /// a screenshot of the area
+    Shot,
+    /// one click: the color under it
+    Color,
 }
 
 #[derive(Default)]
@@ -78,7 +82,9 @@ pub fn open(mon: RECT, purpose: Purpose) {
             events::emit(Event::RegionPicked(purpose, None));
             return;
         };
-        let _ = SetLayeredWindowAttributes(hwnd, KEY, 120, LWA_ALPHA | LWA_COLORKEY);
+        // picking a color: only a faint veil, so the colors show nearly as they are
+        let veil = if purpose == Purpose::Color { 50 } else { 120 };
+        let _ = SetLayeredWindowAttributes(hwnd, KEY, veil, LWA_ALPHA | LWA_COLORKEY);
         STATE.with(|s| *s.borrow_mut() = State { hwnd: Some(hwnd), purpose, ..Default::default() });
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -100,7 +106,11 @@ fn finish(hwnd: HWND, pick: Option<RECT>) {
         let _ = DestroyWindow(hwnd);
     }
     // a recording needs some size; a single word of text can be small
-    let min = if purpose == Purpose::Text { 6 } else { 16 };
+    let min = match purpose {
+        Purpose::Text => 6,
+        Purpose::Color => 1,
+        _ => 16,
+    };
     let pick = pick.filter(|r| r.right - r.left >= min && r.bottom - r.top >= min);
     events::emit(Event::RegionPicked(purpose, pick.map(|r| (r.left, r.top, r.right - r.left, r.bottom - r.top))));
 }
@@ -137,6 +147,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let pick = STATE.with(|s| {
                     let mut s = s.borrow_mut();
                     s.to = point(lp);
+                    if s.purpose == Purpose::Color {
+                        let p = s.to;
+                        return Some(RECT { left: p.x, top: p.y, right: p.x + 1, bottom: p.y + 1 });
+                    }
                     rect(&s)
                 });
                 finish(hwnd, pick);
@@ -164,7 +178,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, COLORREF(0x00FFFFFF));
                 match sel {
-                    Some(r) => {
+                    Some(r) if STATE.with(|s| s.borrow().purpose) != Purpose::Color => {
                         FillRect(dc, &r, key);
                         let outer = RECT { left: r.left - 2, top: r.top - 2, right: r.right + 2, bottom: r.bottom + 2 };
                         FrameRect(dc, &outer, white);
@@ -173,9 +187,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         let mut size = size;
                         DrawTextW(dc, &mut size, &mut lab, DT_SINGLELINE | DT_VCENTER);
                     }
-                    None => {
-                        let text_pick = STATE.with(|s| s.borrow().purpose) == Purpose::Text;
-                        let hint = if !text_pick {
+                    _ => {
+                        let purpose = STATE.with(|s| s.borrow().purpose);
+                        let text_pick = purpose == Purpose::Text;
+                        let hint = if purpose == Purpose::Shot {
+                            tr("Drag to pick the area to capture · Esc to cancel", "Kéo để chọn vùng cần chụp · Esc để huỷ").to_string()
+                        } else if purpose == Purpose::Color {
+                            tr("Click where the color is · Esc to cancel", "Bấm vào chỗ có màu cần lấy · Esc để huỷ").to_string()
+                        } else if !text_pick {
                             tr("Drag to pick the area to record · Esc to cancel", "Kéo để chọn vùng cần quay · Esc để huỷ").to_string()
                         } else if crate::i18n::is_vi() && !crate::ocr::has_vietnamese() {
                             "Kéo quanh chữ cần copy · Esc để huỷ   (OCR của Windows chưa có tiếng Việt nên chữ sẽ mất dấu)".to_string()

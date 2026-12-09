@@ -3,6 +3,9 @@
 //! writes PNG / JPG; libwebp writes WEBP (and reads it when Windows lacks the WebP codec).
 //! The new file goes next to the original ("photo.webp" -> "photo.png", "photo (2).png" if
 //! taken); the original is never touched.
+//!
+//! Images also go to PDF (every image a page of one file, as JPEG) and to TXT (the text read
+//! from each). Video and music go to MP4, MP3 or M4A through Windows' own transcoder.
 
 use std::path::{Path, PathBuf};
 
@@ -17,8 +20,12 @@ use windows::core::{HSTRING, Interface};
 
 use crate::i18n::tr;
 
-pub const FORMATS: [&str; 3] = ["PNG", "JPG", "WEBP"];
-const EXT: [&str; 3] = ["png", "jpg", "webp"];
+pub const FORMATS: [&str; 5] = ["PNG", "JPG", "WEBP", "PDF", "TXT"];
+const EXT: [&str; 5] = ["png", "jpg", "webp", "pdf", "txt"];
+pub const PDF: usize = 3;
+pub const TXT: usize = 4;
+/// what video and music go to
+pub const MEDIA: [&str; 3] = ["MP4", "MP3", "M4A"];
 /// Size choices: original, half, at most 1920 px, at most 1280 px (the longer side).
 pub const SIZES: usize = 4;
 /// JPG / WEBP quality: high, medium, small file.
@@ -38,20 +45,23 @@ pub struct Opts {
     pub format: usize,
     /// 0..SIZES
     pub size: usize,
-    /// index into QUALITY (JPG / WEBP only)
+    /// index into QUALITY (JPG / WEBP only); for video and music: high, medium, small too
     pub quality: usize,
+    /// index into MEDIA
+    pub media: usize,
 }
 
 impl Opts {
     pub fn load() -> Self {
         let g = |k: &str, n: usize, d: u32| (crate::reg::get_dword(crate::reg::SETTINGS, k).unwrap_or(d) as usize).min(n - 1);
-        Opts { format: g("ConvFormat", FORMATS.len(), 0), size: g("ConvSize", SIZES, 0), quality: g("ConvQuality", 3, 0) }
+        Opts { format: g("ConvFormat", FORMATS.len(), 0), size: g("ConvSize", SIZES, 0), quality: g("ConvQuality", 3, 0), media: g("ConvMedia", MEDIA.len(), 0) }
     }
 
     pub fn save(&self) {
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvFormat", self.format as u32);
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvSize", self.size as u32);
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvQuality", self.quality as u32);
+        crate::reg::set_dword(crate::reg::SETTINGS, "ConvMedia", self.media as u32);
     }
 }
 
@@ -64,12 +74,30 @@ pub fn is_image(path: &str) -> bool {
     )
 }
 
+/// Video or music Windows can transcode (by its extension).
+pub fn is_media(path: &str) -> bool {
+    let ext = Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "mkv" | "avi" | "wmv" | "3gp" | "webm" | "mp3" | "m4a" | "wav" | "wma" | "aac" | "flac")
+}
+
 /// Convert every file in a background thread; the island hears how it went.
 pub fn spawn(paths: Vec<String>, opts: Opts) {
     std::thread::spawn(move || {
         let _com = Com::new();
         let mut done = Vec::new();
         let mut failed = 0;
+        if opts.format == PDF {
+            // all the images: pages of one PDF next to the first
+            match to_pdf(&paths, opts) {
+                Ok(p) => done.push(p),
+                Err(e) => {
+                    crate::events::log(&format!("convert: pdf: {e}"));
+                    failed = paths.len();
+                }
+            }
+            crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[PDF] });
+            return;
+        }
         for p in &paths {
             match convert(p, opts) {
                 Ok(out) => done.push(out),
@@ -89,8 +117,17 @@ pub fn spawn_pixels(w: u32, h: u32, rgba: Vec<u8>, opts: Opts) {
         let _com = Com::new();
         let res = (|| -> Result<String, String> {
             let dir = crate::remote::downloads().ok_or("no Downloads folder")?;
-            let (w, h, px) = fit(w, h, rgba, opts.size);
-            let bytes = encode(w, h, px, opts).map_err(|e| e.to_string())?;
+            let bytes = match opts.format {
+                TXT => crate::ocr::image_text(w, h, rgba).map_err(|e| e.to_string())?.into_bytes(),
+                PDF => {
+                    let (w, h, px) = fit(w, h, rgba, opts.size);
+                    pdf(&[(w, h, encode(w, h, px, Opts { format: 1, ..opts }).map_err(|e| e.to_string())?)])
+                }
+                _ => {
+                    let (w, h, px) = fit(w, h, rgba, opts.size);
+                    encode(w, h, px, opts).map_err(|e| e.to_string())?
+                }
+            };
             let stamp = chrono_stamp();
             write_unique(&PathBuf::from(dir), &format!("clipboard {stamp}"), EXT[opts.format], &bytes)
         })();
@@ -109,11 +146,175 @@ pub fn spawn_pixels(w: u32, h: u32, rgba: Vec<u8>, opts: Opts) {
 pub fn convert(path: &str, opts: Opts) -> Result<String, String> {
     let src = Path::new(path);
     let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
-    let (w, h, px) = decode(&bytes, opts.size).or_else(|e| decode_webp(&bytes, opts.size).ok_or(e))?;
-    let out = encode(w, h, px, opts).map_err(|e| e.to_string())?;
+    // the text is read at full size: smaller would only read worse
+    let size = if opts.format == TXT { 0 } else { opts.size };
+    let (w, h, px) = decode(&bytes, size).or_else(|e| decode_webp(&bytes, size).ok_or(e))?;
+    let out = if opts.format == TXT {
+        crate::ocr::image_text(w, h, px).map_err(|e| e.to_string())?.into_bytes()
+    } else {
+        encode(w, h, px, opts).map_err(|e| e.to_string())?
+    };
     let dir = src.parent().ok_or("no folder")?;
     let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
     write_unique(dir, &stem, EXT[opts.format], &out)
+}
+
+/// Every image a page of one PDF, saved next to the first one ("photo.pdf").
+fn to_pdf(paths: &[String], opts: Opts) -> Result<String, String> {
+    let mut pages = Vec::new();
+    for p in paths {
+        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+        let (w, h, px) = decode(&bytes, opts.size).or_else(|e| decode_webp(&bytes, opts.size).ok_or(e))?;
+        pages.push((w, h, encode(w, h, px, Opts { format: 1, ..opts }).map_err(|e| e.to_string())?));
+    }
+    let first = Path::new(paths.first().ok_or("no images")?);
+    let dir = first.parent().ok_or("no folder")?;
+    let stem = first.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "images".into());
+    write_unique(dir, &stem, "pdf", &pdf(&pages))
+}
+
+/// A PDF with one page per JPEG (width, height, bytes). Each page is the picture's shape,
+/// fitted inside an A4 sheet turned its way (pictures are never cropped or stretched).
+fn pdf(pages: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
+    let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offs: Vec<usize> = Vec::new();
+    let mut obj = |out: &mut Vec<u8>, head: String, stream: Option<&[u8]>| {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj
+{head}
+", offs.len()).as_bytes());
+        if let Some(s) = stream {
+            out.extend_from_slice(b"stream
+");
+            out.extend_from_slice(s);
+            out.extend_from_slice(b"
+endstream
+");
+        }
+        out.extend_from_slice(b"endobj
+");
+    };
+    let n = pages.len();
+    // 1 the catalog, 2 the page list, then for each page: the page, its drawing, its picture
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + 3 * i)).collect();
+    obj(&mut out, "<< /Type /Catalog /Pages 2 0 R >>".into(), None);
+    obj(&mut out, format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")), None);
+    for (i, (w, h, jpg)) in pages.iter().enumerate() {
+        let (w, h) = (*w as f32, *h as f32);
+        let (sw, sh) = if w > h { (842.0, 595.0) } else { (595.0, 842.0) };
+        let k = (sw / w).min(sh / h);
+        let (pw, ph) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
+        let (page, draw, img) = (3 + 3 * i, 4 + 3 * i, 5 + 3 * i);
+        obj(
+            &mut out,
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw} {ph}] /Resources << /XObject << /Im0 {img} 0 R >> >> /Contents {draw} 0 R >>"),
+            None,
+        );
+        let _ = page;
+        let content = format!("q {pw} 0 0 {ph} 0 0 cm /Im0 Do Q");
+        obj(&mut out, format!("<< /Length {} >>", content.len()), Some(content.as_bytes()));
+        obj(
+            &mut out,
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>",
+                w as u32,
+                h as u32,
+                jpg.len()
+            ),
+            Some(jpg),
+        );
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref
+0 {}
+0000000000 65535 f 
+", offs.len() + 1).as_bytes());
+    for o in &offs {
+        out.extend_from_slice(format!("{o:010} 00000 n 
+").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer
+<< /Size {} /Root 1 0 R >>
+startxref
+{xref}
+%%EOF
+", offs.len() + 1).as_bytes());
+    out
+}
+
+/// Transcode every video / music file in a background thread (Windows' MediaTranscoder, the
+/// graphics card's encoder when there is one); the island hears how it went.
+pub fn spawn_media(paths: Vec<String>, opts: Opts) {
+    std::thread::spawn(move || {
+        let _com = Com::new();
+        let mut done = Vec::new();
+        let mut failed = 0;
+        for p in &paths {
+            match transcode(p, opts) {
+                Ok(out) => done.push(out),
+                Err(e) => {
+                    crate::events::log(&format!("convert: {p}: {e}"));
+                    failed += 1;
+                }
+            }
+        }
+        crate::events::emit(crate::events::Event::Converted { done, failed, format: MEDIA[opts.media.min(MEDIA.len() - 1)] });
+    });
+}
+
+fn transcode(path: &str, opts: Opts) -> Result<String, String> {
+    use windows::Media::MediaProperties::{AudioEncodingQuality, MediaEncodingProfile, VideoEncodingQuality};
+    use windows::Media::Transcoding::MediaTranscoder;
+    use windows::Storage::{CreationCollisionOption, StorageFile, StorageFolder};
+    // Windows.Storage wants backslashes
+    let path = &path.replace('/', "\\");
+    let e = |e: windows::core::Error| e.message().to_string();
+    let src_path = Path::new(path);
+    let dir = src_path.parent().ok_or("no folder")?;
+    let stem = src_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "media".into());
+    let q = opts.quality.min(2);
+    let fmt = opts.media.min(MEDIA.len() - 1);
+    let src = StorageFile::GetFileFromPathAsync(&HSTRING::from(path)).and_then(|o| o.join()).map_err(e)?;
+    let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir.to_string_lossy().as_ref())).and_then(|o| o.join()).map_err(e)?;
+    let aq = [AudioEncodingQuality::High, AudioEncodingQuality::Medium, AudioEncodingQuality::Low][q];
+    let profile = match fmt {
+        0 => {
+            let p = MediaEncodingProfile::CreateMp4([VideoEncodingQuality::HD1080p, VideoEncodingQuality::HD720p, VideoEncodingQuality::Vga][q]).map_err(e)?;
+            // keep the video's own shape, only made smaller to fit the quality's height
+            if let Ok(v) = src.Properties().and_then(|pr| pr.GetVideoPropertiesAsync()).and_then(|o| o.join()) {
+                let (w, h) = (v.Width().unwrap_or(0), v.Height().unwrap_or(0));
+                if w > 0 && h > 0 {
+                    let cap = [1080u32, 720, 480][q];
+                    let short = w.min(h);
+                    let k = if short > cap { cap as f32 / short as f32 } else { 1.0 };
+                    let even = |x: f32| ((x / 2.0).round() as u32 * 2).max(2);
+                    if let Ok(vp) = p.Video() {
+                        let _ = vp.SetWidth(even(w as f32 * k));
+                        let _ = vp.SetHeight(even(h as f32 * k));
+                    }
+                }
+            }
+            p
+        }
+        1 => MediaEncodingProfile::CreateMp3(aq).map_err(e)?,
+        _ => MediaEncodingProfile::CreateM4a(aq).map_err(e)?,
+    };
+    let name = format!("{stem}.{}", ["mp4", "mp3", "m4a"][fmt]);
+    let dst = folder.CreateFileAsync(&HSTRING::from(name), CreationCollisionOption::GenerateUniqueName).and_then(|o| o.join()).map_err(e)?;
+    let out = dst.Path().map_err(e)?.to_string_lossy();
+    let res = (|| -> Result<(), String> {
+        let tc = MediaTranscoder::new().map_err(e)?;
+        let prep = tc.PrepareFileTranscodeAsync(&src, &dst, &profile).and_then(|o| o.join()).map_err(e)?;
+        if !prep.CanTranscode().map_err(e)? {
+            return Err(format!("cannot transcode: {:?}", prep.FailureReason().map_err(e)?));
+        }
+        prep.TranscodeAsync().and_then(|o| o.join()).map_err(e)
+    })();
+    if let Err(err) = res {
+        let _ = std::fs::remove_file(&out);
+        return Err(err);
+    }
+    Ok(out)
 }
 
 /// "stem.ext", or "stem (2).ext"... if that is taken. Never overwrites.
@@ -373,12 +574,12 @@ mod tests {
         let src = dir.join("ảnh thử.webp");
         std::fs::write(&src, &*webp::Encoder::from_rgba(&px, w, h).encode_lossless()).unwrap();
         let src = src.to_string_lossy().into_owned();
-        let png = convert(&src, Opts { format: 0, size: 0, quality: 0 }).unwrap();
+        let png = convert(&src, Opts { format: 0, size: 0, quality: 0, media: 0 }).unwrap();
         assert!(png.ends_with("ảnh thử.png"), "{png}");
-        let again = convert(&src, Opts { format: 0, size: 1, quality: 0 }).unwrap();
+        let again = convert(&src, Opts { format: 0, size: 1, quality: 0, media: 0 }).unwrap();
         assert!(again.ends_with("ảnh thử (2).png"), "{again}");
-        let jpg = convert(&png, Opts { format: 1, size: 0, quality: 1 }).unwrap();
-        let back = convert(&jpg, Opts { format: 2, size: 0, quality: 1 }).unwrap();
+        let jpg = convert(&png, Opts { format: 1, size: 0, quality: 1, media: 0 }).unwrap();
+        let back = convert(&jpg, Opts { format: 2, size: 0, quality: 1, media: 0 }).unwrap();
         // read each result back: right size, PNG kept the transparent corner exactly
         let (pw, ph, p) = decode(&std::fs::read(&png).unwrap(), 0).unwrap();
         assert_eq!((pw, ph), (w, h));
@@ -393,5 +594,29 @@ mod tests {
         assert_eq!((bw, bh), (w, h));
         assert!(std::fs::read(&src).is_ok(), "original kept");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// By hand, on real files: `MIG_CONV_DIR=<folder with a.png and v.mp4> cargo test real_files -- --ignored`.
+#[cfg(test)]
+mod real {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn real_files() {
+        let dir = std::env::var("MIG_CONV_DIR").expect("MIG_CONV_DIR");
+        let _com = Com::new();
+        let png = format!("{dir}/a.png");
+        let mp4 = format!("{dir}/v.mp4");
+        let o = Opts { format: TXT, size: 0, quality: 2, media: 0 };
+        let txt = convert(&png, o).unwrap();
+        println!("txt: {txt}: {:?}", std::fs::read_to_string(&txt).unwrap());
+        let pdf = to_pdf(&[png.clone(), png.clone()], Opts { format: PDF, ..o }).unwrap();
+        println!("pdf: {pdf} {} bytes", std::fs::metadata(&pdf).unwrap().len());
+        for m in 0..3 {
+            let out = transcode(&mp4, Opts { media: m, ..o }).unwrap();
+            println!("{}: {out} {} bytes", MEDIA[m], std::fs::metadata(&out).unwrap().len());
+        }
     }
 }

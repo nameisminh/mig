@@ -114,12 +114,14 @@ pub fn draw(c: &mut Canvas, fx: usize, f: &Frame) {
             let Some(body) = f.body else { return };
             let b = f.beat.clamp(0.0, 1.0);
             let big = w.max(h);
+            let mut pools = Vec::with_capacity(3);
             for (k, cc) in [(0.0, col), (2.1, shift(col)), (4.2, lighten(col, 0.25))] {
                 let px = x + w * (0.5 + 0.38 * (t * 0.23 + k).sin());
                 let py = y + h * (0.5 + 0.35 * (t * 0.31 + k * 1.7).cos());
                 let r = big * (0.32 + 0.06 * (t * 0.5 + k).sin()) * (0.9 + 0.25 * lv);
-                c.fill_radial(body, px, py, r, cc, a * (0.20 + 0.14 * lv + 0.10 * b));
+                pools.push((px, py, r, cc, a * (0.20 + 0.14 * lv + 0.10 * b)));
             }
+            c.glow_pools(body, &pools);
         }
         _ => {}
     }

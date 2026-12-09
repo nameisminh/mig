@@ -15,6 +15,8 @@ pub struct Weather {
     pub hi: f32,
     pub lo: f32,
     pub city: String,
+    /// today's sunrise and sunset, minutes after midnight (the place's own time)
+    pub sun: Option<(u32, u32)>,
 }
 
 pub type Shared = Arc<Mutex<Option<Weather>>>;
@@ -129,7 +131,7 @@ fn locate_ip() -> Option<Place> {
 fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}\
-         &current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min\
+         &current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset\
          &timezone=auto&forecast_days=1"
     );
     let (status, body) = net::get(&url)?;
@@ -140,6 +142,13 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
     let cur = v.get("current")?;
     let daily = v.get("daily")?;
     let first = |k: &str| daily.get(k)?.as_array()?.first()?.as_f64();
+    // "2026-12-09T06:22" → minutes after midnight
+    let minutes = |k: &str| -> Option<u32> {
+        let t = daily.get(k)?.as_array()?.first()?.as_str()?;
+        let hm = t.split('T').nth(1)?;
+        let (h, m) = hm.split_once(':')?;
+        Some(h.parse::<u32>().ok()? * 60 + m.get(..2)?.parse::<u32>().ok()?)
+    };
     Some(Weather {
         temp: cur.get("temperature_2m")?.as_f64()? as f32,
         code: cur.get("weather_code")?.as_u64()? as u32,
@@ -147,6 +156,7 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
         hi: first("temperature_2m_max")? as f32,
         lo: first("temperature_2m_min")? as f32,
         city: city.to_string(),
+        sun: minutes("sunrise").zip(minutes("sunset")),
     })
 }
 

@@ -365,21 +365,99 @@ impl Canvas {
         self.pm.stroke_path(path, &paint, &stroke, Transform::from_scale(self.scale, self.scale), None);
     }
 
-    /// Fill `path` with a picture stretched to cover the box (x, y, w, h), cropped to keep its shape.
-    /// Fill `path` with a soft round glow: `c` at `a` in the middle (cx, cy), fading out by `r`.
-    /// Only what falls inside the path shows (the island's body keeps the glow in).
-    pub fn fill_radial(&mut self, path: &Path, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
-        let c = crate::theme::map(c);
-        let col = |al: f32| Color::from_rgba8(c[0], c[1], c[2], (al.clamp(0.0, 1.0) * 255.0) as u8);
-        let stops = vec![GradientStop::new(0.0, col(a)), GradientStop::new(0.5, col(a * 0.45)), GradientStop::new(1.0, col(0.0))];
-        let Some(shader) = tiny_skia::RadialGradient::new(Point::from_xy(cx, cy), 0.0, Point::from_xy(cx, cy), r.max(1.0), stops, SpreadMode::Pad, Transform::identity()) else { return };
-        let mut paint = Paint::default();
-        paint.shader = shader;
-        paint.anti_alias = true;
-        let t = Transform::from_scale(self.scale, self.scale);
-        self.pm.fill_path(path, &paint, FillRule::Winding, t, None);
+    /// Soft round pools of light inside `path`, each (center x, center y, radius, color, alpha):
+    /// full strength in the middle, about half way out at half the radius, nothing at the rim.
+    /// Done by hand over the pools' boxes only: tiny-skia's radial gradient shades every pixel
+    /// of the shape through its slow pipeline (~1.5 ms a pool over the open panel).
+    pub fn glow_pools(&mut self, path: &Path, pools: &[(f32, f32, f32, Rgb, f32)]) {
+        let s = self.scale;
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        let b = path.bounds();
+        let (bx0, by0) = (((b.left() * s).floor() as i32).max(0), ((b.top() * s).floor() as i32).max(0));
+        let (bx1, by1) = (((b.right() * s).ceil() as i32).min(pw), ((b.bottom() * s).ceil() as i32).min(ph));
+        // the shape's coverage, just over its box
+        let mw = bx1 - bx0;
+        let Some(mut mask) = tiny_skia::Mask::new(mw.max(1) as u32, (by1 - by0).max(1) as u32) else { return };
+        mask.fill_path(path, FillRule::Winding, true, Transform::from_scale(s, s).post_translate(-bx0 as f32, -by0 as f32));
+        let m = mask.data();
+        // the falloff by squared distance (0..1 of the radius squared): no square root per pixel
+        static FALL: std::sync::OnceLock<[f32; 1025]> = std::sync::OnceLock::new();
+        let fall = FALL.get_or_init(|| {
+            std::array::from_fn(|i| {
+                let d = (i as f32 / 1024.0).sqrt();
+                // the stops 1 → 0.45 → 0 at 0, 0.5, 1 of the radius
+                if d < 0.5 { 1.0 - 1.1 * d } else { 0.9 * (1.0 - d) }
+            })
+        });
+        // each pool in pixels: center, 1 / radius², color, alpha, and its box
+        let ps: Vec<(f32, f32, f32, [f32; 3], f32, i32, i32, i32, i32)> = pools
+            .iter()
+            .filter(|p| p.4 > 0.0)
+            .map(|&(cx, cy, r, col, a)| {
+                let (cx, cy, r) = (cx * s, cy * s, (r * s).max(1.0));
+                let c = crate::theme::map(col).map(|v| v as f32);
+                let bx = (((cx - r).floor() as i32).max(bx0), ((cx + r).ceil() as i32).min(bx1));
+                let by = (((cy - r).floor() as i32).max(by0), ((cy + r).ceil() as i32).min(by1));
+                (cx, cy, 1.0 / (r * r), c, a.min(1.0), bx.0, bx.1, by.0, by.1)
+            })
+            .collect();
+        if ps.is_empty() {
+            return;
+        }
+        let x0 = ps.iter().map(|p| p.5).min().unwrap_or(bx0);
+        let x1 = ps.iter().map(|p| p.6).max().unwrap_or(bx1);
+        let y0 = ps.iter().map(|p| p.7).min().unwrap_or(by0);
+        let y1 = ps.iter().map(|p| p.8).max().unwrap_or(by1);
+        let px = self.pm.data_mut();
+        for y in y0..y1 {
+            let fy = y as f32 + 0.5;
+            let row = (y * pw) as usize;
+            let mrow = ((y - by0) * mw - bx0) as isize;
+            // the pools this row passes through, and their squared distance down
+            let live: Vec<(f32, f32, [f32; 3], f32, i32, i32, f32)> = ps
+                .iter()
+                .filter(|p| y >= p.7 && y < p.8)
+                .filter_map(|p| {
+                    let dy2 = (fy - p.1) * (fy - p.1) * p.2;
+                    (dy2 < 1.0).then_some((p.0, p.2, p.3, p.4, p.5, p.6, dy2))
+                })
+                .collect();
+            if live.is_empty() {
+                continue;
+            }
+            let lx0 = live.iter().map(|p| p.4).min().unwrap_or(x0).max(x0);
+            let lx1 = live.iter().map(|p| p.5).max().unwrap_or(x1).min(x1);
+            for x in lx0..lx1 {
+                let cover = m[(mrow + x as isize) as usize];
+                if cover == 0 {
+                    continue;
+                }
+                let k = cover as f32 * (1.0 / 255.0);
+                let fx = x as f32 + 0.5;
+                let i = (row + x as usize) * 4;
+                let p = &mut px[i..i + 4];
+                let mut d = [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32];
+                let mut hit = false;
+                for &(cx, inv, c, a, _, _, dy2) in &live {
+                    let d2 = (fx - cx) * (fx - cx) * inv + dy2;
+                    if d2 >= 1.0 {
+                        continue;
+                    }
+                    let al = a * k * fall[(d2 * 1024.0) as usize];
+                    let keep = 1.0 - al;
+                    d = [c[0] * al + d[0] * keep, c[1] * al + d[1] * keep, c[2] * al + d[2] * keep, 255.0 * al + d[3] * keep];
+                    hit = true;
+                }
+                if hit {
+                    for j in 0..4 {
+                        p[j] = (d[j] + 0.5) as u8;
+                    }
+                }
+            }
+        }
     }
 
+    /// Fill `path` with a picture stretched to cover the box (x, y, w, h), cropped to keep its shape.
     pub fn fill_pixmap(&mut self, path: Option<Path>, img: &Pixmap, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
         let Some(path) = path else { return };
         let (iw, ih) = (img.width() as f32, img.height() as f32);

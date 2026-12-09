@@ -45,14 +45,20 @@ pub enum Event {
     AlarmStop,
     /// background data changed: just redraw
     Redraw,
+    /// the color picker read a pixel (None: it could not)
+    ColorPicked(Option<[u8; 3]>),
     /// the screen-region picker closed: the area (x, y, w, h in the monitor's pixels), or None
     RegionPicked(crate::select::Purpose, Option<(i32, i32, i32, i32)>),
     /// the text read from a picked region (None: reading failed)
     TextFound(Option<String>),
     /// a screen recording ended: the saved file, or None if it failed
     Recorded(Option<String>),
+    /// a voice note ended: the file and its length in seconds (None: it failed)
+    VoiceSaved(Option<(String, u64)>),
     /// a frame of a just-recorded video for its tray card: (path, premultiplied RGBA of CLIP_W x CLIP_H)
     ClipThumb(String, Vec<u8>),
+    /// the ping stayed at or above the warning level (ms; 0: no answer at all)
+    PingHigh(u32),
     /// mig's own update: download percent (100: the installer started, mig should close),
     /// or None when it failed
     Updating(Option<u8>),
@@ -91,4 +97,32 @@ pub fn log(msg: &str) {
             let _ = writeln!(f, "{msg}");
         }
     }
+}
+
+/// Debug: with env ISLAND_PROF set, a thread that calls this in its loop logs how much CPU it
+/// used, every 10 seconds ("cpu main: 412 ms / 10 s").
+pub fn thread_cpu(name: &str) {
+    use std::cell::Cell;
+    use std::time::Instant;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("ISLAND_PROF").is_some()) {
+        return;
+    }
+    thread_local! { static LAST: Cell<Option<(Instant, u64)>> = const { Cell::new(None) }; }
+    let used = unsafe {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let (mut a, mut b, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let _ = GetThreadTimes(GetCurrentThread(), &mut a, &mut b, &mut k, &mut u);
+        let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+        (n(k) + n(u)) / 10_000
+    };
+    LAST.with(|l| match l.get() {
+        Some((t, ms)) if t.elapsed().as_secs() >= 10 => {
+            log(&format!("cpu {name}: {} ms / {:.0} s", used - ms, t.elapsed().as_secs_f32()));
+            l.set(Some((Instant::now(), used)));
+        }
+        None => l.set(Some((Instant::now(), used))),
+        _ => {}
+    });
 }

@@ -8,7 +8,17 @@ use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
-pub const TABS: u8 = 10;
+mod home;
+mod sun;
+mod setwin;
+mod widget;
+pub use setwin::{TOP as SW_TOP, WIN_H as SW_H, WIN_W as SW_W, settings_window};
+pub use home::weather_icon;
+use home::{bold, home_tab};
+pub use widget::WidgetView;
+use widget::widget_tab;
+
+pub const TABS: u8 = 13;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -20,8 +30,19 @@ pub const T_ASK: u8 = 6;
 pub const T_TODO: u8 = 7;
 /// the gear at the end of the tab bar
 pub const T_SETTINGS: u8 = 8;
+/// The settings window's pages after the island's old ones (0 general .. 5 recording).
+pub const SP_WIDGETS: u8 = 6;
+pub const SP_PHONE: u8 = 7;
+pub const SP_ALARM: u8 = 8;
+pub const SETTINGS_PAGES: u8 = 9;
 /// the computer's load, a countdown, the world clock, a note
 pub const T_WIDGET: u8 = 9;
+/// Controls' second page: capture buttons and app shortcuts
+pub const T_LAUNCH: u8 = 10;
+/// the sun's path today (beside Home and Weather)
+pub const T_SUN: u8 = 11;
+/// the camera as a mirror (beside Controls and Shortcuts)
+pub const T_MIRROR: u8 = 12;
 /// size setting choices, percent
 /// The island's size range and step (Settings → Look), percent.
 pub const SIZE_MIN: u32 = 80;
@@ -31,7 +52,7 @@ pub const SIZE_STEP: u32 = 5;
 /// Tab-bar buttons. A group holds one page or two (switched at the top of the page); the gear
 /// (settings) always comes last and is not one of these. Users can hide and reorder groups.
 pub const GROUPS: usize = 6;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO], &[T_WIDGET]];
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER, T_SUN], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO], &[T_WIDGET]];
 const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_WIDGETS, "W")];
 const IC_WIDGETS: char = '\u{ECA5}';
 /// the gear, as a group number
@@ -40,6 +61,15 @@ pub const G_SETTINGS: u8 = GROUPS as u8;
 const SUB_H: f32 = 30.0;
 
 /// The tab-bar group a page belongs to.
+/// Every page of the visible tab-bar groups, in the bar's order (the wheel and ‹ › go through these).
+pub fn page_list(order: &[u8; GROUPS], hidden: u8) -> Vec<(u8, u8)> {
+    order
+        .iter()
+        .filter(|&&g| (g as usize) < GROUPS && hidden & (1 << g) == 0)
+        .flat_map(|&g| G_PAGES[g as usize].iter().map(move |&p| (g, p)))
+        .collect()
+}
+
 pub fn group_of(page: u8) -> u8 {
     G_PAGES.iter().position(|p| p.contains(&page)).map_or(G_SETTINGS, |g| g as u8)
 }
@@ -52,6 +82,10 @@ fn page_name(page: u8) -> &'static str {
         T_SHELF => tr("Files", "Kệ file"),
         T_ASK => tr("Ask", "Hỏi nhanh"),
         T_TODO => tr("Reminders", "Nhắc việc"),
+        T_CONTROLS => tr("Controls", "Điều khiển"),
+        T_LAUNCH => tr("Shortcuts", "Lối tắt"),
+        T_SUN => tr("Sun", "Mặt trời"),
+        T_MIRROR => tr("Mirror", "Gương"),
         _ => "",
     }
 }
@@ -79,6 +113,8 @@ const IC_CLOUD: char = '\u{E753}';
 const IC_EQ: char = '\u{E9E9}';
 const IC_PASTE: char = '\u{E77F}';
 const IC_FOLDER: char = '\u{E8B7}';
+const IC_WIFI: char = '\u{E701}';
+const IC_BT: char = '\u{E702}';
 const IC_PHONE: char = '\u{E8EA}';
 const IC_MIC: char = '\u{E720}';
 const IC_MIC_OFF: char = '\u{EC54}';
@@ -125,15 +161,37 @@ pub enum Hit {
     /// the progress bar on the home tab: drag or click to jump
     Seek,
     VolumeMute,
-    VolumeBtn,
     Bright,
-    BrightBtn,
     MicMute,
     Dark,
     Shot,
     Record,
+    /// Controls: start / stop a voice note (voice.rs)
+    Voice,
     /// copy the text inside a region of the screen (OCR)
     Ocr,
+    /// Controls: the Wi-Fi (true) or Bluetooth (false) radio on / off
+    Radio(bool),
+    /// Controls: Windows' power mode (0 saver, 1 balanced, 2 performance)
+    PowerMode(u8),
+    /// Shortcuts: Windows' snipping (ms-screenclip)
+    Snip,
+    /// Shortcuts: an app (panel::LAUNCH)
+    Launch(u8),
+    /// the ‹ › buttons on the panel's sides: the next page (true) or the one before
+    PageStep(bool),
+    /// wide Home: open the player big (true) or go back to the page (false)
+    MusicBig(bool),
+    /// Mirror page: open Windows' camera privacy settings
+    CamPrivacy,
+    /// wide Home: a tool tile (home::TOOLS)
+    Tool(u8),
+    /// wide Home: what shows on the left (0 music, 1 recent copies, 2 sound)
+    HomeLeft(u8),
+    /// wide Home: open a pinned app, take it off, pin a new one
+    AppPin(usize),
+    AppPinDel(usize),
+    AppPinAdd,
     /// hide the playing song from the island (true) or show it again (false)
     MusicHide(bool),
     /// the lyrics: jump to the line just sung (-1), the start of this one (0), the next one (1)
@@ -189,6 +247,8 @@ pub enum Hit {
     WCopyIp,
     /// a pinned widget on the closed island (resting on it tells what it is)
     Pin(usize),
+    /// the Widget tab's gear: its settings, or back to the pages
+    WSettings,
     ClipFolder,
     /// the lyrics come sooner (true) or later by half a second, for this song
     LyricShift(bool),
@@ -261,6 +321,8 @@ pub enum Setting {
     BackdropPick,
     /// the island can't be dragged sideways
     DragLock,
+    /// the Home page opens wide
+    HomeWide,
     /// 0 = left, 1 = center, 2 = right
     Align(usize),
     /// index into theme::THEMES
@@ -281,6 +343,19 @@ pub enum Setting {
     TimerFocus(usize),
     /// Widget tab: the world clock's row `0` shows city `1` (index into widgets::CITIES)
     WCity(usize, usize),
+    /// settings → widgets: a card shows in the tab or not; a card clicked in the gallery (pins it
+    /// on the chosen side, or takes it off); the side new pins go to (true = right); a pin's look
+    /// (icon or number); the Widget tab on the tab bar
+    WShow(usize),
+    WGal(usize),
+    WSide(bool),
+    WPinMode(usize),
+    WTab,
+    /// the water goal (glasses), where the ping goes and when it warns (indexes into
+    /// ai::PING_TARGETS, ai::PING_ALERTS)
+    WaterGoal(u8),
+    PingTarget(usize),
+    PingAlert(usize),
     TimerBreak(usize),
     /// recording: index into record::FPS
     RecFps(usize),
@@ -309,6 +384,8 @@ pub enum Setting {
     ConvFormat(usize),
     ConvSize(usize),
     ConvQuality(usize),
+    /// what video / music go to (convert::MEDIA)
+    ConvMedia(usize),
     /// settings: open (or close) the drop-down list of a choice row, by row id
     Menu(u8),
     /// settings: close the open drop-down list (a click beside it)
@@ -361,8 +438,6 @@ pub struct Ctx<'a> {
     pub audio: audio::State,
     pub volume: f32,
     pub bright: Option<f32>,
-    /// Which slider (Hit::Volume / Hit::Bright) is shown on the controls tab.
-    pub slider: Option<Hit>,
     /// dragging the progress bar: where it will jump to (0..1)
     pub seek: Option<f32>,
     /// island lives in the taskbar (opens upward) instead of the top edge
@@ -395,7 +470,15 @@ pub struct Ctx<'a> {
     /// Bluetooth devices with a battery level: (name, percent), weakest first.
     pub bt: Vec<(String, u8)>,
     pub dark: bool,
+    /// (Wi-Fi, Bluetooth) on; None: no such radio
+    pub radios: (Option<bool>, Option<bool>),
+    /// Windows' power mode, where it has one
+    pub power: Option<u8>,
     pub clips: &'a [crate::clip::Item],
+    /// the Mirror page's camera picture (only while it shows)
+    pub mirror: Option<crate::camera::View>,
+    /// wide Home: the pinned apps (only while it shows)
+    pub pins: Vec<crate::pins::Pin>,
     /// the clipboard search: what is typed, typing in it, the first entry shown
     pub clip_find: (&'a str, bool, usize),
     /// the panel tells how far the clipboard list can scroll
@@ -414,6 +497,8 @@ pub struct Ctx<'a> {
     pub hover_mode: bool,
     /// screen recording: seconds so far if one runs, and its settings
     pub rec: (Option<u64>, crate::record::Prefs),
+    /// a voice note running: seconds so far
+    pub voice: Option<u64>,
     /// copy text: whether Windows reads Vietnamese (it has no such OCR pack today)
     pub ocr_vi: bool,
     /// tab bar: group order, hidden groups (bit per group), the chip being dragged in settings
@@ -439,6 +524,8 @@ pub struct Ctx<'a> {
     pub shelf: Vec<shelf::Item>,
     pub phone: Option<Arc<remote::Info>>,
     pub clients: usize,
+    /// settings → widgets: new pins go to the right of the island
+    pub w_right: bool,
     pub scale: f32,
 }
 
@@ -502,7 +589,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let mut area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
     // a two-page group: a switch between its pages on top
     let g = group_of(cx.tab);
-    let wide_music = w > 420.0 && cx.tab == T_HOME && cx.info.media.is_some();
+    let wide_music = w > 420.0 && cx.tab == T_HOME && cx.info.media.is_some() && (!cx.music.home_wide || cx.music.big);
     if let Some(pages) = G_PAGES.get(g as usize).filter(|p| p.len() > 1 && !wide_music) {
         let items: Vec<(&str, Hit)> = pages.iter().map(|p| (page_name(*p), Hit::Tab(*p))).collect();
         let chosen = pages.iter().position(|p| *p == cx.tab).unwrap_or(0);
@@ -510,16 +597,42 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         area.1 += SUB_H;
         area.3 -= SUB_H;
     }
+    // ‹ › on the sides and a dot per page along the bottom (not over a sheet)
+    if cx.conv.is_none() && cx.peek.is_none() {
+        let pages = page_list(&cx.tabs.0, cx.tabs.1);
+        if let Some(cur) = pages.iter().position(|p| p.1 == cx.tab) {
+            let mid = area.1 + area.3 / 2.0;
+            for (next, ax) in [(false, x + 11.0), (true, x + w - 11.0)] {
+                let hit = Hit::PageStep(next);
+                let hv = cx.hv(hit);
+                c.circle(ax, mid, 10.0, WHITE, a * mix(0.07, 0.2, hv));
+                ic(c, if next { '' } else { '' }, if next { ">" } else { "<" }, ax, mid, 9.0, WHITE, a * mix(0.45, 0.95, hv));
+                hits.add(ax - 11.0, mid - 22.0, 22.0, 44.0, hit);
+            }
+            let n = pages.len() as f32;
+            let (dot, gap, on_w) = (5.0, 5.0, 14.0);
+            let total = (n - 1.0) * (dot + gap) + on_w;
+            let mut dx = x + w / 2.0 - total / 2.0;
+            let dy = y + h - 9.0;
+            for (i, _) in pages.iter().enumerate() {
+                let dw = if i == cur { on_w } else { dot };
+                c.rrect(dx, dy - dot / 2.0, dw, dot, dot / 2.0, WHITE, a * if i == cur { 0.85 } else { 0.25 });
+                dx += dw + gap;
+            }
+        }
+    }
     area.0 += shift;
     let a = a_page;
     match cx.tab {
         T_WEATHER => weather_tab(c, cx, area, a),
         T_CONTROLS => controls_tab(c, cx, area, a, hits),
+        T_LAUNCH => launch_tab(c, cx, area, a, hits),
+        T_SUN => sun::sun_tab(c, cx, area, a),
+        T_MIRROR => sun::mirror_tab(c, cx, area, a, hits),
         T_CLIP => clip_tab(c, cx, area, a, hits),
         T_SHELF => shelf_tab(c, cx, area, a, hits),
         T_PHONE => phone_tab(c, cx, area, a, hits),
         T_ASK => ask_tab(c, cx, area, a, hits),
-        T_SETTINGS => settings_tab(c, cx, area, a, hits),
         T_TODO => todo_tab(c, cx, area, a, hits),
         T_WIDGET => widget_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
@@ -529,438 +642,6 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     }
     if let Some(pv) = &cx.peek {
         peek_sheet(c, cx, pv, (x, y, w, h), a, hits);
-    }
-}
-
-// ---------------------------------------------------------------- home
-
-pub fn weather_icon(wt: &weather::Weather) -> char {
-    match wt.code {
-        0 | 1 if !wt.day => IC_MOON,
-        0 | 1 => IC_SUN,
-        _ => IC_CLOUD,
-    }
-}
-
-fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    let info = cx.info;
-    // music on: the island opened wide, a player on the left and the lyrics on the right
-    if w > 420.0 {
-        if let Some(m) = &info.media {
-            return music_wide(c, cx, m, (x, y, w, h), a, hits);
-        }
-    }
-    // one header: the clock on the left; weather, battery and the mic / camera dots on the right
-    c.text(&info.clock, x, y - 3.0, 30.0, 0.0, 0.0, WHITE, a);
-    let head = y + 15.0;
-    let mut right = x + w;
-    if let Some(b) = info.battery {
-        let col = if b.charging { GREEN } else { WHITE };
-        let txt = format!("{}%", b.percent);
-        c.text(&txt, right, head, 13.0, 1.0, 0.5, col, a * 0.8);
-        right -= c.text_width(&txt, 13.0) + 14.0;
-    }
-    if let Some(wt) = &cx.weather {
-        let t = format!("{:.0}°", wt.temp);
-        c.text(&t, right, head, 13.0, 1.0, 0.5, WHITE, a * 0.8);
-        right -= c.text_width(&t, 13.0) + 12.0;
-        ic(c, weather_icon(wt), "", right, head, 14.0, WHITE, a * 0.8);
-        right -= 22.0;
-    }
-    crate::draw_dots(c, info, right, head, a);
-    let (yy, mm, dd, dow) = info.ymd;
-    let date = i18n::date_line(yy, mm, dd, dow);
-    let line = y + 43.0;
-    c.text(&date, x, line, 12.5, 0.0, 0.5, WHITE, a * 0.55);
-
-    // Bluetooth battery: the weakest device on the date line, "+N" for the others
-    if let Some((name, pct)) = cx.bt.first() {
-        let col = if *pct < crate::bt::LOW { RED } else { WHITE };
-        let more = if cx.bt.len() > 1 { format!("  +{}", cx.bt.len() - 1) } else { String::new() };
-        let tail = format!("{pct}%{more}");
-        let room = w - c.text_width(&date, 12.5) - c.text_width(&tail, 12.0) - 40.0;
-        let name = c.fit(name, 12.0, room.max(30.0));
-        let tw = c.text_width(&tail, 12.0);
-        c.text(&tail, x + w, line, 12.0, 1.0, 0.5, col, a * 0.8);
-        let nx = x + w - tw - 6.0;
-        c.text(&name, nx, line, 12.0, 1.0, 0.5, WHITE, a * 0.55);
-        ic(c, IC_HEADSET, "", nx - c.text_width(&name, 12.0) - 10.0, line, 12.0, WHITE, a * 0.55);
-    }
-
-    // the music, in a card
-    let top = y + 58.0;
-    let bottom = (y + h).max(top + 170.0);
-    c.rrect(x - 4.0, top, w + 8.0, bottom - top, 16.0, WHITE, a * 0.06);
-    let Some(m) = &info.media else {
-        let mid = (top + bottom) / 2.0;
-        if cx.music_hidden {
-            // the song is hidden: say so, with a button to bring it back
-            ic(c, IC_HIDE, "-", x + w / 2.0, mid - 26.0, 18.0, WHITE, a * 0.45);
-            c.text(tr("The song is hidden", "Đang ẩn bài hát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.5);
-            let t = tr("Show it", "Hiện bài hát");
-            let bw = c.text_width(t, 11.0) + 26.0;
-            button_small(c, cx, t, x + w / 2.0 - bw / 2.0, mid + 16.0, bw, Hit::MusicHide(false), a, hits);
-        } else {
-            c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.4);
-        }
-        return;
-    };
-    let (x, w) = (x + 8.0, w - 16.0);
-    // album art beside the title, when the player provides it
-    let tx = if let Some(px) = &m.cover {
-        c.image(px, crate::sys::COVER_PX, x, top + 12.0, 44.0, 44.0, 10.0, a);
-        x + 56.0
-    } else {
-        x
-    };
-    let title = c.fit(&m.title, 15.0, x + w - tx);
-    // the player (Spotify, YouTube Music…) on the right of the artist line
-    let pw = player_row(c, cx, m, x + w, top + 45.0, a, hits);
-    let artist = c.fit(&m.artist, 12.5, x + w - tx - pw - 8.0);
-    c.text(&title, tx, top + 26.0, 15.0, 0.0, 0.5, WHITE, a);
-    c.text(&artist, tx, top + 45.0, 12.5, 0.0, 0.5, WHITE, a * 0.55);
-    let cy = bottom - 26.0;
-    let by = cy - 50.0;
-    if let Some(l) = &cx.lyric {
-        // lines roll up like a music app's lyrics: the sung line leaves upward, the next one
-        // rises into its place (growing, turning green), and a new next line comes up from below.
-        // A lone "♪" (a break in the song) is left out.
-        let clean = |s: &str| if s.trim() == "♪" { String::new() } else { s.to_string() };
-        let (old, cur, next) = (clean(&l.old), clean(&l.cur), clean(&l.next));
-        let p = l.p;
-        let (ltop, low) = (top + 72.0, top + 92.0);
-        if p < 1.0 && !old.is_empty() {
-            let old = c.fit(&old, 14.0, w);
-            c.text(&old, x, ltop - 12.0 * p, 14.0, 0.0, 0.0, GREEN, a * 0.95 * (1.0 - p) * (1.0 - p));
-        }
-        let size = 12.0 + 2.0 * p;
-        let cur = c.fit(&cur, 14.0, w); // cut at its final size, so the "…" stays put while it grows
-        // karaoke: the sung part green, the rest still white
-        let al = a * mix(0.4, 0.95, p);
-        c.text_sweep(&cur, x, low + (ltop - low) * p, size, 0.0, 0.0, (WHITE, al * 0.6), (mix_rgb(WHITE, GREEN, p), al), l.k);
-        if low + 14.0 + 14.0 < by {
-            let next = c.fit(&next, 12.0, w);
-            c.text(&next, x, low + 14.0 * (1.0 - p), 12.0, 0.0, 0.0, WHITE, a * 0.4 * p);
-        }
-    }
-    if m.duration > 0.0 {
-        // while dragging, show where it will jump to
-        let pos = cx.seek.map_or(m.position_now(), |v| v as f64 * m.duration);
-        let frac = (pos / m.duration).clamp(0.0, 1.0) as f32;
-        let active = cx.seek.is_some() || cx.hover == Some(Hit::Seek);
-        let th = if active { 7.0 } else { 4.0 };
-        let ty = by + 2.5 - th / 2.0;
-        c.rrect(x, ty, w, th, th / 2.0, WHITE, a * 0.18);
-        c.rrect(x, ty, (w * frac).max(th), th, th / 2.0, WHITE, a * 0.9);
-        if active {
-            c.circle(x + w * frac, by + 2.5, 6.5, WHITE, a);
-        }
-        hits.add(x - 6.0, by - 10.0, w + 12.0, 25.0, Hit::Seek);
-        c.text(&crate::mmss(pos), x, by + 10.0, 11.0, 0.0, 0.0, WHITE, a * 0.45);
-        c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.45);
-    }
-    // volume right in the music card: speaker to mute, slider to set
-    let muted = cx.audio.muted;
-    let (vx, vw) = (x + w - 80.0, 52.0);
-    slider(c, cx, vx, cy, vw, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
-    let sx = x + w - 10.0;
-    if cx.hv(Hit::VolumeMute) > 0.0 {
-        c.circle(sx, cy, 15.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
-    }
-    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", sx, cy, 14.0, if muted { RED } else { WHITE }, a * 0.8);
-    hits.add(sx - 16.0, cy - 16.0, 32.0, 32.0, Hit::VolumeMute);
-    // ⏪ 10 s · ⏮ · ⏯ · ⏭ · 10 s ⏩
-    let mid = x + (w - 88.0) / 2.0;
-    let gap = 40.0;
-    for (ahead, bx) in [(false, mid - 2.0 * gap), (true, mid + 2.0 * gap)] {
-        let hit = Hit::Skip(ahead);
-        if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 17.0, WHITE, a * 0.15 * cx.hv(hit));
-        }
-        skip_icon(c, bx, cy - 3.0, ahead, a * 0.7);
-        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.5);
-        hits.add(bx - 19.0, cy - 21.0, 38.0, 42.0, hit);
-    }
-    for (cmd, bx) in [(MediaCmd::Prev, mid - gap), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + gap)] {
-        if cx.hv(Hit::Media(cmd)) > 0.0 {
-            c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
-        }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
-        hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
-    }
-}
-
-/// The player on the music card, right-aligned to `right` on the line `cy`: shuffle and repeat
-/// (when the player lets them change), then a chip with the player's name and color — Spotify,
-/// YouTube Music, on the web or the app — which switches to the next player when several are
-/// open. Returns how wide it is.
-fn player_row(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, right: f32, cy: f32, a: f32, hits: &mut Hits) -> f32 {
-    if m.source.is_empty() {
-        return 0.0;
-    }
-    let low = m.source.to_ascii_lowercase();
-    let brand: Rgb = if low.starts_with("spotify") {
-        [30, 215, 96]
-    } else if low.starts_with("youtube") {
-        [255, 68, 68]
-    } else {
-        [160, 160, 170]
-    };
-    let many = m.players > 1;
-    let name = c.fit(&m.source, 10.5, 130.0);
-    let cw = c.text_width(&name, 10.5) + if many { 34.0 } else { 20.0 };
-    let x0 = right - cw;
-    let hit = Hit::Media(MediaCmd::Switch);
-    let hv = if many { cx.hv(hit) } else { 0.0 };
-    c.rrect(x0, cy - 9.0, cw, 18.0, 9.0, WHITE, a * mix(0.08, 0.16, hv));
-    c.circle(x0 + 9.0, cy, 3.0, brand, a);
-    c.text(&name, x0 + 16.0, cy, 10.5, 0.0, 0.5, WHITE, a * 0.75);
-    if many {
-        ic(c, '\u{E8AB}', "\u{21C4}", right - 10.0, cy, 9.5, WHITE, a * 0.6);
-        hits.add(x0 - 2.0, cy - 12.0, cw + 4.0, 24.0, hit);
-    }
-    let mut bx = x0 - 14.0;
-    for (cmd, on) in [(MediaCmd::Repeat, m.repeat.map(|r| r > 0)), (MediaCmd::Shuffle, m.shuffle)] {
-        let Some(on) = on else { continue };
-        let hit = Hit::Media(cmd);
-        if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 11.0, WHITE, a * 0.14 * cx.hv(hit));
-        }
-        let code = match cmd {
-            MediaCmd::Repeat if m.repeat == Some(1) => '\u{E8ED}', // this song
-            MediaCmd::Repeat => '\u{E8EE}',
-            _ => '\u{E8B1}',
-        };
-        ic(c, code, if cmd == MediaCmd::Repeat { "R" } else { "S" }, bx, cy, 12.0, if on { brand } else { WHITE }, a * if on { 1.0 } else { 0.45 });
-        hits.add(bx - 12.0, cy - 12.0, 24.0, 24.0, hit);
-        bx -= 26.0;
-    }
-    right - (bx + 12.0)
-}
-
-/// The wide music panel, like a desktop music app's mini player. Left: the cover with the title
-/// and artist, a line with the playing bars, the time and the weather, the progress bar, and the
-/// buttons around a big white play button. Right: the lyrics, the line just sung dim on top, the
-/// sung line big and bright, the next one dim below; a new line rolls up into place.
-fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    let acc = cx.accent;
-    let lw = 206.0; // the left column
-    let cs = 54.0;
-    let y = y - 6.0;
-    if let Some(px) = &m.cover {
-        c.image(px, crate::sys::COVER_PX, x, y, cs, cs, 9.0, a);
-    } else {
-        c.rrect(x, y, cs, cs, 9.0, acc, a * 0.25);
-        ic(c, '\u{EC4F}', "", x + cs / 2.0, y + cs / 2.0, 20.0, acc, a);
-    }
-    // on the right of the left column: the playing bars, the time, the weather (stacked)
-    let rx = x + lw;
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 100_000) as f32 / 1000.0);
-    let level = if m.playing { 0.35 + 0.65 * audio::peak().min(1.0) } else { 0.0 };
-    for k in 0..4 {
-        let amp = ((t * 6.0 + k as f32 * 1.3).sin() * 0.5 + 0.5) * level;
-        let bh = 3.0 + 8.0 * amp;
-        c.rrect(rx - 20.0 + k as f32 * 5.0, y + 6.0 - bh / 2.0, 3.0, bh, 1.5, acc, a);
-    }
-    bold(c, &cx.info.clock, rx, y + 26.0, 13.5, 1.0, 0.5, WHITE, a);
-    let mut side_w = c.text_width(&cx.info.clock, 13.5);
-    if let Some(wt) = &cx.weather {
-        // a click on the weather opens the Weather page
-        let tt = format!("{:.0}°", wt.temp);
-        let tw = c.text_width(&tt, 12.5);
-        let hit = Hit::Tab(T_WEATHER);
-        if cx.hv(hit) > 0.0 {
-            c.rrect(rx - tw - 22.0, y + 37.0, tw + 26.0, 18.0, 9.0, WHITE, a * 0.1 * cx.hv(hit));
-        }
-        bold(c, &tt, rx, y + 46.0, 12.5, 1.0, 0.5, WHITE, a);
-        ic(c, weather_icon(wt), "", rx - tw - 10.0, y + 46.0, 12.5, [255, 205, 110], a);
-        hits.add(rx - tw - 24.0, y + 35.0, tw + 30.0, 22.0, hit);
-        side_w = side_w.max(tw + 20.0);
-    }
-    // the title, the artist
-    let tx = x + cs + 12.0;
-    let room = rx - side_w - 10.0 - tx;
-    let title = c.fit(&m.title, 14.0, room);
-    let artist = c.fit(&m.artist, 12.0, room);
-    bold(c, &title, tx, y + 15.0, 14.0, 0.0, 0.5, WHITE, a);
-    c.text(&artist, tx, y + 33.0, 12.0, 0.0, 0.5, WHITE, a * 0.55);
-    crate::draw_dots(c, cx.info, tx + c.text_width(&artist, 12.0) + 14.0, y + 33.0, a);
-
-    // the progress bar between the time played and the time left
-    let by = y + 72.0;
-    if m.duration > 0.0 {
-        let pos = cx.seek.map_or(m.position_now(), |v| v as f64 * m.duration);
-        let frac = (pos / m.duration).clamp(0.0, 1.0) as f32;
-        let active = cx.seek.is_some() || cx.hover == Some(Hit::Seek);
-        let (l0, l1) = (x + 32.0, rx - 38.0);
-        let bw = l1 - l0;
-        let th = if active { 6.0 } else { 4.0 };
-        c.rrect(l0, by - th / 2.0, bw, th, th / 2.0, WHITE, a * 0.16);
-        c.rrect(l0, by - th / 2.0, (bw * frac).max(th), th, th / 2.0, acc, a);
-        c.circle(l0 + bw * frac, by, if active { 6.5 } else { 4.5 }, WHITE, a);
-        hits.add(l0 - 6.0, by - 12.0, bw + 12.0, 24.0, Hit::Seek);
-        c.text(&crate::mmss(pos), x, by, 11.0, 0.0, 0.5, WHITE, a * 0.5);
-        c.text(&format!("-{}", crate::mmss(m.duration - pos)), rx, by, 11.0, 1.0, 0.5, WHITE, a * 0.5);
-    }
-
-    // ⏪ 10 s · ⏮ · (⏯) · ⏭ · 10 s ⏩
-    let cy = by + 36.0;
-    let mid = x + lw / 2.0;
-    for (ahead, bx) in [(false, x + 10.0), (true, rx - 10.0)] {
-        let hit = Hit::Skip(ahead);
-        if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 16.0, WHITE, a * 0.15 * cx.hv(hit));
-        }
-        skip_icon(c, bx, cy - 3.0, ahead, a * 0.55);
-        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.4);
-        hits.add(bx - 18.0, cy - 20.0, 36.0, 40.0, hit);
-    }
-    for (cmd, bx) in [(MediaCmd::Prev, mid - 44.0), (MediaCmd::Next, mid + 44.0)] {
-        if cx.hv(Hit::Media(cmd)) > 0.0 {
-            c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
-        }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
-        hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
-    }
-    // the big white play / pause button, swelling a little under the cursor
-    let r = 18.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle));
-    c.circle(mid, cy, r, WHITE, a);
-    if m.playing {
-        c.rrect(mid - 6.0, cy - 7.0, 4.0, 14.0, 1.5, BLACK, a);
-        c.rrect(mid + 2.0, cy - 7.0, 4.0, 14.0, 1.5, BLACK, a);
-    } else {
-        c.poly(&[(mid - 4.5, cy - 8.0), (mid - 4.5, cy + 8.0), (mid + 8.0, cy)], BLACK, a);
-    }
-    hits.add(mid - 22.0, cy - 22.0, 44.0, 44.0, Hit::Media(MediaCmd::Toggle));
-
-    // the lyrics on the right
-    let lx = rx + 22.0;
-    let lwid = x + w - lx;
-    let bottom = y + h - 20.0;
-    // the player (Spotify, YouTube Music…) in the top corner, the lyrics a little lower for it
-    let y = if player_row(c, cx, m, x + w - 8.0, y + 2.0, a, hits) > 0.0 { y + 14.0 } else { y };
-    match &cx.lyric {
-        Some(l) => lyric_column(c, cx, l, (lx, y, lwid, bottom - y), a, hits),
-        None => {
-            c.text(tr("No lyrics for this song", "Bài này chưa có lời"), lx + lwid / 2.0, (y + bottom) / 2.0, 13.0, 0.5, 0.5, WHITE, a * 0.35);
-        }
-    }
-    // the volume, and the lyrics' source in the corner
-    let vy = cy;
-    let muted = cx.audio.muted;
-    if cx.hv(Hit::VolumeMute) > 0.0 {
-        c.circle(lx + 7.0, vy, 13.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
-    }
-    ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", lx + 7.0, vy, 12.0, if muted { RED } else { WHITE }, a * 0.6);
-    hits.add(lx - 7.0, vy - 14.0, 28.0, 28.0, Hit::VolumeMute);
-    slider(c, cx, lx + 26.0, vy, 64.0, if muted { 0.0 } else { cx.volume }, Hit::Volume, a, hits);
-    // hide the song from the island (the corner button), the lyrics' source beside it
-    let hx = x + w - 8.0;
-    let hit = Hit::MusicHide(true);
-    if cx.hv(hit) > 0.0 {
-        c.circle(hx, vy, 13.0, WHITE, a * 0.12 * cx.hv(hit));
-        c.text(tr("Hide the song", "Ẩn bài hát"), hx - 18.0, vy, 10.5, 1.0, 0.5, WHITE, a * 0.7 * cx.hv(hit));
-    } else if let Some(l) = cx.lyric.as_ref().filter(|l| l.jump) {
-        // the lyrics too early or late for this recording: − 0.5 s + (sooner)
-        let (px_, mx_) = (hx - 28.0, hx - 86.0);
-        for (bx, sooner) in [(mx_, false), (px_, true)] {
-            let hit = Hit::LyricShift(sooner);
-            c.circle(bx, vy, 9.0, WHITE, a * mix(0.06, 0.18, cx.hv(hit)));
-            c.text(if sooner { "+" } else { "\u{2212}" }, bx, vy - 0.5, 12.0, 0.5, 0.5, WHITE, a * 0.7);
-            hits.add(bx - 11.0, vy - 12.0, 22.0, 24.0, hit);
-        }
-        let t = if l.shift.abs() < 0.01 { tr("Sync", "Khớp lời").to_string() } else { format!("{:+.1}s", l.shift) };
-        c.text(&t, (px_ + mx_) / 2.0, vy, 10.0, 0.5, 0.5, WHITE, a * if l.shift.abs() < 0.01 { 0.35 } else { 0.75 });
-    } else {
-        c.text("LRCLIB", hx - 18.0, vy, 9.5, 1.0, 0.5, WHITE, a * 0.3);
-    }
-    ic(c, IC_HIDE, "-", hx, vy, 12.5, WHITE, a * 0.6);
-    hits.add(hx - 14.0, vy - 14.0, 28.0, 28.0, hit);
-}
-
-/// Text a little heavier: drawn twice, a hair apart.
-fn bold(c: &mut Canvas, s: &str, x: f32, y: f32, px: f32, ha: f32, va: f32, col: Rgb, a: f32) {
-    c.text(s, x, y, px, ha, va, col, a);
-    c.text(s, x + 0.45, y, px, ha, va, col, a * 0.8);
-}
-
-/// The lyrics in the wide panel: the line just sung (dim, small) on top, the sung line (big,
-/// bright, up to two lines), the next one (dim) below. While a new line comes in (`l.p` 0..1) the
-/// old one shrinks up into the top slot and the new one grows up out of the next slot.
-fn lyric_column(c: &mut Canvas, cx: &Ctx, l: &LyricView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    const BIG: f32 = 15.0;
-    const SMALL: f32 = 12.0;
-    let clean = |s: &str| if s.trim() == "\u{266a}" { String::new() } else { s.to_string() };
-    let (old, cur, next) = (clean(&l.old), clean(&l.cur), clean(&l.next));
-    let p = l.p.clamp(0.0, 1.0);
-    let lh = |s: f32| s * 1.32;
-    let top = y + 2.0;
-    let cur_top = top + lh(SMALL) + 6.0;
-    let old_lines = wrap(c, &old, BIG, w, 2);
-    let cur_lines = wrap(c, &cur, BIG, w, 2);
-    // where the sung line starts: below the old line while it was still the sung one
-    let from = cur_top + old_lines.len().max(1) as f32 * lh(BIG) + 10.0;
-    let next_top = cur_top + cur_lines.len().max(1) as f32 * lh(BIG) + 10.0;
-    // a click on a line jumps there (once the roll has settled, so the lines sit still)
-    if p >= 1.0 && l.jump {
-        for (jump, top_, bot_, has) in [
-            (-1i8, top - 3.0, top + lh(SMALL) + 3.0, !old.is_empty()),
-            (0, cur_top - 3.0, next_top - 6.0, !cur.is_empty()),
-            (1, next_top + 2.0, (next_top + lh(SMALL) + 6.0).min(y + h), !next.is_empty()),
-        ] {
-            if !has {
-                continue;
-            }
-            let hit = Hit::LyricJump(jump);
-            if cx.hv(hit) > 0.0 {
-                c.rrect(x - 8.0, top_, w + 10.0, bot_ - top_, 8.0, WHITE, a * 0.07 * cx.hv(hit));
-            }
-            hits.add(x - 8.0, top_, w + 10.0, bot_ - top_, hit);
-        }
-    }
-    // the old line: from the big slot up into the small one
-    if !old.is_empty() {
-        let s = BIG + (SMALL - BIG) * p;
-        let oy = cur_top + (top - cur_top) * p;
-        let shown = if p >= 1.0 { vec![c.fit(&old, SMALL, w)] } else { old_lines.clone() };
-        for (i, ln) in shown.iter().enumerate() {
-            c.text(ln, x, oy + i as f32 * lh(s), s, 0.0, 0.0, WHITE, a * (1.0 - 0.65 * p) * if i > 0 { 1.0 - p } else { 1.0 });
-        }
-    }
-    // the sung line: from the next slot up, growing and brightening
-    let s = SMALL + (BIG - SMALL) * p;
-    let cy = from + (cur_top - from) * p;
-    // karaoke: the sung part bright, swept across the wrapped lines by their widths
-    let widths: Vec<f32> = cur_lines.iter().map(|ln| c.text_width(ln, s).max(1.0)).collect();
-    let mut left = l.k * widths.iter().sum::<f32>();
-    for (i, ln) in cur_lines.iter().enumerate() {
-        let ly = cy + i as f32 * lh(s);
-        let k = (left / widths[i]).clamp(0.0, 1.0);
-        left -= widths[i];
-        if ly + lh(s) <= y + h + 4.0 {
-            let al = a * (0.35 + 0.65 * p);
-            let (lo, hi) = ((WHITE, al * 0.4), (WHITE, al));
-            c.text_sweep(ln, x, ly, s, 0.0, 0.0, lo, hi, k);
-            c.text_sweep(ln, x + 0.45, ly, s, 0.0, 0.0, (lo.0, lo.1 * 0.8), (hi.0, hi.1 * 0.8), k);
-        }
-    }
-    // the next line fades in under it, if there is room
-    if !next.is_empty() && p > 0.0 {
-        for (i, ln) in wrap(c, &next, SMALL, w, 2).iter().enumerate() {
-            let ly = next_top + i as f32 * lh(SMALL) + 8.0 * (1.0 - p);
-            if ly + lh(SMALL) <= y + h {
-                c.text(ln, x, ly, SMALL, 0.0, 0.0, WHITE, a * 0.35 * p);
-            }
-        }
-    }
-}
-
-/// Two small triangles pointing back (rewind) or ahead (fast forward).
-fn skip_icon(c: &mut Canvas, x: f32, y: f32, ahead: bool, a: f32) {
-    let d = if ahead { 1.0 } else { -1.0 };
-    for off in [-4.5, 4.5] {
-        let bx = x + off;
-        c.poly(&[(bx - 4.5 * d, y - 5.0), (bx - 4.5 * d, y + 5.0), (bx + 4.5 * d, y)], WHITE, a);
     }
 }
 
@@ -1044,146 +725,250 @@ fn pct(v: f32) -> String {
     format!("{}%", (v * 100.0).round() as u32)
 }
 
-fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+/// One tile of the Controls tab: what it does, its icon, name, a state line, lit, its color.
+struct Tile {
+    hit: Hit,
+    icon: char,
+    fb: &'static str,
+    name: String,
+    sub: Option<String>,
+    on: bool,
+    col: Rgb,
+    dim: bool,
+}
+
+fn on_off(on: bool) -> String {
+    if on { tr("On", "Bật") } else { tr("Off", "Tắt") }.into()
+}
+
+fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let muted = cx.audio.muted;
     let mic_muted = cx.audio.mic_muted;
-    let vol_label = if muted { tr("Muted", "Tắt tiếng").to_string() } else { pct(cx.volume) };
-    let bright_label = cx.bright.map(pct).unwrap_or_else(|| tr("Brightness", "Độ sáng").into());
-
-    // a grid of round buttons, 4 per row, in the user's order (Settings → Buttons); by keys::CONTROLS id
-    let btns: [(Hit, char, &str, String, bool, Rgb); crate::keys::CONTROLS] = [
-        (Hit::VolumeBtn, if muted { IC_MUTE } else { IC_VOL }, "V", vol_label.clone(), cx.slider == Some(Hit::Volume), WHITE),
-        (Hit::BrightBtn, IC_SUN, "B", bright_label, cx.slider == Some(Hit::Bright), WHITE),
-        (
-            Hit::MicMute,
-            if mic_muted == Some(true) { IC_MIC_OFF } else { IC_MIC },
-            "M",
-            if mic_muted.is_none() { tr("No mic", "Không có mic") } else { tr("Mic", "Mic") }.into(),
-            mic_muted == Some(true),
-            RED,
-        ),
-        (Hit::Dark, IC_MOON, "D", tr("Dark", "Tối").into(), cx.dark, WHITE),
-        (Hit::Shot, IC_CAMERA, "S", tr("Screenshot", "Chụp").into(), false, WHITE),
-        (
-            Hit::Record,
-            IC_RECORD,
-            "R",
-            cx.rec.0.map_or_else(|| tr("Record", "Quay").to_string(), |s| format!("{}:{:02}", s / 60, s % 60)),
-            cx.rec.0.is_some(),
-            RED,
-        ),
-        // names the mode it switches to
-        (Hit::Dock, IC_TASKBAR, "T", if cx.taskbar { tr("Top edge", "Mép trên") } else { "Taskbar" }.into(), false, WHITE),
-        (
-            Hit::Timer,
-            IC_TIMER,
-            "P",
-            cx.timer.map_or_else(|| tr("Timer", "Hẹn giờ").to_string(), |(s, _)| crate::mmss(s as f64)),
-            cx.timer.is_some(),
-            if cx.timer.is_some_and(|t| !t.1) { GREEN } else { [255, 159, 10] },
-        ),
-        (Hit::Ocr, IC_OCR, "A", tr("Copy text", "Copy chữ").into(), false, WHITE),
+    let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
+    let (wifi, bt) = cx.radios;
+    let radio = |v: Option<bool>| v.map_or_else(|| tr("None", "Không có").to_string(), on_off);
+    // by keys::CONTROLS id; volume and brightness (0, 1) are the two sliders
+    let tiles: [Option<Tile>; crate::keys::CONTROLS] = [
+        None,
+        None,
+        Some(Tile {
+            hit: Hit::MicMute,
+            icon: if mic_muted == Some(true) { IC_MIC_OFF } else { IC_MIC },
+            fb: "M",
+            name: "Mic".into(),
+            sub: Some(match mic_muted {
+                None => tr("None", "Không có").into(),
+                Some(true) => tr("Muted", "Đang tắt").into(),
+                Some(false) => tr("On", "Đang bật").into(),
+            }),
+            on: mic_muted == Some(true),
+            col: RED,
+            dim: mic_muted.is_none(),
+        }),
+        Some(Tile { hit: Hit::Dark, icon: IC_MOON, fb: "D", name: tr("Dark mode", "Chế độ tối").into(), sub: Some(on_off(cx.dark)), on: cx.dark, col: GREEN, dim: false }),
+        Some(Tile { hit: Hit::Shot, icon: IC_CAMERA, fb: "S", name: tr("Screenshot", "Chụp").into(), sub: None, on: false, col: GREEN, dim: false }),
+        Some(Tile { hit: Hit::Record, icon: IC_RECORD, fb: "R", name: tr("Record", "Quay").into(), sub: cx.rec.0.map(clock), on: cx.rec.0.is_some(), col: RED, dim: false }),
+        Some(Tile {
+            hit: Hit::Dock,
+            icon: IC_TASKBAR,
+            fb: "T",
+            name: if cx.taskbar { tr("Top edge", "Mép trên") } else { "Taskbar" }.into(),
+            sub: None,
+            on: false,
+            col: GREEN,
+            dim: false,
+        }),
+        Some(Tile {
+            hit: Hit::Timer,
+            icon: IC_TIMER,
+            fb: "P",
+            name: tr("Timer", "Hẹn giờ").into(),
+            sub: cx.timer.map(|(s, _)| crate::mmss(s as f64)),
+            on: cx.timer.is_some(),
+            col: if cx.timer.is_some_and(|t| !t.1) { GREEN } else { [255, 159, 10] },
+            dim: false,
+        }),
+        Some(Tile { hit: Hit::Ocr, icon: IC_OCR, fb: "A", name: tr("Copy text", "Copy chữ").into(), sub: None, on: false, col: GREEN, dim: false }),
+        Some(Tile { hit: Hit::Voice, icon: IC_MIC, fb: "W", name: tr("Voice note", "Ghi âm").into(), sub: cx.voice.map(clock), on: cx.voice.is_some(), col: RED, dim: false }),
+        Some(Tile { hit: Hit::Radio(true), icon: IC_WIFI, fb: "W", name: "Wi-Fi".into(), sub: Some(radio(wifi)), on: wifi == Some(true), col: [10, 132, 255], dim: wifi.is_none() }),
+        Some(Tile { hit: Hit::Radio(false), icon: IC_BT, fb: "B", name: "Bluetooth".into(), sub: Some(radio(bt)), on: bt == Some(true), col: [10, 132, 255], dim: bt.is_none() }),
     ];
     let (order, hidden, _) = cx.ctrls;
-    let visible: Vec<_> = order.iter().filter(|id| hidden & (1 << **id) == 0).map(|id| &btns[*id as usize]).collect();
-    if visible.is_empty() {
+    let shown: Vec<u8> = order.iter().copied().filter(|id| hidden & (1 << id) == 0).collect();
+    if shown.is_empty() {
         let t = tr("Every button is hidden: Settings → Buttons", "Mọi nút đang ẩn: bật lại ở Cài đặt → Nút");
         c.text(t, x + w / 2.0, y + 60.0, 12.5, 0.5, 0.5, WHITE, a * 0.45);
         return;
     }
-    let has = |h: Hit| visible.iter().any(|b| b.0 == h);
-    // like a phone's control center: volume and brightness as two big sliders on top, the mic
-    // and dark mode as square buttons at their ends, the rest as one even row of tiles
-    let (sh, gap) = (46.0, 10.0);
-    let mut sy = y + 2.0;
-    let mut used: Vec<Hit> = Vec::new();
-    for (slider_hit, side) in [(Hit::VolumeBtn, Hit::MicMute), (Hit::BrightBtn, Hit::Dark)] {
-        if !has(slider_hit) {
-            continue;
-        }
-        used.push(slider_hit);
-        let side_btn = has(side).then(|| visible.iter().find(|b| b.0 == side)).flatten();
-        let bw = if side_btn.is_some() { w - sh - gap } else { w };
-        if slider_hit == Hit::VolumeBtn {
+    // the power mode along the bottom, when Windows offers it
+    let pm_h = 30.0;
+    let body = if cx.power.is_some() { h - pm_h - 12.0 } else { h - 4.0 }.min(206.0);
+
+    // like a phone's control center: tall sliders on the left, tiles on the right
+    let sliders: Vec<u8> = shown.iter().copied().filter(|id| *id < 2).collect();
+    let (sw, sg) = (54.0, 8.0);
+    let mut lx = x;
+    for id in &sliders {
+        if *id == 0 {
             let v = if muted { 0.0 } else { cx.volume };
-            big_slider(c, cx, (x, sy, bw, sh), Some(v), if muted { IC_MUTE } else { IC_VOL }, "V", &vol_label, Hit::Volume, a, hits);
-            // the speaker icon mutes
-            hits.add(x, sy, 40.0, sh, Hit::VolumeMute);
+            let label = if muted { tr("Mute", "Tắt").to_string() } else { pct(cx.volume) };
+            tall_slider(c, cx, (lx, y, sw, body), Some(v), if muted { IC_MUTE } else { IC_VOL }, "V", &label, Hit::Volume, a, hits);
+            // the speaker at the bottom mutes
+            hits.add(lx, y + body - 34.0, sw, 34.0, Hit::VolumeMute);
         } else {
-            let none = tr("Monitor has no DDC/CI brightness", "Màn hình không hỗ trợ chỉnh sáng");
-            big_slider(c, cx, (x, sy, bw, sh), cx.bright, IC_SUN, "B", &cx.bright.map(pct).unwrap_or_else(|| none.into()), Hit::Bright, a, hits);
+            tall_slider(c, cx, (lx, y, sw, body), cx.bright, IC_SUN, "B", &cx.bright.map(pct).unwrap_or_else(|| "–".into()), Hit::Bright, a, hits);
         }
-        if let Some((hit, code, fb, _, on, col)) = side_btn {
-            used.push(*hit);
-            let bx = x + w - sh;
-            let hov = cx.hv(*hit);
-            let bg = if *on { *col } else { WHITE };
-            c.rrect(bx, sy, sh, sh, 14.0, bg, a * if *on { 0.95 } else { mix(0.10, 0.17, hov) });
-            let fg = if *on && *col == WHITE { BLACK } else { WHITE };
-            let dim = if *hit == Hit::MicMute && mic_muted.is_none() { 0.4 } else { 1.0 };
-            ic(c, *code, fb, bx + sh / 2.0, sy + sh / 2.0, 19.0, fg, a * dim);
-            hits.add(bx, sy, sh, sh, *hit);
-        }
-        sy += sh + gap;
+        lx += sw + sg;
     }
-    // the rest: tiles with the icon over the name, up to 5 a row, the rows centred
-    let rest: Vec<_> = visible.iter().filter(|b| !used.contains(&b.0)).collect();
-    let per = rest.len().clamp(1, 5);
-    let (tg, th) = (8.0, 74.0);
-    let tw = (w - tg * (per as f32 - 1.0)) / per as f32;
-    let ty0 = sy + if used.is_empty() { 0.0 } else { 6.0 };
-    for (i, (hit, code, fb, label, on, col)) in rest.iter().map(|b| **b).enumerate() {
-        let (r, k) = (i / per, i % per);
-        let in_row = (rest.len() - r * per).min(per);
-        let lead = (tw + tg) * (per - in_row) as f32 / 2.0;
-        let bx = x + lead + (tw + tg) * k as f32;
-        let by = ty0 + r as f32 * (th + tg);
-        let hov = cx.hv(*hit);
-        let bg = if *on { *col } else { WHITE };
-        c.rrect(bx, by, tw, th, 16.0, bg, a * if *on { 0.95 } else { mix(0.08, 0.15, hov) });
-        let fg = if *on && *col == WHITE { BLACK } else { WHITE };
-        let fg = match hit {
-            Hit::Record if cx.rec.0.is_none() => RED,
-            Hit::VolumeBtn if muted => RED,
-            _ => fg,
-        };
-        let (icx, icy) = (bx + tw / 2.0, by + 28.0);
-        let dim = if *hit == Hit::MicMute && mic_muted.is_none() { 0.4 } else { 1.0 };
-        if *hit == Hit::Dock {
+    let tx0 = if sliders.is_empty() { x } else { lx + 2.0 };
+    let tw_all = x + w - tx0;
+    let rest: Vec<&Tile> = shown.iter().filter_map(|id| tiles[*id as usize].as_ref()).collect();
+    let cols = if tw_all > 250.0 { 3 } else { 2 };
+    let rows = rest.len().div_ceil(cols).max(1);
+    let tg = 6.0;
+    let th = ((body - tg * (rows as f32 - 1.0)) / rows as f32).min(54.0);
+    let tw = (tw_all - tg * (cols as f32 - 1.0)) / cols as f32;
+    for (i, t) in rest.iter().enumerate() {
+        let (bx, by) = (tx0 + (i % cols) as f32 * (tw + tg), y + (i / cols) as f32 * (th + tg));
+        let hov = cx.hv(t.hit);
+        let tint = t.col;
+        // lit: tinted glass and a filled circle; off: plain glass
+        if t.on {
+            c.rrect(bx, by, tw, th, 13.0, tint, a * 0.30);
+            c.rrect(bx, by, tw, th, 13.0, WHITE, a * 0.05 * hov);
+        } else {
+            c.rrect(bx, by, tw, th, 13.0, WHITE, a * mix(0.07, 0.13, hov));
+        }
+        let r = (th * 0.30).clamp(9.0, 14.0);
+        let (icx, icy) = (bx + 8.0 + r, by + th / 2.0);
+        c.circle(icx, icy, r, if t.on { tint } else { WHITE }, a * if t.on { 1.0 } else { 0.10 });
+        let dim = if t.dim { 0.4 } else { 1.0 };
+        if t.hit == Hit::Dock {
             dock_icon(c, icx, icy, !cx.taskbar, a);
         } else {
-            ic(c, *code, fb, icx, icy, 20.0, fg, a * dim);
+            let fg = if t.on { [255, 255, 254] } else if matches!(t.hit, Hit::Record | Hit::Voice) { RED } else { WHITE };
+            ic(c, t.icon, t.fb, icx, icy, r * 1.05, fg, a * dim);
         }
-        let label = c.fit(label, 11.5, tw - 8.0);
-        let lc = if *on && *col == WHITE { BLACK } else { WHITE };
-        c.text(&label, icx, by + 55.0, 11.5, 0.5, 0.5, lc, a * if *on { 0.95 } else { 0.75 });
-        hits.add(bx, by, tw, th, *hit);
+        let (nx, room) = (icx + r + 7.0, bx + tw - (icx + r + 7.0) - 6.0);
+        let name = c.fit(&t.name, 11.5, room);
+        match t.sub.as_ref().filter(|_| th >= 36.0) {
+            Some(sub) => {
+                home::bold(c, &name, nx, icy - 7.0, 11.5, 0.0, 0.5, WHITE, a * dim);
+                let sub = c.fit(sub, 10.0, room);
+                c.text(&sub, nx, icy + 8.0, 10.0, 0.0, 0.5, WHITE, a * 0.6 * dim);
+            }
+            None => home::bold(c, &name, nx, icy, 11.5, 0.0, 0.5, WHITE, a * dim),
+        }
+        hits.add(bx, by, tw, th, t.hit);
+    }
+
+    // the power mode: three choices, the one in use on a light pill
+    if let Some(mode) = cx.power {
+        let py = y + body + 12.0;
+        c.rrect(x, py, w, pm_h, pm_h / 2.0, WHITE, a * 0.06);
+        let names = [tr("Battery saver", "Tiết kiệm"), tr("Balanced", "Cân bằng"), tr("Performance", "Hiệu năng")];
+        let seg = w / 3.0;
+        for (i, n) in names.iter().enumerate() {
+            let sx = x + seg * i as f32;
+            let hit = Hit::PowerMode(i as u8);
+            let on = mode == i as u8;
+            if on {
+                c.rrect(sx + 3.0, py + 3.0, seg - 6.0, pm_h - 6.0, (pm_h - 6.0) / 2.0, WHITE, a * 0.92);
+            } else {
+                let hv = cx.hv(hit);
+                if hv > 0.0 {
+                    c.rrect(sx + 3.0, py + 3.0, seg - 6.0, pm_h - 6.0, (pm_h - 6.0) / 2.0, WHITE, a * 0.10 * hv);
+                }
+                hits.add(sx, py, seg, pm_h, hit);
+            }
+            c.text(n, sx + seg / 2.0, py + pm_h / 2.0, 11.5, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
+        }
     }
 }
 
-/// A big slider like a phone's control center: a rounded bar that fills from the left, the
-/// icon inside it on the left, the value on the right. `v` None: not available (`label` says why).
+/// A tall slider: fills from the bottom, the value at the top, the icon at the bottom.
+/// `v` None: not available.
 #[allow(clippy::too_many_arguments)]
-fn big_slider(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), v: Option<f32>, icon: char, fb: &str, label: &str, hit: Hit, a: f32, hits: &mut Hits) {
+fn tall_slider(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), v: Option<f32>, icon: char, fb: &str, label: &str, hit: Hit, a: f32, hits: &mut Hits) {
     let hov = cx.hv(hit);
-    c.rrect(x, y, w, h, 14.0, WHITE, a * mix(0.10, 0.14, hov));
+    let r = 16.0;
+    c.rrect(x, y, w, h, r, WHITE, a * mix(0.09, 0.13, hov));
     let Some(v) = v else {
-        ic(c, icon, fb, x + 22.0, y + h / 2.0, 18.0, WHITE, a * 0.4);
-        let t = c.fit(label, 12.0, w - 56.0);
-        c.text(&t, x + 44.0, y + h / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+        ic(c, icon, fb, x + w / 2.0, y + h - 18.0, 17.0, WHITE, a * 0.35);
+        c.text(label, x + w / 2.0, y + 16.0, 12.0, 0.5, 0.5, WHITE, a * 0.35);
         return;
     };
-    let fw = (w * v.clamp(0.0, 1.0)).max(if v > 0.0 { 28.0 } else { 0.0 });
-    if fw > 0.0 {
-        // the fill: a rounded bar clipped to the track's left end
-        c.rrect(x, y, fw, h, 14.0f32.min(fw / 2.0), WHITE, a * 0.92);
+    let fh = (h * v.clamp(0.0, 1.0)).max(if v > 0.0 { 2.0 * r } else { 0.0 });
+    if fh > 0.0 {
+        let fy = y + h - fh;
+        c.fill(draw::rrect_path(x, fy, w, fh, r.min(fh / 2.0)), WHITE, a * 0.92);
     }
-    let icol = if fw > 36.0 { BLACK } else { WHITE };
-    ic(c, icon, fb, x + 22.0, y + h / 2.0, 18.0, icol, a);
-    let tcol = if fw > w - 18.0 { BLACK } else { WHITE };
-    c.text(label, x + w - 16.0, y + h / 2.0, 12.5, 1.0, 0.5, tcol, a * 0.85);
-    // the drag maps across the whole bar (main.rs reads the rect less 6 px each side)
-    hits.add(x - 6.0, y, w + 12.0, h, hit);
+    let top = y + h - fh;
+    let lc = if top < y + 26.0 { BLACK } else { WHITE };
+    home::bold(c, label, x + w / 2.0, y + 16.0, 12.0, 0.5, 0.5, lc, a);
+    let icol = if fh > 30.0 { BLACK } else { WHITE };
+    ic(c, icon, fb, x + w / 2.0, y + h - 18.0, 17.0, icol, a);
+    // the drag maps along the whole bar (main.rs reads the rect less 6 px each end)
+    hits.add(x, y - 6.0, w, h + 12.0, hit);
+}
+
+// ---------------------------------------------------------------- shortcuts
+
+/// The apps on the Shortcuts page: name, icon, color, what opens (empty: the image converter).
+pub const LAUNCH: [(&str, &str, char, Rgb, &str); 8] = [
+    ("Notes", "Ghi chú", '\u{E70B}', [255, 179, 64], "notepad.exe"),
+    ("Photos", "Ảnh", IC_IMAGE, [64, 156, 255], "ms-photos:"),
+    ("Calendar", "Lịch", '\u{E787}', [255, 69, 88], "outlookcal:"),
+    ("Files", "Thư mục", IC_FOLDER, [48, 209, 140], "explorer.exe"),
+    ("Paint", "Paint", '\u{E790}', [175, 82, 222], "mspaint"),
+    ("Calculator", "Máy tính", '\u{E8EF}', [142, 142, 152], "calculator:"),
+    ("Convert", "Chuyển đổi", '\u{E8AB}', [255, 112, 67], ""),
+    ("Windows settings", "Cài đặt Win", '\u{E713}', [90, 110, 140], "ms-settings:"),
+];
+
+fn launch_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    // the screen: capture, snip, record
+    let bh = 34.0;
+    let rec = cx.rec.0.map(|s| format!("{}:{:02}", s / 60, s % 60));
+    let btns = [
+        (Hit::Shot, IC_CAMERA, tr("Screenshot", "Chụp").to_string(), WHITE),
+        (Hit::Snip, '\u{E8C6}', tr("Snip", "Cắt vùng").to_string(), WHITE),
+        (Hit::Record, IC_RECORD, rec.unwrap_or_else(|| tr("Record", "Quay").into()), RED),
+    ];
+    let bw = (w - 16.0) / 3.0;
+    for (i, (hit, icon, name, col)) in btns.iter().enumerate() {
+        let bx = x + i as f32 * (bw + 8.0);
+        let hov = cx.hv(*hit);
+        c.rrect(bx, y, bw, bh, bh / 2.0, WHITE, a * mix(0.08, 0.15, hov));
+        let tw = c.text_width(name, 12.0);
+        let ix = bx + (bw - tw - 22.0) / 2.0 + 7.0;
+        if *col == RED {
+            c.circle(ix, y + bh / 2.0, 5.5, RED, a);
+        } else {
+            ic(c, *icon, "*", ix, y + bh / 2.0, 14.0, WHITE, a);
+        }
+        home::bold(c, name, ix + 15.0, y + bh / 2.0, 12.0, 0.0, 0.5, WHITE, a);
+        hits.add(bx, y, bw, bh, *hit);
+    }
+    // the apps: colored squares, 4 a row
+    let (cols, ty) = (4usize, y + bh + 18.0);
+    let cw = w / cols as f32;
+    let (sq, rh) = (42.0, 74.0);
+    for (i, (en, vi, icon, col, _)) in LAUNCH.iter().enumerate() {
+        let (mx, top) = (x + cw * (i % cols) as f32 + cw / 2.0, ty + (i / cols) as f32 * rh);
+        let hit = Hit::Launch(i as u8);
+        let hov = cx.hv(hit);
+        let lift = 2.0 * hov;
+        // a soft glow of its color under it, stronger under the cursor
+        for (g, al) in [(6.0, 0.08), (3.0, 0.12)] {
+            c.rrect(mx - sq / 2.0 - g, top - lift - g + 3.0, sq + 2.0 * g, sq + 2.0 * g, 13.0 + g, *col, a * al * (0.6 + 0.6 * hov));
+        }
+        c.fill_vgrad(draw::rrect_path(mx - sq / 2.0, top - lift, sq, sq, 13.0), top - lift, *col, a, top - lift + sq, *col, a * 0.72);
+        ic(c, *icon, "*", mx, top - lift + sq / 2.0, 19.0, [255, 255, 254], a);
+        let name = c.fit(tr(en, vi), 11.0, cw - 4.0);
+        c.text(&name, mx, top + sq + 13.0, 11.0, 0.5, 0.5, WHITE, a * mix(0.8, 1.0, hov));
+        hits.add(mx - cw / 2.0, top - 4.0, cw, rh - 4.0, hit);
+    }
 }
 
 // ---------------------------------------------------------------- clipboard history
@@ -1407,6 +1192,12 @@ pub struct MusicPrefs {
     pub file: String,
     /// beside the lyric in the pill: 1 the time, 2 the weather, 4 the eyes (Settings → Music)
     pub extras: u8,
+    /// the Home page opens wide (player or more on the left, tools, pinned apps)
+    pub home_wide: bool,
+    /// what the left of the wide Home page shows: 0 music, 1 recent copies, 2 sound
+    pub home_left: u8,
+    /// the wide Home page's player opened big (the music panel with the lyrics)
+    pub big: bool,
 }
 
 /// The lyrics as drawn: the line just sung, the current one, the next one, and how far the
@@ -1489,7 +1280,7 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
             ic(c, IC_VIEW, "o", vx, vy, 11.0, WHITE, a);
             hits.add(vx - 12.0, vy - 12.0, 24.0, 24.0, Hit::ShelfView(it.id));
             // an image: convert it (the button sits over the extension label)
-            if crate::convert::is_image(&it.path) {
+            if crate::convert::is_image(&it.path) || crate::convert::is_media(&it.path) {
                 let (bx, by) = (dx + dw / 2.0, ty + 6.0 + dh / 2.0);
                 let lit = cx.hover == Some(Hit::ShelfConvert(it.id));
                 c.rrect(bx - 20.0, by - 10.0, 40.0, 20.0, 10.0, [28, 28, 32], a * if lit { 1.0 } else { 0.88 });
@@ -1600,7 +1391,9 @@ fn phone_on(c: &mut Canvas, cx: &Ctx, info: &remote::Info, (x, y, w, h): (f32, f
     c.rrect(tx, sy, sw.min(tw), sh, sh / 2.0, WHITE, a * 0.07);
     c.circle(tx + 13.0, sy + sh / 2.0, 4.0, dot, a);
     c.text(&txt, tx + 23.0, sy + sh / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.9);
-    let host = c.fit(&info.lan, 11.0, tw);
+    // no Wi-Fi address found: only "Over the internet" can reach this computer
+    let lan = if info.lan.starts_with("127.") { tr("No Wi-Fi address · use Over the internet", "Không thấy Wi-Fi · dùng Qua internet") } else { info.lan.as_str() };
+    let host = c.fit(lan, 11.0, tw);
     c.text(&host, tx, y + 92.0, 11.0, 0.0, 0.5, WHITE, a * 0.42);
     let _ = CAM_GREEN;
     let bw = (tw - 8.0) / 2.0;
@@ -1608,8 +1401,13 @@ fn phone_on(c: &mut Canvas, cx: &Ctx, info: &remote::Info, (x, y, w, h): (f32, f
     button(c, cx, tr("Turn off", "Tắt"), tx + bw + 8.0, y + card - 34.0, bw, 34.0, Hit::Phone, false, a, hits);
 
     // two settings on one card
+    let top = (y + card + 12.0).min(y + h - 2.0 * 44.0);
+    phone_prefs(c, cx, (x, top, w), a, hits);
+}
+
+/// The phone's two settings on one card: over the internet, and asking before taking files.
+fn phone_prefs(c: &mut Canvas, cx: &Ctx, (x, top, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     let rh = 44.0;
-    let top = (y + card + 12.0).min(y + h - 2.0 * rh);
     card_rows(c, x, top, w, &[rh, rh], a);
     // over the internet (the user's relay): the first switch-on takes its address from the clipboard
     let (url, on, online) = (crate::relay::url().is_some(), crate::relay::enabled(), crate::relay::online());
@@ -1875,6 +1673,10 @@ fn pick_row(
     a: f32,
     hits: &mut Hits,
 ) -> Option<Menu> {
+    if BUTTONS.with(|b| b.get()) {
+        pick_buttons(c, cx, label, (x, ry, w), items, chosen, other, a, hits);
+        return None;
+    }
     let open = cx.menu == Some(id);
     let hit = Hit::Set(Setting::Menu(id));
     row_hover(c, x, ry, w, ROW_H, if open { 1.0 } else { cx.hv(hit) }, a);
@@ -1898,6 +1700,76 @@ fn pick_row(
         items: items.iter().map(|(t, s)| (t.to_string(), *s, true)).collect(),
         chosen,
     })
+}
+
+thread_local! {
+    /// The settings window shows every choice as buttons, no drop-down lists.
+    static BUTTONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+const IC_PREV: char = '\u{E76B}';
+const IC_NEXT: char = '\u{E76C}';
+
+/// A choice row as buttons: every choice side by side when they fit, else ‹ chosen › to step
+/// through them.
+#[allow(clippy::too_many_arguments)]
+fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), items: &[(&str, Setting)], chosen: Setting, other: &str, a: f32, hits: &mut Hits) {
+    row_label(c, label, x, ry, a);
+    let (right, mid) = (x + w - IN + 6.0, ry + ROW_H / 2.0);
+    let room = right - (x + IN + c.text_width(label, 12.5) + 16.0);
+    let (px, pad, h, inset) = (11.5, 10.0, 22.0, 2.0);
+    let widths: Vec<f32> = items.iter().map(|i| c.text_width(i.0, px) + 2.0 * pad).collect();
+    let total = widths.iter().sum::<f32>() + 2.0 * inset;
+    let (py, ph) = (mid - h / 2.0 + inset, h - 2.0 * inset);
+    if total <= room {
+        let x0 = right - total;
+        c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.07);
+        let mut tx = x0 + inset;
+        for (i, (t, set)) in items.iter().enumerate() {
+            let (on, sw, hit) = (*set == chosen, widths[i], Hit::Set(*set));
+            let hv = cx.hv(hit);
+            if on {
+                c.rrect(tx, py, sw, ph, ph / 2.0, WHITE, a * 0.92);
+            } else {
+                if hv > 0.0 {
+                    c.rrect(tx, py, sw, ph, ph / 2.0, WHITE, a * 0.12 * hv);
+                }
+                hits.add(tx, ry, sw, ROW_H, hit);
+            }
+            c.text(t, tx + sw / 2.0, mid, px, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { mix(0.65, 0.95, hv) });
+            tx += sw;
+        }
+        return;
+    }
+    // too many to show at once: step through them
+    let n = items.len();
+    if n == 0 {
+        return;
+    }
+    let cur = items.iter().position(|i| i.1 == chosen);
+    let prev = items[cur.map_or(n - 1, |i| (i + n - 1) % n)].1;
+    let next = items[cur.map_or(0, |i| (i + 1) % n)].1;
+    let widest = items.iter().map(|i| c.text_width(i.0, 12.0)).fold(c.text_width(other, 12.0), f32::max);
+    let bw = 26.0;
+    let vw = widest.min(room - 2.0 * bw - 12.0).max(50.0) + 12.0;
+    let total = vw + 2.0 * bw;
+    let x0 = right - total;
+    c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.07);
+    for (bx, set, icon, fb) in [(x0, prev, IC_PREV, "<"), (right - bw, next, IC_NEXT, ">")] {
+        let hit = Hit::Set(set);
+        let hv = cx.hv(hit);
+        c.rrect(bx + inset, py, bw - 2.0 * inset, ph, ph / 2.0, WHITE, a * mix(0.08, 0.2, hv));
+        ic(c, icon, fb, bx + bw / 2.0, mid, 9.0, WHITE, a * mix(0.7, 1.0, hv));
+        hits.add(bx, ry, bw, ROW_H, hit);
+    }
+    let value = cur.map_or(other, |i| items[i].0);
+    let v = c.fit(value, 12.0, vw - 8.0);
+    c.text(&v, x0 + bw + vw / 2.0, mid, 12.0, 0.5, 0.5, WHITE, a * 0.95);
+}
+
+/// Choices as buttons (the settings window) or drop-down lists (elsewhere).
+pub(crate) fn set_buttons(on: bool) {
+    BUTTONS.with(|b| b.set(on));
 }
 
 fn draw_menu(c: &mut Canvas, cx: &Ctx, m: &Menu, (ceil, bottom): (f32, f32), a: f32, hits: &mut Hits) {
@@ -1982,30 +1854,7 @@ fn empty_state(c: &mut Canvas, icon: char, title: &str, hint: &str, (cx, cy, w):
     }
 }
 
-fn settings_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    let pages = [
-        (tr("General", "Chung"), Hit::Set(Setting::Page(0))),
-        (tr("Look", "Giao diện"), Hit::Set(Setting::Page(1))),
-        (tr("Eyes", "Mắt"), Hit::Set(Setting::Page(2))),
-        (tr("Music", "Nhạc"), Hit::Set(Setting::Page(3))),
-        (tr("Buttons", "Nút"), Hit::Set(Setting::Page(4))),
-        (tr("Record", "Quay"), Hit::Set(Setting::Page(5))),
-    ];
-    text_tabs(c, cx, x + w / 2.0, y + 7.0, &pages, cx.settings_page as usize, a, hits);
-    let top = (x, y + 28.0, w);
-    let menu = match cx.settings_page {
-        1 => look_page(c, cx, top, a, hits),
-        2 => eyes_page(c, cx, top, a, hits),
-        3 => music_page(c, cx, top, a, hits),
-        4 => buttons_page(c, cx, top, a, hits),
-        5 => rec_page(c, cx, top, a, hits),
-        _ => general_page(c, cx, top, a, hits),
-    };
-    if let Some(m) = menu {
-        draw_menu(c, cx, &m, (y - 40.0, y + h), a, hits);
-    }
-    preview_card(c, cx, (x, y, w, h), a, hits);
-}
+const PREVIEW_W: f32 = 120.0;
 
 // ---------------------------------------------------------------- settings preview
 
@@ -2043,6 +1892,9 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
         Setting::SettingsExport | Setting::SettingsImport => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
+        // the widget page shows its own pictures
+        Setting::WShow(_) | Setting::WGal(_) | Setting::WSide(_) | Setting::WPinMode(_) | Setting::WTab | Setting::WCity(..) => return None,
+        Setting::WaterGoal(_) | Setting::PingTarget(_) | Setting::PingAlert(_) => return None,
         s => s,
     })
 }
@@ -2065,6 +1917,7 @@ fn preview_text(s: Setting) -> String {
         Setting::Autostart => t("mig opens by itself when Windows starts", "mig tự mở khi bật máy"),
         Setting::Capture => t("Off: screenshots and recordings leave the island out", "Tắt thì ảnh chụp và video quay màn hình không có island"),
         Setting::DragLock => t("The island stays put: it can't be dragged sideways", "Island đứng yên, không kéo sang ngang được"),
+        Setting::HomeWide => t("Home opens wide: music (or recent copies, or the sound), eight tools and your pinned apps", "Trang Chính mở rộng: nhạc (hoặc mục vừa copy, âm lượng), 8 ô công cụ và app ghim"),
         Setting::AutoRestart => t("A small helper opens mig again if it ever crashes", "Một tiến trình nhỏ mở lại mig nếu nó tắt đột ngột"),
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
@@ -2121,7 +1974,7 @@ fn preview_text(s: Setting) -> String {
 
 /// While a setting is under the cursor, a card beside the panel shows what it does: a small
 /// picture of the island (or the screen) with that setting, and a line about it.
-fn preview_card(c: &mut Canvas, cx: &Ctx, (x, y, _w, h): (f32, f32, f32, f32), a: f32, hits: &Hits) {
+fn preview_card(c: &mut Canvas, cx: &Ctx, px: f32, (y, h): (f32, f32), a: f32, hits: &Hits) {
     let Some(hit) = cx.hover else { return };
     let Some(set) = preview_of(cx, hit) else { return };
     let k = cx.hv(hit);
@@ -2131,13 +1984,12 @@ fn preview_card(c: &mut Canvas, cx: &Ctx, (x, y, _w, h): (f32, f32, f32, f32), a
     let a = a * k;
     let text = preview_text(set);
     let lines = wrap(c, &text, 10.5, 104.0, 3);
-    const CW: f32 = 120.0;
+    const CW: f32 = PREVIEW_W;
     let sh = 60.0;
     let ch = 8.0 + sh + 8.0 + 13.0 * lines.len() as f32 + 6.0;
     // beside the panel, level with the control (on the right when the island sits on the left)
     let at = hits.0.iter().rev().find(|r| r.hit == hit).map_or(y + h / 2.0, |r| r.y + r.h / 2.0);
     let py = (at - ch / 2.0).clamp(y - 40.0, y + h - ch);
-    let px = if cx.place.0 == Some(0) { x + _w + PAD + 8.0 } else { x - PAD - 8.0 - CW };
     c.rrect(px - 1.0, py - 1.0, CW + 2.0, ch + 2.0, 15.0, WHITE, a * 0.16);
     c.rrect(px, py, CW, ch, 14.0, crate::theme::BASE_BG, a);
     let (sx, sy, sw) = (px + 8.0, py + 8.0, CW - 16.0);
@@ -2564,6 +2416,9 @@ const CTRL_ICONS: [(char, &str); crate::keys::CONTROLS] = [
     (IC_TASKBAR, "T"),
     (IC_TIMER, "P"),
     (IC_OCR, "A"),
+    (IC_MIC, "W"),
+    (IC_WIFI, "N"),
+    (IC_BT, "B"),
 ];
 
 fn ctrl_name(id: u8) -> &'static str {
@@ -2576,7 +2431,10 @@ fn ctrl_name(id: u8) -> &'static str {
         5 => tr("Record screen", "Quay màn hình"),
         6 => tr("Top edge / taskbar", "Mép trên / taskbar"),
         7 => tr("Timer", "Hẹn giờ"),
-        _ => tr("Copy text", "Copy chữ"),
+        8 => tr("Copy text", "Copy chữ"),
+        10 => "Wi-Fi",
+        11 => "Bluetooth",
+        _ => tr("Voice note", "Ghi âm"),
     }
 }
 
@@ -2889,6 +2747,14 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::MusicOnly));
     row_label(c, tr("Music apps only", "Chỉ app nghe nhạc"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, m.only, Setting::MusicOnly, a, hits);
+    ry += ROW_H + GAP;
+
+    // the Home page: wide with tools and pinned apps, or the compact card
+    card(c, x, ry, w, &[ROW_H], a);
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::HomeWide)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::HomeWide));
+    row_label(c, tr("Wide Home page (tools, pinned apps)", "Trang Chính kiểu rộng (công cụ, app ghim)"), x, ry, a);
+    switch(c, cx, right, ry + ROW_H / 2.0, m.home_wide, Setting::HomeWide, a, hits);
     ry += ROW_H + GAP;
 
     // how the island moves with the song
@@ -3526,11 +3392,13 @@ pub struct ConvView {
     pub opts: crate::convert::Opts,
     /// a clipboard image has no folder: it is saved in Downloads\mig
     pub to_downloads: bool,
+    /// video / music, not images
+    pub media: bool,
 }
 
 /// The converter over the whole panel: format, size, quality, then Convert / Cancel.
 fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    use crate::convert::{FORMATS, quality_names, size_names};
+    use crate::convert::{FORMATS, MEDIA, PDF, TXT, quality_names, size_names};
     // everything under it is dimmed and does not react
     c.rrect(x, y, w, h, 48.0, BLACK, a * 0.72); // the open island's corner radius
     hits.add(x, y, w, h, Hit::ConvBlock);
@@ -3538,51 +3406,86 @@ fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): (f32, f32, 
     let (cx0, cy0) = (x + 14.0, y + (h - ch) / 2.0);
     c.rrect(cx0, cy0, cw, ch, 22.0, [28, 28, 32], a);
     let (lx, right) = (cx0 + 18.0, cx0 + cw - 18.0);
-    ic(c, IC_IMAGE, "", lx + 9.0, cy0 + 28.0, 16.0, WHITE, a);
-    c.text(tr("Convert image", "Đổi định dạng ảnh"), lx + 26.0, cy0 + 22.0, 15.0, 0.0, 0.5, WHITE, a);
+    ic(c, if cv.media { '\u{E8B2}' } else { IC_IMAGE }, "", lx + 9.0, cy0 + 28.0, 16.0, WHITE, a);
+    let title = if cv.media { tr("Convert video / music", "Đổi định dạng video / nhạc") } else { tr("Convert image", "Chuyển đổi ảnh") };
+    c.text(title, lx + 26.0, cy0 + 22.0, 15.0, 0.0, 0.5, WHITE, a);
     let label = c.fit(&cv.label, 11.0, cw - 62.0);
     c.text(&label, lx + 26.0, cy0 + 40.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
     let o = cv.opts;
     let row = |c: &mut Canvas, mid: f32, name: &str, dim: f32| c.text(name, lx, mid, 12.0, 0.0, 0.5, WHITE, a * 0.8 * dim);
-    // format
-    let mid = cy0 + 76.0;
-    row(c, mid, tr("Format", "Định dạng"), 1.0);
-    let f: Vec<(&str, Setting)> = FORMATS.iter().enumerate().map(|(i, n)| (*n, Setting::ConvFormat(i))).collect();
-    segments(c, cx, right, mid, 56.0, &f, Setting::ConvFormat(o.format), a, hits);
-    // size
-    let mid = cy0 + 112.0;
-    row(c, mid, tr("Size", "Kích thước"), 1.0);
-    let names = size_names();
-    let s: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvSize(i))).collect();
-    segments(c, cx, right, mid, 52.0, &s, Setting::ConvSize(o.size), a, hits);
-    // quality: PNG has none (it keeps every pixel)
-    let mid = cy0 + 148.0;
-    let png = o.format == 0;
-    row(c, mid, tr("Quality", "Chất lượng"), if png { 0.45 } else { 1.0 });
-    if png {
-        c.text(tr("PNG keeps every pixel", "PNG giữ nguyên từng điểm ảnh"), right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
-    } else {
-        let names = quality_names();
+    let go_fmt;
+    let note;
+    if cv.media {
+        let mid = cy0 + 76.0;
+        row(c, mid, tr("Format", "Định dạng"), 1.0);
+        let f: Vec<(&str, Setting)> = MEDIA.iter().enumerate().map(|(i, n)| (*n, Setting::ConvMedia(i))).collect();
+        segments(c, cx, right, mid, 56.0, &f, Setting::ConvMedia(o.media), a, hits);
+        let mid = cy0 + 112.0;
+        row(c, mid, tr("Quality", "Chất lượng"), 1.0);
+        let names = if o.media == 0 { ["1080p", "720p", "480p"] } else { quality_names() };
         let q: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvQuality(i))).collect();
         segments(c, cx, right, mid, 52.0, &q, Setting::ConvQuality(o.quality), a, hits);
-    }
-    let note = if cv.to_downloads {
-        tr("Saved in Downloads\\mig, and put on the shelf", "Lưu vào Downloads\\mig và lên kệ")
+        let what = if o.media == 0 {
+            tr("Picture and sound; never made bigger than it is", "Giữ hình và tiếng, không phóng to hơn bản gốc")
+        } else {
+            tr("Only the sound, the picture is left out", "Chỉ lấy tiếng, bỏ phần hình")
+        };
+        let what = c.fit(what, 11.0, cw - 36.0);
+        c.text(&what, lx, cy0 + 148.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
+        note = tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên");
+        go_fmt = MEDIA[o.media.min(MEDIA.len() - 1)];
     } else {
-        tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên")
-    };
+        let mid = cy0 + 76.0;
+        row(c, mid, tr("Format", "Định dạng"), 1.0);
+        let seg = ((right - lx - 72.0) / FORMATS.len() as f32).min(56.0);
+        let f: Vec<(&str, Setting)> = FORMATS.iter().enumerate().map(|(i, n)| (*n, Setting::ConvFormat(i))).collect();
+        segments(c, cx, right, mid, seg, &f, Setting::ConvFormat(o.format), a, hits);
+        let txt = o.format == TXT;
+        // size: the text is always read from the full picture
+        let mid = cy0 + 112.0;
+        row(c, mid, tr("Size", "Kích thước"), if txt { 0.45 } else { 1.0 });
+        if txt {
+            c.text(tr("Read at full size", "Đọc ở kích thước gốc"), right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
+        } else {
+            let names = size_names();
+            let s: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvSize(i))).collect();
+            segments(c, cx, right, mid, 52.0, &s, Setting::ConvSize(o.size), a, hits);
+        }
+        // quality: PNG keeps every pixel, TXT has none
+        let mid = cy0 + 148.0;
+        let none = o.format == 0 || txt;
+        row(c, mid, tr("Quality", "Chất lượng"), if none { 0.45 } else { 1.0 });
+        if none {
+            let t = if txt { tr("Text only", "Chỉ có chữ") } else { tr("PNG keeps every pixel", "PNG giữ nguyên từng điểm ảnh") };
+            c.text(t, right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
+        } else {
+            let names = quality_names();
+            let q: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvQuality(i))).collect();
+            segments(c, cx, right, mid, 52.0, &q, Setting::ConvQuality(o.quality), a, hits);
+        }
+        note = match o.format {
+            PDF => tr("All the images in one PDF, a page each", "Các ảnh gộp thành một file PDF, mỗi ảnh một trang"),
+            TXT => tr("The text in the image, saved as a .txt file", "Đọc chữ trong ảnh, lưu ra file .txt"),
+            _ if cv.to_downloads => tr("Saved in Downloads\\mig, and put on the shelf", "Lưu vào Downloads\\mig và lên kệ"),
+            _ => tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên"),
+        };
+        go_fmt = FORMATS[o.format.min(FORMATS.len() - 1)];
+    }
     let note = c.fit(note, 11.0, cw - 36.0);
     c.text(&note, lx, cy0 + 180.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
     let bw = (cw - 36.0 - 10.0) / 2.0;
     let by = cy0 + ch - 54.0;
     button(c, cx, tr("Cancel", "Huỷ"), lx, by, bw, 36.0, Hit::ConvCancel, false, a, hits);
-    let go = format!("{} {}", tr("Convert to", "Đổi sang"), FORMATS[o.format.min(FORMATS.len() - 1)]);
+    let go = format!("{} {go_fmt}", tr("Convert to", "Đổi sang"));
     button(c, cx, &go, lx + bw + 10.0, by, bw, 36.0, Hit::ConvGo, true, a, hits);
 }
 
 /// Every setting, for the search in Ask: (English, Vietnamese, settings page, more words to match).
 pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Language", "Ngôn ngữ", 0, "english tieng viet language"),
+    ("Widgets: pin left / right, show in the tab", "Widget: ghim trái / phải, hiện trong tab", SP_WIDGETS, "widget ghim pin week tuan moon trang battery cpu ram ping water"),
+    ("Phone remote, over the internet", "Điều khiển bằng điện thoại, qua internet", SP_PHONE, "phone dien thoai relay internet remote qr"),
+    ("Alarm, break reminder", "Báo thức, nhắc nghỉ mắt", SP_ALARM, "alarm bao thuc bao thuc gio nghi mat break reminder chuong"),
     ("Open by click or hover", "Mở bằng bấm hay rê chuột", 0, "hover click re chuot"),
     ("Position: top edge or taskbar", "Vị trí: mép trên hay thanh tác vụ", 0, "taskbar dock thanh tac vu"),
     ("Placed left / middle / right", "Đặt ở trái / giữa / phải", 0, "align canh"),
@@ -3644,6 +3547,9 @@ pub fn settings_page_name(p: u8) -> &'static str {
         3 => tr("Music", "Nhạc"),
         4 => tr("Buttons", "Nút"),
         5 => tr("Record", "Quay"),
+        SP_WIDGETS => tr("Widgets", "Widget"),
+        SP_PHONE => tr("Phone", "Điện thoại"),
+        SP_ALARM => tr("Alarm", "Báo thức"),
         _ => tr("General", "Chung"),
     }
 }
@@ -3663,375 +3569,3 @@ mod settings_search_tests {
 pub const FOCUS_MIN: [u32; 10] = [1, 5, 10, 15, 20, 25, 30, 45, 60, 90];
 pub const BREAK_MIN: [u32; 5] = [0, 5, 10, 15, 20];
 
-/// What the Widget tab shows.
-pub struct WidgetView {
-    pub stats: Option<crate::widgets::Stats>,
-    /// the countdown: name, date, days left
-    pub count: (String, String, i64),
-    /// the world clock: city, and its time (hour, minute, days ahead)
-    pub cities: [(usize, Option<(u16, u16, i32)>); crate::widgets::CLOCKS],
-    pub note: String,
-    /// connected Bluetooth devices with a battery: (name, percent)
-    pub devices: Vec<(String, u8)>,
-    pub pins: [u8; crate::widgets::ITEMS],
-    /// being typed: the note (0), the countdown's name (1) or date (2), and the text so far
-    pub edit: Option<(u8, String)>,
-    /// which page: 0 the computer and time, 1 the small tools
-    pub page: u8,
-    /// page 2: glasses of water today, the stopwatch (time, running), the fixed drives (letter,
-    /// free, total), Windows' uptime, the day's and the year's progress, the local address
-    pub water: u8,
-    pub watch: (std::time::Duration, bool),
-    pub drives: Vec<(char, u64, u64)>,
-    pub uptime: std::time::Duration,
-    pub progress: (f32, f32),
-    pub ip: Option<String>,
-}
-
-// ---------------------------------------------------------------- widgets
-
-/// The small chip in a widget's corner: how it shows on the closed island. A click moves it on
-/// (off → icon → number).
-fn pin_chip(c: &mut Canvas, cx: &Ctx, item: usize, mode: u8, right: f32, mid: f32, a: f32, hits: &mut Hits) {
-    use crate::widgets::{COLORS, ICON, NUMBER};
-    let hit = Hit::WPin(item);
-    let hov = cx.hv(hit);
-    let col = COLORS[item];
-    let (w, h) = (if mode == NUMBER { 30.0 } else { 20.0 }, 18.0);
-    let x0 = right - w;
-    let on = mode != crate::widgets::OFF;
-    c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, if on { col } else { WHITE }, a * if on { 0.22 + 0.1 * hov } else { 0.06 + 0.1 * hov });
-    match mode {
-        ICON => {
-            c.circle(x0 + w / 2.0, mid, 3.5, col, a);
-        }
-        NUMBER => c.text("123", x0 + w / 2.0, mid, 9.5, 0.5, 0.5, col, a),
-        _ => {
-            if !c.icon('\u{E718}', x0 + w / 2.0, mid, 10.0, WHITE, a * (0.4 + 0.4 * hov)) {
-                c.circle(x0 + w / 2.0, mid, 2.5, WHITE, a * 0.4);
-            }
-        }
-    }
-    hits.add(x0 - 4.0, mid - h / 2.0 - 4.0, w + 8.0, h + 8.0, hit);
-}
-
-/// A field that can be typed into: the text (with a caret while typing), lit under the cursor.
-fn edit_text(c: &mut Canvas, cx: &Ctx, which: u8, text: &str, placeholder: &str, (x, mid, w): (f32, f32, f32), px: f32, a_text: f32, a: f32, hits: &mut Hits) {
-    let typing = cx.widgets.as_ref().and_then(|v| v.edit.as_ref()).filter(|e| e.0 == which).map(|e| e.1.as_str());
-    let hit = Hit::WEdit(which);
-    let hov = cx.hv(hit);
-    let shown = typing.unwrap_or(text);
-    let empty = shown.is_empty();
-    let s = if empty && typing.is_none() { c.fit(placeholder, px, w) } else { c.fit(shown, px, w - 4.0) };
-    if typing.is_some() || hov > 0.0 {
-        c.rrect(x - 5.0, mid - px * 0.8, w + 8.0, px * 1.6, 6.0, WHITE, a * if typing.is_some() { 0.12 } else { 0.06 * hov });
-    }
-    c.text(&s, x, mid, px, 0.0, 0.5, WHITE, a * if empty && typing.is_none() { 0.4 } else { a_text });
-    if typing.is_some() {
-        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
-        if blink {
-            let tw = if empty { 0.0 } else { c.text_width(&s, px) };
-            c.rrect(x + tw + 1.5, mid - px * 0.55, 1.4, px * 1.1, 0.7, WHITE, a * 0.9);
-        }
-    }
-    hits.add(x - 5.0, mid - px, w + 8.0, px * 2.0, hit);
-}
-
-fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    use crate::widgets::{self as wd, COLORS};
-    let Some(v) = cx.widgets.as_ref() else { return };
-    let gap = 8.0;
-    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32| c.rrect(px, py, pw, ph, 14.0, WHITE, a * 0.06);
-
-    // ---- the header: the page's name (or what a pin chip does), < 1/2 > to turn pages
-    let mid = y + 9.0;
-    let title = if matches!(cx.hover, Some(Hit::WPin(_))) {
-        tr("Pin: off → icon → number on the closed island", "Ghim: tắt → biểu tượng → số trên island thu gọn")
-    } else if v.page == 0 {
-        tr("Computer & time", "Máy tính & thời gian")
-    } else {
-        tr("Handy tools", "Tiện ích")
-    };
-    c.text(title, x + 2.0, mid, 11.5, 0.0, 0.5, WHITE, a * 0.55);
-    let pages = WIDGET_PAGES as f32;
-    let right = x + w;
-    for (next, bx) in [(false, right - 66.0), (true, right - 11.0)] {
-        let hit = Hit::WPage(next);
-        let can = if next { (v.page as usize) + 1 < WIDGET_PAGES } else { v.page > 0 };
-        c.circle(bx, mid, 11.0, WHITE, a * if can { 0.08 + 0.12 * cx.hv(hit) } else { 0.03 });
-        ic(c, if next { '\u{E76C}' } else { '\u{E76B}' }, if next { ">" } else { "<" }, bx, mid, 9.5, WHITE, a * if can { 0.9 } else { 0.25 });
-        if can {
-            hits.add(bx - 14.0, mid - 14.0, 28.0, 28.0, hit);
-        }
-    }
-    // a dot per page between the arrows
-    let dots_x = right - 38.5 - (pages - 1.0) * 4.5;
-    for i in 0..WIDGET_PAGES {
-        let on = i == v.page as usize;
-        c.circle(dots_x + i as f32 * 9.0, mid, if on { 3.0 } else { 2.3 }, WHITE, a * if on { 0.9 } else { 0.3 });
-    }
-    let y = y + 26.0;
-    if v.page == 1 {
-        widget_tools(c, cx, v, (x, y, w), a, hits);
-        return;
-    }
-
-    // ---- the computer: four tiles
-    let th = 84.0;
-    let tw = (w - 3.0 * gap) / 4.0;
-    let s = v.stats.clone().unwrap_or_default();
-    let tiles: [(usize, &str, String, String, Option<f32>); 4] = [
-        (wd::CPU, "CPU", format!("{:.0}%", s.cpu * 100.0), String::new(), None),
-        (wd::RAM, "RAM", format!("{:.0}%", s.ram * 100.0), format!("{:.1}/{:.0} GB", s.ram_used as f64 / 1e9, s.ram_total as f64 / 1e9), Some(s.ram)),
-        (wd::GPU, "GPU", s.gpu.map_or("–".into(), |g| format!("{:.0}%", g * 100.0)), String::new(), s.gpu.or(Some(0.0))),
-        (wd::NET, tr("Network", "Mạng"), format!("↓{}", wd::speed(s.down)), format!("↑{}", wd::speed(s.up)), None),
-    ];
-    for (k, (item, label, big, small, bar)) in tiles.iter().enumerate() {
-        let tx = x + k as f32 * (tw + gap);
-        let col = COLORS[*item];
-        plate(c, tx, y, tw, th);
-        c.text(label, tx + 10.0, y + 15.0, 11.0, 0.0, 0.5, col, a);
-        pin_chip(c, cx, *item, v.pins[*item], tx + tw - 7.0, y + 15.0, a, hits);
-        let big_px = if c.text_width(big, 19.0) > tw - 16.0 { 15.0 } else { 19.0 };
-        c.text(big, tx + 10.0, y + 42.0, big_px, 0.0, 0.5, WHITE, a);
-        let by = y + th - 18.0;
-        if *item == wd::CPU {
-            // the last readings as little columns, the newest on the right and brightest
-            let n = 12usize;
-            let hist = &s.cpu_hist;
-            let cw = (tw - 20.0) / n as f32;
-            for i in 0..n {
-                let v = hist.len().checked_sub(n - i).and_then(|j| hist.get(j)).copied();
-                let bx = tx + 10.0 + i as f32 * cw;
-                let bh = v.map_or(2.5, |v| (2.5 + 18.0 * v).min(20.5));
-                let k = 0.35 + 0.65 * i as f32 / (n - 1) as f32;
-                c.rrect(bx + 0.8, by + 9.0 - bh, cw - 1.6, bh, (cw - 1.6) / 2.0, if v.is_some() { col } else { WHITE }, a * if v.is_some() { k } else { 0.1 });
-            }
-        } else if let Some(k) = bar {
-            if !small.is_empty() {
-                c.text(small, tx + 10.0, by - 6.0, 9.5, 0.0, 0.5, WHITE, a * 0.5);
-            }
-            // a segmented meter: the lit part brightens toward its end
-            let n = 8usize;
-            let sw = (tw - 20.0) / n as f32;
-            let lit = (k.clamp(0.0, 1.0) * n as f32).round() as usize;
-            for i in 0..n {
-                let on = i < lit;
-                let al = if on { 0.45 + 0.55 * (i + 1) as f32 / lit.max(1) as f32 } else { 0.12 };
-                c.rrect(tx + 10.0 + i as f32 * sw + 0.8, by + 3.0, sw - 1.6, 6.0, 3.0, if on { col } else { WHITE }, a * al);
-            }
-        } else {
-            c.text(small, tx + 10.0, by + 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
-        }
-    }
-
-    // ---- the countdown and the world clock, side by side
-    let ry = y + th + gap;
-    let rh = 100.0;
-    let hw = (w - gap) / 2.0;
-    plate(c, x, ry, hw, rh);
-    let col = COLORS[wd::COUNT];
-    ic(c, wd::IC_CAL, "#", x + 17.0, ry + 15.0, 12.0, col, a);
-    c.text(tr("Countdown", "Đếm ngược"), x + 30.0, ry + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::COUNT, v.pins[wd::COUNT], x + hw - 7.0, ry + 15.0, a, hits);
-    let (name, date, left) = &v.count;
-    edit_text(c, cx, 1, name, tr("Name it", "Đặt tên"), (x + 12.0, ry + 40.0, hw - 24.0), 13.0, 0.95, a, hits);
-    let big = wd::days_text(*left, false);
-    let big_px = if c.text_width(&big, 22.0) > hw - 24.0 { 16.0 } else { 22.0 };
-    c.text(&big, x + 12.0, ry + 62.0, big_px, 0.0, 0.5, if *left >= 0 { WHITE } else { [170, 170, 170] }, a);
-    edit_text(c, cx, 2, date, "dd/mm/yyyy", (x + 12.0, ry + 85.0, hw - 24.0), 11.0, 0.55, a, hits);
-
-    let cx0 = x + hw + gap;
-    plate(c, cx0, ry, hw, rh);
-    let col = COLORS[wd::CLOCK];
-    ic(c, wd::IC_GLOBE, "@", cx0 + 17.0, ry + 15.0, 12.0, col, a);
-    c.text(tr("World clock", "Giờ thế giới"), cx0 + 30.0, ry + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::CLOCK, v.pins[wd::CLOCK], cx0 + hw - 7.0, ry + 15.0, a, hits);
-    let mut menu = None;
-    let names: Vec<&str> = (0..wd::CITIES.len()).map(wd::city_name).collect();
-    for (i, (city, t)) in v.cities.iter().enumerate() {
-        let my = ry + 38.0 + i as f32 * 22.0;
-        let id = 40 + i as u8;
-        let hit = Hit::Set(Setting::Menu(id));
-        let open = cx.menu == Some(id);
-        let hov = if open { 1.0 } else { cx.hv(hit) };
-        if hov > 0.0 {
-            c.rrect(cx0 + 6.0, my - 11.0, hw - 12.0, 22.0, 7.0, WHITE, a * 0.07 * hov);
-        }
-        let label = c.fit(wd::city_name(*city), 11.5, hw - 80.0);
-        c.text(&label, cx0 + 12.0, my, 11.5, 0.0, 0.5, WHITE, a * 0.75);
-        if let Some((h, m, d)) = t {
-            c.text(&format!("{h:02}:{m:02}"), cx0 + hw - 12.0, my, 13.5, 1.0, 0.5, WHITE, a);
-            if *d != 0 {
-                let tag = if *d > 0 { "+1" } else { "-1" };
-                let tw = c.text_width(&format!("{h:02}:{m:02}"), 13.5);
-                c.text(tag, cx0 + hw - 14.0 - tw - 3.0, my - 4.0, 8.5, 1.0, 0.5, col, a * 0.9);
-            }
-        }
-        hits.add(cx0 + 6.0, my - 11.0, hw - 12.0, 22.0, hit);
-        if open {
-            let items: Vec<(String, Setting, bool)> = names.iter().enumerate().map(|(k, n)| (n.to_string(), Setting::WCity(i, k), true)).collect();
-            menu = Some(Menu { right: cx0 + hw - 6.0, top: my + 13.0, row_top: my - 13.0, items, chosen: Setting::WCity(i, *city) });
-        }
-    }
-
-    // ---- the note, and the Bluetooth devices' batteries beside it
-    let ny = ry + rh + gap;
-    let nh = 58.0;
-    let nw = ((w - gap) * 0.56).round();
-    plate(c, x, ny, nw, nh);
-    let col = COLORS[wd::NOTE];
-    ic(c, wd::IC_NOTE, "N", x + 17.0, ny + 15.0, 12.0, col, a);
-    c.text(tr("Note", "Ghi chú"), x + 30.0, ny + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::NOTE, v.pins[wd::NOTE], x + nw - 7.0, ny + 15.0, a, hits);
-    edit_text(c, cx, 0, &v.note, tr("Click to write a note", "Bấm để ghi điều cần nhớ"), (x + 12.0, ny + 39.0, nw - 24.0), 13.0, 0.9, a, hits);
-
-    let (dx, dw) = (x + nw + gap, w - nw - gap);
-    plate(c, dx, ny, dw, nh);
-    let col = COLORS[wd::BT];
-    ic(c, wd::IC_BT, "B", dx + 17.0, ny + 15.0, 12.0, col, a);
-    c.text(tr("Devices", "Thiết bị"), dx + 30.0, ny + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::BT, v.pins[wd::BT], dx + dw - 7.0, ny + 15.0, a, hits);
-    if v.devices.is_empty() {
-        let t = c.fit(tr("No Bluetooth battery", "Chưa có pin Bluetooth"), 11.0, dw - 24.0);
-        c.text(&t, dx + 12.0, ny + 39.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
-    }
-    for (i, (name, level)) in v.devices.iter().take(2).enumerate() {
-        let my = ny + 33.0 + i as f32 * 17.0;
-        ic(c, wd::device_icon(name), "B", dx + 19.0, my, 12.0, WHITE, a * 0.9);
-        let pct = format!("{level}%");
-        let pw = c.text_width(&pct, 12.0);
-        let n = c.fit(name, 11.0, dw - 44.0 - pw - 8.0);
-        c.text(&n, dx + 32.0, my, 11.0, 0.0, 0.5, WHITE, a * 0.7);
-        c.text(&pct, dx + dw - 12.0, my, 12.0, 1.0, 0.5, if *level <= 20 { RED } else { WHITE }, a);
-    }
-
-    if let Some(m) = menu {
-        draw_menu(c, cx, &m, (y - 40.0, y + 340.0), a, hits);
-    }
-}
-
-/// How many pages the Widget tab has.
-pub const WIDGET_PAGES: usize = 2;
-
-/// A widget card's head: icon and name in its color (pin chip drawn by the caller).
-fn widget_head(c: &mut Canvas, icon: char, name: &str, col: Rgb, (x, y): (f32, f32), a: f32) {
-    ic(c, icon, "*", x + 17.0, y + 15.0, 12.0, col, a);
-    c.text(name, x + 30.0, y + 15.0, 11.0, 0.0, 0.5, col, a);
-}
-
-/// A thin bar of `n` segments, lit up to `k` (0..1).
-fn seg_bar(c: &mut Canvas, (x, y, w): (f32, f32, f32), k: f32, n: usize, col: Rgb, a: f32) {
-    let sw = w / n as f32;
-    let lit = (k.clamp(0.0, 1.0) * n as f32).round() as usize;
-    for i in 0..n {
-        let on = i < lit;
-        let al = if on { 0.45 + 0.55 * (i + 1) as f32 / lit.max(1) as f32 } else { 0.12 };
-        c.rrect(x + i as f32 * sw + 0.8, y, sw - 1.6, 5.0, 2.5, if on { col } else { WHITE }, a * al);
-    }
-}
-
-/// A round button with an icon.
-fn round_btn(c: &mut Canvas, cx: &Ctx, (bx, by, r): (f32, f32, f32), icon: char, fb: &str, fill: Rgb, fill_a: f32, hit: Hit, a: f32, hits: &mut Hits) {
-    c.circle(bx, by, r, fill, a * (fill_a + 0.1 * cx.hv(hit)));
-    ic(c, icon, fb, bx, by, r * 0.85, WHITE, a);
-    hits.add(bx - r - 3.0, by - r - 3.0, 2.0 * r + 6.0, 2.0 * r + 6.0, hit);
-}
-
-/// Page 2: stopwatch, water, drives, battery and uptime, day / year progress, local address.
-fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
-    use crate::widgets::{self as wd, COLORS};
-    let gap = 8.0;
-    let (cw, ch) = ((w - gap) / 2.0, 86.0);
-    let cell = |col: usize, row: usize| (x + col as f32 * (cw + gap), y + row as f32 * (ch + gap));
-    let plate = |c: &mut Canvas, (px, py): (f32, f32)| c.rrect(px, py, cw, ch, 14.0, WHITE, a * 0.06);
-
-    // the stopwatch: the time, start / pause and reset
-    let p = cell(0, 0);
-    plate(c, p);
-    let col = COLORS[wd::WATCH];
-    widget_head(c, wd::IC_WATCH, tr("Stopwatch", "Bấm giờ"), col, p, a);
-    pin_chip(c, cx, wd::WATCH, v.pins[wd::WATCH], p.0 + cw - 7.0, p.1 + 15.0, a, hits);
-    let (d, running) = v.watch;
-    c.text(&wd::watch_text(d), p.0 + 12.0, p.1 + 52.0, 22.0, 0.0, 0.5, if running || d.is_zero() { WHITE } else { [190, 190, 190] }, a);
-    let by = p.1 + ch - 20.0;
-    round_btn(c, cx, (p.0 + cw - 22.0, by, 12.0), if running { '\u{E769}' } else { '\u{E768}' }, if running { "||" } else { ">" }, col, 0.35, Hit::WWatch(false), a, hits);
-    if !d.is_zero() {
-        round_btn(c, cx, (p.0 + cw - 52.0, by, 12.0), '\u{E72C}', "0", WHITE, 0.10, Hit::WWatch(true), a, hits);
-    }
-
-    // water: glasses today, a drop per glass, - and +
-    let p = cell(1, 0);
-    plate(c, p);
-    let col = COLORS[wd::WATER];
-    widget_head(c, wd::IC_WATER, tr("Water", "Uống nước"), col, p, a);
-    pin_chip(c, cx, wd::WATER, v.pins[wd::WATER], p.0 + cw - 7.0, p.1 + 15.0, a, hits);
-    let goal = wd::WATER_GOAL;
-    c.text(&format!("{}/{goal}", v.water), p.0 + 12.0, p.1 + 44.0, 20.0, 0.0, 0.5, if v.water >= goal { GREEN } else { WHITE }, a);
-    c.text(tr("glasses", "cốc"), p.0 + 14.0 + c.text_width(&format!("{}/{goal}", v.water), 20.0), p.1 + 47.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
-    for i in 0..goal {
-        let on = i < v.water;
-        c.circle(p.0 + 16.0 + i as f32 * 10.0, p.1 + ch - 16.0, 3.4, if on { col } else { WHITE }, a * if on { 1.0 } else { 0.14 });
-    }
-    round_btn(c, cx, (p.0 + cw - 20.0, p.1 + 46.0, 11.0), '\u{E710}', "+", col, 0.35, Hit::WWater(true), a, hits);
-    if v.water > 0 {
-        round_btn(c, cx, (p.0 + cw - 48.0, p.1 + 46.0, 11.0), '\u{E738}', "-", WHITE, 0.10, Hit::WWater(false), a, hits);
-    }
-
-    // the drives: free space on each fixed disk
-    let p = cell(0, 1);
-    plate(c, p);
-    let col = [150, 160, 255];
-    widget_head(c, wd::IC_DISK, tr("Drives", "Ổ đĩa"), col, p, a);
-    for (i, (letter, free, total)) in v.drives.iter().take(2).enumerate() {
-        let ry = p.1 + 38.0 + i as f32 * 25.0;
-        c.text(&format!("{letter}:"), p.0 + 12.0, ry, 11.5, 0.0, 0.5, WHITE, a * 0.85);
-        let t = format!("{} {}", size_text(*free), tr("free", "trống"));
-        c.text(&t, p.0 + cw - 12.0, ry, 10.5, 1.0, 0.5, WHITE, a * 0.55);
-        let used = 1.0 - *free as f32 / *total as f32;
-        seg_bar(c, (p.0 + 12.0, ry + 8.0, cw - 24.0), used, 10, if used > 0.9 { RED } else { col }, a);
-    }
-
-    // the battery (laptops) and how long Windows has been on
-    let p = cell(1, 1);
-    plate(c, p);
-    let col = GREEN;
-    widget_head(c, wd::IC_POWER, tr("Power", "Nguồn"), col, p, a);
-    let bat = match &cx.info.battery {
-        Some(b) => format!("{}% · {}", b.percent, if b.charging { tr("charging", "đang sạc") } else { tr("on battery", "dùng pin") }),
-        None => tr("Plugged in", "Cắm điện").to_string(),
-    };
-    c.text(&c.fit(&bat, 14.0, cw - 24.0), p.0 + 12.0, p.1 + 42.0, 14.0, 0.0, 0.5, WHITE, a);
-    c.text(tr("On for", "Đã bật"), p.0 + 12.0, p.1 + 62.0, 10.5, 0.0, 0.5, WHITE, a * 0.5);
-    c.text(&wd::span_text(v.uptime), p.0 + 12.0, p.1 + 75.0, 11.5, 0.0, 0.5, WHITE, a * 0.85);
-
-    // how far through the day and the year
-    let p = cell(0, 2);
-    plate(c, p);
-    let col = [255, 150, 90];
-    widget_head(c, wd::IC_PROGRESS, tr("Progress", "Tiến độ"), col, p, a);
-    let year = cx.info.ymd.0;
-    for (i, (name, k)) in [(tr("Today", "Hôm nay").to_string(), v.progress.0), (format!("{} {year}", tr("Year", "Năm")), v.progress.1)].iter().enumerate() {
-        let ry = p.1 + 38.0 + i as f32 * 25.0;
-        c.text(name, p.0 + 12.0, ry, 11.0, 0.0, 0.5, WHITE, a * 0.75);
-        c.text(&format!("{:.0}%", k * 100.0), p.0 + cw - 12.0, ry, 11.0, 1.0, 0.5, WHITE, a * 0.9);
-        seg_bar(c, (p.0 + 12.0, ry + 8.0, cw - 24.0), *k, 12, col, a);
-    }
-
-    // this computer's address on the local network: a click copies it
-    let p = cell(1, 2);
-    plate(c, p);
-    let col = [120, 200, 255];
-    widget_head(c, wd::IC_IP, tr("Local address", "Địa chỉ IP"), col, p, a);
-    let hov = cx.hv(Hit::WCopyIp);
-    if hov > 0.0 {
-        c.rrect(p.0, p.1, cw, ch, 14.0, WHITE, a * 0.05 * hov);
-    }
-    let ip = v.ip.clone().unwrap_or_else(|| tr("Offline", "Không có mạng").to_string());
-    let px = if c.text_width(&ip, 17.0) > cw - 24.0 { 13.0 } else { 17.0 };
-    c.text(&ip, p.0 + 12.0, p.1 + 47.0, px, 0.0, 0.5, WHITE, a);
-    if v.ip.is_some() {
-        c.text(tr("Click to copy", "Bấm để copy"), p.0 + 12.0, p.1 + 70.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
-        hits.add(p.0, p.1, cw, ch, Hit::WCopyIp);
-    }
-}

@@ -87,7 +87,9 @@ pub fn spawn() {
                     crate::events::log(&format!("spectrum [{bars}] top {:.0} dB", a.top));
                 }
             }
-            std::thread::sleep(Duration::from_millis(16));
+            crate::events::thread_cpu("spectrum");
+            // the wave draws at 30 fps: a new look every ~33 ms is all it can show
+            std::thread::sleep(Duration::from_millis(33));
         }
     });
 }
@@ -111,11 +113,12 @@ impl Analyzer {
         self.n = self.n.wrapping_add(1);
         let db = levels(s);
         let loudest = db.iter().cloned().fold(f32::MIN, f32::max);
-        // the reference follows the music up at once and drifts down ~3 dB a second
-        self.top = if loudest > self.top { loudest } else { (self.top - 0.05).max(-60.0) };
+        // the reference follows the music up at once and drifts down ~3 dB a second (30 looks a second)
+        self.top = if loudest > self.top { loudest } else { (self.top - 0.1).max(-60.0) };
         for (o, d) in self.out.iter_mut().zip(db) {
             let v = if self.top <= -59.0 { 0.0 } else { ((d - (self.top - RANGE)) / RANGE).clamp(0.0, 1.0) };
-            let k = if v > *o { 0.6 } else { 0.12 };
+            // per ~33 ms look: the same speed as 0.6 / 0.12 at 60 looks a second
+            let k = if v > *o { 0.84 } else { 0.2256 };
             *o += (v - *o) * k;
         }
         self.out
@@ -126,9 +129,8 @@ impl Analyzer {
 fn levels(s: &[f32; N]) -> [f32; BANDS] {
     let mut re = [0.0f32; N];
     let mut im = [0.0f32; N];
-    for (i, (r, x)) in re.iter_mut().zip(s).enumerate() {
-        let w = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos(); // Hann
-        *r = x * w;
+    for ((r, x), w) in re.iter_mut().zip(s).zip(tables().0.iter()) {
+        *r = x * w; // Hann
     }
     fft(&mut re, &mut im);
     let bin = RATE / N as f32;
@@ -150,6 +152,21 @@ fn levels(s: &[f32; N]) -> [f32; BANDS] {
     out
 }
 
+/// The Hann window and the FFT's twiddles (cos, sin of -2πk/N), worked out once (~6 KB) instead of
+/// ~11k sin/cos every look.
+fn tables() -> &'static ([f32; N], [(f32, f32); N / 2]) {
+    static T: std::sync::OnceLock<([f32; N], [(f32, f32); N / 2])> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let pi = std::f32::consts::PI;
+        let hann = std::array::from_fn(|i| 0.5 - 0.5 * (2.0 * pi * i as f32 / N as f32).cos());
+        let tw = std::array::from_fn(|k| {
+            let ang = -2.0 * pi * k as f32 / N as f32;
+            (ang.cos(), ang.sin())
+        });
+        (hann, tw)
+    })
+}
+
 /// In-place radix-2 FFT (N a power of two).
 fn fft(re: &mut [f32; N], im: &mut [f32; N]) {
     let mut j = 0;
@@ -167,10 +184,11 @@ fn fft(re: &mut [f32; N], im: &mut [f32; N]) {
     }
     let mut len = 2;
     while len <= N {
-        let ang = -2.0 * std::f32::consts::PI / len as f32;
+        let tw = &tables().1;
+        let step = N / len; // the twiddle for k at this size is the table's k * step
         for start in (0..N).step_by(len) {
             for k in 0..len / 2 {
-                let (wr, wi) = ((ang * k as f32).cos(), (ang * k as f32).sin());
+                let (wr, wi) = tw[k * step];
                 let (a, b) = (start + k, start + k + len / 2);
                 let (xr, xi) = (re[b] * wr - im[b] * wi, re[b] * wi + im[b] * wr);
                 re[b] = re[a] - xr;

@@ -36,7 +36,14 @@ object Discover {
             if (checkSaved && ping(Pairing.host(lan), key, 1500)) return lan
             udp(ctx).firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(lan, it) }
         }
-        Pairing.relay(saved)?.let { if (reachable(it, 8000)) return it }
+        // the relay: a computer on a weak network may answer slowly, or be reconnecting its line
+        // to the relay (it notices a dead one within ~25 s), so wait longer and try again
+        Pairing.relay(saved)?.let { base ->
+            repeat(4) { i ->
+                if (reachable(base, 15000)) return base
+                if (i < 3) Thread.sleep(3000)
+            }
+        }
         if (lan == null) return null
         return scan(ctx, key)?.let { Pairing.at(lan, it) }
     }

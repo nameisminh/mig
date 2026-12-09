@@ -116,6 +116,7 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
             md.cover = cover_for(m, &format!("{}|{}", md.title, md.artist), &mut cover_cache);
         }
         *shared.lock().unwrap() = info;
+        crate::events::thread_cpu("sys");
 
         // wait up to 500ms, but wake early for a command
         if let Ok(cmd) = rx.recv_timeout(Duration::from_millis(500)) {

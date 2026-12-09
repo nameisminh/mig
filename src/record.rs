@@ -37,8 +37,8 @@ use crate::reg;
 
 /// Frame rate choices.
 pub const FPS: [u32; 4] = [15, 24, 30, 60];
-const RATE: u32 = 48_000; // audio: 48 kHz, stereo, 16-bit
-const HNS: i64 = 10_000_000; // Media Foundation time unit: 100 ns
+pub(crate) const RATE: u32 = 48_000; // audio: 48 kHz, stereo, 16-bit
+pub(crate) const HNS: i64 = 10_000_000; // Media Foundation time unit: 100 ns
 
 /// What to record, as set on the settings page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,7 +154,7 @@ pub fn open_folder() {
     }
 }
 
-fn e2s(e: windows::core::Error) -> String {
+pub(crate) fn e2s(e: windows::core::Error) -> String {
     e.to_string()
 }
 
@@ -243,7 +243,7 @@ unsafe fn video_type(sub: &windows::core::GUID, w: u32, h: u32, fps: u32) -> win
     }
 }
 
-unsafe fn audio_type(sub: &windows::core::GUID) -> windows::core::Result<IMFMediaType> {
+pub(crate) unsafe fn audio_type(sub: &windows::core::GUID) -> windows::core::Result<IMFMediaType> {
     unsafe {
         let t = media_type(&MFMediaType_Audio, sub)?;
         t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
@@ -254,7 +254,7 @@ unsafe fn audio_type(sub: &windows::core::GUID) -> windows::core::Result<IMFMedi
 }
 
 /// A sample holding `bytes`, at `time` for `dur` (100 ns units).
-unsafe fn sample(bytes: &[u8], time: i64, dur: i64) -> windows::core::Result<IMFSample> {
+pub(crate) unsafe fn sample(bytes: &[u8], time: i64, dur: i64) -> windows::core::Result<IMFSample> {
     unsafe {
         let b = MFCreateMemoryBuffer(bytes.len() as u32)?;
         let mut p = std::ptr::null_mut();

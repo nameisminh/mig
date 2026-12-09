@@ -26,7 +26,23 @@ pub const BT: usize = 7;
 /// the stopwatch, and the glasses of water today (page 2)
 pub const WATCH: usize = 8;
 pub const WATER: usize = 9;
-pub const ITEMS: usize = 10;
+/// page 3: Claude Code's tokens, Codex's limits, the ping (ai.rs)
+pub const CLAUDE: usize = 10;
+pub const CODEX: usize = 11;
+pub const PING: usize = 12;
+/// page 4 (Today): the week, the moon's phase, the computer's battery
+pub const WEEK: usize = 13;
+pub const MOON: usize = 14;
+pub const BATTERY: usize = 15;
+pub const ITEMS: usize = 16;
+
+/// Cards that only show in the tab (they can't be pinned), numbered after the items.
+pub const DRIVES: usize = 16;
+pub const POWER: usize = 17;
+pub const PROGRESS: usize = 18;
+pub const IP: usize = 19;
+pub const LUNAR: usize = 20;
+pub const CARDS: usize = 21;
 
 /// How an item shows on the closed island: not at all, a small icon, or a number.
 pub const OFF: u8 = 0;
@@ -45,6 +61,12 @@ pub const COLORS: [Rgb; ITEMS] = [
     [110, 160, 255], // Bluetooth devices
     [255, 200, 80],  // stopwatch
     [80, 190, 255],  // water
+    [230, 140, 100], // Claude Code
+    [120, 220, 200], // Codex
+    [130, 230, 120], // ping
+    [255, 120, 160], // week
+    [255, 226, 150], // moon
+    [110, 220, 120], // battery
 ];
 
 /// How many past CPU readings the tab draws as a line.
@@ -462,8 +484,143 @@ pub fn watch_text(d: Duration) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
 }
 
-/// How many glasses of water a day aims for.
-pub const WATER_GOAL: u8 = 8;
+/// How many glasses of water a day aims for: the choices, and the one picked (8 at first).
+pub const WATER_GOALS: [u8; 6] = [4, 6, 8, 10, 12, 15];
+pub fn water_goal() -> u8 {
+    reg::get_string("WaterGoal").and_then(|s| s.parse().ok()).filter(|n| WATER_GOALS.contains(n)).unwrap_or(8)
+}
+
+// ---------------------------------------------------------------- the tab's own settings
+
+/// Page 2's tools, in the order they fill its grid.
+pub const TOOL_CARDS: [usize; 6] = [WATCH, WATER, DRIVES, POWER, PROGRESS, IP];
+/// The pages, in order, and the cards on each.
+pub const PAGE_NAMES: [(&str, &str); 4] = [("Computer & time", "Máy tính & thời gian"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Today", "Hôm nay")];
+pub const PAGES: [&[usize]; 4] = [&[CPU, RAM, GPU, NET, COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR], &[WEEK, MOON, BATTERY]];
+
+/// A card's name, icon and color (the settings window's gallery).
+pub fn card_name(id: usize) -> &'static str {
+    const N: [(&str, &str); CARDS] = [
+        ("CPU", "CPU"),
+        ("RAM", "RAM"),
+        ("GPU", "GPU"),
+        ("Network", "Mạng"),
+        ("Countdown", "Đếm ngược"),
+        ("World clock", "Giờ thế giới"),
+        ("Note", "Ghi chú"),
+        ("Devices", "Thiết bị"),
+        ("Stopwatch", "Bấm giờ"),
+        ("Water", "Uống nước"),
+        ("Claude Code", "Claude Code"),
+        ("Codex", "Codex"),
+        ("Ping", "Ping"),
+        ("This week", "Tuần này"),
+        ("Moon", "Mặt trăng"),
+        ("Battery", "Pin"),
+        ("Drives", "Ổ đĩa"),
+        ("Power", "Nguồn"),
+        ("Progress", "Tiến độ"),
+        ("Local address", "Địa chỉ IP"),
+        ("Lunar calendar", "Âm lịch"),
+    ];
+    let (en, vi) = N[id.min(CARDS - 1)];
+    tr(en, vi)
+}
+pub fn card_icon(id: usize) -> char {
+    const I: [char; CARDS] = [IC_CPU, IC_RAM, IC_GPU, IC_NET, IC_CAL, IC_GLOBE, IC_NOTE, IC_BT, IC_WATCH, IC_WATER, IC_AI, IC_CODE, IC_PING, IC_WEEK, IC_MOON, IC_BATT, IC_DISK, IC_POWER, IC_PROGRESS, IC_IP, IC_MOON];
+    I[id.min(CARDS - 1)]
+}
+pub fn card_color(id: usize) -> Rgb {
+    match id {
+        i if i < ITEMS => COLORS[i],
+        DRIVES => [150, 170, 255],
+        POWER => [255, 170, 90],
+        PROGRESS => [120, 220, 170],
+        IP => [140, 200, 255],
+        _ => [255, 205, 110],
+    }
+}
+
+/// A saved bit set, read once and kept (it is asked every frame).
+struct Bits {
+    key: &'static str,
+    v: AtomicU64,
+}
+const UNREAD: u64 = u64::MAX;
+impl Bits {
+    const fn new(key: &'static str) -> Self {
+        Self { key, v: AtomicU64::new(UNREAD) }
+    }
+    fn get(&self, first: impl FnOnce() -> u32) -> u32 {
+        let v = self.v.load(Ordering::Relaxed);
+        if v != UNREAD {
+            return v as u32;
+        }
+        let v = reg::get_string(self.key).and_then(|s| s.parse().ok()).unwrap_or_else(first);
+        self.v.store(v as u64, Ordering::Relaxed);
+        v
+    }
+    fn flip(&self, bit: usize, first: impl FnOnce() -> u32) {
+        let v = self.get(first) ^ (1 << bit);
+        self.v.store(v as u64, Ordering::Relaxed);
+        reg::set_string(self.key, &v.to_string());
+    }
+}
+static HIDDEN: Bits = Bits::new("WidgetHidden");
+static LEFT: Bits = Bits::new("WidgetLeft");
+
+/// The cards hidden from the tab (bit per card). The first time, from the older page and tool
+/// switches.
+pub fn hidden() -> u32 {
+    HIDDEN.get(|| {
+        let old = |k: &str| reg::get_string(k).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        let (pages, tools) = (old("WidgetPagesOff"), old("WidgetToolsOff"));
+        let mut h = 0;
+        for (p, cards) in PAGES.iter().enumerate().take(3) {
+            if pages & (1 << p) != 0 {
+                cards.iter().for_each(|c| h |= 1 << c);
+            }
+        }
+        for (t, c) in TOOL_CARDS.iter().enumerate() {
+            if tools & (1 << t) != 0 {
+                h |= 1 << c;
+            }
+        }
+        h
+    })
+}
+pub fn shown(card: usize) -> bool {
+    hidden() & (1 << card) == 0
+}
+pub fn toggle_shown(card: usize) {
+    HIDDEN.flip(card, hidden);
+}
+/// Pinned items on the left of the island (bit per item); the rest sit on the right.
+pub fn left() -> u32 {
+    LEFT.get(|| 0)
+}
+pub fn set_left(item: usize, on_left: bool) {
+    if (left() & (1 << item) != 0) != on_left {
+        LEFT.flip(item, left);
+    }
+}
+/// The pages with a card that shows, in order (the first page when none has).
+pub fn pages_on() -> Vec<u8> {
+    let on: Vec<u8> = (0..PAGES.len() as u8).filter(|p| PAGES[*p as usize].iter().any(|c| shown(*c))).collect();
+    if on.is_empty() { vec![0] } else { on }
+}
+/// The next page that is on, going forward or back from `page` (or `page` itself).
+pub fn next_page(page: u8, forward: bool) -> u8 {
+    let on = pages_on();
+    let Some(i) = on.iter().position(|p| *p == page) else { return shown_page(page) };
+    let j = if forward { i + 1 } else { i.wrapping_sub(1) };
+    on.get(j).copied().unwrap_or(page)
+}
+/// `page` if it is on, else the first page that is.
+pub fn shown_page(page: u8) -> u8 {
+    let on = pages_on();
+    if on.contains(&page) { page } else { on.first().copied().unwrap_or(0) }
+}
 
 /// Glasses of water today (saved as "2026-12-08:3"; a new day starts at 0).
 pub fn water(today: (u16, u16, u16)) -> u8 {
@@ -570,6 +727,8 @@ pub enum Pin {
     /// like the taskbar's corner: a thin white icon and a value beside it ("🎧 30%");
     /// the value turns `Rgb` (e.g. red for a weak battery)
     Text(char, String, Rgb),
+    /// the moon at this point of its month (0 new, 0.5 full)
+    Moon(f32),
 }
 
 /// Bytes a second as a short speed: "820K", "1.4M".
@@ -598,6 +757,69 @@ pub const IC_DISK: char = '\u{EDA2}';
 pub const IC_POWER: char = '\u{E83F}';
 pub const IC_IP: char = '\u{E839}';
 pub const IC_PROGRESS: char = '\u{E9D2}';
+pub const IC_AI: char = '\u{E99A}';
+pub const IC_CODE: char = '\u{E943}';
+pub const IC_PING: char = '\u{E701}';
+pub const IC_MOON: char = '\u{E708}';
+pub const IC_WEEK: char = '\u{E8BF}';
+pub const IC_BATT: char = '\u{EBA7}';
+
+/// A battery glyph for the level (Segoe's ten steps), the charging one while plugged in.
+pub fn battery_icon(p: u8, charging: bool) -> char {
+    char::from_u32(if charging { 0xEBAB } else { 0xEBA0 } + (p.min(100) as u32 + 5) / 10).unwrap_or(IC_BATT)
+}
+
+// ---------------------------------------------------------------- the week and the moon
+
+/// The ISO week number of a day (weeks start on Monday; week 1 holds the year's first Thursday).
+pub fn iso_week((y, m, d): (u16, u16, u16)) -> u32 {
+    let day = days_from_civil(y as i32, m as u32, d as u32);
+    let monday0 = (day + 3).rem_euclid(7); // 1970-01-01 was a Thursday
+    let thursday = day - monday0 + 3;
+    let jan1 = |y: i32| days_from_civil(y, 1, 1);
+    let yt = if thursday < jan1(y as i32) {
+        y as i32 - 1
+    } else if thursday >= jan1(y as i32 + 1) {
+        y as i32 + 1
+    } else {
+        y as i32
+    };
+    ((thursday - jan1(yt)) / 7 + 1) as u32
+}
+
+/// The moon on a day: how far through its month it is (0 new, 0.5 full) and how much of it is
+/// lit (0..1). From the mean synodic month and the new moon of 2000-01-06 18:14 UTC: within a
+/// day or so, plenty for a picture.
+pub fn moon((y, m, d): (u16, u16, u16), hour: f32) -> (f32, f32) {
+    const MONTH: f64 = 29.530_588_853;
+    let days = (days_from_civil(y as i32, m as u32, d as u32) - days_from_civil(2000, 1, 6)) as f64 + (hour as f64 - 18.23) / 24.0;
+    let p = (days.rem_euclid(MONTH) / MONTH) as f32;
+    (p, (1.0 - (p * std::f32::consts::TAU).cos()) / 2.0)
+}
+
+/// The phase's name.
+pub fn moon_name(p: f32) -> &'static str {
+    const N: [(&str, &str); 8] = [
+        ("New moon", "Trăng non"),
+        ("Waxing crescent", "Trăng lưỡi liềm đầu"),
+        ("First quarter", "Bán nguyệt đầu"),
+        ("Waxing gibbous", "Trăng khuyết đầu"),
+        ("Full moon", "Trăng tròn"),
+        ("Waning gibbous", "Trăng khuyết cuối"),
+        ("Last quarter", "Bán nguyệt cuối"),
+        ("Waning crescent", "Trăng lưỡi liềm cuối"),
+    ];
+    let (en, vi) = N[((p * 8.0 + 0.5) as usize) % 8];
+    tr(en, vi)
+}
+
+/// "We 9/12" / "T4 9/12": the weekday and the date.
+pub fn day_short((_, m, d, wd): (u16, u16, u16, u16)) -> String {
+    const VI: [&str; 7] = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+    const EN: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+    let w = wd as usize % 7;
+    format!("{} {d}/{m}", tr(EN[w], VI[w]))
+}
 
 /// The icon for a Bluetooth device, guessed from its name: headphones, a mouse, a keyboard, a
 /// game controller, or the Bluetooth mark.
@@ -622,17 +844,32 @@ fn level_col(p: u8) -> Rgb {
     if p <= 20 { [255, 90, 80] } else { WHITE }
 }
 
+/// A ping's color: green when quick, amber when slow, red when laggy.
+pub fn ping_col(ms: u32) -> Rgb {
+    match ms {
+        0..=60 => [130, 230, 120],
+        61..=120 => [255, 200, 80],
+        _ => [255, 90, 80],
+    }
+}
+
 /// A pinned item: how it looks, and what it says in full when the cursor rests on it.
 pub type Pinned = (Pin, String);
 
 /// What the closed island shows for the pinned items, left to right.
-pub fn pins(p: &[u8; ITEMS], today: (u16, u16, u16), cities: &[usize; CLOCKS], note: &str) -> Vec<Pinned> {
+/// The left ones come first; the count of them is returned with the list.
+pub fn pins(p: &[u8; ITEMS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(u8, bool)>, cities: &[usize; CLOCKS], note: &str) -> (Vec<Pinned>, usize) {
+    let today = (ymd.0, ymd.1, ymd.2);
     let s = stats();
-    let mut out = Vec::new();
+    let ai = crate::ai::usage();
+    let lefts = left();
+    let mut sides: Vec<(bool, Pinned)> = Vec::new();
     for (i, mode) in p.iter().enumerate() {
         if *mode == OFF {
             continue;
         }
+        let on_left = lefts & (1 << i) != 0;
+        let mut out = Vec::new();
         let col = COLORS[i];
         let num = *mode == NUMBER;
         let pct = |v: f32| format!("{:.0}%", v * 100.0);
@@ -693,8 +930,63 @@ pub fn pins(p: &[u8; ITEMS], today: (u16, u16, u16), cities: &[usize; CLOCKS], n
                     continue;
                 }
                 let n = water(today);
-                let tip = format!("{} · {n}/{WATER_GOAL} {}", tr("Water", "Uống nước"), tr("glasses", "cốc"));
-                (if num { Pin::Text(IC_WATER, format!("{n}/{WATER_GOAL}"), if n >= WATER_GOAL { [80, 215, 140] } else { WHITE }) } else { Pin::Gauge(col, n as f32 / WATER_GOAL as f32) }, tip)
+                let goal = water_goal();
+                let tip = format!("{} · {n}/{goal} {}", tr("Water", "Uống nước"), tr("glasses", "cốc"));
+                (if num { Pin::Text(IC_WATER, format!("{n}/{goal}"), if n >= goal { [80, 215, 140] } else { WHITE }) } else { Pin::Gauge(col, n as f32 / goal as f32) }, tip)
+            }
+            CLAUDE => {
+                let Some(c) = ai.as_ref().map(|u| &u.claude).filter(|c| c.found) else { continue };
+                let off = crate::ai::local_offset();
+                let tip = match c.block_end {
+                    Some(end) => format!(
+                        "Claude Code · {} {} · {} {}",
+                        crate::ai::tokens_text(c.block),
+                        tr("tokens in this 5 h", "token trong 5 giờ này"),
+                        tr("resets", "đặt lại lúc"),
+                        crate::ai::clock_text(end, off)
+                    ),
+                    None => format!("Claude Code · {} {}", crate::ai::tokens_text(c.today), tr("tokens today", "token hôm nay")),
+                };
+                let v = crate::ai::tokens_text(if c.block_end.is_some() { c.block } else { c.today });
+                (if num { Pin::Text(IC_AI, v, WHITE) } else { Pin::Glyph(IC_AI, if c.block_end.is_some() { col } else { [150, 150, 150] }) }, tip)
+            }
+            CODEX => {
+                let Some(x) = ai.as_ref().map(|u| &u.codex).filter(|x| x.five.is_some() || x.week.is_some()) else { continue };
+                let five = x.five.map_or(0.0, |w| w.used);
+                let week = x.week.map_or(0.0, |w| w.used);
+                let tip = format!("Codex · {} {five:.0}% · {} {week:.0}%", tr("5 h", "5 giờ"), tr("week", "tuần"));
+                let c = if five >= 90.0 { [255, 90, 80] } else { WHITE };
+                (if num { Pin::Text(IC_CODE, format!("{five:.0}%"), c) } else { Pin::Gauge(col, five / 100.0) }, tip)
+            }
+            WEEK => {
+                if today.0 == 0 {
+                    continue;
+                }
+                let tip = format!("{} {} · {}", tr("Week", "Tuần"), iso_week(today), day_short(ymd));
+                (if num { Pin::Text(IC_WEEK, day_short(ymd), WHITE) } else { Pin::Glyph(IC_WEEK, col) }, tip)
+            }
+            MOON => {
+                if today.0 == 0 {
+                    continue;
+                }
+                let (ph, lit) = moon(today, hour);
+                let tip = format!("{} · {} {:.0}%", moon_name(ph), tr("lit", "sáng"), lit * 100.0);
+                (if num { Pin::Text(IC_MOON, format!("{:.0}%", lit * 100.0), WHITE) } else { Pin::Moon(ph) }, tip)
+            }
+            BATTERY => {
+                let Some((level, charging)) = bat else { continue };
+                let tip = format!("{} · {level}%{}", tr("Battery", "Pin"), if charging { tr(" · charging", " · đang sạc") } else { "" });
+                let c = if charging { col } else if level <= 20 { [255, 90, 80] } else { WHITE };
+                (if num { Pin::Text(battery_icon(level, charging), format!("{level}%"), level_col(level)) } else { Pin::Gauge(c, level as f32 / 100.0) }, tip)
+            }
+            PING => {
+                let Some(u) = ai.as_ref() else { continue };
+                let (v, c) = match u.ping {
+                    Some(0) => ("<1 ms".to_string(), ping_col(0)),
+                    Some(ms) => (format!("{ms} ms"), ping_col(ms)),
+                    None => (tr("offline", "mất mạng").to_string(), [255, 90, 80]),
+                };
+                (if num { Pin::Text(IC_PING, v.clone(), c) } else { Pin::Glyph(IC_PING, c) }, format!("Ping · {v}"))
             }
             _ => {
                 // every connected Bluetooth device with a battery, like the taskbar's corner
@@ -703,12 +995,16 @@ pub fn pins(p: &[u8; ITEMS], today: (u16, u16, u16), cities: &[usize; CLOCKS], n
                     let pin = if num { Pin::Text(icon, format!("{level}%"), level_col(level)) } else { Pin::Glyph(icon, if level <= 20 { [255, 90, 80] } else { WHITE }) };
                     out.push((pin, format!("{name} · {level}%")));
                 }
+                sides.extend(out.into_iter().map(|p| (on_left, p)));
                 continue;
             }
         };
-        out.push(pin);
+        sides.push((on_left, pin));
     }
-    out
+    let n_left = sides.iter().filter(|s| s.0).count();
+    // the left ones first, each side in item order
+    sides.sort_by_key(|s| !s.0);
+    (sides.into_iter().map(|s| s.1).collect(), n_left)
 }
 
 const GAP: f32 = 10.0;
@@ -730,11 +1026,12 @@ fn one_width(c: &Canvas, p: &Pin) -> f32 {
     }
 }
 
-/// Draw the pinned items from `x` to the right, centered on `cy`; each is a hit (Hit::Pin(i)), so
-/// resting the cursor on one tells what it is (draw_pill).
-pub fn draw_pins(c: &mut Canvas, pins: &[Pinned], mut x: f32, (y, h): (f32, f32), a: f32, hits: &mut crate::panel::Hits) {
+/// Draw the pinned items from `x` to the right, centered on `cy`; each is a hit (Hit::Pin(first
+/// + i)), so resting the cursor on one tells what it is (draw_pill).
+pub fn draw_pins(c: &mut Canvas, pins: &[Pinned], first: usize, mut x: f32, (y, h): (f32, f32), a: f32, hits: &mut crate::panel::Hits) {
     let cy = y + h / 2.0;
     for (i, (p, _)) in pins.iter().enumerate() {
+        let i = first + i;
         let w = one_width(c, p);
         match p {
             Pin::Gauge(col, k) => {
@@ -756,6 +1053,7 @@ pub fn draw_pins(c: &mut Canvas, pins: &[Pinned], mut x: f32, (y, h): (f32, f32)
                 c.line(cx, cy, cx + hm.cos() * 3.4, cy + hm.sin() * 3.4, 1.6, WHITE, a);
                 c.line(cx, cy, cx + mm.cos() * 5.0, cy + mm.sin() * 5.0, 1.2, WHITE, a);
             }
+            Pin::Moon(ph) => draw_moon(c, x + 8.0, cy, 7.0, *ph, a),
             Pin::Text(ch, v, col) => {
                 if !c.icon(*ch, x + 8.0, cy, ICON_PX, WHITE, a * 0.92) {
                     c.circle(x + 8.0, cy, 3.0, WHITE, a * 0.8);
@@ -768,9 +1066,39 @@ pub fn draw_pins(c: &mut Canvas, pins: &[Pinned], mut x: f32, (y, h): (f32, f32)
     }
 }
 
+/// The moon at phase `p` (0 new, 0.5 full): the dark disc, and its lit part (the right side
+/// while it grows, as seen from the north).
+pub fn draw_moon(c: &mut Canvas, cx: f32, cy: f32, r: f32, p: f32, a: f32) {
+    c.circle(cx, cy, r, WHITE, a * 0.14);
+    let side = if p < 0.5 { 1.0 } else { -1.0 };
+    let t = (p * std::f32::consts::TAU).cos();
+    let n = 20;
+    let mut pts = Vec::with_capacity(2 * n + 2);
+    for i in 0..=n {
+        let th = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / n as f32;
+        pts.push((cx + side * r * th.cos(), cy + r * th.sin()));
+    }
+    for i in 0..=n {
+        let th = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * i as f32 / n as f32;
+        pts.push((cx + side * t * r * th.cos(), cy + r * th.sin()));
+    }
+    c.fill(crate::draw::poly_path(&pts), COLORS[MOON], a);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn week_and_moon() {
+        assert_eq!(iso_week((2026, 12, 9)), 50);
+        assert_eq!(iso_week((2027, 1, 1)), 53);
+        assert_eq!(iso_week((2021, 1, 4)), 1);
+        // a full moon: 2026-12-24 (around 01:28 UTC)
+        let (p, lit) = moon((2026, 12, 24), 1.5);
+        assert!((p - 0.5).abs() < 0.04 && lit > 0.98, "{p} {lit}");
+        assert_eq!(battery_icon(100, false), '\u{EBAA}');
+    }
 
     #[test]
     fn dates() {
