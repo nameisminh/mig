@@ -345,7 +345,7 @@ pub enum Setting {
     HoverMode(bool),
     /// recording: pick a region first (false: whole screen)
     RecRegion(bool),
-    /// the timer: minutes of a focus round (index into FOCUS_MIN), of the break after it (BREAK_MIN)
+    /// the timer: minutes of a focus round, of the break after it (0: none)
     TimerFocus(usize),
     /// Widget tab: the world clock's row `0` shows city `1` (index into widgets::CITIES)
     WCity(usize, usize),
@@ -458,10 +458,12 @@ pub struct Ctx<'a> {
     pub settings: (bool, bool, bool),
     /// notifications: 0 shown, 1 without what they say, 2 off; and how many apps are turned off
     pub notif: (usize, usize),
-    /// the timer's lengths: indexes into FOCUS_MIN, BREAK_MIN
+    /// the timer's lengths, minutes: a round, the break (0 none)
     pub timer_len: (usize, usize),
     /// the Widget tab's data (only while it shows)
     pub widgets: Option<WidgetView>,
+    /// the field being typed into (Hit::WEdit id) and what is typed so far
+    pub typing: Option<(u8, String)>,
     /// settings page: size in percent, minimal notch
     pub ui: (u32, bool),
     /// settings page: a newer release of mig, if any
@@ -733,6 +735,53 @@ fn pct(v: f32) -> String {
     format!("{}%", (v * 100.0).round() as u32)
 }
 
+/// Number fields: a click on the value starts typing a number (Hit::WEdit with this id), Enter
+/// keeps it (main.rs widget_save). Below 100 are the Widget tab's text fields.
+pub const N_VOL: u8 = 100;
+pub const N_BRIGHT: u8 = 101;
+/// recording: the mic's and the computer sound's volume
+pub const N_MIC: u8 = 102;
+pub const N_SYS: u8 = 103;
+pub const N_FROST: u8 = 104;
+pub const N_SIZE: u8 = 105;
+/// the timer's minutes, of a round and of the break
+pub const N_FOCUS: u8 = 106;
+pub const N_BREAK: u8 = 107;
+pub const N_WATER: u8 = 108;
+/// where the song is (m:ss)
+pub const N_SEEK: u8 = 109;
+
+/// A value that can be clicked and typed over: `text` with its anchor at `ax` (0 left .. 1 right
+/// edge of the text), vertically centered on `mid`. While typing, the typed digits and a caret.
+pub(super) fn num_field(c: &mut Canvas, cx: &Ctx, id: u8, text: &str, (ax, mid): (f32, f32), align: f32, px: f32, a_text: f32, a: f32, hits: &mut Hits) {
+    let typing = cx.typing.as_ref().is_some_and(|t| t.0 == id);
+    let w = (c.text_width(text, px) + 2.0).max(if typing { 34.0 } else { 0.0 });
+    widget::edit_text(c, cx, id, text, text, (ax - w * align, mid, w), px, a_text, a, hits);
+}
+
+/// A row with a number: its label, then − value +. The buttons step to `dec` / `inc` (None: at the
+/// end, shown dim); the value can be clicked and typed (field `id`).
+fn num_row(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), id: u8, text: &str, dec: Option<Setting>, inc: Option<Setting>, a: f32, hits: &mut Hits) {
+    row_label(c, label, x, ry, a);
+    let right = x + w - IN + 6.0;
+    let mid = ry + ROW_H / 2.0;
+    let (plus_x, minus_x) = (right - 11.0, right - 11.0 - 76.0);
+    for (bx, up, set) in [(minus_x, false, dec), (plus_x, true, inc)] {
+        let lit = set.map_or(0.0, |s| cx.hv(Hit::Set(s)));
+        c.circle(bx, mid, 11.0, WHITE, a * if set.is_some() { mix(0.10, 0.20, lit) } else { 0.04 });
+        c.text(if up { "+" } else { "\u{2212}" }, bx, mid - 0.5, 14.0, 0.5, 0.5, WHITE, a * if set.is_some() { 0.9 } else { 0.3 });
+        if let Some(s) = set {
+            hits.add(bx - 14.0, ry, 28.0, ROW_H, Hit::Set(s));
+        }
+    }
+    num_field(c, cx, id, text, ((minus_x + plus_x) / 2.0, mid), 0.5, 12.5, 0.9, a, hits);
+}
+
+/// The steps of a − / + row: the nearest preset below and above `now`.
+pub fn steps(now: u32, presets: &[u32]) -> (Option<u32>, Option<u32>) {
+    (presets.iter().rev().find(|&&p| p < now).copied(), presets.iter().find(|&&p| p > now).copied())
+}
+
 /// One tile of the Controls tab: what it does, its icon, name, a state line, lit, its color.
 struct Tile {
     hit: Hit,
@@ -820,11 +869,11 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         if *id == 0 {
             let v = if muted { 0.0 } else { cx.volume };
             let label = if muted { tr("Mute", "Tắt").to_string() } else { pct(cx.volume) };
-            tall_slider(c, cx, (lx, y, sw, body), Some(v), if muted { IC_MUTE } else { IC_VOL }, "V", &label, Hit::Volume, a, hits);
+            tall_slider(c, cx, (lx, y, sw, body), Some(v), if muted { IC_MUTE } else { IC_VOL }, "V", &label, Hit::Volume, N_VOL, a, hits);
             // the speaker at the bottom mutes
             hits.add(lx, y + body - 34.0, sw, 34.0, Hit::VolumeMute);
         } else {
-            tall_slider(c, cx, (lx, y, sw, body), cx.bright, IC_SUN, "B", &cx.bright.map(pct).unwrap_or_else(|| "–".into()), Hit::Bright, a, hits);
+            tall_slider(c, cx, (lx, y, sw, body), cx.bright, IC_SUN, "B", &cx.bright.map(pct).unwrap_or_else(|| "–".into()), Hit::Bright, N_BRIGHT, a, hits);
         }
         lx += sw + sg;
     }
@@ -897,7 +946,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
 /// A tall slider: fills from the bottom, the value at the top, the icon at the bottom.
 /// `v` None: not available.
 #[allow(clippy::too_many_arguments)]
-fn tall_slider(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), v: Option<f32>, icon: char, fb: &str, label: &str, hit: Hit, a: f32, hits: &mut Hits) {
+fn tall_slider(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), v: Option<f32>, icon: char, fb: &str, label: &str, hit: Hit, num: u8, a: f32, hits: &mut Hits) {
     let hov = cx.hv(hit);
     let r = 16.0;
     c.rrect(x, y, w, h, r, WHITE, a * mix(0.09, 0.13, hov));
@@ -913,11 +962,21 @@ fn tall_slider(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), v: 
     }
     let top = y + h - fh;
     let lc = if top < y + 26.0 { BLACK } else { WHITE };
-    home::bold(c, label, x + w / 2.0, y + 16.0, 12.0, 0.5, 0.5, lc, a);
+    let typing = cx.typing.as_ref().is_some_and(|t| t.0 == num);
+    if !typing {
+        home::bold(c, label, x + w / 2.0, y + 16.0, 12.0, 0.5, 0.5, lc, a);
+    }
     let icol = if fh > 30.0 { BLACK } else { WHITE };
     ic(c, icon, fb, x + w / 2.0, y + h - 18.0, 17.0, icol, a);
     // the drag maps along the whole bar (main.rs reads the rect less 6 px each end)
     hits.add(x, y - 6.0, w, h + 12.0, hit);
+    // the percent on top can be clicked and typed (on a dark chip while typing, readable on the fill)
+    if typing {
+        c.rrect(x + 4.0, y + 5.0, w - 8.0, 22.0, 11.0, BLACK, a * 0.75);
+        num_field(c, cx, num, label, (x + w / 2.0, y + 16.0), 0.5, 12.0, 0.9, a, hits);
+    } else {
+        hits.add(x, y, w, 30.0, Hit::WEdit(num));
+    }
 }
 
 // ---------------------------------------------------------------- shortcuts
@@ -1969,9 +2028,9 @@ fn preview_text(s: Setting) -> String {
         Setting::RecRegion(false) => t("Records the whole screen the island is on", "Quay cả màn hình đang có island"),
         Setting::RecRegion(true) => t("Drag a box first: only that part is recorded", "Kéo một khung trước, chỉ quay phần đó"),
         Setting::RecFps(i) => format!("{} fps · {}", crate::record::FPS[i.min(crate::record::FPS.len() - 1)], tr("smoother video, bigger file", "càng cao video càng mượt, file càng nặng")),
-        Setting::TimerFocus(i) => format!("{} {} {}", tr("Counts down", "Đếm ngược"), FOCUS_MIN[i.min(FOCUS_MIN.len() - 1)], tr("min, then tells you", "phút rồi báo")),
+        Setting::TimerFocus(m) => format!("{} {m} {}", tr("Counts down", "Đếm ngược"), tr("min, then tells you", "phút rồi báo")),
         Setting::TimerBreak(0) => t("No break: the timer stops when the time is up", "Không nghỉ: hết giờ là dừng"),
-        Setting::TimerBreak(i) => format!("{} {} {}", tr("Then a", "Sau đó nghỉ"), BREAK_MIN[i.min(BREAK_MIN.len() - 1)], tr("min break", "phút")),
+        Setting::TimerBreak(m) => format!("{} {m} {}", tr("Then a", "Sau đó nghỉ"), tr("min break", "phút")),
         Setting::RecSys => t("Records what the computer plays", "Thu tiếng máy đang phát"),
         Setting::RecMic => t("Records your microphone too", "Thu cả tiếng mic"),
         Setting::Hotkey(keys::HK_TEXT) => t("Drag around text on screen to copy it", "Kéo quanh chữ trên màn hình để copy"),
@@ -2382,7 +2441,7 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
         let mid = ry + ROW_H / 2.0;
         let (sx, sw) = (x + 104.0, w - 104.0 - IN - 36.0 - 52.0);
         slider(c, cx, sx, mid, sw, vol, Hit::RecVol(mic), a * al, hits);
-        c.text(&pct(vol), right - 36.0 - 10.0, mid, 11.5, 1.0, 0.5, WHITE, a * 0.6 * al);
+        num_field(c, cx, if mic { N_MIC } else { N_SYS }, &pct(vol), (right - 36.0 - 10.0, mid), 1.0, 11.5, 0.6 * al, a, hits);
         switch(c, cx, right, mid, on, set, a, hits);
         ry += ROW_H;
     }
@@ -2390,13 +2449,15 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
 
     // the timer on the Controls tab: how long a round is, and the break after it
     card(c, x, ry, w, &[ROW_H; 2], a);
-    let focus: Vec<String> = FOCUS_MIN.iter().map(|m| format!("{m} {}", tr("min", "phút"))).collect();
-    let items: Vec<(&str, Setting)> = focus.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::TimerFocus(i))).collect();
-    menu = pick_row(c, cx, 22, tr("Timer", "Hẹn giờ"), (x, ry, w), &items, Setting::TimerFocus(cx.timer_len.0), "", a, hits).or(menu);
+    // minutes: − / + step through the usual lengths, a click on the number types any
+    let (focus, rest) = (cx.timer_len.0 as u32, cx.timer_len.1 as u32);
+    let (dec, inc) = steps(focus, &FOCUS_MIN);
+    let text = format!("{focus} {}", tr("min", "phút"));
+    num_row(c, cx, tr("Timer", "Hẹn giờ"), (x, ry, w), N_FOCUS, &text, dec.map(|m| Setting::TimerFocus(m as usize)), inc.map(|m| Setting::TimerFocus(m as usize)), a, hits);
     ry += ROW_H;
-    let rest: Vec<String> = BREAK_MIN.iter().map(|&m| if m == 0 { tr("No break", "Không nghỉ").to_string() } else { format!("{m} {}", tr("min", "phút")) }).collect();
-    let items: Vec<(&str, Setting)> = rest.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::TimerBreak(i))).collect();
-    menu = pick_row(c, cx, 23, tr("Break after", "Nghỉ sau đó"), (x, ry, w), &items, Setting::TimerBreak(cx.timer_len.1), "", a, hits).or(menu);
+    let (dec, inc) = steps(rest, &BREAK_MIN);
+    let text = if rest == 0 { tr("No break", "Không nghỉ").to_string() } else { format!("{rest} {}", tr("min", "phút")) };
+    num_row(c, cx, tr("Break after", "Nghỉ sau đó"), (x, ry, w), N_BREAK, &text, dec.map(|m| Setting::TimerBreak(m as usize)), inc.map(|m| Setting::TimerBreak(m as usize)), a, hits);
     ry += ROW_H + GAP;
 
     card(c, x, ry, w, &[ROW_H; 2], a);
@@ -2648,21 +2709,10 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     menu = pick_row(c, cx, 10, tr("Shape", "Kiểu dáng"), (x, ry, w), &skins, Setting::Skin(theme::skin()), "", a, hits).or(menu);
     ry += ROW_H;
     // the size: − 115% +, in steps of SIZE_STEP
-    row_label(c, tr("Size", "Kích thước"), x, ry, a);
     let pct = cx.ui.0;
-    let mid = ry + ROW_H / 2.0;
-    let (plus_x, minus_x) = (right - 11.0, right - 11.0 - 70.0);
-    for (bx, up) in [(minus_x, false), (plus_x, true)] {
-        let next = if up { (pct + SIZE_STEP).min(SIZE_MAX) } else { pct.saturating_sub(SIZE_STEP).max(SIZE_MIN) };
-        let set = Setting::Size(next as usize);
-        let can = next != pct;
-        c.circle(bx, mid, 11.0, WHITE, a * if can { mix(0.10, 0.20, cx.hv(Hit::Set(set))) } else { 0.04 });
-        c.text(if up { "+" } else { "\u{2212}" }, bx, mid - 0.5, 14.0, 0.5, 0.5, WHITE, a * if can { 0.9 } else { 0.3 });
-        if can {
-            hits.add(bx - 14.0, ry, 28.0, ROW_H, Hit::Set(set));
-        }
-    }
-    c.text(&format!("{pct}%"), (minus_x + plus_x) / 2.0, mid, 12.5, 0.5, 0.5, WHITE, a * 0.9);
+    let dec = (pct > SIZE_MIN).then(|| Setting::Size(pct.saturating_sub(SIZE_STEP).max(SIZE_MIN) as usize));
+    let inc = (pct < SIZE_MAX).then(|| Setting::Size((pct + SIZE_STEP).min(SIZE_MAX) as usize));
+    num_row(c, cx, tr("Size", "Kích thước"), (x, ry, w), N_SIZE, &format!("{pct}%"), dec, inc, a, hits);
     ry += ROW_H + GAP;
 
     // ---- the tab bar: tap a button to hide / show it, drag it to move it
@@ -3582,4 +3632,6 @@ mod settings_search_tests {
 /// The timer's choices: minutes of a focus round, and of the break after it (0: no break).
 pub const FOCUS_MIN: [u32; 10] = [1, 5, 10, 15, 20, 25, 30, 45, 60, 90];
 pub const BREAK_MIN: [u32; 5] = [0, 5, 10, 15, 20];
+/// The longest a timer round or break can be typed, minutes.
+pub const TIMER_MAX: usize = 600;
 

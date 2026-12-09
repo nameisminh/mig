@@ -128,7 +128,8 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
             c.circle(x + w * frac, by + 2.5, 6.5, WHITE, a);
         }
         hits.add(x - 6.0, by - 10.0, w + 12.0, 25.0, Hit::Seek);
-        c.text(&crate::mmss(pos), x, by + 10.0, 11.0, 0.0, 0.0, WHITE, a * 0.45);
+        // where the song is: click it and type a time (m:ss) to jump there
+        num_field(c, cx, N_SEEK, &crate::mmss(pos), (x, by + 15.5), 0.0, 11.0, 0.45, a, hits);
         c.text(&format!("-{}", crate::mmss(m.duration - pos)), x + w, by + 10.0, 11.0, 1.0, 0.0, WHITE, a * 0.45);
     }
     // volume right in the music card: speaker to mute, slider to set
@@ -739,7 +740,7 @@ fn left_sound(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
         match v {
             Some(v) => {
                 slider(c, cx, x + 46.0, ry, w - 100.0, v, hit, a, hits);
-                c.text(&pct(v), x + w - 16.0, ry, 11.5, 1.0, 0.5, WHITE, a * 0.7);
+                num_field(c, cx, if vol { N_VOL } else { N_BRIGHT }, &pct(v), (x + w - 16.0, ry), 1.0, 11.5, 0.7, a, hits);
             }
             None => {
                 c.text(tr("Not on this screen", "Màn này không chỉnh được"), x + 46.0, ry, 11.0, 0.0, 0.5, WHITE, a * 0.4);

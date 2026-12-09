@@ -373,9 +373,11 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         menu = menu.or(pick_row(c, cx, 53 + i as u8, &label, (x, ry + 3.0, w), &items, Setting::WCity(i, *city), "", a, hits));
         ry += rh;
     }
-    let goals: Vec<String> = wd::WATER_GOALS.iter().map(|n| format!("{n} {}", tr("glasses", "cốc"))).collect();
-    let items: Vec<(&str, Setting)> = goals.iter().zip(wd::WATER_GOALS).map(|(s, n)| (s.as_str(), Setting::WaterGoal(n))).collect();
-    menu = menu.or(pick_row(c, cx, 50, tr("Water a day", "Uống nước mỗi ngày"), (x, ry + 3.0, w), &items, Setting::WaterGoal(v.water_goal), "", a, hits));
+    // − / + through the usual goals, or a click on the number to type any
+    let goals: Vec<u32> = wd::WATER_GOALS.iter().map(|&n| n as u32).collect();
+    let (dec, inc) = super::steps(v.water_goal as u32, &goals);
+    let text = format!("{} {}", v.water_goal, tr("glasses", "cốc"));
+    super::num_row(c, cx, tr("Water a day", "Uống nước mỗi ngày"), (x, ry + 3.0, w), super::N_WATER, &text, dec.map(|n| Setting::WaterGoal(n as u8)), inc.map(|n| Setting::WaterGoal(n as u8)), a, hits);
     ry += rh;
     let targets = [tr("Modem / router", "Modem / router"), "1.1.1.1 (Cloudflare)", "8.8.8.8 (Google)", tr("Type an address…", "Tự nhập địa chỉ…")];
     let items: Vec<(&str, Setting)> = targets.iter().enumerate().take(crate::ai::PING_TARGETS.len()).map(|(i, s)| (*s, Setting::PingTarget(i))).collect();

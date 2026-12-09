@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.19.6 · Mới nhất
+## Phiên bản 0.19.7 · Mới nhất
+
+**9 tháng 12, 2026**
+
+Mọi thứ chỉnh bằng số giờ gõ số trực tiếp được.
+
+- **Mới · Gõ số**
+  Bấm vào con số cạnh thanh trượt hoặc giữa hai nút − + rồi gõ số mới, nhấn **Enter** (hoặc bấm ra chỗ khác) là xong, **Esc** để bỏ. Dùng được cho: âm lượng, độ sáng, âm lượng mic và tiếng máy khi ghi màn hình, độ mờ của Gương, kích thước island, thời lượng hẹn giờ và giờ nghỉ, số cốc nước mỗi ngày. Ở thẻ nhạc, bấm vào thời gian đang phát và gõ kiểu **1:30** để nhảy tới đúng chỗ đó.
+
+- **Cải thiện · Hẹn giờ và nước uống không bị giới hạn theo danh sách**
+  **Hẹn giờ**, **Nghỉ sau đó** và **Uống nước mỗi ngày** giờ là hàng − số +: hai nút nhảy qua các mốc quen thuộc, còn gõ thì đặt được bất kỳ số nào (hẹn giờ tới 600 phút, nước tới 40 cốc).
+
+---
+
+## Phiên bản 0.19.6
 
 **9 tháng 12, 2026**
 

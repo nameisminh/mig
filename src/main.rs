@@ -530,6 +530,7 @@ macro_rules! panel_ctx {
                 seek: $s.seek_drag,
                 taskbar: $s.taskbar,
                 timer_len: $s.timer_len,
+                typing: $s.w_edit.map(|k| (k, $s.w_text.clone())),
                 widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && $s.settings_page == panel::SP_WIDGETS)).then(|| $s.widget_view(info)),
                 notif: (if !$s.notif_on.load(Ordering::Relaxed) { 2 } else if $s.notif_private { 1 } else { 0 }, $s.notif_muted.len()),
                 settings: if tab == panel::T_SETTINGS {
@@ -785,8 +786,14 @@ impl App {
             }
             c if c >= 0x20 => {
                 if let Some(c) = char::from_u32(c) {
+                    // a number field takes digits (and . , : for decimals and m:ss), a few at most
+                    let number = self.w_edit.is_some_and(|k| k >= panel::N_VOL);
+                    if number && !(c.is_ascii_digit() || matches!(c, '.' | ',' | ':')) {
+                        return;
+                    }
+                    let most = if number { 8 } else { 200 };
                     let f = self.field();
-                    if f.chars().count() < 200 {
+                    if f.chars().count() < most {
                         f.push(c);
                     }
                 }
@@ -1260,6 +1267,12 @@ impl App {
             return;
         }
         let hit = self.hovered();
+        // typing a number: a click anywhere else keeps what was typed
+        if let Some(k) = self.w_edit.filter(|k| *k >= panel::N_VOL) {
+            if hit != Some(Hit::WEdit(k)) {
+                self.ask_blur();
+            }
+        }
         if hit.is_none() || hit != pressed {
             if self.in_sw {
                 // a click beside an open drop-down list closes it
@@ -2166,7 +2179,7 @@ impl App {
     }
 
     fn field(&mut self) -> &mut String {
-        if self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing) {
+        if self.w_edit.is_some_and(|k| k >= panel::N_VOL) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
@@ -2733,7 +2746,7 @@ impl App {
 
     /// The timer button: start a focus round of the chosen length, or stop the one running.
     fn toggle_timer(&mut self) {
-        let len = Duration::from_secs(panel::FOCUS_MIN[self.timer_len.0.min(panel::FOCUS_MIN.len() - 1)] as u64 * 60);
+        let len = Duration::from_secs(self.timer_len.0.max(1) as u64 * 60);
         self.timer = match self.timer {
             Some(_) => None,
             None => Some((Instant::now() + len, len, true)),
@@ -2746,7 +2759,7 @@ impl App {
         if Instant::now() < end {
             return;
         }
-        let rest = panel::BREAK_MIN[self.timer_len.1.min(panel::BREAK_MIN.len() - 1)];
+        let rest = self.timer_len.1;
         if focus && rest == 0 {
             self.timer = None;
             self.show(Act::Info { icon: '\u{E916}', label: tr("Timer", "Hẹn giờ").into(), state: tr("Time's up", "Hết giờ").into(), on: true });
@@ -3217,7 +3230,10 @@ impl App {
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
         // (waiting for a new hotkey on the settings page holds the keyboard too)
-        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET) || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some());
+        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET)
+            || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some())
+            // a number field (volume, size, the timer...) can be on any page
+            || self.w_edit.is_some_and(|k| k >= panel::N_VOL);
         if self.ask_focus && !self.sw_typing && (!self.open || !typing_tab) {
             self.ask_blur();
         }
@@ -4107,7 +4123,7 @@ impl App {
                 reg::set_dword(reg::SETTINGS, "TabHidden", self.tab_hidden as u32);
             }
             Setting::WaterGoal(n) => {
-                reg::set_string("WaterGoal", &n.to_string());
+                reg::set_string("WaterGoal", &n.clamp(1, widgets::WATER_MAX).to_string());
                 self.w_pinned_at -= Duration::from_secs(1);
             }
             Setting::PingTarget(i) => reg::set_string("PingTarget", &i.to_string()),
@@ -4116,13 +4132,13 @@ impl App {
                 self.w_cities[slot.min(widgets::CLOCKS - 1)] = i.min(widgets::CITIES.len() - 1);
                 widgets::save_cities(&self.w_cities);
             }
-            Setting::TimerFocus(i) => {
-                self.timer_len.0 = i;
-                reg::set_string("TimerFocus", &panel::FOCUS_MIN[i.min(panel::FOCUS_MIN.len() - 1)].to_string());
+            Setting::TimerFocus(m) => {
+                self.timer_len.0 = m.clamp(1, panel::TIMER_MAX);
+                reg::set_string("TimerFocus", &self.timer_len.0.to_string());
             }
-            Setting::TimerBreak(i) => {
-                self.timer_len.1 = i;
-                reg::set_string("TimerBreak", &panel::BREAK_MIN[i.min(panel::BREAK_MIN.len() - 1)].to_string());
+            Setting::TimerBreak(m) => {
+                self.timer_len.1 = m.min(panel::TIMER_MAX);
+                reg::set_string("TimerBreak", &self.timer_len.1.to_string());
             }
             Setting::RecFps(i) => {
                 self.rec_prefs.fps = i;
@@ -5943,11 +5959,8 @@ fn settings_file(save: bool) {
     });
 }
 
-/// The timer's saved lengths as indexes into panel::FOCUS_MIN and BREAK_MIN (25 and 5 min at first).
+/// The timer's saved lengths in minutes (25 and 5 at first); any number typed is kept.
 fn timer_lengths() -> (usize, usize) {
-    let pick = |key: &str, all: &[u32], first: u32| {
-        let m = reg::get_string(key).and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(first);
-        all.iter().position(|&v| v == m).or_else(|| all.iter().position(|&v| v == first)).unwrap_or(0)
-    };
-    (pick("TimerFocus", &panel::FOCUS_MIN, 25), pick("TimerBreak", &panel::BREAK_MIN, 5))
+    let pick = |key: &str, first: usize| reg::get_string(key).and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(first).min(panel::TIMER_MAX);
+    (pick("TimerFocus", 25).max(1), pick("TimerBreak", 5))
 }

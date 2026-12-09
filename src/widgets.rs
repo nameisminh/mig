@@ -486,8 +486,10 @@ pub fn watch_text(d: Duration) -> String {
 
 /// How many glasses of water a day aims for: the choices, and the one picked (8 at first).
 pub const WATER_GOALS: [u8; 6] = [4, 6, 8, 10, 12, 15];
+/// The most glasses a goal can be typed as.
+pub const WATER_MAX: u8 = 40;
 pub fn water_goal() -> u8 {
-    reg::get_string("WaterGoal").and_then(|s| s.parse().ok()).filter(|n| WATER_GOALS.contains(n)).unwrap_or(8)
+    reg::get_string("WaterGoal").and_then(|s| s.parse().ok()).filter(|n| (1..=WATER_MAX).contains(n)).unwrap_or(8)
 }
 
 // ---------------------------------------------------------------- the tab's own settings

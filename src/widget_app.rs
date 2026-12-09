@@ -18,7 +18,6 @@ impl App {
             note: self.w_note.clone(),
             devices: bt::devices(),
             pins: self.w_pins,
-            edit: self.w_edit.map(|k| (k, self.w_text.clone())),
             page,
             water: widgets::water(today),
             watch: widgets::watch(),
@@ -42,7 +41,12 @@ impl App {
         let info = self.info.lock().unwrap().clone();
         let today = (info.ymd.0, info.ymd.1, info.ymd.2);
         let (name, date) = widgets::countdown(today);
+        if self.w_edit == Some(which) {
+            return; // already typing here
+        }
         self.w_text = match which {
+            // a number starts empty: its value shows dimmed until the first digit
+            n if n >= panel::N_VOL => String::new(),
             0 => self.w_note.clone(),
             1 => name,
             3 => ai::ping_target().1,
@@ -53,11 +57,50 @@ impl App {
         self.ask_focus_on();
     }
 
+    /// A number typed into a number field (panel::N_*): set it, kept within what it can be.
+    /// Nothing typed (or not a number): nothing changes.
+    pub(super) fn apply_number(&mut self, which: u8, typed: &str) {
+        use panel::Setting;
+        let t = typed.trim().replace(',', ".");
+        if which == panel::N_SEEK {
+            // where to jump in the song: m:ss, h:mm:ss, or seconds
+            let Some(secs) = parse_time(&t) else { return };
+            let dur = self.info.lock().unwrap().media.as_ref().map_or(0.0, |m| m.duration);
+            if dur > 0.0 {
+                let _ = self.cmd.send(MediaCmd::Seek(secs.min(dur - 1.0).max(0.0)));
+            }
+            return;
+        }
+        let Ok(n) = t.parse::<f32>() else { return };
+        let part = (n / 100.0).clamp(0.0, 1.0);
+        let whole = n.round().max(0.0) as usize;
+        match which {
+            panel::N_VOL => audio::send(audio::Cmd::SetVolume(part)),
+            panel::N_BRIGHT => controls::set_brightness(part),
+            panel::N_MIC | panel::N_SYS => {
+                if which == panel::N_MIC {
+                    self.rec_prefs.mic_vol = part;
+                } else {
+                    self.rec_prefs.sys_vol = part;
+                }
+                record::set_volumes(&self.rec_prefs);
+            }
+            panel::N_FROST => camera_bg::set_frost(part, true),
+            panel::N_SIZE => self.apply_setting(Setting::Size(whole.clamp(panel::SIZE_MIN as usize, panel::SIZE_MAX as usize))),
+            panel::N_FOCUS => self.apply_setting(Setting::TimerFocus(whole)),
+            panel::N_BREAK => self.apply_setting(Setting::TimerBreak(whole)),
+            panel::N_WATER => self.apply_setting(Setting::WaterGoal(whole.clamp(1, widgets::WATER_MAX as usize) as u8)),
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
     /// Typing in a widget ended: keep what was typed (a date only when it is a real one).
     pub(super) fn widget_save(&mut self) {
         let Some(which) = self.w_edit.take() else { return };
         let t = std::mem::take(&mut self.w_text);
         match which {
+            n if n >= panel::N_VOL => self.apply_number(n, &t),
             0 => {
                 self.w_note = t.trim().to_string();
                 widgets::save_note(&self.w_note);
@@ -108,5 +151,40 @@ impl App {
             self.w_left = left;
             self.dirty = true;
         }
+    }
+}
+
+/// A time typed as m:ss, h:mm:ss or plain seconds, in seconds.
+fn parse_time(t: &str) -> Option<f64> {
+    let t = t.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let mut secs = 0.0;
+    for part in t.split(':') {
+        let v: f64 = if part.is_empty() { 0.0 } else { part.parse().ok()? };
+        secs = secs * 60.0 + v;
+    }
+    Some(secs)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn typed_times() {
+        assert_eq!(super::parse_time("1:30"), Some(90.0));
+        assert_eq!(super::parse_time("1:02:03"), Some(3723.0));
+        assert_eq!(super::parse_time("45"), Some(45.0));
+        assert_eq!(super::parse_time(""), None);
+        assert_eq!(super::parse_time("a:1"), None);
+    }
+
+    #[test]
+    fn preset_steps_around_any_number() {
+        let p = [1, 5, 10, 25, 60];
+        assert_eq!(crate::panel::steps(25, &p), (Some(10), Some(60)));
+        assert_eq!(crate::panel::steps(37, &p), (Some(25), Some(60)), "a typed number steps to its neighbours");
+        assert_eq!(crate::panel::steps(1, &p), (None, Some(5)));
+        assert_eq!(crate::panel::steps(90, &p), (Some(60), None));
     }
 }

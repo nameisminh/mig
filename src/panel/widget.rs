@@ -14,7 +14,6 @@ pub struct WidgetView {
     pub devices: Vec<(String, u8)>,
     pub pins: [u8; crate::widgets::ITEMS],
     /// being typed: the note (0), the countdown's name (1) or date (2), and the text so far
-    pub edit: Option<(u8, String)>,
     /// which page: 0 the computer and time, 1 the small tools
     pub page: u8,
     /// page 2: glasses of water today, the stopwatch (time, running), the fixed drives (letter,
@@ -75,16 +74,17 @@ fn pin_chip(c: &mut Canvas, cx: &Ctx, item: usize, mode: u8, right: f32, mid: f3
 
 /// A field that can be typed into: the text (with a caret while typing), lit under the cursor.
 pub(super) fn edit_text(c: &mut Canvas, cx: &Ctx, which: u8, text: &str, placeholder: &str, (x, mid, w): (f32, f32, f32), px: f32, a_text: f32, a: f32, hits: &mut Hits) {
-    let typing = cx.widgets.as_ref().and_then(|v| v.edit.as_ref()).filter(|e| e.0 == which).map(|e| e.1.as_str());
+    let typing = cx.typing.as_ref().filter(|e| e.0 == which).map(|e| e.1.as_str());
     let hit = Hit::WEdit(which);
     let hov = cx.hv(hit);
     let shown = typing.unwrap_or(text);
     let empty = shown.is_empty();
-    let s = if empty && typing.is_none() { c.fit(placeholder, px, w) } else { c.fit(shown, px, w - 4.0) };
+    // nothing typed yet: the placeholder, dim (a number field shows its value there)
+    let s = if empty { c.fit(placeholder, px, w) } else { c.fit(shown, px, w - 4.0) };
     if typing.is_some() || hov > 0.0 {
         c.rrect(x - 5.0, mid - px * 0.8, w + 8.0, px * 1.6, 6.0, WHITE, a * if typing.is_some() { 0.12 } else { 0.06 * hov });
     }
-    c.text(&s, x, mid, px, 0.0, 0.5, WHITE, a * if empty && typing.is_none() { 0.4 } else { a_text });
+    c.text(&s, x, mid, px, 0.0, 0.5, WHITE, a * if empty { 0.4 } else { a_text });
     if typing.is_some() {
         let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
         if blink {
