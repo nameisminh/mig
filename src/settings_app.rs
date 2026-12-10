@@ -263,10 +263,10 @@ impl App {
     pub(super) fn sw_wheel(&mut self, delta: i16) {
         // Ctrl + wheel: the panel grows or shrinks a size
         if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0 {
-            let s = setwin::size() as i32 + delta.signum() as i32;
-            if (0..setwin::SIZES.len() as i32).contains(&s) {
-                setwin::set_size(s as u8);
-            }
+            // 10 % a notch, on the tens
+            let now = setwin::size() as i32;
+            let s = if delta > 0 { (now / 10 + 1) * 10 } else { (now + 9) / 10 * 10 - 10 };
+            setwin::set_size(s.clamp(setwin::SIZE_MIN as i32, setwin::SIZE_MAX as i32) as u8);
             return;
         }
         // over a number: step it, the page stays

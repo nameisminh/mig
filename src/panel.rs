@@ -353,7 +353,7 @@ pub enum Setting {
     Page(u8),
     /// true = open the island and switch tabs by hovering, false = by clicking
     HoverMode(bool),
-    /// the settings panel's size (small, medium, large)
+    /// the settings panel's size, %
     SetSize(u8),
     /// recording: pick a region first (false: whole screen)
     RecRegion(bool),
@@ -791,6 +791,8 @@ pub const N_SEEK: u8 = 109;
 pub const N_ALARM: u8 = 110;
 /// minutes until the computer shuts down
 pub const N_SHUTDOWN: u8 = 111;
+/// the settings panel's size, %
+pub const N_SETSIZE: u8 = 112;
 /// The − / + steps of the shutdown timer, minutes (0: off).
 pub const SHUTDOWN_MIN: [u32; 8] = [0, 15, 30, 45, 60, 90, 120, 180];
 
@@ -2768,7 +2770,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let right = x + w - IN;
     let mut menu = None;
 
-    card(c, x, ry, w, &[ROW_H; 6], a);
+    card(c, x, ry, w, &[ROW_H; 5], a);
     let langs = [("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))];
     menu = pick_row(c, cx, 0, tr("Language", "Ngôn ngữ"), (x, ry, w), &langs, Setting::Lang(vi), "", a, hits).or(menu);
     ry += ROW_H;
@@ -2794,10 +2796,14 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         modes.push((unmute.as_str(), Setting::NotifUnmute));
     }
     menu = pick_row(c, cx, 4, tr("Notifications", "Thông báo"), (x, ry, w), &modes, Setting::NotifMode(cx.notif.0), "", a, hits).or(menu);
-    ry += ROW_H;
-    // how big the settings panel is (Ctrl + wheel over it too)
-    let sizes = [(tr("Small", "Nhỏ"), Setting::SetSize(0)), (tr("Medium", "Vừa"), Setting::SetSize(1)), (tr("Large", "Lớn"), Setting::SetSize(2))];
-    menu = pick_row(c, cx, 70, tr("Settings size", "Cỡ bảng Cài đặt"), (x, ry, w), &sizes, Setting::SetSize(crate::setwin::size()), "", a, hits).or(menu);
+    ry += ROW_H + GAP;
+    // how big the settings panel is, %: − / + by tens, a click on it to type any (Ctrl + wheel
+    // over the panel too)
+    card(c, x, ry, w, &[ROW_H], a);
+    let now = crate::setwin::size() as u32;
+    let tens: Vec<u32> = (crate::setwin::SIZE_MIN as u32..=crate::setwin::SIZE_MAX as u32).step_by(10).collect();
+    let (dec, inc) = steps(now, &tens);
+    num_row(c, cx, tr("Settings size", "Cỡ bảng Cài đặt"), (x, ry, w), N_SETSIZE, &format!("{now} %"), dec.map(|n| Setting::SetSize(n as u8)), inc.map(|n| Setting::SetSize(n as u8)), a, hits);
     ry += ROW_H + GAP;
 
     card(c, x, ry, w, &[ROW_H; 8], a);

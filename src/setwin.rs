@@ -19,24 +19,31 @@ use crate::draw::Canvas;
 use crate::panel::{Hit, Hits};
 
 /// The panel draws larger than the island (easier to read and click): its rows were made for
-/// the island's small panel. Small, medium, large; the user picks (large at first).
-pub const SIZES: [f32; 3] = [1.0, 1.2, 1.4];
-static SIZE: AtomicU8 = AtomicU8::new(u8::MAX);
+/// the island's small panel. The user picks how much, in % of the screen's own scale (140 at
+/// first).
+pub const SIZE_MIN: u8 = 60;
+pub const SIZE_MAX: u8 = 160;
+static SIZE: AtomicU8 = AtomicU8::new(0);
 
-/// The panel's size, an index into SIZES.
+/// The panel's size, % (SIZE_MIN ..= SIZE_MAX).
 pub fn size() -> u8 {
     let s = SIZE.load(Ordering::Relaxed);
-    if s != u8::MAX {
+    if s != 0 {
         return s;
     }
-    let s = crate::reg::get_string("SettingsSize").and_then(|v| v.parse::<u8>().ok()).unwrap_or(2).min(SIZES.len() as u8 - 1);
+    let s = match crate::reg::get_string("SettingsSize").and_then(|v| v.parse::<u8>().ok()) {
+        // small / medium / large, as 0.24.4 kept it
+        Some(i @ 0..=2) => [100, 120, 140][i as usize],
+        Some(p) => p.clamp(SIZE_MIN, SIZE_MAX),
+        None => 140,
+    };
     SIZE.store(s, Ordering::Relaxed);
     s
 }
 
-/// Choose the panel's size (kept); an open panel takes it at its next frame.
+/// Choose the panel's size, % (kept); an open panel takes it at its next frame.
 pub fn set_size(s: u8) {
-    let s = s.min(SIZES.len() as u8 - 1);
+    let s = s.clamp(SIZE_MIN, SIZE_MAX);
     SIZE.store(s, Ordering::Relaxed);
     crate::reg::set_string("SettingsSize", &s.to_string());
 }
@@ -82,7 +89,7 @@ pub struct Win {
     pub ticked: std::time::Instant,
     /// the cursor has been over the panel since it opened (before that it never dims)
     pub entered: bool,
-    /// the size it was placed at (SIZES): another chosen, it is placed again
+    /// the size it was placed at (%): another chosen, it is placed again
     pub sized: u8,
     /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
     pub dim: f32,
@@ -140,7 +147,7 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             tracking: false,
             drawn_at: std::time::Instant::now(),
             entered: false,
-            sized: u8::MAX,
+            sized: 0,
             dim: 0.0,
             ticked: std::time::Instant::now(),
         };
@@ -184,7 +191,7 @@ impl Win {
             let margin = 10.0 * dpi;
             let fit_h = ((wa.bottom - wa.top) as f32 - 2.0 * margin) / crate::panel::SW_H;
             let fit_w = ((wa.right - wa.left) as f32 - 2.0 * margin) / crate::panel::SW_W;
-            let scale = (dpi * SIZES[size() as usize]).min(fit_h).min(fit_w).max(0.5);
+            let scale = (dpi * size() as f32 / 100.0).min(fit_h).min(fit_w).max(0.5);
             self.sized = size();
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.canvas.resize(crate::panel::SW_W, crate::panel::SW_H, scale);

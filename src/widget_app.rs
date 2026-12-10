@@ -105,6 +105,7 @@ impl App {
             panel::N_BREAK => self.apply_setting(Setting::TimerBreak(whole)),
             panel::N_WATER => self.apply_setting(Setting::WaterGoal(whole.clamp(1, widgets::WATER_MAX as usize) as u8)),
             panel::N_SHUTDOWN => self.apply_setting(Setting::ShutdownIn(whole)),
+            panel::N_SETSIZE => self.apply_setting(Setting::SetSize(whole.clamp(setwin::SIZE_MIN as usize, setwin::SIZE_MAX as usize) as u8)),
             _ => {}
         }
         self.dirty = true;

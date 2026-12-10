@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.24.4 · Mới nhất
+## Phiên bản 0.24.5 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Cỡ bảng Cài đặt theo %**
+  **Chung → Cỡ bảng Cài đặt** giờ là một con số từ 60 % đến 160 %: bấm − / + để đổi 10 %, bấm vào con số để gõ đúng % bạn muốn. Ctrl + lăn chuột trên bảng cũng đổi 10 % mỗi nấc. Cỡ đã chọn ở bản trước được giữ nguyên.
+
+---
+
+## Phiên bản 0.24.4
 
 **10 tháng 12, 2026**
 
