@@ -3901,13 +3901,24 @@ impl App {
             info.cam,
             i18n::is_vi(),
         );
+        // debug: ISLAND_TOUR=1 opens the panel on each tab in turn (2 s each), drawing every frame,
+        // and (with ISLAND_PROF) logs what each tab costs
+        if std::env::var_os("ISLAND_TOUR").is_some() {
+            const TOUR: [u8; 11] = [panel::T_HOME, panel::T_WEATHER, panel::T_SUN, panel::T_CONTROLS, panel::T_LAUNCH, panel::T_CLIP, panel::T_SHELF, panel::T_PHONE, panel::T_ASK, panel::T_TODO, panel::T_WIDGET];
+            let step = (self.clock.at.duration_since(self.start).as_secs_f32() / 2.0) as usize;
+            if step < TOUR.len() {
+                self.open = true;
+                self.tab = TOUR[step];
+                self.dirty = true;
+            }
+        }
         if key != self.last_key || bars_moving || lyric_rolling || liquid_moving || self.dirty || periodic {
             remote::now_playing(info.media.as_ref().map(|m| (m.title.as_str(), m.artist.as_str(), m.playing, m.source.as_str(), m.players)));
             let t0 = Instant::now();
             self.render(&info);
             let t1 = Instant::now();
             self.present();
-            prof(t1 - t0, t1.elapsed());
+            prof(t1 - t0, t1.elapsed(), if self.open { self.tab as i32 } else { -1 });
             snap(&self.canvas);
             self.last_key = key;
             self.dirty = false;
@@ -4035,11 +4046,10 @@ impl App {
                         body_col = top;
                     }
                     // solid fills only: a gradient shader over the whole panel costs ~1 ms each
-                    for i in 1..=3 {
-                        let g = i as f32 * 2.5;
-                        let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
-                        c.fill(p, draw::SHADOW, 0.06 * k);
-                    }
+                    // one soft shadow layer (three cost ~1 ms a frame over a big panel)
+                    let g = 4.0;
+                    let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
+                    c.fill(p, draw::SHADOW, 0.13 * k);
                     let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
                     let shape = draw::standing_path(x, y, w, jy, jy + seam, r, f, true);
                     c.fill(shape.clone(), col, 1.0);
@@ -4078,10 +4088,9 @@ impl App {
             } else if k > 0.0 {
                 // taskbar mode: a card lifted off the taskbar, with a soft shadow and a hairline rim
                 let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
-                for i in 1..=5 {
-                    let g = i as f32 * 2.0;
-                    c.rrect(x - g, y - g + 3.0, w + 2.0 * g, h + 2.0 * g, r + g, draw::SHADOW, 0.06 * k);
-                }
+                // one soft shadow layer (five cost ~1.5 ms a frame over a big panel)
+                let g = 5.0;
+                c.rrect(x - g, y - g + 3.0, w + 2.0 * g, h + 2.0 * g, r + g, draw::SHADOW, 0.16 * k);
                 c.rrect(x, y, w, h, r, WHITE, 0.14 * k);
                 c.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, r - 1.0, CARD_BG, 1.0);
                 body_col = CARD_BG;
@@ -6157,23 +6166,28 @@ fn motion_log(m: Motion) {
     });
 }
 
-/// Debug: with env ISLAND_PROF set, log the average time of render and present every 120 frames.
-fn prof(render: Duration, present: Duration) {
+/// Debug: with env ISLAND_PROF set, log the average (and worst) time of render and present every
+/// 120 frames, or when the tab shown changes (`tab`: -1 closed).
+fn prof(render: Duration, present: Duration, tab: i32) {
     thread_local! {
-        static P: RefCell<(bool, u32, f32, f32)> = RefCell::new((std::env::var_os("ISLAND_PROF").is_some(), 0, 0.0, 0.0));
+        static P: RefCell<(bool, u32, f32, f32, f32, i32)> = RefCell::new((std::env::var_os("ISLAND_PROF").is_some(), 0, 0.0, 0.0, 0.0, -2));
     }
     P.with(|p| {
         let p = &mut *p.borrow_mut();
         if !p.0 {
             return;
         }
-        p.1 += 1;
-        p.2 += render.as_secs_f32() * 1000.0;
-        p.3 += present.as_secs_f32() * 1000.0;
-        if p.1 == 120 {
-            events::log(&format!("prof: render {:.2} ms, present {:.2} ms", p.2 / 120.0, p.3 / 120.0));
-            *p = (true, 0, 0.0, 0.0);
+        if (p.1 == 120 || tab != p.5) && p.1 > 0 {
+            let n = p.1 as f32;
+            events::log(&format!("prof: tab {} render {:.2} ms (worst {:.2}), present {:.2} ms, {} frames", p.5, p.2 / n, p.4, p.3 / n, p.1));
+            *p = (true, 0, 0.0, 0.0, 0.0, tab);
         }
+        p.5 = tab;
+        let r = render.as_secs_f32() * 1000.0;
+        p.1 += 1;
+        p.2 += r;
+        p.3 += present.as_secs_f32() * 1000.0;
+        p.4 = p.4.max(r);
     });
 }
 
@@ -6416,3 +6430,4 @@ fn timer_lengths() -> (usize, usize) {
     let pick = |key: &str, first: usize| reg::get_string(key).and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(first).min(panel::TIMER_MAX);
     (pick("TimerFocus", 25).max(1), pick("TimerBreak", 5))
 }
+

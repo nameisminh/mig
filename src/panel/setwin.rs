@@ -246,16 +246,12 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
 /// The window's background over `(x, y, w, h)`: the theme's base lit by soft pools of light
 /// (the accent from the top right, a deep blue from the bottom left) and a faint sheen at the
 /// top. Always the same light at the same place, so a part can be redrawn alone.
-fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), (ww, wh): (f32, f32), a: f32) {
-    c.rect(x, y, w, h, BLACK, 1.0);
-    let Some(path) = draw::rrect_path(x, y, w, h, 0.0) else { return };
-    let accent = crate::theme::BASE_ACCENT;
-    c.glow_pools(&path, &[
-        (ww * 0.92, -wh * 0.10, wh * 0.95, accent, a * 0.26),
-        (ww * 0.05, wh * 1.05, wh * 0.85, [70, 90, 230], a * 0.34),
-        (ww * 0.55, wh * 0.45, wh * 0.70, [120, 80, 220], a * 0.10),
-    ]);
-    c.fill_vgrad(Some(path), 0.0, WHITE, a * 0.035, wh * 0.4, WHITE, 0.0);
+/// The window's backdrop over this part of it: black, then one flat see-through tint (no glows or
+/// gradients: those over the whole window cost ~20 ms a frame and made scrolling stutter).
+fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), _: (f32, f32), a: f32) {
+    // the tint over black, worked out here: one opaque fill, nothing to blend per pixel
+    let k = 0.45 * a;
+    c.rect(x, y, w, h, [(44.0 * k) as u8, (44.0 * k) as u8, (58.0 * k) as u8], 1.0);
 }
 
 // ---------------------------------------------------------------- alarm
@@ -401,9 +397,7 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         let (sx, on) = (x + i as f32 * (pw + 8.0), cx.w_right == right);
         let hit = Hit::Set(Setting::WSide(right));
         if on {
-            for (g, al) in [(6.0, 0.06), (3.5, 0.10), (1.5, 0.18)] {
-                c.rrect(sx - g, ry - g, pw + 2.0 * g, ph + 2.0 * g, ph / 2.0 + g, accent, a * al);
-            }
+            c.rrect(sx - 3.0, ry - 3.0, pw + 6.0, ph + 6.0, ph / 2.0 + 3.0, accent, a * 0.16);
             c.rrect(sx, ry, pw, ph, ph / 2.0, accent, a);
             home::bold(c, t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, on_acc, a);
         } else {
@@ -440,15 +434,13 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         let hov = cx.hv(hit);
         // a thin light edge (the accent, glowing, when pinned), then a soft top-lit face
         if pinned {
-            for (g, al) in [(7.0, 0.05), (4.5, 0.08), (2.5, 0.14)] {
-                c.rrect(bx - g, by - g, cw + 2.0 * g, ch + 2.0 * g, 16.0 + g, accent, a * al);
-            }
+            c.rrect(bx - 4.0, by - 4.0, cw + 8.0, ch + 8.0, 20.0, accent, a * 0.14);
             c.rrect(bx - 1.5, by - 1.5, cw + 3.0, ch + 3.0, 17.0, accent, a);
         } else {
             c.rrect(bx - 1.0, by - 1.0, cw + 2.0, ch + 2.0, 16.0, WHITE, a * mix(0.10, 0.22, hov));
         }
         c.rrect(bx, by, cw, ch, 15.0, BLACK, a * 0.6);
-        c.fill_vgrad(draw::rrect_path(bx, by, cw, ch, 15.0), by, WHITE, a * (0.11 + 0.04 * hov), by + ch, WHITE, a * 0.035);
+        c.rrect(bx, by, cw, ch, 15.0, WHITE, a * (0.07 + 0.04 * hov));
         if pinned {
             c.rrect(bx, by, cw, ch, 15.0, accent, a * 0.10);
         }

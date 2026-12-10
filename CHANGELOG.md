@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.22.0 · Mới nhất
+## Phiên bản 0.22.1 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Cuộn Cài đặt mượt hẳn**
+  Nền cửa sổ Cài đặt trước có các vầng sáng màu vẽ lại mỗi khung, tốn khoảng 20 ms, nên cuộn chỉ được ~25 khung/giây và thấy giật rõ ở trang Widget. Giờ nền là một màu tối phẳng, trang Widget vẽ trong ~5 ms và trang Chung trong ~2,3 ms.
+- **Cải thiện · Bảng island nhẹ hơn**
+  Bóng quanh bảng chỉ còn một lớp thay vì 3–5 lớp, viền sáng quanh thẻ widget đang ghim cũng gọn lại. Mọi tab giờ vẽ trong 1,6–3,3 ms, vừa trong một khung của màn 180 Hz (trước là 3–7 ms).
+
+---
+
+## Phiên bản 0.22.0
 
 **10 tháng 12, 2026**
 
