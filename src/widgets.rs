@@ -36,13 +36,19 @@ pub const MOON: usize = 14;
 pub const BATTERY: usize = 15;
 pub const ITEMS: usize = 16;
 
-/// Cards that only show in the tab (they can't be pinned), numbered after the items.
+/// More cards, numbered after the items: these only show in the tab, but the lunar date
+/// pins too (see pinnable).
 pub const DRIVES: usize = 16;
 pub const POWER: usize = 17;
 pub const PROGRESS: usize = 18;
 pub const IP: usize = 19;
 pub const LUNAR: usize = 20;
 pub const CARDS: usize = 21;
+
+/// Can this card sit on the closed island?
+pub fn pinnable(card: usize) -> bool {
+    card < ITEMS || card == LUNAR
+}
 
 /// How an item shows on the closed island: not at all, a small icon, or a number.
 pub const OFF: u8 = 0;
@@ -413,17 +419,17 @@ pub fn days_text(n: i64, short: bool) -> String {
 // ---------------------------------------------------------------- saved choices
 
 /// How each item shows on the closed island (OFF / ICON / NUMBER), saved as "0102000".
-pub fn load_pins() -> [u8; ITEMS] {
-    let mut p = [OFF; ITEMS];
+pub fn load_pins() -> [u8; CARDS] {
+    let mut p = [OFF; CARDS];
     if let Some(s) = reg::get_string("WidgetPins") {
-        for (i, ch) in s.chars().take(ITEMS).enumerate() {
-            p[i] = ch.to_digit(10).map_or(OFF, |d| (d as u8).min(NUMBER));
+        for (i, ch) in s.chars().take(CARDS).enumerate() {
+            p[i] = if pinnable(i) { ch.to_digit(10).map_or(OFF, |d| (d as u8).min(NUMBER)) } else { OFF };
         }
     }
     p
 }
 
-pub fn save_pins(p: &[u8; ITEMS]) {
+pub fn save_pins(p: &[u8; CARDS]) {
     let s: String = p.iter().map(|v| char::from(b'0' + v)).collect();
     reg::set_string("WidgetPins", &s);
 }
@@ -860,7 +866,7 @@ pub type Pinned = (Pin, String);
 
 /// What the closed island shows for the pinned items, left to right.
 /// The left ones come first; the count of them is returned with the list.
-pub fn pins(p: &[u8; ITEMS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(u8, bool)>, cities: &[usize; CLOCKS], note: &str) -> (Vec<Pinned>, usize) {
+pub fn pins(p: &[u8; CARDS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(u8, bool)>, cities: &[usize; CLOCKS], note: &str) -> (Vec<Pinned>, usize) {
     let today = (ymd.0, ymd.1, ymd.2);
     let s = stats();
     let ai = crate::ai::usage();
@@ -872,7 +878,7 @@ pub fn pins(p: &[u8; ITEMS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(
         }
         let on_left = lefts & (1 << i) != 0;
         let mut out = Vec::new();
-        let col = COLORS[i];
+        let col = card_color(i);
         let num = *mode == NUMBER;
         let pct = |v: f32| format!("{:.0}%", v * 100.0);
         let pin = match i {
@@ -980,6 +986,21 @@ pub fn pins(p: &[u8; ITEMS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(
                 let tip = format!("{} · {level}%{}", tr("Battery", "Pin"), if charging { tr(" · charging", " · đang sạc") } else { "" });
                 let c = if charging { col } else if level <= 20 { [255, 90, 80] } else { WHITE };
                 (if num { Pin::Text(battery_icon(level, charging), format!("{level}%"), level_col(level)) } else { Pin::Gauge(c, level as f32 / 100.0) }, tip)
+            }
+            LUNAR => {
+                let Some(((d, m, yy, leap), full, new)) = crate::lunar::today(today) else { continue };
+                let leap = if leap { tr(" (leap)", " nhuận") } else { "" };
+                let when = |n: i64| if n == 0 { tr("today", "hôm nay").to_string() } else { format!("{} {n} {}", tr("in", "còn"), tr("d", "ngày")) };
+                let tip = format!(
+                    "{} · {d}/{m}{leap} · {} {} · {} {}",
+                    tr("Lunar", "Âm lịch"),
+                    tr("year", "năm"),
+                    crate::lunar::year_name(yy),
+                    tr("full moon", "Rằm"),
+                    when(full)
+                );
+                let _ = new;
+                (if num { Pin::Text(IC_MOON, format!("{d}/{m}"), WHITE) } else { Pin::Glyph(IC_MOON, col) }, tip)
             }
             PING => {
                 let Some(u) = ai.as_ref() else { continue };

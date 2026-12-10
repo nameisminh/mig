@@ -12,7 +12,7 @@ pub struct WidgetView {
     pub note: String,
     /// connected Bluetooth devices with a battery: (name, percent)
     pub devices: Vec<(String, u8)>,
-    pub pins: [u8; crate::widgets::ITEMS],
+    pub pins: [u8; crate::widgets::CARDS],
     /// being typed: the note (0), the countdown's name (1) or date (2), and the text so far
     /// which page: 0 the computer and time, 1 the small tools
     pub page: u8,
@@ -50,10 +50,10 @@ impl WidgetView {
 /// The small chip in a widget's corner: how it shows on the closed island. A click moves it on
 /// (off → icon → number).
 fn pin_chip(c: &mut Canvas, cx: &Ctx, item: usize, mode: u8, right: f32, mid: f32, a: f32, hits: &mut Hits) {
-    use crate::widgets::{COLORS, ICON, NUMBER};
+    use crate::widgets::{ICON, NUMBER};
     let hit = Hit::WPin(item);
     let hov = cx.hv(hit);
-    let col = COLORS[item];
+    let col = crate::widgets::card_color(item);
     let (w, h) = (if mode == NUMBER { 30.0 } else { 20.0 }, 18.0);
     let x0 = right - w;
     let on = mode != crate::widgets::OFF;
@@ -582,6 +582,7 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
     plate(c, x, ly, w, lh);
     let col = [255, 205, 110];
     widget_head(c, wd::IC_MOON, tr("Lunar calendar", "Âm lịch"), col, (x, ly), a);
+    pin_chip(c, cx, wd::LUNAR, v.pins[wd::LUNAR], x + w - 7.0, ly + 15.0, a, hits);
     if let Some(((d, m, yy, leap), full, new)) = v.lunar {
         let leap = if leap { tr(" (leap)", " nhuận") } else { "" };
         let main = format!("{d}/{m}{leap} · {} {}", tr("year", "năm"), crate::lunar::year_name(yy));

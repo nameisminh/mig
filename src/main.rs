@@ -471,7 +471,7 @@ struct App {
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
     tip_after: Instant,                // no tip before this (a while after mig starts)
-    w_pins: [u8; widgets::ITEMS],          // Widget tab: how each item shows on the closed island
+    w_pins: [u8; widgets::CARDS],          // Widget tab: how each item shows on the closed island
     w_cities: [usize; widgets::CLOCKS],    // the world clock's cities
     w_note: String,                        // the note
     w_edit: Option<u8>,                    // being typed: the note (0), the countdown's name (1) or date (2)
@@ -4385,7 +4385,7 @@ impl App {
                 widgets::toggle_shown(i);
                 self.w_page = widgets::shown_page(self.w_page);
             }
-            Setting::WGal(i) if i >= widgets::ITEMS => {
+            Setting::WGal(i) if !widgets::pinnable(i) => {
                 widgets::toggle_shown(i);
                 self.w_page = widgets::shown_page(self.w_page);
             }

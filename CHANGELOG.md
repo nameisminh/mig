@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.5 · Mới nhất
+## Phiên bản 0.21.6 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Ghim Âm lịch lên island**
+  Thẻ Âm lịch giờ ghim được như các widget khác: bấm thẻ trong Cài đặt → Widget, hoặc bấm nút ghim trên thẻ ở tab Widget. Dạng số hiện ngày âm (ví dụ "🌙 2/11"), dạng biểu tượng chỉ hiện vầng trăng. Rê chuột vào để xem đủ: ngày âm, năm can chi và còn mấy ngày tới Rằm.
+
+---
+
+## Phiên bản 0.21.5
 
 **10 tháng 12, 2026**
 

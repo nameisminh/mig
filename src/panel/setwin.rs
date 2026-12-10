@@ -432,7 +432,7 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     for id in 0..wd::CARDS {
         let (col, row) = (id % cols, id / cols);
         let (bx, by) = (x + col as f32 * (cw + gap), ry + row as f32 * (ch + gap));
-        let pinnable = id < wd::ITEMS;
+        let pinnable = wd::pinnable(id);
         let mode = if pinnable { v.pins[id] } else { wd::OFF };
         let pinned = mode != wd::OFF;
         let in_tab = v.hidden & (1 << id) == 0;
