@@ -446,6 +446,7 @@ struct App {
     timer: Option<(Instant, Duration, bool)>, // the timer: ends at, length, focus round
     timer_len: (usize, usize), // the timer's focus and break lengths (panel::FOCUS_MIN, BREAK_MIN)
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
+    shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
     tip_after: Instant,                // no tip before this (a while after mig starts)
     w_pins: [u8; widgets::ITEMS],          // Widget tab: how each item shows on the closed island
@@ -970,6 +971,12 @@ impl App {
             return;
         }
         if self.open {
+            // wheel over a number: step it
+            if let Some(Hit::WEdit(id)) = self.hovered() {
+                if self.wheel_number(id, delta) {
+                    return;
+                }
+            }
             // wheel over the open island: next / previous page, through every visible tab
             if self.in_sw || self.conv.is_some() || self.menu.is_some() || self.dragging.is_some() {
                 return;
@@ -1239,11 +1246,24 @@ impl App {
                 self.act = None;
                 return;
             }
+            // the shutdown is a minute away: a click calls it off
+            if self.shutdown_ask && matches!(self.act, Some((Act::Info { .. }, _))) {
+                self.act = None;
+                self.shutdown_in(0);
+                return;
+            }
             // a tip: open the settings page where it is turned on
             if let (Some(page), Some((Act::Info { .. }, _))) = (self.tip_page, &self.act) {
                 self.act = None;
                 self.tip_page = None;
-                self.open_settings(Some(page));
+                if page & tips::TAB != 0 {
+                    // an island tab: open the island there
+                    self.open = true;
+                    self.tab = page & !tips::TAB;
+                    self.dirty = true;
+                } else {
+                    self.open_settings(Some(page));
+                }
                 return;
             }
             // a notification: the bell button turns its app off, anywhere else opens the app
@@ -2189,6 +2209,9 @@ impl App {
                 self.alarm.0,
                 reg::autostart(),
                 guard::enabled(),
+                camera_bg::mode() != 0,
+                reg::get_bool("RemoteOn", false),
+                reg::get_bool("ShutdownUsed", false),
             ];
             let now = ai::unix_now();
             if let Some(i) = tips::next(&on, now) {
@@ -2251,6 +2274,7 @@ impl App {
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
         self.tip_page = None;
+        self.shutdown_ask = false;
         // the idle eyes smile for a moment once the activity is done (a wink when it went well)
         let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
         self.happy_kind = kind;
@@ -2795,6 +2819,7 @@ impl App {
             (tr("Called off", "Đã huỷ").to_string(), false)
         } else if run(&["/s", "/t", &(minutes * 60).to_string(), "/c", "mig"]) {
             self.shutdown_at = Some(Instant::now() + Duration::from_secs(minutes as u64 * 60));
+            reg::set_bool("ShutdownUsed", true);
             (format!("{} {minutes} {}", tr("In", "Sau"), tr("min", "phút")), true)
         } else {
             self.shutdown_at = None;
@@ -2811,6 +2836,41 @@ impl App {
             Some(_) => None,
             None => Some((Instant::now() + len, len, true)),
         };
+    }
+
+    /// Seconds until the shutdown mig set, while one waits.
+    fn shutdown_left(&self) -> Option<u64> {
+        self.shutdown_at.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64)
+    }
+
+    /// A minute before the shutdown, the island asks (a click calls it off) until it happens.
+    fn step_shutdown(&mut self) {
+        let Some(left) = self.shutdown_left() else { return };
+        if left == 0 {
+            self.shutdown_at = None;
+            return;
+        }
+        if left <= 60 && !self.shutdown_ask {
+            self.show(Act::Info {
+                icon: '\u{E7E8}',
+                label: format!("{} {left}s", tr("Shutting down in", "Tắt máy sau")),
+                state: tr("Click to cancel", "Bấm để huỷ").into(),
+                on: false,
+            });
+            if let Some((_, u)) = self.act.as_mut() {
+                *u = Instant::now() + Duration::from_secs(left + 5);
+            }
+            self.shutdown_ask = matches!(self.act, Some((Act::Info { .. }, _)));
+        } else if self.shutdown_ask {
+            // keep the seconds counting down
+            if let Some((Act::Info { label, .. }, _)) = self.act.as_mut() {
+                let l = format!("{} {left}s", tr("Shutting down in", "Tắt máy sau"));
+                if *label != l {
+                    *label = l;
+                    self.dirty = true;
+                }
+            }
+        }
     }
 
     /// A focus round ends in the chosen break (or the timer just stops); the break ends the timer.
@@ -3426,6 +3486,7 @@ impl App {
         }
         self.step_recording();
         self.step_timer();
+        self.step_shutdown();
         self.step_reminders(&info);
         self.step_widgets(&info);
         // the ringing alarm also runs across the screen, over full-screen games and videos too
@@ -3456,7 +3517,7 @@ impl App {
             // shrinks out from under the cursor (which would drop the hover and grow it back, in a loop)
             let base = if playing {
                 self.line_w.unwrap_or(PILL_MUSIC_W)
-            } else if self.minimal && self.timer.is_none() && !eyes::off() {
+            } else if self.minimal && self.timer.is_none() && self.shutdown_at.is_none() && !eyes::off() {
                 PILL_MIN_W
             } else {
                 PILL_IDLE_W
@@ -3583,7 +3644,7 @@ impl App {
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(250);
         let key = format!(
             "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
-            format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, self.timer_left(), info.media.as_ref().is_some_and(|m| m.cover.is_some()), (&self.w_pinned, self.w_left)),
+            format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, (self.timer_left(), self.shutdown_left()), info.media.as_ref().is_some_and(|m| m.cover.is_some()), (&self.w_pinned, self.w_left)),
             self.w.pos,
             self.h.pos,
             self.lift.pos,
@@ -3858,7 +3919,7 @@ impl App {
                         .filter(|r| r.1 < 1.0);
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
                     let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
-                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, minimal: self.minimal, pins: &self.w_pinned, pins_left: self.w_left };
+                    let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, shutdown: self.shutdown_left(), minimal: self.minimal, pins: &self.w_pinned, pins_left: self.w_left };
                     if self.pull > 16.0 {
                         draw_pull_hint(&mut self.canvas, (x, y, w, h), a, self.pull, self.taskbar);
                     } else {
@@ -4416,6 +4477,8 @@ struct PillOpts<'a> {
     accent: Option<Rgb>,
     /// Pomodoro: seconds left and whether it is a focus (not a break) round
     timer: Option<(u64, bool)>,
+    /// seconds until the shutdown mig set (shown, in red, when no Pomodoro runs)
+    shutdown: Option<u64>,
     /// the Widget tab's pinned items: the first `pins_left` at the left end, the rest at the right
     pins: &'a [widgets::Pinned],
     pins_left: usize,
@@ -4448,10 +4511,11 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
             return;
         }
     }
-    // the clock, or the Pomodoro countdown while one runs
-    let (clock, clock_col) = match o.timer {
-        Some((left, focus)) => (mmss(left as f64), if focus { TIMER_FOCUS } else { GREEN }),
-        None => (info.clock.clone(), WHITE),
+    // the clock, or the Pomodoro countdown while one runs, or the time left before the shutdown
+    let (clock, clock_col) = match (o.timer, o.shutdown) {
+        (Some((left, focus)), _) => (mmss(left as f64), if focus { TIMER_FOCUS } else { GREEN }),
+        (None, Some(left)) => (mmss(left as f64), RED),
+        (None, None) => (info.clock.clone(), WHITE),
     };
     let bars = |c: &mut Canvas, bx0: f32| {
         for k in 0..4 {
@@ -4541,7 +4605,7 @@ fn draw_pill(c: &mut Canvas, info: &SysInfo, (x, y, w, h): (f32, f32, f32, f32),
         }
         None => match o.eyes {
             // idle: the eyes on the left, the clock beside them
-            Some(e) if o.minimal && o.timer.is_none() => eyes::draw(c, e, (x + right) / 2.0, cy, a),
+            Some(e) if o.minimal && o.timer.is_none() && o.shutdown.is_none() => eyes::draw(c, e, (x + right) / 2.0, cy, a),
             Some(e) => {
                 eyes::draw(c, e, x + 30.0, cy, a);
                 c.text(&clock, (x + 48.0 + right - 8.0) / 2.0, cy, 14.0, 0.5, 0.5, clock_col, a);
@@ -5528,6 +5592,7 @@ fn main() -> windows::core::Result<()> {
             timer: None,
             timer_len: timer_lengths(),
             shutdown_at: None,
+            shutdown_ask: false,
             tip_page: None,
             tip_after: Instant::now() + Duration::from_secs(tips::FIRST_AFTER_SECS),
             w_pins: widgets::load_pins(),

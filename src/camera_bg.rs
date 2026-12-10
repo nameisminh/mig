@@ -84,6 +84,10 @@ pub struct Bg {
     /// the AI person model (crate::segment), loaded on first use; None: not loaded or failed
     ai: Option<crate::segment::Segmenter>,
     ai_tried: bool,
+    /// the model's last answer (before it is fitted to the frame), kept for the next frame when
+    /// little moves: the model runs every other frame then
+    ai_last: Vec<u8>,
+    ai_skip: bool,
     detector: Option<FaceDetector>,
     face: Option<Face>,
     /// how far the face moved per frame lately (x, y): carries it on through a frame or two
@@ -105,6 +109,8 @@ impl Bg {
             detector,
             ai: None,
             ai_tried: false,
+            ai_last: Vec::new(),
+            ai_skip: false,
             face: None,
             vel: (0.0, 0.0),
             seen: Instant::now() - Duration::from_secs(10),
@@ -122,10 +128,22 @@ impl Bg {
             self.ai_tried = true;
             self.ai = crate::segment::Segmenter::new().map_err(|e| crate::events::log(&format!("mirror: AI model: {e}"))).ok();
         }
-        match self.ai.as_ref()?.person(w, h, px) {
+        let ai = self.ai.as_ref()?;
+        // little moving (under 3% of the frame): last frame's answer still fits, and the fitting
+        // below follows the small move; anything more and the model looks again
+        let still = self.motion.as_ref().is_some_and(|m| m.busy() < 0.03);
+        self.ai_skip = still && !self.ai_skip && self.ai_last.len() == (w * h) as usize;
+        if self.ai_skip {
+            return Some(refine(w, h, px, &self.ai_last));
+        }
+        match ai.person(w, h, px) {
             // the model sees the frame at 256 x 256: its edge is right but coarse. Fitted to the
             // full-size frame's own edges (hair, shoulders), then made a little crisper
-            Ok(m) => Some(refine(w, h, px, &m)),
+            Ok(m) => {
+                let out = refine(w, h, px, &m);
+                self.ai_last = m;
+                Some(out)
+            }
             Err(e) => {
                 crate::events::log(&format!("mirror: AI model: {e}"));
                 self.ai = None;
@@ -329,6 +347,11 @@ impl Motion {
     fn at(&self, x: u32, y: u32) -> u8 {
         self.moved[((y / 4).min(self.h - 1) * self.w + (x / 4).min(self.w - 1)) as usize]
     }
+
+    /// The part of the frame that is moving now (0..1).
+    fn busy(&self) -> f32 {
+        self.moved.iter().filter(|&&m| m > 64).count() as f32 / self.moved.len().max(1) as f32
+    }
 }
 
 /// The person, 0..255 per pixel: the guess from the face, fitted to the picture's colors; what
@@ -397,15 +420,35 @@ fn cut_out(w: u32, h: u32, px: &[u8], face: Face, colors: &mut Colors, motion: O
 /// soft band is narrowed so the cut-out reads crisp, not hazy.
 fn refine(w: u32, h: u32, px: &[u8], mask: &[u8]) -> Vec<u8> {
     let (wu, hu) = (w as usize, h as usize);
-    let n = wu * hu;
     let guide: Vec<f32> = px.chunks_exact(4).map(|p| (p[0] as f32 * 0.299 + p[1] as f32 * 0.587 + p[2] as f32 * 0.114) / 255.0).collect();
-    let p: Vec<f32> = mask.iter().map(|v| *v as f32 / 255.0).collect();
+    // the fast guided filter: the line fitted in each window (a, b) is worked out at half size,
+    // where it changes slowly anyway, then spread back and applied to the full-size picture
+    let s = if wu >= 320 && hu >= 240 { 2 } else { 1 };
+    let (lw, lh) = (wu / s, hu / s);
+    let shrink = |src: &dyn Fn(usize) -> f32| -> Vec<f32> {
+        let mut out = vec![0f32; lw * lh];
+        for y in 0..lh {
+            for x in 0..lw {
+                let mut acc = 0.0;
+                for dy in 0..s {
+                    for dx in 0..s {
+                        acc += src((y * s + dy) * wu + x * s + dx);
+                    }
+                }
+                out[y * lw + x] = acc / (s * s) as f32;
+            }
+        }
+        out
+    };
+    let gi = shrink(&|k| guide[k]);
+    let p = shrink(&|k| mask[k] as f32 / 255.0);
     // window radius ~1% of the width (4 px at 480), and how much an edge must stand out
-    let r = (wu / 120).max(2);
+    let r = ((wu / 120).max(2) / s).max(1);
     let eps = 0.004;
-    let ip: Vec<f32> = guide.iter().zip(&p).map(|(a, b)| a * b).collect();
-    let ii: Vec<f32> = guide.iter().map(|a| a * a).collect();
-    let (mi, mp, mip, mii) = (box_mean(wu, hu, &guide, r), box_mean(wu, hu, &p, r), box_mean(wu, hu, &ip, r), box_mean(wu, hu, &ii, r));
+    let n = lw * lh;
+    let ip: Vec<f32> = gi.iter().zip(&p).map(|(a, b)| a * b).collect();
+    let ii: Vec<f32> = gi.iter().map(|a| a * a).collect();
+    let (mi, mp, mip, mii) = (box_mean(lw, lh, &gi, r), box_mean(lw, lh, &p, r), box_mean(lw, lh, &ip, r), box_mean(lw, lh, &ii, r));
     let mut a = vec![0f32; n];
     let mut b = vec![0f32; n];
     for k in 0..n {
@@ -414,15 +457,31 @@ fn refine(w: u32, h: u32, px: &[u8], mask: &[u8]) -> Vec<u8> {
         a[k] = cov / (var + eps);
         b[k] = mp[k] - a[k] * mi[k];
     }
-    let (ma, mb) = (box_mean(wu, hu, &a, r), box_mean(wu, hu, &b, r));
-    (0..n)
-        .map(|k| {
-            let v = ma[k] * guide[k] + mb[k];
+    let (ma, mb) = (box_mean(lw, lh, &a, r), box_mean(lw, lh, &b, r));
+    // where each column / row falls between the half-size ones (cell centers)
+    let place = |i: usize, len: usize| {
+        let f = ((i as f32 + 0.5) / s as f32 - 0.5).clamp(0.0, (len - 1) as f32);
+        (f as usize, (f as usize + 1).min(len - 1), f.fract())
+    };
+    let cols: Vec<(usize, usize, f32)> = (0..wu).map(|x| place(x, lw)).collect();
+    let mut out = vec![0u8; wu * hu];
+    let (mut ra, mut rb) = (vec![0f32; lw], vec![0f32; lw]);
+    for y in 0..hu {
+        // this row of a and b, between the two half-size rows around it
+        let (y0, y1, ty) = place(y, lh);
+        for x in 0..lw {
+            ra[x] = ma[y0 * lw + x] * (1.0 - ty) + ma[y1 * lw + x] * ty;
+            rb[x] = mb[y0 * lw + x] * (1.0 - ty) + mb[y1 * lw + x] * ty;
+        }
+        for (x, &(x0, x1, tx)) in cols.iter().enumerate() {
+            let k = y * wu + x;
+            let v = (ra[x0] * (1.0 - tx) + ra[x1] * tx) * guide[k] + rb[x0] * (1.0 - tx) + rb[x1] * tx;
             // crisper: 0.25 .. 0.75 spread to 0 .. 1, smoothly
             let t = ((v - 0.25) / 0.5).clamp(0.0, 1.0);
-            (smooth(t) * 255.0).round() as u8
-        })
-        .collect()
+            out[k] = (smooth(t) * 255.0).round() as u8;
+        }
+    }
+    out
 }
 
 /// The mean of each (2r+1)² window, clipped at the edges: two sliding sums, across then down.
@@ -678,7 +737,7 @@ mod tests {
 
     #[test]
     fn the_face_follows_a_fast_move_without_trailing() {
-        let mut bg = Bg { ai: None, ai_tried: true, detector: None, face: None, vel: (0.0, 0.0), seen: Instant::now(), prev: Vec::new(), colors: Colors::new(), motion: None, picture: None };
+        let mut bg = Bg { ai: None, ai_tried: true, ai_last: Vec::new(), ai_skip: false, detector: None, face: None, vel: (0.0, 0.0), seen: Instant::now(), prev: Vec::new(), colors: Colors::new(), motion: None, picture: None };
         bg.track(Some((100.0, 50.0, 60.0, 70.0)));
         // a big move: taken whole
         bg.track(Some((140.0, 50.0, 60.0, 70.0)));

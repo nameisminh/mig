@@ -125,6 +125,16 @@ impl App {
 
     /// The wheel over the settings window scrolls its page.
     pub(super) fn sw_wheel(&mut self, delta: i16) {
+        // over a number: step it, the page stays
+        let over = self.sw.as_ref().and_then(|sw| sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit));
+        if let Some(panel::Hit::WEdit(id)) = over {
+            if self.wheel_number(id, delta) {
+                if let Some(sw) = self.sw.as_mut() {
+                    sw.dirty = true;
+                }
+                return;
+            }
+        }
         let Some(sw) = self.sw.as_mut() else { return };
         let room = (sw.height - (panel::SW_H - panel::SW_TOP)).max(0.0);
         sw.scroll = (sw.scroll - delta as f32 / 120.0 * 60.0).clamp(0.0, room);

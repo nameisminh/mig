@@ -763,9 +763,29 @@ pub const N_SHUTDOWN: u8 = 111;
 /// The − / + steps of the shutdown timer, minutes (0: off).
 pub const SHUTDOWN_MIN: [u32; 8] = [0, 15, 30, 45, 60, 90, 120, 180];
 
+thread_local! {
+    /// What each number field showed when last drawn: the wheel steps from there.
+    static SHOWN_NUMBERS: std::cell::RefCell<std::collections::HashMap<u8, String>> = Default::default();
+    /// The − / + of each number row when last drawn: the wheel does the same.
+    static ROW_STEPS: std::cell::RefCell<std::collections::HashMap<u8, (Option<Setting>, Option<Setting>)>> = Default::default();
+}
+
+/// The text number field `id` showed when last drawn.
+pub fn shown_number(id: u8) -> Option<String> {
+    SHOWN_NUMBERS.with(|m| m.borrow().get(&id).cloned())
+}
+
+/// What the − (`up` false) or + button beside number field `id` does, if it is a row with them.
+pub fn row_step(id: u8, up: bool) -> Option<Option<Setting>> {
+    ROW_STEPS.with(|m| m.borrow().get(&id).map(|s| if up { s.1 } else { s.0 }))
+}
+
 /// A value that can be clicked and typed over: `text` with its anchor at `ax` (0 left .. 1 right
 /// edge of the text), vertically centered on `mid`. While typing, the typed digits and a caret.
 pub(super) fn num_field(c: &mut Canvas, cx: &Ctx, id: u8, text: &str, (ax, mid): (f32, f32), align: f32, px: f32, a_text: f32, a: f32, hits: &mut Hits) {
+    SHOWN_NUMBERS.with(|m| {
+        m.borrow_mut().insert(id, text.to_string());
+    });
     let typed = cx.typing.as_ref().filter(|t| t.0 == id).map(|t| t.1.as_str());
     // edit_text fits the text into w - 4: leave that room so the value is never cut to "23:…"
     let w = (c.text_width(text, px) + 6.0).max(typed.map_or(0.0, |t| (c.text_width(t, px) + 8.0).max(34.0)));
@@ -775,6 +795,9 @@ pub(super) fn num_field(c: &mut Canvas, cx: &Ctx, id: u8, text: &str, (ax, mid):
 /// A row with a number: its label, then − value +. The buttons step to `dec` / `inc` (None: at the
 /// end, shown dim); the value can be clicked and typed (field `id`).
 fn num_row(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), id: u8, text: &str, dec: Option<Setting>, inc: Option<Setting>, a: f32, hits: &mut Hits) {
+    ROW_STEPS.with(|m| {
+        m.borrow_mut().insert(id, (dec, inc));
+    });
     row_label(c, label, x, ry, a);
     let right = x + w - IN + 6.0;
     let mid = ry + ROW_H / 2.0;

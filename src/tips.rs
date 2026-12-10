@@ -6,14 +6,20 @@ use crate::i18n::tr;
 use crate::reg;
 
 /// The tips, in the order they are offered: icon, title, the call to click (short: it sits beside
-/// the title on the island), settings page.
-pub const TIPS: [(char, (&str, &str), (&str, &str), u8); 5] = [
+/// the title on the island), where a click goes: a settings page, or an island tab (TAB | tab).
+pub const TIPS: [(char, (&str, &str), (&str, &str), u8); 8] = [
     (crate::remind::IC_EYE, ("Break reminder", "Nhắc nghỉ mắt"), ("Click to turn on", "Bấm để bật"), crate::panel::SP_ALARM),
     ('\u{ECA5}', ("Widgets", "Widget"), ("Click to pin one", "Bấm để ghim"), crate::panel::SP_WIDGETS),
     (crate::remind::IC_ALARM, ("Alarm", "Báo thức"), ("Click to set one", "Bấm để đặt giờ"), crate::panel::SP_ALARM),
     ('\u{E7E8}', ("Start with Windows", "Mở cùng Windows"), ("Click to turn on", "Bấm để bật"), 0),
     ('\u{E72C}', ("Reopen after a crash", "Tự mở lại khi lỗi"), ("Click to turn on", "Bấm để bật"), 0),
+    ('\u{E8B8}', ("Mirror: blur behind you", "Gương: làm mờ nền"), ("Click to try", "Bấm để thử"), TAB | crate::panel::T_MIRROR),
+    ('\u{E8EA}', ("Phone remote", "Điều khiển bằng điện thoại"), ("Click to set up", "Bấm để cài"), crate::panel::SP_PHONE),
+    ('\u{E7E8}', ("Shutdown timer", "Hẹn giờ tắt máy"), ("Click to set", "Bấm để đặt"), 5),
 ];
+
+/// In TIPS' last field: an island tab, not a settings page.
+pub const TAB: u8 = 0x80;
 
 /// No tip in the first minutes after mig starts.
 pub const FIRST_AFTER_SECS: u64 = 15 * 60;
@@ -77,6 +83,6 @@ mod tests {
         assert_eq!(pick(&none, 0, 100_000 - 3600, 100_000), None);
         // all on or seen: nothing left
         assert_eq!(pick(&[true; TIPS.len()], 0, 0, 100_000), None);
-        assert_eq!(pick(&none, 0b11111, 0, 100_000), None);
+        assert_eq!(pick(&none, 0xFF, 0, 100_000), None);
     }
 }

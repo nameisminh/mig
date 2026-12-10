@@ -10,7 +10,27 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.20.2 · Mới nhất
+## Phiên bản 0.20.3 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Đếm ngược tắt máy ngay trên island, lăn chuột để chỉnh số, Gương AI nhẹ máy hơn.
+
+- **Mới · Đếm ngược tắt máy trên island**
+  Khi đã hẹn giờ tắt máy, island thu gọn hiện số phút giây còn lại bằng chữ đỏ, thay cho đồng hồ. Còn 1 phút thì island hiện "Tắt máy sau 60s · Bấm để huỷ" và đếm từng giây: bấm vào là huỷ, không lỡ tắt máy khi đang làm dở.
+
+- **Mới · Lăn chuột trên ô số**
+  Rê chuột lên một con số (giờ báo thức, âm lượng, độ sáng, số phút hẹn giờ, kích thước, cốc nước…) rồi lăn chuột để tăng giảm. Dòng có nút − + thì mỗi nấc lăn bằng một lần bấm nút; phần trăm đi 5% một nấc, giờ báo thức 5 phút, vị trí bài hát 5 giây.
+
+- **Cải thiện · Gương AI nhẹ máy hơn**
+  Bước nắn viền theo ảnh giờ tính ở nửa kích thước rồi phóng lên (nhẹ hơn khoảng một nửa, viền vẫn như cũ). Lúc bạn ngồi yên, mô hình AI chỉ chạy cách một khung hình; vừa cử động là chạy lại mỗi khung.
+
+- **Cải thiện · Thêm gợi ý**
+  Gợi ý tính năng có thêm Gương làm mờ nền, Điều khiển bằng điện thoại và Hẹn giờ tắt máy, mỗi cái chỉ khi bạn chưa từng dùng.
+
+---
+
+## Phiên bản 0.20.2
 
 **10 tháng 12, 2026**
 

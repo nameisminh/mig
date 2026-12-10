@@ -110,6 +110,52 @@ impl App {
         self.dirty = true;
     }
 
+    /// The wheel over number field `id`: one step up or down, as its − / + would (a row with
+    /// them), or a few from what it shows (5 %, 5 seconds, 5 minutes of the alarm). False when it
+    /// is not a number field that can step, so the wheel does what it does elsewhere.
+    pub(super) fn wheel_number(&mut self, id: u8, delta: i16) -> bool {
+        if id < panel::N_VOL || self.w_edit == Some(id) {
+            return false;
+        }
+        let row = panel::row_step(id, true).is_some();
+        let Some(shown) = panel::shown_number(id) else { return false };
+        // touchpads send small steps: one step per full notch
+        self.wheel_acc += delta as i32;
+        if self.wheel_acc.abs() < 120 {
+            return true;
+        }
+        let up = self.wheel_acc > 0;
+        self.wheel_acc = 0;
+        if row {
+            let set = panel::row_step(id, up).flatten();
+            // at the end of its range the step is None: nothing to do, but the wheel stays here
+            if let Some(s) = set {
+                self.apply_setting(s);
+                self.dirty = true;
+            }
+            return true;
+        }
+        let sign = if up { 1.0 } else { -1.0 };
+        let typed = match id {
+            panel::N_ALARM => {
+                let Some(at) = parse_clock(&shown) else { return false };
+                let at = (at as i32 + sign as i32 * 5).rem_euclid(1440) as u32;
+                format!("{}:{:02}", at / 60, at % 60)
+            }
+            panel::N_SEEK => {
+                let Some(s) = parse_time(&shown) else { return false };
+                format!("{}", (s + sign * 5.0).max(0.0))
+            }
+            _ => {
+                let n: String = shown.chars().filter(|c| c.is_ascii_digit()).collect();
+                let Ok(n) = n.parse::<f64>() else { return false };
+                format!("{}", ((n / 5.0).round() * 5.0 + sign * 5.0).clamp(0.0, 100.0))
+            }
+        };
+        self.apply_number(id, &typed);
+        true
+    }
+
     /// Typing in a widget ended: keep what was typed (a date only when it is a real one).
     pub(super) fn widget_save(&mut self) {
         let Some(which) = self.w_edit.take() else { return };
