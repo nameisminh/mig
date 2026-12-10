@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.24.3 · Mới nhất
+## Phiên bản 0.24.4 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Chọn cỡ bảng Cài đặt**
+  Bảng Cài đặt to quá? Vào **Chung → Cỡ bảng Cài đặt** chọn Nhỏ, Vừa hoặc Lớn. Hoặc giữ Ctrl rồi lăn chuột trên bảng để thu nhỏ, phóng to. Bảng đổi cỡ ngay và nhớ cho lần sau.
+
+---
+
+## Phiên bản 0.24.3
 
 **10 tháng 12, 2026**
 

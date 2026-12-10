@@ -223,6 +223,10 @@ impl App {
             sw.dirty = true;
             moving = true;
         }
+        // another size chosen: the panel is placed (and drawn) at it
+        if sw.sized != setwin::size() {
+            sw.place();
+        }
         if sw.glide {
             sw.glide = crate::vsync::glide(&mut sw.shown, sw.scroll, dt, 0.06);
             sw.dirty = true;
@@ -257,6 +261,14 @@ impl App {
 
     /// The wheel over the settings window scrolls its page.
     pub(super) fn sw_wheel(&mut self, delta: i16) {
+        // Ctrl + wheel: the panel grows or shrinks a size
+        if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0 {
+            let s = setwin::size() as i32 + delta.signum() as i32;
+            if (0..setwin::SIZES.len() as i32).contains(&s) {
+                setwin::set_size(s as u8);
+            }
+            return;
+        }
         // over a number: step it, the page stays
         let over = self.sw.as_ref().and_then(|sw| sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit));
         if let Some(panel::Hit::WEdit(id)) = over {

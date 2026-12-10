@@ -3,7 +3,7 @@
 //! canvas draws into it. Only what makes the window lives here; what it shows is
 //! panel::settings_window, and its clicks go through the island's own handlers (settings_app.rs).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
@@ -18,9 +18,28 @@ use windows::core::{HSTRING, PCWSTR, w};
 use crate::draw::Canvas;
 use crate::panel::{Hit, Hits};
 
-/// The panel draws well larger than the island (easier to read and click): its rows were
-/// made for the island's small panel.
-const ZOOM: f32 = 1.4;
+/// The panel draws larger than the island (easier to read and click): its rows were made for
+/// the island's small panel. Small, medium, large; the user picks (large at first).
+pub const SIZES: [f32; 3] = [1.0, 1.2, 1.4];
+static SIZE: AtomicU8 = AtomicU8::new(u8::MAX);
+
+/// The panel's size, an index into SIZES.
+pub fn size() -> u8 {
+    let s = SIZE.load(Ordering::Relaxed);
+    if s != u8::MAX {
+        return s;
+    }
+    let s = crate::reg::get_string("SettingsSize").and_then(|v| v.parse::<u8>().ok()).unwrap_or(2).min(SIZES.len() as u8 - 1);
+    SIZE.store(s, Ordering::Relaxed);
+    s
+}
+
+/// Choose the panel's size (kept); an open panel takes it at its next frame.
+pub fn set_size(s: u8) {
+    let s = s.min(SIZES.len() as u8 - 1);
+    SIZE.store(s, Ordering::Relaxed);
+    crate::reg::set_string("SettingsSize", &s.to_string());
+}
 /// The open panel's corner radius (logical px).
 pub const RADIUS: f32 = 26.0;
 
@@ -63,6 +82,8 @@ pub struct Win {
     pub ticked: std::time::Instant,
     /// the cursor has been over the panel since it opened (before that it never dims)
     pub entered: bool,
+    /// the size it was placed at (SIZES): another chosen, it is placed again
+    pub sized: u8,
     /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
     pub dim: f32,
 }
@@ -119,6 +140,7 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             tracking: false,
             drawn_at: std::time::Instant::now(),
             entered: false,
+            sized: u8::MAX,
             dim: 0.0,
             ticked: std::time::Instant::now(),
         };
@@ -162,7 +184,8 @@ impl Win {
             let margin = 10.0 * dpi;
             let fit_h = ((wa.bottom - wa.top) as f32 - 2.0 * margin) / crate::panel::SW_H;
             let fit_w = ((wa.right - wa.left) as f32 - 2.0 * margin) / crate::panel::SW_W;
-            let scale = (dpi * ZOOM).min(fit_h).min(fit_w).max(0.5);
+            let scale = (dpi * SIZES[size() as usize]).min(fit_h).min(fit_w).max(0.5);
+            self.sized = size();
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.canvas.resize(crate::panel::SW_W, crate::panel::SW_H, scale);
                 let _ = DeleteObject(self.bmp.into());

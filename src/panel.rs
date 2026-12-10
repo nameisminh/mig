@@ -353,6 +353,8 @@ pub enum Setting {
     Page(u8),
     /// true = open the island and switch tabs by hovering, false = by clicking
     HoverMode(bool),
+    /// the settings panel's size (small, medium, large)
+    SetSize(u8),
     /// recording: pick a region first (false: whole screen)
     RecRegion(bool),
     /// the timer: minutes of a focus round, of the break after it (0: none)
@@ -2766,7 +2768,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let right = x + w - IN;
     let mut menu = None;
 
-    card(c, x, ry, w, &[ROW_H; 5], a);
+    card(c, x, ry, w, &[ROW_H; 6], a);
     let langs = [("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))];
     menu = pick_row(c, cx, 0, tr("Language", "Ngôn ngữ"), (x, ry, w), &langs, Setting::Lang(vi), "", a, hits).or(menu);
     ry += ROW_H;
@@ -2792,6 +2794,10 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         modes.push((unmute.as_str(), Setting::NotifUnmute));
     }
     menu = pick_row(c, cx, 4, tr("Notifications", "Thông báo"), (x, ry, w), &modes, Setting::NotifMode(cx.notif.0), "", a, hits).or(menu);
+    ry += ROW_H;
+    // how big the settings panel is (Ctrl + wheel over it too)
+    let sizes = [(tr("Small", "Nhỏ"), Setting::SetSize(0)), (tr("Medium", "Vừa"), Setting::SetSize(1)), (tr("Large", "Lớn"), Setting::SetSize(2))];
+    menu = pick_row(c, cx, 70, tr("Settings size", "Cỡ bảng Cài đặt"), (x, ry, w), &sizes, Setting::SetSize(crate::setwin::size()), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
     card(c, x, ry, w, &[ROW_H; 8], a);
