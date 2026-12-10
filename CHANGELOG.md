@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.23.0 · Mới nhất
+## Phiên bản 0.23.1 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Đóng Cài đặt là về lại island**
+  Mở Cài đặt từ một tab của island (bánh răng) rồi bấm ra ngoài hoặc nhấn Esc: bảng Cài đặt thu lại và island mở lại đúng tab bạn đang xem trước đó, thay vì đóng hẳn.
+
+---
+
+## Phiên bản 0.23.0
 
 **10 tháng 12, 2026**
 

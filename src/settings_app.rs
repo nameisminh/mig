@@ -16,7 +16,11 @@ impl App {
             self.settings_page = p.min(panel::SETTINGS_PAGES - 1);
         }
         self.menu = None;
-        // the panel grows out of the island: the island's own panel folds away meanwhile
+        // the panel grows out of the island: the island's own panel folds away meanwhile, and
+        // comes back on the same tab when the settings close
+        if self.sw.as_ref().is_none_or(|sw| sw.closing) {
+            self.sw_back = self.open.then_some(self.tab);
+        }
         self.open = false;
         self.dirty = true;
         if let Some(sw) = self.sw.as_mut() {
@@ -69,6 +73,13 @@ impl App {
         self.sw_hwnd = None;
         // dropping it destroys the window and frees its canvas
         self.sw = None;
+        // opened from a tab of the island: back to it
+        if let Some(tab) = self.sw_back.take() {
+            self.open = true;
+            self.tab = tab;
+            self.menu = None;
+            self.dirty = true;
+        }
     }
 
     /// Run an input handler of the island for the settings window: its hits and pointer stand in

@@ -489,6 +489,7 @@ struct App {
     w_page: u8,                            // the Widget tab's page
     sw: Option<setwin::Win>,               // the settings window, while open
     sw_hwnd: Option<HWND>,                 // its handle (kept here while `sw` is taken out to work on it)
+    sw_back: Option<u8>,                   // the island tab it was opened from: open again when it folds away
     in_sw: bool,                           // handling the settings window's mouse (hits and mouse swapped in)
     sw_typing: bool,                       // typing in the settings window
     /// the settings window's search: what is typed, typing in it, its first result (for Enter),
@@ -1506,7 +1507,6 @@ impl App {
             Hit::SetJump(i) => {
                 if let Some(&(_, _, page, _)) = panel::SETTINGS_INDEX.get(i) {
                     self.ask_blur();
-                    self.open = false;
                     self.open_settings(Some(page));
                 }
             }
@@ -2069,8 +2069,7 @@ impl App {
                 if pages.contains(&p) { p } else { pages[0] }
             }
             None => {
-                // the gear: settings live in their own window
-                self.open = false;
+                // the gear: settings grow out of the island (and fold back into this tab)
                 self.open_settings(None);
                 return;
             }
@@ -5911,6 +5910,7 @@ fn main() -> windows::core::Result<()> {
             w_page: 0,
             sw: None,
             sw_hwnd: None,
+            sw_back: None,
             in_sw: false,
             sw_typing: false,
             set_query: String::new(),
@@ -5966,7 +5966,7 @@ fn main() -> windows::core::Result<()> {
                 a.settings_page = it.next().unwrap_or(0);
                 // settings: their window (the island stays closed)
                 if a.tab == panel::T_SETTINGS {
-                    a.open = false;
+                    // as if the gear were clicked on Home
                     a.tab = panel::T_HOME;
                     let p = a.settings_page;
                     a.open_settings(Some(p));
