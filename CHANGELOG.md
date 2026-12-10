@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.24.5 · Mới nhất
+## Phiên bản 0.25.0 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Nền bảng Cài đặt trong suốt**
+  Vào **Chung → Nền bảng Cài đặt** chọn một trong ba kiểu, giống TranslucentTB:
+  - **Đặc:** như trước.
+  - **Kính mờ:** thấy màu phía sau nhưng làm mờ đi, chữ vẫn dễ đọc.
+  - **Trong suốt:** thấy rõ những gì phía sau qua một lớp nền tối mỏng.
+- **Cải thiện · Chỉ nền mờ đi, chữ vẫn rõ**
+  Khi chuột ra khỏi bảng, giờ chỉ có nền mờ đi. Chữ, công tắc và các nút vẫn sắc nét như cũ.
+
+---
+
+## Phiên bản 0.24.5
 
 **10 tháng 12, 2026**
 

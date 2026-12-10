@@ -41,6 +41,80 @@ pub fn size() -> u8 {
     s
 }
 
+/// The panel's background: solid, frosted glass (what is behind blurred, like TranslucentTB's
+/// acrylic), or clear (what is behind shows as it is).
+pub const BG_SOLID: u8 = 0;
+pub const BG_GLASS: u8 = 1;
+pub const BG_CLEAR: u8 = 2;
+static BG: AtomicU8 = AtomicU8::new(u8::MAX);
+
+pub fn bg() -> u8 {
+    let b = BG.load(Ordering::Relaxed);
+    if b != u8::MAX {
+        return b;
+    }
+    let b = crate::reg::get_string("SettingsBg").and_then(|v| v.parse::<u8>().ok()).unwrap_or(BG_SOLID).min(BG_CLEAR);
+    BG.store(b, Ordering::Relaxed);
+    b
+}
+
+pub fn set_bg(b: u8) {
+    let b = b.min(BG_CLEAR);
+    BG.store(b, Ordering::Relaxed);
+    crate::reg::set_string("SettingsBg", &b.to_string());
+}
+
+/// How dimmed the open panel is now (0 .. 1), for its drawing.
+static DIM_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn set_dim_now(d: f32) {
+    DIM_NOW.store(d.to_bits(), Ordering::Relaxed);
+}
+
+/// How opaque the panel's own fill is over what is behind it. Dimmed (the cursor off it), only
+/// the fill thins out: the words and controls stay as they are.
+pub fn bg_alpha() -> f32 {
+    let base = match bg() {
+        BG_GLASS => 0.55,
+        BG_CLEAR => 0.6,
+        _ => 1.0,
+    };
+    base * dim_k()
+}
+
+/// What the dim leaves of the panel's background (1 not dimmed .. DIM_ALPHA).
+pub fn dim_k() -> f32 {
+    1.0 - (1.0 - DIM_ALPHA) * f32::from_bits(DIM_NOW.load(Ordering::Relaxed))
+}
+
+#[repr(C)]
+struct AccentPolicy {
+    state: u32,
+    flags: u32,
+    color: u32,
+    anim: u32,
+}
+
+#[repr(C)]
+struct CompAttr {
+    attr: u32,
+    data: *mut std::ffi::c_void,
+    size: usize,
+}
+
+/// Undocumented but long-standing (TranslucentTB, the taskbar itself): the blur behind a window.
+/// Not in the import library, so found at run time.
+fn set_composition(hwnd: HWND, data: *mut CompAttr) {
+    type F = unsafe extern "system" fn(HWND, *mut CompAttr) -> i32;
+    unsafe {
+        let Ok(user) = GetModuleHandleW(w!("user32.dll")) else { return };
+        if let Some(p) = windows::Win32::System::LibraryLoader::GetProcAddress(user, windows::core::s!("SetWindowCompositionAttribute")) {
+            let f: F = std::mem::transmute(p);
+            f(hwnd, data);
+        }
+    }
+}
+
 /// Choose the panel's size, % (kept); an open panel takes it at its next frame.
 pub fn set_size(s: u8) {
     let s = s.clamp(SIZE_MIN, SIZE_MAX);
@@ -89,14 +163,16 @@ pub struct Win {
     pub ticked: std::time::Instant,
     /// the cursor has been over the panel since it opened (before that it never dims)
     pub entered: bool,
+    /// the blur behind it is on (only while it is open and clear, cut to its rounded outline)
+    pub blurred: bool,
     /// the size it was placed at (%): another chosen, it is placed again
     pub sized: u8,
     /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
     pub dim: f32,
 }
 
-/// How see-through the panel gets while the cursor is off it (its opacity then).
-pub const DIM_ALPHA: f32 = 0.35;
+/// How see-through the panel's background gets while the cursor is off it (its opacity then).
+pub const DIM_ALPHA: f32 = 0.25;
 
 /// Open the panel over the island at `anchor` (screen px), folded into it: `show` it, then let
 /// `open_k` run up to 1.
@@ -147,6 +223,7 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             tracking: false,
             drawn_at: std::time::Instant::now(),
             entered: false,
+            blurred: false,
             sized: 0,
             dim: 0.0,
             ticked: std::time::Instant::now(),
@@ -287,8 +364,6 @@ impl Win {
         }
         // folding away it also fades, so it melts into the island under it instead of vanishing
         let fade = if self.closing { (1.0 - (1.0 - self.open_k).powi(2)).clamp(0.0, 1.0) } else { 1.0 };
-        // the cursor is off it: see-through, the apps behind it in front of the eye
-        let fade = fade * (1.0 - (1.0 - DIM_ALPHA) * self.dim);
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
@@ -309,6 +384,33 @@ impl Win {
                 ULW_ALPHA,
             );
             ReleaseDC(None, screen);
+        }
+    }
+}
+
+impl Win {
+    /// The glass behind the panel on or off: the system blurs what is behind it (acrylic), cut to
+    /// the open panel's rounded outline (the blur knows nothing of the panel's own see-through
+    /// corners).
+    pub fn set_blur(&mut self, on: bool) {
+        if self.blurred == on {
+            return;
+        }
+        self.blurred = on;
+        unsafe {
+            if on {
+                let (w, h) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
+                let r = (2.0 * RADIUS * self.canvas.scale).round() as i32;
+                let rgn = windows::Win32::Graphics::Gdi::CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
+                // the window keeps the region (and frees it)
+                windows::Win32::Graphics::Gdi::SetWindowRgn(self.hwnd, Some(rgn), true);
+            } else {
+                windows::Win32::Graphics::Gdi::SetWindowRgn(self.hwnd, None, true);
+            }
+            // acrylic (4) with the faintest tint; 0 turns it off
+            let mut accent = AccentPolicy { state: if on { 4 } else { 0 }, flags: 0, color: 0x0100_0000, anim: 0 };
+            let mut data = CompAttr { attr: 19, data: &mut accent as *mut _ as *mut _, size: size_of::<AccentPolicy>() };
+            set_composition(self.hwnd, &mut data);
         }
     }
 }

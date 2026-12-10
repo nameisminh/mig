@@ -124,6 +124,7 @@ impl App {
         let info = self.info.lock().unwrap().clone();
         let hover = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
         let mut hits = Hits(Vec::new());
+        setwin::set_dim_now(sw.dim);
         {
             let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
             sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
@@ -225,7 +226,14 @@ impl App {
         }
         // another size chosen: the panel is placed (and drawn) at it
         if sw.sized != setwin::size() {
+            sw.set_blur(false);
             sw.place();
+        }
+        // the glass behind: only while it stands open and clear (not growing, folding or dimmed)
+        let glass = setwin::bg() == setwin::BG_GLASS && sw.open_k >= 0.999 && sw.open_v.abs() < 0.05 && !sw.closing && sw.dim < 0.5;
+        if glass != sw.blurred {
+            sw.set_blur(glass);
+            sw.dirty = true;
         }
         if sw.glide {
             sw.glide = crate::vsync::glide(&mut sw.shown, sw.scroll, dt, 0.06);

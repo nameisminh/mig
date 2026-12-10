@@ -355,6 +355,8 @@ pub enum Setting {
     HoverMode(bool),
     /// the settings panel's size, %
     SetSize(u8),
+    /// the settings panel's background (setwin::BG_*)
+    SetBg(u8),
     /// recording: pick a region first (false: whole screen)
     RecRegion(bool),
     /// the timer: minutes of a focus round, of the break after it (0: none)
@@ -2799,7 +2801,10 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     ry += ROW_H + GAP;
     // how big the settings panel is, %: − / + by tens, a click on it to type any (Ctrl + wheel
     // over the panel too)
-    card(c, x, ry, w, &[ROW_H], a);
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    let bgs = [(tr("Solid", "Đặc"), Setting::SetBg(0)), (tr("Frosted glass", "Kính mờ"), Setting::SetBg(1)), (tr("Clear", "Trong suốt"), Setting::SetBg(2))];
+    menu = pick_row(c, cx, 71, tr("Settings background", "Nền bảng Cài đặt"), (x, ry, w), &bgs, Setting::SetBg(crate::setwin::bg()), "", a, hits).or(menu);
+    ry += ROW_H;
     let now = crate::setwin::size() as u32;
     let tens: Vec<u32> = (crate::setwin::SIZE_MIN as u32..=crate::setwin::SIZE_MAX as u32).step_by(10).collect();
     let (dec, inc) = steps(now, &tens);

@@ -35,7 +35,14 @@ const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, 4, 5, 6, SP_
 pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
     let a = 1.0;
     motion_frame(NS_SETTINGS);
+    let solid = crate::setwin::bg_alpha() >= 1.0;
+    if !solid {
+        c.pm.fill(tiny_skia::Color::TRANSPARENT);
+    }
     backdrop(c, (0.0, 0.0, ww, wh), (ww, wh), a);
+    // see-through: what the page draws outside its own area (rows scrolled up under the title)
+    // is put back afterwards, instead of painting the backdrop over it again
+    let keep = (!solid).then(|| c.save_outside((SIDEBAR, TOP - 18.0, ww, wh), (0.0, 0.0, ww, wh)));
     let page = cx.settings_page.min(SETTINGS_PAGES - 1);
     let pages = page_list();
     let (x, w) = (SIDEBAR + 18.0, CONTENT_W);
@@ -62,7 +69,10 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
     hits.0.retain(|r| r.y + r.h / 2.0 > TOP - 16.0);
 
     // the title, over what scrolled under it
-    backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a);
+    match keep {
+        Some(k) => c.restore_outside(k),
+        None => backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a),
+    }
     let title = if searching { tr("Search", "Tìm kiếm") } else { pages[page as usize].0 };
     home::bold(c, title, x + 2.0, 36.0, 22.0, 0.0, 0.5, WHITE, a);
     if scroll > 1.0 {
@@ -244,8 +254,10 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
     let pages = page_list();
     // the sidebar
     // the sidebar: a pane of frosted glass over the same light
-    backdrop(c, (0.0, 0.0, SIDEBAR, wh), (ww, wh), a);
-    c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.35);
+    if crate::setwin::bg_alpha() >= 1.0 {
+        backdrop(c, (0.0, 0.0, SIDEBAR, wh), (ww, wh), a);
+    }
+    c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.35 * crate::setwin::dim_k());
     c.rect(0.0, 0.0, SIDEBAR, wh, WHITE, a * 0.04);
     c.rect(SIDEBAR - 1.0, 0.0, 1.0, wh, WHITE, a * 0.07);
     home::bold(c, "mig", 24.0, 36.0, 17.0, 0.0, 0.5, WHITE, a);
@@ -295,7 +307,13 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
 fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), _: (f32, f32), a: f32) {
     // the tint over black, worked out here: one opaque fill, nothing to blend per pixel
     let k = 0.45 * a;
-    c.rect(x, y, w, h, [(44.0 * k) as u8, (44.0 * k) as u8, (58.0 * k) as u8], 1.0);
+    let see = crate::setwin::bg_alpha();
+    if see >= 1.0 {
+        c.rect(x, y, w, h, [(44.0 * k) as u8, (44.0 * k) as u8, (58.0 * k) as u8], 1.0);
+    } else {
+        // see-through: the same tint over black, as a darkened glass
+        c.rect(x, y, w, h, [(44.0 * k * 0.6) as u8, (44.0 * k * 0.6) as u8, (58.0 * k * 0.6) as u8], see);
+    }
 }
 
 // ---------------------------------------------------------------- alarm

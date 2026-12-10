@@ -4697,6 +4697,7 @@ impl App {
                 reg::set_bool("HoverMode", on);
             }
             Setting::SetSize(s) => setwin::set_size(s),
+            Setting::SetBg(b) => setwin::set_bg(b),
             Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) => {
                 if let Some((_, o)) = self.conv.as_mut() {
                     match s {
