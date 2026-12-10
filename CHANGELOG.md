@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.1 · Mới nhất
+## Phiên bản 0.25.2 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Bảng liền với taskbar trong suốt**
+  Bảng mở ra lại đứng trên taskbar như trước (không kéo xuống tận mép màn hình nữa). Đáy bảng và hai chân cong giờ chuyển dần sang đúng màu taskbar ngay bên dưới, nên chỗ giáp nhau không còn vạch.
+- **Sửa lỗi · Sọc nhỏ ở đáy bảng**
+  Ở chế độ Taskbar, dải chuyển màu dưới đáy bảng có những sọc dọc rất mảnh. Giờ đã mịn.
+
+---
+
+## Phiên bản 0.25.1
 
 **10 tháng 12, 2026**
 

@@ -247,7 +247,9 @@ impl Canvas {
         let jy_px = jy * s;
         let bottom = ((jy + seam) * s).ceil() as i32;
         for &(x, fade, c) in cols {
-            let (x0, x1) = (((x * s).floor() as i32).max(0), (((x + cw) * s).ceil() as i32).min(pw));
+            // rounded both ends: columns meet exactly (floor / ceil overlapped a px, blended twice:
+            // fine dark stripes)
+            let (x0, x1) = (((x * s).round() as i32).max(0), (((x + cw) * s).round() as i32).min(pw));
             let top = (jy - fade) * s;
             for py in (top.floor() as i32).max(0)..bottom.min(ph) {
                 let yc = py as f32 + 0.5;

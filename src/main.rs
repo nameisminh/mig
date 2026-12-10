@@ -4096,7 +4096,9 @@ impl App {
         // taskbar mode: colors of the taskbar under the panel's bottom edge, 2 px columns,
         // each band as tall as the panel's outline allows there (shorter under the curved feet)
         let mut band: Vec<(f32, f32, Rgb)> = Vec::new();
-        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_card() && !self.tb_clear {
+        // (a see-through taskbar too: the colors read there are what shows through it, so the
+        // panel melts into it with no edge between them)
+        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_card() {
             let f = 14.0 * k;
             let mut bx = x - f;
             while bx < x + w + f {
@@ -4107,6 +4109,14 @@ impl App {
                     band.push((bx, hgt, cl));
                 }
                 bx += 2.0;
+            }
+            // smooth the colors along the edge (~18 px): what shows through a see-through
+            // taskbar is busy, and column by column it would make fine stripes
+            let raw: Vec<Rgb> = band.iter().map(|b| b.2).collect();
+            for (i, b) in band.iter_mut().enumerate() {
+                let (lo, hi) = (i.saturating_sub(4), (i + 5).min(raw.len()));
+                let n = (hi - lo) as u32;
+                b.2 = std::array::from_fn(|ch| (raw[lo..hi].iter().map(|c| c[ch] as u32).sum::<u32>() / n) as u8);
             }
         }
         let solid = if self.taskbar { (self.drop.pos / self.hide_dist()).clamp(0.0, 1.0) } else { 0.0 };
@@ -4179,15 +4189,12 @@ impl App {
                     let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
                     c.fill(p, draw::SHADOW, 0.13 * k);
                     let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
-                    // a see-through taskbar: nothing to stand on there, so the panel runs on down
-                    // to the screen's edge in one piece (no strip of wallpaper under it)
-                    let foot = if self.tb_clear { WIN_H } else { jy };
-                    let shape = draw::standing_path(x, y, w, foot, foot + seam, r, if self.tb_clear { 0.0 } else { f }, true);
+                    let shape = draw::standing_path(x, y, w, jy, jy + seam, r, f, true);
                     c.fill(shape.clone(), col, 1.0);
                     if let Some(pm) = &bd {
                         if let Some(sh) = &shape {
-                            paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, foot - y), 1);
-                            bd_rect = (x, y, w, foot - y);
+                            paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, jy - y), 1);
+                            bd_rect = (x, y, w, jy - y);
                         }
                     }
                     body = shape;
@@ -4199,11 +4206,9 @@ impl App {
                     }
                     // the last few px take the color of the taskbar right below, column by column
                     c.taskbar_band(&band, 2.0, jy, TB_SEAM);
-                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, foot, foot, r, if self.tb_clear { 0.0 } else { f }, false);
+                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, jy, r, f, false);
                     c.stroke_vgrad(rim, 1.0, y, WHITE, 0.16 * k, jy - f, WHITE, 0.0);
-                    if !self.tb_clear {
-                        c.rect(x - f, jy + seam, w + 2.0 * f, WIN_H - jy - seam, BLACK, CLEAR);
-                    }
+                    c.rect(x - f, jy + seam, w + 2.0 * f, WIN_H - jy - seam, BLACK, CLEAR);
                 } else if k > 0.0 {
                     c.rrect(x, y, w, h, r, col, 1.0);
                     body = draw::rrect_path(x, y, w, h, r);
