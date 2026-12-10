@@ -379,6 +379,8 @@ pub enum Setting {
     AutoRestart,
     /// general: run elevated (asks Windows once; mig starts over to apply it)
     RunAsAdmin,
+    /// general: now and then suggest a feature that is still off (tips)
+    Tips,
     /// general: notifications 0 shown, 1 without their text, 2 off
     NotifMode(usize),
     /// general: show the notifications of every app turned off again
@@ -764,8 +766,9 @@ pub const SHUTDOWN_MIN: [u32; 8] = [0, 15, 30, 45, 60, 90, 120, 180];
 /// A value that can be clicked and typed over: `text` with its anchor at `ax` (0 left .. 1 right
 /// edge of the text), vertically centered on `mid`. While typing, the typed digits and a caret.
 pub(super) fn num_field(c: &mut Canvas, cx: &Ctx, id: u8, text: &str, (ax, mid): (f32, f32), align: f32, px: f32, a_text: f32, a: f32, hits: &mut Hits) {
-    let typing = cx.typing.as_ref().is_some_and(|t| t.0 == id);
-    let w = (c.text_width(text, px) + 2.0).max(if typing { 34.0 } else { 0.0 });
+    let typed = cx.typing.as_ref().filter(|t| t.0 == id).map(|t| t.1.as_str());
+    // edit_text fits the text into w - 4: leave that room so the value is never cut to "23:…"
+    let w = (c.text_width(text, px) + 6.0).max(typed.map_or(0.0, |t| (c.text_width(t, px) + 8.0).max(34.0)));
     widget::edit_text(c, cx, id, text, text, (ax - w * align, mid, w), px, a_text, a, hits);
 }
 
@@ -1996,6 +1999,7 @@ fn preview_text(s: Setting) -> String {
         Setting::DragLock => t("The island stays put: it can't be dragged sideways", "Island đứng yên, không kéo sang ngang được"),
         Setting::HomeWide => t("Home opens wide: music (or recent copies, or the sound), eight tools and your pinned apps", "Trang Chính mở rộng: nhạc (hoặc mục vừa copy, âm lượng), 8 ô công cụ và app ghim"),
         Setting::AutoRestart => t("A small helper opens mig again if it ever crashes", "Một tiến trình nhỏ mở lại mig nếu nó tắt đột ngột"),
+        Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
         Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần"),
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
@@ -2174,6 +2178,10 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::AutoRestart => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E72C}', "R", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::Tips => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            ic(c, '\u{E82F}', "T", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::RunAsAdmin => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
@@ -2382,13 +2390,14 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     menu = pick_row(c, cx, 4, tr("Notifications", "Thông báo"), (x, ry, w), &modes, Setting::NotifMode(cx.notif.0), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
-    card(c, x, ry, w, &[ROW_H; 6], a);
+    card(c, x, ry, w, &[ROW_H; 7], a);
     for (text, on, set) in [
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),
         (tr("Reopen after a crash", "Tự mở lại khi lỗi"), crate::guard::enabled(), Setting::AutoRestart),
         (tr("Run as administrator", "Chạy bằng quyền admin"), crate::admin::wanted(), Setting::RunAsAdmin),
+        (tr("Suggest features", "Gợi ý tính năng"), crate::tips::enabled(), Setting::Tips),
     ] {
         // the whole row flips the switch
         row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
@@ -3576,6 +3585,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Visible in captures", "Hiện trong ảnh chụp", 0, "screenshot chup man hinh capture"),
     ("Lock position", "Khoá vị trí", 0, "lock keo drag"),
     ("Reopen after a crash", "Tự mở lại khi lỗi", 0, "crash restart loi"),
+    ("Suggest features", "Gợi ý tính năng", 0, "tip goi y meo suggest"),
     ("Update", "Cập nhật", 0, "version phien ban update"),
     ("Theme colors", "Chủ đề màu", 1, "theme mau sac color"),
     ("Accent color", "Màu nhấn", 1, "accent mau"),

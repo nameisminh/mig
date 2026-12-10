@@ -10,7 +10,21 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.20.1 · Mới nhất
+## Phiên bản 0.20.2 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Island gợi ý tính năng bạn chưa bật, và số trong các ô gõ số không còn bị cắt.
+
+- **Mới · Gợi ý tính năng**
+  Thỉnh thoảng island gợi ý một tính năng bạn chưa bật: Nhắc nghỉ mắt, Widget, Báo thức, Mở cùng Windows, Tự mở lại khi lỗi. Bấm vào gợi ý là mở đúng trang Cài đặt để bật. Mỗi ngày nhiều nhất một gợi ý, mỗi gợi ý chỉ hiện một lần, không hiện trong 15 phút đầu sau khi mở mig, lúc bạn đang mở bảng hay đang rời máy. Không muốn thì tắt **Gợi ý tính năng** trong Cài đặt → Chung.
+
+- **Sửa lỗi · Số bị cắt thành "23:..."**
+  Giờ báo thức ở trang Nhắc việc và các ô số khác (âm lượng, độ sáng…) bị cắt mất đuôi vì ô hẹp hơn chữ vài điểm ảnh. Giờ ô luôn đủ rộng, kể cả lúc đang gõ.
+
+---
+
+## Phiên bản 0.20.1
 
 **10 tháng 12, 2026**
 

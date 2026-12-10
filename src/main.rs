@@ -31,6 +31,7 @@ mod pins;
 mod camera;
 mod camera_bg;
 mod segment;
+mod tips;
 mod peek;
 mod record;
 mod setwin;
@@ -445,6 +446,8 @@ struct App {
     timer: Option<(Instant, Duration, bool)>, // the timer: ends at, length, focus round
     timer_len: (usize, usize), // the timer's focus and break lengths (panel::FOCUS_MIN, BREAK_MIN)
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
+    tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
+    tip_after: Instant,                // no tip before this (a while after mig starts)
     w_pins: [u8; widgets::ITEMS],          // Widget tab: how each item shows on the closed island
     w_cities: [usize; widgets::CLOCKS],    // the world clock's cities
     w_note: String,                        // the note
@@ -1234,6 +1237,13 @@ impl App {
                     controls::show_in_folder(&p);
                 }
                 self.act = None;
+                return;
+            }
+            // a tip: open the settings page where it is turned on
+            if let (Some(page), Some((Act::Info { .. }, _))) = (self.tip_page, &self.act) {
+                self.act = None;
+                self.tip_page = None;
+                self.open_settings(Some(page));
                 return;
             }
             // a notification: the bell button turns its app off, anywhere else opens the app
@@ -2170,6 +2180,30 @@ impl App {
         if let Some(v) = update::take_announcement() {
             self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(), state: format!("v{v}"), on: true });
         }
+        // now and then, a feature that is still off: only when the island is quiet and you're here
+        if Instant::now() >= self.tip_after && self.act.is_none() && !self.open && sys::idle_secs() < 60 {
+            self.tip_after = Instant::now() + Duration::from_secs(600);
+            let on = [
+                self.break_every > 0,
+                self.w_pins.iter().any(|&p| p != widgets::OFF),
+                self.alarm.0,
+                reg::autostart(),
+                guard::enabled(),
+            ];
+            let now = ai::unix_now();
+            if let Some(i) = tips::next(&on, now) {
+                tips::shown(i, now);
+                self.show(Act::Info { icon: tips::TIPS[i].0, label: tips::title(i).into(), state: tips::call(i).into(), on: true });
+                self.tip_page = Some(tips::TIPS[i].3);
+                // long enough to read it and reach for it
+                let until = Instant::now() + Duration::from_secs(7);
+                if let Some((_, u)) = self.act.as_mut() {
+                    *u = until;
+                }
+                self.happy_from = until;
+                self.happy_until = until + Duration::from_millis(1500);
+            }
+        }
     }
 
     fn stop_alarm(&mut self) {
@@ -2216,6 +2250,7 @@ impl App {
         }
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
+        self.tip_page = None;
         // the idle eyes smile for a moment once the activity is done (a wink when it went well)
         let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
         self.happy_kind = kind;
@@ -4200,6 +4235,7 @@ impl App {
                     self.quit();
                 }
             }
+            Setting::Tips => tips::set(!tips::enabled()),
             Setting::RunAsAdmin => {
                 // on: Windows asks (UAC), the elevated mig takes over; off: back to a normal app
                 let restart = if admin::wanted() { admin::turn_off() } else { admin::turn_on() };
@@ -5492,6 +5528,8 @@ fn main() -> windows::core::Result<()> {
             timer: None,
             timer_len: timer_lengths(),
             shutdown_at: None,
+            tip_page: None,
+            tip_after: Instant::now() + Duration::from_secs(tips::FIRST_AFTER_SECS),
             w_pins: widgets::load_pins(),
             w_cities: widgets::load_cities(),
             w_note: widgets::load_note(),
