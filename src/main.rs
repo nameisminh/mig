@@ -30,6 +30,7 @@ mod quick;
 mod pins;
 mod camera;
 mod camera_bg;
+mod vcam;
 mod segment;
 mod tips;
 mod peek;
@@ -4304,6 +4305,7 @@ impl App {
                 }
             }
             Setting::Tips => tips::set(!tips::enabled()),
+            Setting::VCam => vcam::toggle(),
             Setting::RunAsAdmin => {
                 // on: Windows asks (UAC), the elevated mig takes over; off: back to a normal app
                 let restart = if admin::wanted() { admin::turn_off() } else { admin::turn_on() };
@@ -5348,6 +5350,11 @@ fn main() -> windows::core::Result<()> {
         send_to_converter(&args[i + 1..]);
         return Ok(());
     }
+    // `mig.exe --vcam-install` / `--vcam-remove` (elevated, from the Mirror's switch): register
+    // or remove the virtual camera, then leave
+    if let Some(code) = vcam::run_if_asked(&args) {
+        std::process::exit(code);
+    }
     // a fresh start after switching "Restart after a crash": let the old mig leave first
     guard::wait_for_previous();
     // "Run as administrator": the elevated start makes its task; a normal start hands over
@@ -5425,6 +5432,8 @@ fn main() -> windows::core::Result<()> {
 
         let events_rx = events::init();
         events::set_wake_window(hwnd);
+        // apps using "mig Camera" keep the camera on, Mirror page open or not
+        vcam::start();
         let (info, cmd) = sys::spawn();
         audio::spawn();
         spectrum::spawn();

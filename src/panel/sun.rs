@@ -157,7 +157,24 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
                 c.rrect(bx - 3.0, mid - 14.0, bw + 6.0, 28.0, 14.0, BLACK, a * 0.5);
                 super::button_small(c, cx, t, bx, mid - 10.0, bw, Hit::Set(Setting::MirrorPick), a, hits);
             }
-            let t = tr("Only on your screen: nothing is saved or sent", "Chỉ hiện trên máy bạn, không lưu, không gửi đi");
+            // the virtual camera (Windows 11): this picture as a webcam for calls
+            let vc = crate::vcam::enabled();
+            if crate::vcam::supported() {
+                let t = tr("Virtual camera", "Camera ảo");
+                let pw = c.text_width(t, 11.0) + 66.0;
+                let px = x + 12.0;
+                c.rrect(px, mid - 14.0, pw, 28.0, 14.0, BLACK, a * 0.5);
+                hits.add(px, mid - 14.0, pw, 28.0, Hit::Set(Setting::VCam));
+                c.text(t, px + 12.0, mid, 11.0, 0.0, 0.5, WHITE, a * 0.85);
+                super::switch(c, cx, px + pw - 6.0, mid, vc, Setting::VCam, a, hits);
+            }
+            use crate::vcam::Status;
+            let t = match crate::vcam::status() {
+                Status::Busy => tr("Waiting for Windows to allow it…", "Đang chờ Windows cho phép…"),
+                Status::Failed => tr("Windows didn't allow the virtual camera", "Windows không cho phép camera ảo"),
+                Status::Idle if vc => tr("Pick \"mig Camera\" in Meet, Zoom, Discord…", "Chọn \"mig Camera\" trong Meet, Zoom, Discord…"),
+                Status::Idle => tr("Only on your screen: nothing is saved or sent", "Chỉ hiện trên máy bạn, không lưu, không gửi đi"),
+            };
             let tw = c.text_width(t, 10.0) + 18.0;
             c.rrect(x + w / 2.0 - tw / 2.0, y + h - 28.0, tw, 20.0, 10.0, BLACK, a * 0.55);
             c.text(t, x + w / 2.0, y + h - 18.0, 10.0, 0.5, 0.5, WHITE, a * 0.85);

@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.20.4"
+#define AppVersion "0.21.0"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -35,6 +35,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+; the virtual camera's media source ("mig Camera"); mig copies it to Program Files when the Mirror's
+; "Virtual camera" switch is turned on (Windows asks for admin rights then, not here)
+Source: "..\target\release\mig_vcam.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; Tesseract + its Vietnamese model, so Copy text keeps Vietnamese accents (not in git:
 ; third_party\ is filled by hand, see OVERVIEW.md)
 Source: "..\third_party\tesseract\*"; DestDir: "{app}\tesseract"; Flags: ignoreversion recursesubdirs
@@ -85,3 +88,16 @@ Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 Filename: "taskkill"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
 Filename: "taskkill"; Parameters: "/F /IM rust-dynamic-island.exe"; Flags: runhidden; RunOnceId: "KillOldApp"
 Filename: "reg"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ""{#AppName}"" /f"; Flags: runhidden; RunOnceId: "DelRun"
+
+[Code]
+// "mig Camera" (the Mirror's virtual camera) is registered machine-wide: uninstalling takes it
+// away too, which needs admin rights (Windows asks). Checked here, at uninstall time, since an
+// [UninstallRun] Check would be decided when installing.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Code: Integer;
+begin
+  if (CurUninstallStep = usUninstall) and
+     RegKeyExists(HKLM64, 'SOFTWARE\Classes\CLSID\{7C073077-59BA-405E-A18F-9DE6E042E6CF}') then
+    ShellExec('runas', ExpandConstant('{app}\{#AppExe}'), '--vcam-remove', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;

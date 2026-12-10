@@ -10,7 +10,23 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.20.4 · Mới nhất
+## Phiên bản 0.21.0 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Gương thành webcam: dùng nền mờ hay ảnh nền của mig ngay trong Meet, Zoom, Discord.
+
+- **Mới · Camera ảo "mig Camera"**
+  Trên trang Gương có công tắc **Camera ảo**. Bật lên là Windows có thêm một webcam tên "mig Camera": chọn nó trong Meet, Zoom, Discord, Teams hay app Camera, người bên kia thấy đúng hình trong Gương, với nền đang chọn (Gốc, Mờ hoặc Ảnh) và không bị lật ngược như gương. Hình 1280×720, 30 hình mỗi giây.
+  Lần đầu bật, Windows hỏi quyền admin một lần để cài camera cho cả máy; tắt công tắc thì Windows hỏi lại để gỡ camera đi. Cần Windows 11, trên Windows 10 không có công tắc này.
+  Khi có app đang dùng "mig Camera", mig tự mở camera thật kể cả lúc bạn không mở trang Gương, và tắt camera vài giây sau khi cuộc gọi kết thúc. Lúc mig không chạy, app chỉ thấy một khung tối có hình island.
+
+- **Cải thiện · Gỡ mig gỡ luôn camera ảo**
+  Gỡ cài đặt mig thì "mig Camera" cũng được gỡ khỏi máy (Windows hỏi quyền admin).
+
+---
+
+## Phiên bản 0.20.4
 
 **10 tháng 12, 2026**
 

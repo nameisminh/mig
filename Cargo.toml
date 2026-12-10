@@ -1,7 +1,12 @@
 [package]
 name = "rust-dynamic-island"
-version = "0.20.4"
+version = "0.21.0"
 edition = "2024"
+
+[workspace]
+members = [".", "vcam"]
+# `cargo build --release` makes mig.exe and mig_vcam.dll (the virtual camera's media source)
+default-members = [".", "vcam"]
 
 [[bin]]
 name = "mig"

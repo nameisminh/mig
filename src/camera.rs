@@ -1,7 +1,8 @@
 //! The camera mirror: the first webcam's picture, flipped like a mirror, small enough for the
 //! island. A background thread reads it (Media Foundation's source reader, turned to RGB32 by
 //! its own video processor) only while the Mirror page asks for frames, and lets the camera go
-//! a moment after the page is left.
+//! a moment after the page is left. While an app uses the virtual camera (vcam.rs) it also runs
+//! with the page closed, and hands each frame on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,8 +13,9 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMe
 
 use crate::events::{self, Event};
 
-/// the longest side of a kept frame
+/// the longest side of a kept frame (larger while the virtual camera is on: apps get 720p)
 const MAX_W: u32 = 480;
+const MAX_W_VCAM: u32 = 640;
 
 #[derive(Clone)]
 pub enum View {
@@ -27,10 +29,13 @@ pub enum View {
 
 struct State {
     view: View,
+    /// the Mirror page asked for a frame
     asked: Option<Instant>,
+    /// an app uses the virtual camera
+    kept: Option<Instant>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { view: View::Starting, asked: None });
+static STATE: Mutex<State> = Mutex::new(State { view: View::Starting, asked: None, kept: None });
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// The newest frame; asking keeps the camera on (it stops ~1.5 s after the last ask).
@@ -44,13 +49,32 @@ pub fn view() -> View {
     s.view.clone()
 }
 
+/// The virtual camera is in use: keep the camera on (for ~1.5 s), page open or not.
+pub fn keep_on() {
+    let mut s = STATE.lock().unwrap();
+    s.kept = Some(Instant::now());
+    if !RUNNING.swap(true, Ordering::SeqCst) {
+        s.view = View::Starting;
+        std::thread::spawn(run);
+    }
+}
+
+fn recent(t: Option<Instant>) -> bool {
+    t.is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+}
+
 fn wanted() -> bool {
-    STATE.lock().unwrap().asked.is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+    let s = STATE.lock().unwrap();
+    recent(s.asked) || recent(s.kept)
 }
 
 fn set(v: View) {
-    STATE.lock().unwrap().view = v;
-    events::emit(Event::Redraw);
+    let mut s = STATE.lock().unwrap();
+    s.view = v;
+    // redraw only for the page: a camera kept on for an app alone changes nothing on screen
+    if recent(s.asked) {
+        events::emit(Event::Redraw);
+    }
 }
 
 fn run() {
@@ -89,7 +113,8 @@ unsafe fn capture() -> Result<(), String> {
         if !list.is_null() {
             CoTaskMemFree(Some(list as _));
         }
-        let Some(dev) = devices.into_iter().flatten().next() else {
+        // never our own virtual camera: it shows what this reads
+        let Some(dev) = devices.into_iter().flatten().find(|d| friendly_name(d).as_deref() != Some(crate::vcam::CAMERA_NAME)) else {
             set(View::NoCamera);
             return Ok(());
         };
@@ -114,7 +139,8 @@ unsafe fn capture() -> Result<(), String> {
         }
         // rows may run bottom-up (a negative stride)
         let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * 4) as i32);
-        let k = (MAX_W as f32 / w.max(h) as f32).min(1.0);
+        let max_w = if crate::vcam::enabled() { MAX_W_VCAM } else { MAX_W };
+        let k = (max_w as f32 / w.max(h) as f32).min(1.0);
         let (ow, oh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
         // the background behind the person (blurred, or a picture), when chosen
         let mut bg = crate::camera_bg::Bg::new();
@@ -155,10 +181,23 @@ unsafe fn capture() -> Result<(), String> {
             let _ = buf.Unlock();
             if let Some(mut out) = frame {
                 bg.apply(ow, oh, &mut out);
+                crate::vcam::push(ow, oh, &out);
                 set(View::Live(Arc::new((ow, oh, out))));
             }
         }
         let _ = source.Shutdown();
         Ok(())
+    }
+}
+
+/// A capture device's name, as Windows shows it.
+unsafe fn friendly_name(dev: &IMFActivate) -> Option<String> {
+    unsafe {
+        let mut p = windows::core::PWSTR::null();
+        let mut n = 0u32;
+        dev.GetAllocatedString(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &mut p, &mut n).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
     }
 }
