@@ -1,7 +1,7 @@
 //! Tiny CPU canvas: tiny-skia for shapes, ab_glyph for text. Coordinates are logical
 //! (DPI-independent); everything is scaled to physical pixels internally.
 
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
+use ab_glyph::{Font, PxScale, ScaleFont, point};
 use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, Point, SpreadMode, Stroke, Transform};
 
 pub type Rgb = [u8; 3];
@@ -9,6 +9,48 @@ pub const WHITE: Rgb = [255, 255, 255];
 pub const BLACK: Rgb = [0, 0, 0];
 /// Shadows stay black on every theme (one step off BLACK, so the theme leaves it alone).
 pub const SHADOW: Rgb = [0, 0, 1];
+
+/// A font of Windows, read straight from its mapped file (see `font_file`).
+type FontVec = ab_glyph::FontRef<'static>;
+
+/// Font file `name` in Windows\Fonts, parsed, or None. Every canvas shares one mapping.
+fn system_font(name: &str) -> Option<FontVec> {
+    font_file(name).and_then(|b| FontVec::try_from_slice(b).ok())
+}
+
+/// The bytes of a font file in Windows\Fonts, mapped read-only once for the whole process.
+/// Mapped pages are shared with every other program showing that font and come and go with
+/// use, so the fonts (Segoe UI Emoji alone is ~13 MB) cost mig almost no memory of its own,
+/// where reading them in once per canvas cost it a copy each.
+fn font_file(name: &str) -> Option<&'static [u8]> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, GetFileSizeEx, OPEN_EXISTING};
+    use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY};
+    static MAPS: std::sync::Mutex<Vec<(String, Option<&'static [u8]>)>> = std::sync::Mutex::new(Vec::new());
+    let mut maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, v)) = maps.iter().find(|(n, _)| n == name) {
+        return *v;
+    }
+    let path: Vec<u16> = format!("C:\\Windows\\Fonts\\{name}").encode_utf16().chain([0]).collect();
+    // the mapping and the view outlive the handles; the view stays for the life of the process
+    let bytes = unsafe {
+        CreateFileW(windows::core::PCWSTR(path.as_ptr()), 0x8000_0000 /* GENERIC_READ */, FILE_SHARE_READ | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None).ok().and_then(|f| {
+            let mut size = 0i64;
+            let size = GetFileSizeEx(f, &mut size).ok().map(|_| size);
+            let map = CreateFileMappingW(f, None, PAGE_READONLY, 0, 0, None);
+            let _ = CloseHandle(f);
+            let map = map.ok()?;
+            let view = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+            let _ = CloseHandle(map);
+            match size {
+                Some(n) if n > 0 && !view.Value.is_null() => Some(std::slice::from_raw_parts(view.Value as *const u8, n as usize)),
+                _ => None,
+            }
+        })
+    };
+    maps.push((name.to_string(), bytes));
+    bytes
+}
 
 pub struct Canvas {
     pub pm: Pixmap,
@@ -29,14 +71,8 @@ const FALLBACK: [&str; 2] = ["seguisym.ttf", "seguiemj.ttf"];
 impl Canvas {
     pub fn new(w: f32, h: f32, scale: f32) -> Self {
         let pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
-        let bytes = std::fs::read("C:/Windows/Fonts/segoeui.ttf")
-            .or_else(|_| std::fs::read("C:/Windows/Fonts/arial.ttf"))
-            .expect("font");
-        let font = FontVec::try_from_vec(bytes).expect("font parse");
-        let icons = std::fs::read("C:/Windows/Fonts/SegoeIcons.ttf")
-            .or_else(|_| std::fs::read("C:/Windows/Fonts/segmdl2.ttf"))
-            .ok()
-            .and_then(|b| FontVec::try_from_vec(b).ok());
+        let font = system_font("segoeui.ttf").or_else(|| system_font("arial.ttf")).expect("font");
+        let icons = system_font("SegoeIcons.ttf").or_else(|| system_font("segmdl2.ttf"));
         Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default(), glyphs: Default::default() }
     }
 
@@ -503,7 +539,7 @@ impl Canvas {
     fn fallback_font(&self, i: usize) -> Option<&FontVec> {
         self.fallback[i]
             .get_or_init(|| {
-                std::fs::read(format!("C:/Windows/Fonts/{}", FALLBACK[i])).ok().and_then(|b| FontVec::try_from_vec(b).ok())
+                system_font(FALLBACK[i])
             })
             .as_ref()
     }

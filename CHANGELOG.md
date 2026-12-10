@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.1 · Mới nhất
+## Phiên bản 0.21.2 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Vẫn mượt như 0.21.1 nhưng nhẹ hơn: ít RAM hơn, bớt việc thừa mỗi khung hình.
+
+- **Cải thiện · Ít RAM hơn**
+  Font chữ giờ đọc thẳng từ file của Windows, dùng chung với mọi app khác, thay vì mỗi phần của mig (island, cửa sổ Cài đặt, thông báo lớn) tự chép một bản riêng. RAM riêng của mig giảm khoảng 2,3 MB. Khi có emoji trong thông báo hay lời bài hát còn giảm thêm khoảng 13 MB mỗi phần (font emoji của Windows nặng gần 13 MB).
+
+- **Cải thiện · Bớt vẽ thừa**
+  Khung hình nào giống hệt khung trước thì không gửi lại cho Windows nữa. Đôi mắt chỉ vẽ lại khi con ngươi dịch từ khoảng 1/16 điểm ảnh trở lên, thay vì cả những bước nhỏ hơn mức mắt người thấy được.
+
+- **Cải thiện · Hiện thông báo lớn nhanh hơn**
+  Mỗi lần hiện thông báo lớn ngang màn hình, mig không còn phải đọc lại font từ ổ đĩa.
+
+---
+
+## Phiên bản 0.21.1
 
 **10 tháng 12, 2026**
 

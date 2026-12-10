@@ -354,6 +354,10 @@ struct App {
     crop: std::cell::Cell<(i32, i32)>,
     /// ... and the size of what was last drawn, for `push`
     crop_size: std::cell::Cell<(i32, i32)>,
+    /// the last frame's pixels differ from the one on screen
+    fresh: std::cell::Cell<bool>,
+    /// what the last UpdateLayeredWindow put up: position, source, size, alpha
+    pushed: std::cell::Cell<Option<(i32, i32, i32, i32, i32, i32, u8)>>,
     rows: (usize, usize),      // the pixel rows drawn last frame: only they (and this frame's) get cleared and copied
     rows_now: (usize, usize),  // ... this frame: last frame's and this frame's together
     home: (i32, i32), // window position place() picked, before the shift
@@ -3158,6 +3162,7 @@ impl App {
             self.shown = show;
             if show {
                 // the window still holds its last picture at the last fade: start from invisible
+                self.fresh.set(true);
                 self.push();
             }
             unsafe {
@@ -3649,7 +3654,8 @@ impl App {
             let e = self.eyes();
             // a waving hand or beating hearts change every frame
             let t = if e.mood.moving() { e.t } else { 0.0 };
-            format!("{:.2},{:.2},{:.3},{:?},{},{t:.3}", e.look.0, e.look.1, e.blink, e.mood, e.charging)
+            // a look of 1 moves the pupils 2.5 px: redraw for steps of ~1/16 px, not finer
+            format!("{},{},{:.3},{:?},{},{t:.3}", (e.look.0 * 40.0).round(), (e.look.1 * 40.0).round(), e.blink, e.mood, e.charging)
         } else {
             String::new()
         };
@@ -4027,29 +4033,30 @@ impl App {
         let pm = &self.canvas.pm;
         let (w, h) = (pm.width() as i32, pm.height() as i32);
         let src = pm.data();
-        let dst = unsafe { std::slice::from_raw_parts_mut(self.dib_bits, src.len()) };
+        // the DIB section is page-aligned: whole pixels
+        let dst = unsafe { std::slice::from_raw_parts_mut(self.dib_bits as *mut u32, src.len() / 4) };
         // convert to BGRA and find the box around everything drawn (alpha > 0)
         let (mut x0, mut y0, mut x1, mut y1) = (w, h, -1, -1);
-        let row = w as usize * 4;
         let (r0, r1) = self.rows_now;
-        for (y, (drow, srow)) in dst.chunks_exact_mut(row).zip(src.chunks_exact(row)).enumerate().skip(r0).take(r1.saturating_sub(r0)) {
-            let mut first = -1;
-            let mut last = -1;
-            for (x, (d, s)) in drow.chunks_exact_mut(4).zip(srow.chunks_exact(4)).enumerate() {
-                d[0] = s[2];
-                d[1] = s[1];
-                d[2] = s[0];
-                d[3] = s[3];
-                if s[3] != 0 {
-                    if first < 0 {
-                        first = x as i32;
-                    }
-                    last = x as i32;
-                }
+        let (r0, r1) = (r0.min(h as usize), r1.min(h as usize));
+        let row = w as usize;
+        let mut diff = 0u32;
+        for y in r0..r1 {
+            // a branch-free swap the compiler turns into SIMD, then the drawn span of the row
+            // found from both ends (most rows are mostly clear)
+            let s = &src[y * row * 4..(y + 1) * row * 4];
+            let d = &mut dst[y * row..(y + 1) * row];
+            for (d, s) in d.iter_mut().zip(s.chunks_exact(4)) {
+                let v = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+                let new = (v & 0xFF00_FF00) | ((v >> 16) & 0xFF) | ((v & 0xFF) << 16);
+                diff |= *d ^ new;
+                *d = new;
             }
-            if first >= 0 {
-                x0 = x0.min(first);
-                x1 = x1.max(last);
+            let alpha = |p: &u32| p >> 24 != 0;
+            let span = d.iter().position(alpha).map(|f| (f, d.iter().rposition(alpha).unwrap_or(f)));
+            if let Some((first, last)) = span {
+                x0 = x0.min(first as i32);
+                x1 = x1.max(last as i32);
                 y0 = y0.min(y as i32);
                 y1 = y as i32;
             }
@@ -4058,6 +4065,9 @@ impl App {
         let (x0, y0, cw, ch) = if x1 < 0 { (0, 0, 1, 1) } else { (x0, y0, x1 - x0 + 1, y1 - y0 + 1) };
         self.crop.set((x0, y0));
         self.crop_size.set((cw, ch));
+        // the same pixels as on screen (a redraw that changed nothing visible): push() skips
+        // the copy to the screen unless the window moved or faded
+        self.fresh.set(self.fresh.get() || diff != 0);
         self.push();
     }
 
@@ -4080,6 +4090,12 @@ impl App {
             SourceConstantAlpha: (peek * e).round().clamp(0.0, 255.0) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
+        let put = (ox + x0, oy + y0, x0, y0, cw, ch, blend.SourceConstantAlpha);
+        if !self.fresh.get() && self.pushed.get() == Some(put) {
+            return;
+        }
+        self.fresh.set(false);
+        self.pushed.set(Some(put));
         unsafe {
             let screen = GetDC(None);
             let _ = UpdateLayeredWindow(
@@ -5525,6 +5541,8 @@ fn main() -> windows::core::Result<()> {
             nudge_px: 0,
             crop: std::cell::Cell::new((0, 0)),
             crop_size: std::cell::Cell::new((1, 1)),
+            fresh: std::cell::Cell::new(true),
+            pushed: std::cell::Cell::new(None),
             rows: (0, usize::MAX),
             rows_now: (0, usize::MAX),
             home: (0, 0),
@@ -5813,6 +5831,7 @@ fn main() -> windows::core::Result<()> {
                 }
             });
             frame_log(matches!(motion, Motion::Shape | Motion::Soft));
+            motion_log(motion);
             events::thread_cpu("main");
             // on battery / Battery saver: ~60 fps animations, slower bars and idle polling
             let saving = sys::power_saving();
@@ -5881,6 +5900,26 @@ mod tests {
 /// starts and ends where the corners end.
 fn liquid_corner(h: f32) -> f32 {
     (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0))
+}
+
+/// Debug: with env ISLAND_PROF set, log every 10 s how many frames each kind of motion asked
+/// for (what keeps the loop awake).
+fn motion_log(m: Motion) {
+    thread_local! {
+        static M: RefCell<(bool, [u32; 4], Instant)> = RefCell::new((std::env::var_os("ISLAND_PROF").is_some(), [0; 4], Instant::now()));
+    }
+    M.with(|s| {
+        let s = &mut *s.borrow_mut();
+        if !s.0 {
+            return;
+        }
+        s.1[m as usize] += 1;
+        if s.2.elapsed() >= Duration::from_secs(10) {
+            let [still, bars, soft, shape] = s.1;
+            events::log(&format!("frames / 10 s: still {still}, bars {bars}, soft {soft}, shape {shape}"));
+            *s = (true, [0; 4], Instant::now());
+        }
+    });
 }
 
 /// Debug: with env ISLAND_PROF set, log the average time of render and present every 120 frames.
