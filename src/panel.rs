@@ -207,6 +207,10 @@ pub enum Hit {
     ClipPin(usize),
     /// the clipboard search box
     ClipSearch,
+    /// the settings window: its search box, its clear button, a result (page, y on the page)
+    SetSearch,
+    SetSearchClear,
+    SetResult(u8, u16),
     /// look at a clip / a shelf file in full (the eye button)
     ClipView(usize),
     ShelfView(u32),
@@ -503,6 +507,11 @@ pub struct Ctx<'a> {
     pub clip_find: (&'a str, bool, f32),
     /// the panel tells how far the clipboard list can scroll
     pub clip_max: &'a std::cell::Cell<usize>,
+    /// the settings search: what is typed, typing in it; the first result (for Enter); a
+    /// setting just jumped to, glowing for a moment (page, y on the page, 1..0)
+    pub set_find: (&'a str, bool),
+    pub set_first: &'a std::cell::Cell<Option<(u8, f32)>>,
+    pub set_flash: Option<(u8, f32, f32)>,
     /// the image converter sheet, when open
     pub conv: Option<ConvView>,
     /// a clip being held down to paste it: (index, 0..1)

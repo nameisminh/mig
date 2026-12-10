@@ -63,6 +63,9 @@ pub struct Canvas {
     widths: std::cell::RefCell<std::collections::HashMap<(String, u32), f32>>,
     /// rasterized glyphs, so a line of text costs a copy instead of a rasterization
     glyphs: GlyphCache,
+    /// while Some: text is noted here (string, y) instead of drawn (the settings search reads
+    /// what each page says this way)
+    pub record: Option<Vec<(String, f32)>>,
 }
 
 /// Segoe UI Symbol, then Segoe UI Emoji.
@@ -73,7 +76,7 @@ impl Canvas {
         let pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
         let font = system_font("segoeui.ttf").or_else(|| system_font("arial.ttf")).expect("font");
         let icons = system_font("SegoeIcons.ttf").or_else(|| system_font("segmdl2.ttf"));
-        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default(), glyphs: Default::default() }
+        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default(), glyphs: Default::default(), record: None }
     }
 
     /// New pixel size after a DPI / display change (keeps the loaded font).
@@ -639,6 +642,10 @@ impl Canvas {
     /// Draw text. `ha`: 0 = left, 0.5 = center, 1 = right of `x`.
     /// `va`: 0 = `y` is the top of the line, 0.5 = `y` is its vertical center.
     pub fn text(&mut self, s: &str, x: f32, y: f32, px: f32, ha: f32, va: f32, c: Rgb, a: f32) {
+        if let Some(r) = self.record.as_mut() {
+            r.push((s.to_string(), y));
+            return;
+        }
         let c = crate::theme::map(c);
         if a <= 0.01 {
             return;

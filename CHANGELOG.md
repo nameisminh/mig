@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.3 · Mới nhất
+## Phiên bản 0.21.4 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Tìm cài đặt**
+  Cửa sổ Cài đặt có ô **Tìm cài đặt** ở góc trên bên phải (hoặc bấm **Ctrl+F**). Gõ vài chữ, có dấu hay không dấu đều được (ví dụ "mau mat"), là hiện các cài đặt khớp kèm trang chứa nó. Bấm một kết quả hoặc nhấn Enter là tới đúng trang, cuộn tới dòng đó, và dòng đó sáng lên một lúc. Esc để xoá.
+
+---
+
+## Phiên bản 0.21.3
 
 **10 tháng 12, 2026**
 

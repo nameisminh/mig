@@ -35,6 +35,10 @@ impl App {
         if let Some(s) = std::env::var("ISLAND_SW_SCROLL").ok().and_then(|v| v.parse().ok()) {
             sw.scroll = s;
         }
+        // debug: ISLAND_SW_FIND=<text> opens with that typed in the search box
+        if let Ok(q) = std::env::var("ISLAND_SW_FIND") {
+            self.set_query = q;
+        }
         let h = sw.hwnd;
         self.sw_hwnd = Some(h);
         self.sw = Some(sw);
@@ -92,16 +96,33 @@ impl App {
             let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
             sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
         }
+        // a search result was picked: once its page is drawn (and its height known), glide to it
+        if let Some(y) = self.set_jump.take() {
+            let room = (sw.height - (panel::SW_H - panel::SW_TOP)).max(0.0);
+            sw.scroll = (y - panel::SW_TOP - 120.0).clamp(0.0, room);
+            sw.glide = true;
+        }
+        let jumped = sw.glide;
         sw.hits = hits;
         sw.present();
         // debug: ISLAND_SW_SNAP=<file.png> saves each frame of the window (for screenshots
         // without the screen); ISLAND_SW_SCROLL=<px> scrolls the page first
+        // ({n} in the name: every frame numbered)
         if let Ok(path) = std::env::var("ISLAND_SW_SNAP") {
-            let _ = sw.canvas.pm.save_png(path);
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _ = sw.canvas.pm.save_png(path.replace("{n}", &format!("{n:04}")));
         }
-        sw.dirty = false;
+        // a jump just set the page gliding: keep drawing
+        sw.dirty = jumped;
         sw.drawn_at = Instant::now();
         self.sw = Some(sw);
+        // debug: ISLAND_SW_ENTER=1 (with ISLAND_SW_FIND) presses Enter in the search once it shows
+        if std::env::var_os("ISLAND_SW_ENTER").is_some() && !self.set_query.is_empty() {
+            if let Some((p, y)) = self.set_first.get() {
+                self.set_go(p, y);
+            }
+        }
     }
 
     /// The settings window's frame: hover highlights fade, and it redraws when something
@@ -125,6 +146,16 @@ impl App {
         } else if sw.shown != sw.scroll {
             sw.shown = sw.scroll;
             sw.dirty = true;
+        }
+        // a setting found by the search glows, then fades
+        if let Some((_, _, at)) = self.set_flash {
+            if at.elapsed().as_secs_f32() < crate::SET_FLASH {
+                moving = true;
+                sw.dirty = true;
+            } else {
+                self.set_flash = None;
+                sw.dirty = true;
+            }
         }
         sw.moving = moving;
         let stale = sw.drawn_at.elapsed() > Duration::from_secs(1);
@@ -212,6 +243,17 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let mut taken = false;
+            // Ctrl + F: the search box
+            let ctrl = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0;
+            if wp.0 as u32 == 0x46 && ctrl {
+                with_app(|a| {
+                    a.with_sw(false, |a| a.set_search_on());
+                    if let Some(sw) = a.sw.as_mut() {
+                        sw.dirty = true;
+                    }
+                });
+                return LRESULT(0);
+            }
             with_app(|a| {
                 // Esc closes the window when nothing is being typed
                 if wp.0 as u32 == 0x1B && !a.ask_focus && a.menu.is_none() {

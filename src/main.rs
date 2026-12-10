@@ -121,6 +121,8 @@ const HOLD_PASTE: f32 = 0.65;
 const TB_SEAM: f32 = 2.0;
 /// seconds a tab change takes (highlight slide + page ease-in)
 const TAB_ANIM: f32 = 0.26;
+/// seconds a setting found by the search glows after the jump to it
+const SET_FLASH: f32 = 1.4;
 const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 // a lyric line in the pill: as wide as the line, within these
 /// The liquid edge's glow when the album art has no color to give.
@@ -482,6 +484,13 @@ struct App {
     sw_hwnd: Option<HWND>,                 // its handle (kept here while `sw` is taken out to work on it)
     in_sw: bool,                           // handling the settings window's mouse (hits and mouse swapped in)
     sw_typing: bool,                       // typing in the settings window
+    /// the settings window's search: what is typed, typing in it, its first result (for Enter),
+    /// a setting jumped to (page, y on the page, when: it glows a moment), the scroll to go to
+    set_query: String,
+    set_find: bool,
+    set_first: std::cell::Cell<Option<(u8, f32)>>,
+    set_flash: Option<(u8, f32, Instant)>,
+    set_jump: Option<f32>,
     w_right: bool,                         // settings → widgets: new pins go to the right of the island
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
@@ -584,6 +593,9 @@ macro_rules! panel_ctx {
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
+                set_find: (&$s.set_query, $s.ask_focus && $s.set_find),
+                set_first: &$s.set_first,
+                set_flash: $s.set_flash.map(|(p, y, at)| (p, y, (1.0 - at.elapsed().as_secs_f32() / SET_FLASH).max(0.0))),
                 conv: $s.conv.as_ref().map(|(src, opts)| panel::ConvView {
                     label: match src {
                         ConvSrc::Files(f) if f.len() == 1 => std::path::Path::new(&f[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -754,6 +766,21 @@ impl App {
         }
     }
 
+    /// The settings window's search box: start typing in it (a click, Ctrl + F).
+    fn set_search_on(&mut self) {
+        self.menu = None;
+        self.set_find = true;
+        self.ask_focus_on();
+    }
+
+    /// Go to a setting the search found: its page, scrolled to it, glowing a moment.
+    fn set_go(&mut self, page: u8, y: f32) {
+        self.apply_setting(panel::Setting::Page(page));
+        self.ask_blur();
+        self.set_jump = Some(y);
+        self.set_flash = Some((page, y, Instant::now()));
+    }
+
     /// Stop typing and give the island back its never-takes-focus style.
     fn ask_blur(&mut self) {
         if !self.ask_focus {
@@ -761,6 +788,7 @@ impl App {
         }
         self.ask_focus = false;
         self.sw_typing = false;
+        self.set_find = false;
         // waiting for a new hotkey ends with the focus: the hotkeys work again
         if self.hk_edit.take().is_some() {
             for s in 0..keys::HOTKEYS {
@@ -793,7 +821,13 @@ impl App {
                 self.field().pop();
             }
             0x0D => {
-                if self.label_edit || self.tab == panel::T_CLIP || self.w_edit.is_some() {
+                if self.set_find {
+                    // Enter: the first result
+                    match self.set_first.get().filter(|_| !self.set_query.trim().is_empty()) {
+                        Some((p, y)) => self.set_go(p, y),
+                        None => self.ask_blur(),
+                    }
+                } else if self.label_edit || self.tab == panel::T_CLIP || self.w_edit.is_some() {
                     self.ask_blur(); // saves the alarm's new name
                 } else if self.tab == panel::T_TODO {
                     self.todo_submit()
@@ -1608,6 +1642,12 @@ impl App {
             }
             Hit::ClipClear => self.clips.retain(|c| c.pinned),
             Hit::ClipSearch => self.ask_focus_on(),
+            Hit::SetSearch => self.set_search_on(),
+            Hit::SetSearchClear => {
+                self.set_query.clear();
+                self.set_search_on();
+            }
+            Hit::SetResult(p, y) => self.set_go(p, y as f32),
             Hit::PeekTool(t) => self.peek_tool(t),
             Hit::ClipView(i) => {
                 if let Some(it) = self.clips.get(i).cloned() {
@@ -2303,7 +2343,9 @@ impl App {
     }
 
     fn field(&mut self) -> &mut String {
-        if self.w_edit.is_some_and(|k| k >= panel::N_VOL) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
+        if self.set_find && self.sw_typing {
+            &mut self.set_query
+        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
@@ -4330,7 +4372,11 @@ impl App {
                 theme::save_skin(i);
                 self.last_key.clear();
             }
-            Setting::Page(p) => self.settings_page = p,
+            Setting::Page(p) => {
+                self.settings_page = p;
+                // a page picked in the sidebar ends a search
+                self.set_query.clear();
+            }
             Setting::RecRegion(on) => {
                 self.rec_prefs.region = on;
                 record::save(&self.rec_prefs);
@@ -5751,6 +5797,11 @@ fn main() -> windows::core::Result<()> {
             sw_hwnd: None,
             in_sw: false,
             sw_typing: false,
+            set_query: String::new(),
+            set_find: false,
+            set_first: std::cell::Cell::new(None),
+            set_flash: None,
+            set_jump: None,
             w_right: true,
             wheel_acc: 0,
             clip_wheel_at: None,

@@ -39,8 +39,40 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
     let pages = page_list();
     let (x, w) = (SIDEBAR + 18.0, CONTENT_W);
     let top = TOP - scroll;
+    let (query, typing) = cx.set_find;
+    let searching = !query.trim().is_empty();
     set_buttons(true);
-    let menu = match page {
+    let menu = if searching {
+        results_page(c, cx, query, (x, top, w), a, hits);
+        None
+    } else {
+        draw_page(c, cx, page, (x, top, w), a, hits)
+    };
+    set_buttons(false);
+    // a setting just jumped to glows for a moment
+    if let Some((_, fy, k)) = cx.set_flash.filter(|f| f.0 == page && !searching) {
+        c.rrect(x + 2.0, fy - scroll - 17.0, w - 4.0, 34.0, 10.0, cx.accent, a * 0.28 * k);
+    }
+    // how far the page reaches (its lowest control), unscrolled
+    let height = hits.0.iter().map(|r| r.y + r.h).fold(top, f32::max) + scroll - TOP + 28.0;
+    // rows scrolled up under the title can't be clicked there
+    hits.0.retain(|r| r.y + r.h / 2.0 > TOP - 16.0);
+
+    // the title, over what scrolled under it
+    backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a);
+    let title = if searching { tr("Search", "Tìm kiếm") } else { pages[page as usize].0 };
+    home::bold(c, title, x + 2.0, 36.0, 22.0, 0.0, 0.5, WHITE, a);
+    if scroll > 1.0 {
+        c.rect(SIDEBAR, TOP - 18.0, ww - SIDEBAR, 1.0, WHITE, a * 0.08);
+    }
+    search_box(c, cx, query, typing, (x + w - 230.0, 22.0, 230.0, 28.0), a, hits);
+    settings_rest(c, cx, page, searching, (ww, wh), menu, a, hits);
+    height
+}
+
+/// One settings page, its rows from `top`.
+fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    match page {
         1 => look_page(c, cx, (x, top, w), a, hits),
         2 => eyes_page(c, cx, (x, top, w), a, hits),
         3 => music_page(c, cx, (x, top, w), a, hits),
@@ -50,20 +82,128 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
         SP_PHONE => phone_page(c, cx, (x, top, w), a, hits),
         SP_ALARM => alarm_page(c, cx, (x, top, w), a, hits),
         _ => general_page(c, cx, (x, top, w), a, hits),
-    };
-    set_buttons(false);
-    // how far the page reaches (its lowest control), unscrolled
-    let height = hits.0.iter().map(|r| r.y + r.h).fold(top, f32::max) + scroll - TOP + 28.0;
-    // rows scrolled up under the title can't be clicked there
-    hits.0.retain(|r| r.y + r.h / 2.0 > TOP - 16.0);
-
-    // the title, over what scrolled under it
-    backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a);
-    home::bold(c, pages[page as usize].0, x + 2.0, 36.0, 22.0, 0.0, 0.5, WHITE, a);
-    if scroll > 1.0 {
-        c.rect(SIDEBAR, TOP - 18.0, ww - SIDEBAR, 1.0, WHITE, a * 0.08);
     }
+}
 
+/// Every page's words, for the search: what each page writes (its text, caught by a canvas
+/// that notes text instead of drawing it), with where on the page. Built once per language.
+fn index(cx: &Ctx) -> std::rc::Rc<Vec<(u8, String, f32)>> {
+    thread_local!(static INDEX: std::cell::RefCell<Option<(bool, std::rc::Rc<Vec<(u8, String, f32)>>)>> = const { std::cell::RefCell::new(None) });
+    let vi = crate::i18n::is_vi();
+    if let Some(ix) = INDEX.with(|i| i.borrow().as_ref().filter(|(v, _)| *v == vi).map(|(_, ix)| ix.clone())) {
+        return ix;
+    }
+    let mut rc = Canvas::new(1.0, 1.0, 1.0);
+    let pages = page_list();
+    let mut out = Vec::new();
+    set_buttons(true);
+    for &p in &ORDER {
+        rc.record = Some(Vec::new());
+        let mut hits = Hits(Vec::new());
+        let _ = draw_page(&mut rc, cx, p, (SIDEBAR + 18.0, TOP, CONTENT_W), 1.0, &mut hits);
+        // the page itself, then each thing it says once (a few letters at least: no bare values)
+        out.push((p, pages[p as usize].0.to_string(), TOP));
+        let mut seen = std::collections::HashSet::new();
+        for (s, y) in rc.record.take().unwrap_or_default() {
+            let s = s.trim().to_string();
+            if s.chars().filter(|ch| ch.is_alphabetic()).count() >= 3 && seen.insert(s.clone()) {
+                out.push((p, s, y));
+            }
+        }
+    }
+    set_buttons(false);
+    let ix = std::rc::Rc::new(out);
+    INDEX.with(|i| *i.borrow_mut() = Some((vi, ix.clone())));
+    ix
+}
+
+/// The settings matching `query` (accents and case don't matter), best first: a name that
+/// starts with it, then one with a word that does, then any; page by page in sidebar order.
+fn search(cx: &Ctx, query: &str) -> Vec<(u8, String, f32)> {
+    let q = fold(query.trim());
+    let ix = index(cx);
+    // (rank, place in the sidebar, page, text, y)
+    let mut found: Vec<(u8, usize, u8, String, f32)> = ix
+        .iter()
+        .filter_map(|(p, s, y)| {
+            let f = fold(s);
+            let at = f.find(&q)?;
+            let rank = if at == 0 { 0 } else if f[..at].ends_with([' ', '(', '/', '-']) { 1 } else { 2 };
+            Some((rank, ORDER.iter().position(|o| o == p).unwrap_or(0), *p, s.clone(), *y))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.4.total_cmp(&b.4)));
+    found.into_iter().map(|(_, _, p, s, y)| (p, s, y)).take(9).collect()
+}
+
+/// The search results in place of a page: each setting with the page it is on.
+fn results_page(c: &mut Canvas, cx: &Ctx, query: &str, (x, top, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    let found = search(cx, query);
+    cx.set_first.set(found.first().map(|f| (f.0, f.2)));
+    if found.is_empty() {
+        c.text(tr("No setting has that", "Không có cài đặt nào khớp"), x + w / 2.0, top + 60.0, 13.0, 0.5, 0.5, WHITE, a * 0.5);
+        return;
+    }
+    let pages = page_list();
+    let rh = 44.0;
+    caption(c, tr("Enter opens the first one", "Enter để mở kết quả đầu"), x, top, a);
+    let ry0 = top + 16.0;
+    card(c, x, ry0, w, &vec![rh; found.len()], a);
+    for (k, (p, label, y)) in found.iter().enumerate() {
+        let ry = ry0 + k as f32 * rh;
+        let mid = ry + rh / 2.0;
+        let hit = Hit::SetResult(*p, y.clamp(0.0, 60_000.0) as u16);
+        row_hover(c, x, ry, w, rh, cx.hv(hit), a);
+        let (name, icon, col) = &pages[*p as usize];
+        c.rrect(x + IN, mid - 11.0, 22.0, 22.0, 6.0, *col, a);
+        if !c.icon(*icon, x + IN + 11.0, mid, 12.0, [255, 255, 254], a) {
+            c.circle(x + IN + 11.0, mid, 3.0, [255, 255, 254], a);
+        }
+        let name_w = c.text_width(name, 12.0);
+        let one = c.fit(label, 13.0, w - 2.0 * IN - 34.0 - name_w - 16.0);
+        c.text(&one, x + IN + 34.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+        c.text(name, x + w - IN, mid, 12.0, 1.0, 0.5, WHITE, a * 0.45);
+        hits.add(x, ry, w, rh, hit);
+    }
+}
+
+/// The search box in the title row (Ctrl + F types in it too).
+fn search_box(c: &mut Canvas, cx: &Ctx, query: &str, typing: bool, (bx, by, bw, bh): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    c.rrect(bx, by, bw, bh, bh / 2.0, WHITE, a * if typing { 0.16 } else { mix(0.07, 0.12, cx.hv(Hit::SetSearch)) });
+    let mid = by + bh / 2.0;
+    ic(c, IC_SEARCH, "", bx + 15.0, mid, 11.0, WHITE, a * 0.6);
+    let clear = !query.is_empty();
+    let room = bw - 30.0 - if clear { 26.0 } else { 10.0 };
+    if query.is_empty() && !typing {
+        c.text(tr("Search settings", "Tìm cài đặt"), bx + 29.0, mid, 12.5, 0.0, 0.5, WHITE, a * 0.45);
+        c.text("Ctrl+F", bx + bw - 12.0, mid, 11.0, 1.0, 0.5, WHITE, a * 0.3);
+    } else {
+        // the end of what is typed, if it is long
+        let mut shown: &str = query;
+        while c.text_width(shown, 12.5) > room {
+            let mut ch = shown.char_indices();
+            ch.next();
+            shown = ch.next().map_or("", |(i, _)| &shown[i..]);
+        }
+        c.text(shown, bx + 29.0, mid, 12.5, 0.0, 0.5, WHITE, a);
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if typing && blink {
+            c.rrect(bx + 30.0 + c.text_width(shown, 12.5), mid - 7.0, 1.4, 14.0, 0.7, WHITE, a * 0.9);
+        }
+    }
+    hits.add(bx, by, bw, bh, Hit::SetSearch);
+    if clear {
+        let (cxp, r) = (bx + bw - 14.0, 9.0);
+        let on = cx.hover == Some(Hit::SetSearchClear);
+        c.circle(cxp, mid, r, WHITE, a * if on { 0.24 } else { 0.12 });
+        c.text("×", cxp, mid - 0.5, 13.0, 0.5, 0.5, WHITE, a * 0.8);
+        hits.add(cxp - r - 3.0, by, 2.0 * r + 6.0, bh, Hit::SetSearchClear);
+    }
+}
+
+/// The sidebar, an open drop-down list and the preview card.
+fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): (f32, f32), menu: Option<Menu>, a: f32, hits: &mut Hits) {
+    let pages = page_list();
     // the sidebar
     // the sidebar: a pane of frosted glass over the same light
     backdrop(c, (0.0, 0.0, SIDEBAR, wh), (ww, wh), a);
@@ -76,7 +216,7 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
         let (name, icon, col) = &pages[i as usize];
         let (ix, iy, iw, ih) = (8.0, 60.0 + row as f32 * 34.0, SIDEBAR - 16.0, 31.0);
         let hit = Hit::Set(Setting::Page(i));
-        let on = i == page;
+        let on = i == page && !searching;
         let k = if on { 1.0 } else { cx.hv(hit) * 0.5 };
         if k > 0.0 {
             c.rrect(ix, iy, iw, ih, 9.0, WHITE, a * 0.10 * k);
@@ -98,7 +238,6 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
     }
     let low = 60.0 + pages.len() as f32 * 34.0 + 12.0;
     preview_card(c, cx, (SIDEBAR - 120.0) / 2.0, (low + 40.0, wh - 52.0 - low), a, hits);
-    height
 }
 
 /// The window's background over `(x, y, w, h)`: the theme's base lit by soft pools of light
