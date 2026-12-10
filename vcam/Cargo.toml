@@ -1,6 +1,6 @@
 [package]
 name = "mig-vcam"
-version = "0.25.0"
+version = "0.25.1"
 edition = "2024"
 description = "mig Camera: the Windows 11 virtual camera's media source (an in-process COM server)"
 

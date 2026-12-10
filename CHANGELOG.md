@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.0 · Mới nhất
+## Phiên bản 0.25.1 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Sửa lỗi · Hết vạch dưới bảng khi taskbar trong suốt**
+  Dùng taskbar trong suốt (TranslucentTB) với island ở chế độ Taskbar: bảng mở ra giờ kéo liền xuống tận mép màn hình, không còn một dải hình nền lộ ra giữa bảng và taskbar.
+
+---
+
+## Phiên bản 0.25.0
 
 **10 tháng 12, 2026**
 

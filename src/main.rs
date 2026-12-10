@@ -4179,12 +4179,15 @@ impl App {
                     let p = draw::standing_path(x - g, y - g + 2.0, w + 2.0 * g, jy - 18.0, jy - 18.0, r + g, 0.0, true);
                     c.fill(p, draw::SHADOW, 0.13 * k);
                     let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
-                    let shape = draw::standing_path(x, y, w, jy, jy + seam, r, f, true);
+                    // a see-through taskbar: nothing to stand on there, so the panel runs on down
+                    // to the screen's edge in one piece (no strip of wallpaper under it)
+                    let foot = if self.tb_clear { WIN_H } else { jy };
+                    let shape = draw::standing_path(x, y, w, foot, foot + seam, r, if self.tb_clear { 0.0 } else { f }, true);
                     c.fill(shape.clone(), col, 1.0);
                     if let Some(pm) = &bd {
                         if let Some(sh) = &shape {
-                            paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, jy - y), 1);
-                            bd_rect = (x, y, w, jy - y);
+                            paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, foot - y), 1);
+                            bd_rect = (x, y, w, foot - y);
                         }
                     }
                     body = shape;
@@ -4196,9 +4199,11 @@ impl App {
                     }
                     // the last few px take the color of the taskbar right below, column by column
                     c.taskbar_band(&band, 2.0, jy, TB_SEAM);
-                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, jy, jy, r, f, false);
+                    let rim = draw::standing_path(x + 0.5, y + 0.5, w - 1.0, foot, foot, r, if self.tb_clear { 0.0 } else { f }, false);
                     c.stroke_vgrad(rim, 1.0, y, WHITE, 0.16 * k, jy - f, WHITE, 0.0);
-                    c.rect(x - f, jy + seam, w + 2.0 * f, WIN_H - jy - seam, BLACK, CLEAR);
+                    if !self.tb_clear {
+                        c.rect(x - f, jy + seam, w + 2.0 * f, WIN_H - jy - seam, BLACK, CLEAR);
+                    }
                 } else if k > 0.0 {
                     c.rrect(x, y, w, h, r, col, 1.0);
                     body = draw::rrect_path(x, y, w, h, r);
