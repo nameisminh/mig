@@ -266,17 +266,48 @@ enum View {
 struct Spring {
     pos: f32,
     vel: f32,
+    /// the target it last set off for (see `aim`)
+    to: f32,
 }
+
+/// The island's shape moves like a notch's CSS transition, cubic-bezier(0.3, 1.25, 0.4, 1) over
+/// 0.5 s: off at once, a soft 2 % overshoot, settled by ~0.45 s. A spring fitted to that curve
+/// (stiffness 200, damping 22, set off at 7.5 × the way to go) follows it within 1 % and, unlike
+/// a fixed curve, picks up smoothly when the target changes mid-way.
+const SHAPE_K: f32 = 200.0;
+const SHAPE_C: f32 = 22.0;
+const SHAPE_KICK: f32 = 7.5;
 
 impl Spring {
     fn new(v: f32) -> Self {
-        Self { pos: v, vel: 0.0 }
+        Self { pos: v, vel: 0.0, to: v }
     }
     fn step(&mut self, target: f32, dt: f32) {
         // stiffness 380, damping ratio ~0.78: quick with a small, soft overshoot
-        let force = 380.0 * (target - self.pos) - 30.0 * self.vel;
+        self.step_with(target, dt, 380.0, 30.0);
+    }
+    fn step_with(&mut self, target: f32, dt: f32, k: f32, c: f32) {
+        let force = k * (target - self.pos) - c * self.vel;
         self.vel += force * dt;
         self.pos += self.vel * dt;
+    }
+    /// A new target: set off toward it at once, like a transition starting, instead of
+    /// gathering speed from rest (small drifts of the target, a few px, just follow).
+    fn aim(&mut self, target: f32) {
+        if (target - self.to).abs() < 6.0 {
+            self.to = target;
+            return;
+        }
+        self.to = target;
+        let kick = SHAPE_KICK * (target - self.pos);
+        // already heading there faster: keep it
+        if kick.signum() != self.vel.signum() || kick.abs() > self.vel.abs() {
+            self.vel = kick;
+        }
+    }
+    /// One sub-step of the shape's motion (see SHAPE_K).
+    fn step_shape(&mut self, target: f32, dt: f32) {
+        self.step_with(target, dt, SHAPE_K, SHAPE_C);
     }
     fn settled(&self, target: f32) -> bool {
         (self.pos - target).abs() < 0.2 && self.vel.abs() < 0.2
@@ -284,6 +315,7 @@ impl Spring {
     fn snap(&mut self, target: f32) {
         self.pos = target;
         self.vel = 0.0;
+        self.to = target;
     }
 }
 
@@ -3763,12 +3795,25 @@ impl App {
 
         // Fixed small sub-steps: identical motion no matter how uneven the frame times are.
         const SUB: f32 = 1.0 / 480.0;
+        // the shape changes like a notch's transition (switching edges keeps its own motion)
+        let notch = self.switch.is_none();
+        if notch {
+            self.w.aim(target.0);
+            self.h.aim(target.1);
+            self.lift.aim(lift_to);
+        }
         let mut left = adt;
         while left > 0.0 {
             let s = left.min(SUB);
-            self.w.step(target.0, s);
-            self.h.step(target.1, s);
-            self.lift.step(lift_to, s);
+            if notch {
+                self.w.step_shape(target.0, s);
+                self.h.step_shape(target.1, s);
+                self.lift.step_shape(lift_to, s);
+            } else {
+                self.w.step(target.0, s);
+                self.h.step(target.1, s);
+                self.lift.step(lift_to, s);
+            }
             self.nudge.step(nudge_to, s);
             // wait for the dot to shrink a little before it starts sliding out
             if self.switch.is_none() || self.w.pos < target.0 + 40.0 {
@@ -6136,6 +6181,31 @@ fn main() -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shape follows a notch's cubic-bezier(0.3, 1.25, 0.4, 1) over 0.5 s.
+    #[test]
+    fn shape_moves_like_a_notch() {
+        let mut sp = Spring::new(0.0);
+        let mut at = |ms: u32| {
+            let mut sp2 = Spring::new(0.0);
+            sp2.aim(100.0);
+            for _ in 0..ms * 480 / 1000 {
+                sp2.step_shape(100.0, 1.0 / 480.0);
+            }
+            sp2.pos
+        };
+        // off at once, most of the way by 120 ms, a soft overshoot, settled by 0.5 s
+        assert!((at(40) - 31.5).abs() < 3.0, "{}", at(40));
+        assert!((at(120) - 77.8).abs() < 3.0, "{}", at(120));
+        assert!(at(280) > 100.5 && at(280) < 103.5, "{}", at(280));
+        assert!((at(500) - 100.0).abs() < 1.2, "{}", at(500));
+        // a drift of a few px does not set it off again
+        sp.aim(100.0);
+        sp.step_shape(100.0, 0.01);
+        let v = sp.vel;
+        sp.aim(103.0);
+        assert_eq!(sp.vel, v);
+    }
 
     #[test]
     fn quick_text_fixes() {

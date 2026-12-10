@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.23.2 · Mới nhất
+## Phiên bản 0.23.3 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Island chuyển động như notch**
+  Island mở, đóng và đổi kích thước theo đường cong mượt kiểu notch: bật đi ngay từ khung đầu tiên thay vì chậm rãi lấy đà, vượt nhẹ khoảng 2% rồi êm vào chỗ, xong trong khoảng nửa giây. Đổi ý giữa chừng (mở rồi đóng ngay) vẫn liền mạch.
+
+---
+
+## Phiên bản 0.23.2
 
 **10 tháng 12, 2026**
 
