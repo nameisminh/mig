@@ -56,6 +56,7 @@ mod ai;
 mod lunar;
 mod widget_app;
 mod widgets;
+mod vsync;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -170,7 +171,7 @@ struct DevBroadcastVolume {
 enum Motion {
     Still,
     Bars,
-    /// small motion (a lyric line rolling, the edge pulled by the cursor): on vsync, ~60 fps at most
+    /// small motion (a lyric line rolling, the edge pulled by the cursor): on every vsync too
     Soft,
     Shape,
 }
@@ -304,7 +305,10 @@ struct App {
     h: Spring,
     view: View,
     content_a: f32,
-    last: Instant,
+    /// frame steps locked to the display's refreshes (`vsync::Clock`)
+    clock: vsync::Clock,
+    /// how the frame loop waited before the coming frame (set by the loop)
+    waited: vsync::Wait,
     start: Instant,
     open: bool,
     tab: u8,
@@ -408,6 +412,9 @@ struct App {
     peek_rx: Option<Receiver<peek::Peek>>, // ... a file being read on a worker thread
     peek_src: Option<PeekSrc>,            // what is being looked at (the sheet is open while Some)
     peek_scroll: f32,
+    /// the scroll the sheet shows: glides to `peek_scroll` after a wheel notch
+    peek_shown: f32,
+    peek_glide: bool,
     peek_max: std::cell::Cell<f32>,       // how far the sheet can scroll (the panel measures it)
     peek_stack: Vec<(peek::Peek, f32)>,   // sheets to go back to (an archive, copied files), with their scroll
     peek_zoom: f32,                       // an image: 1 = fitted
@@ -511,7 +518,7 @@ macro_rules! panel_ctx {
                 liquid: $s.liquid_pref,
                 peek: $s.peek_src.as_ref().map(|src| panel::PeekView {
                     peek: $s.sheet.as_ref(),
-                    scroll: $s.peek_scroll,
+                    scroll: $s.peek_shown,
                     max: &$s.peek_max,
                     action: match src {
                         PeekSrc::Clip(_) if $s.peek_stack.is_empty() => tr("Copy", "Copy"),
@@ -968,6 +975,7 @@ impl App {
                 }
             }
             self.peek_scroll = (self.peek_scroll - delta as f32 / 120.0 * 51.0).clamp(0.0, self.peek_max.get());
+            self.peek_glide = true;
             self.dirty = true;
             return;
         }
@@ -1768,7 +1776,7 @@ impl App {
 
     /// 0..1 through the last tab change (1 = done).
     fn tab_progress(&self) -> f32 {
-        (self.tab_at.elapsed().as_secs_f32() / TAB_ANIM).min(1.0)
+        (self.clock.at.saturating_duration_since(self.tab_at).as_secs_f32() / TAB_ANIM).min(1.0)
     }
 
     /// How far a press on a clip has gone toward "hold to paste" (0..1).
@@ -2932,7 +2940,7 @@ impl App {
 
     /// The liquid edge: on while music plays, on the closed island and the open panel (every
     /// tab), on the top edge and in the taskbar. The music keeps it rippling, the cursor near the
-    /// edge pulls a drop out. 0: off, 1: rippling (30 fps is plenty), 2: the cursor is pulling
+    /// edge pulls a drop out. 0: off, 1: rippling (`Motion::Bars`), 2: the cursor is pulling
     /// (every frame).
     fn step_liquid(&mut self, dt: f32, info: &SysInfo) -> u8 {
         let demo = std::env::var_os("ISLAND_LYRICS_DEMO").is_some();
@@ -3226,7 +3234,7 @@ impl App {
         if (idx, &cur) != (self.lyr_at.0, &self.lyr_at.1) {
             // a new line rolls in; on a fresh track nothing rolls away, the first line just rises
             self.lyr_old = if self.lyr_at.0 == usize::MAX { String::new() } else { std::mem::take(&mut self.lyr_at.1) };
-            self.lyr_at = (idx, cur.clone(), Instant::now());
+            self.lyr_at = (idx, cur.clone(), self.clock.at);
             self.dirty = true;
         }
         Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p(), k: self.lyr_k, shift: self.lyr_shifts.get(&self.lyrics_key).copied().unwrap_or(0.0) as f32, jump: self.lyr_times != (None, None, None) })
@@ -3234,7 +3242,7 @@ impl App {
 
     /// How far the lyric roll has gone: eased 0..1 over LYRIC_ROLL.
     fn lyric_p(&self) -> f32 {
-        let t = (self.lyr_at.2.elapsed().as_secs_f32() / LYRIC_ROLL).min(1.0);
+        let t = (self.clock.at.saturating_duration_since(self.lyr_at.2).as_secs_f32() / LYRIC_ROLL).min(1.0);
         1.0 - (1.0 - t).powi(3)
     }
 
@@ -3288,8 +3296,8 @@ impl App {
 
     /// Advance + redraw. Tells the frame loop how fast it needs to run.
     fn tick(&mut self) -> Motion {
-        let dt = self.last.elapsed().as_secs_f32().min(0.05);
-        self.last = Instant::now();
+        // dt: the eyes, the liquid edge (they kept moving on a timer); adt: springs and fades
+        let (dt, adt) = self.clock.next(self.waited);
 
         while let Ok(e) = self.events.try_recv() {
             self.on_event(e);
@@ -3308,7 +3316,7 @@ impl App {
             self.shot_at = None;
             self.take_shot();
         }
-        let appearing = self.step_appear(dt);
+        let appearing = self.step_appear(adt);
         if self.quitting && self.appear <= 0.0 {
             unsafe {
                 let _ = DestroyWindow(self.hwnd);
@@ -3319,7 +3327,7 @@ impl App {
         let peek_to = if self.peek { 1.0 } else { 0.0 };
         let peeking = self.peek_k != peek_to;
         if peeking {
-            let step = dt / PEEK_FADE;
+            let step = adt / PEEK_FADE;
             self.peek_k = if peek_to > self.peek_k { (self.peek_k + step).min(1.0) } else { (self.peek_k - step).max(0.0) };
         }
         // debug: ISLAND_CRASH=1 panics 3 s in, to try the crash log and the restart
@@ -3546,7 +3554,7 @@ impl App {
 
         // Fixed small sub-steps: identical motion no matter how uneven the frame times are.
         const SUB: f32 = 1.0 / 480.0;
-        let mut left = dt;
+        let mut left = adt;
         while left > 0.0 {
             let s = left.min(SUB);
             self.w.step(target.0, s);
@@ -3587,19 +3595,19 @@ impl App {
 
         // Content: old content fades out fast, the new one fades in once the shape is close.
         if self.view != target_view {
-            self.content_a = (self.content_a - dt * 12.0).max(0.0);
+            self.content_a = (self.content_a - adt * 12.0).max(0.0);
             if self.content_a == 0.0 {
                 self.view = target_view;
             }
         } else if (self.w.pos - target.0).abs() < 28.0 && (self.h.pos - target.1).abs() < 28.0 {
-            self.content_a = (self.content_a + dt * 7.0).min(1.0);
+            self.content_a = (self.content_a + adt * 7.0).min(1.0);
         }
         let fading = self.view != target_view || self.content_a < 1.0;
         // a tab change: the highlight slides over and the new page eases in
         if self.tab != self.tab_shown {
             self.tab_from = if self.open && self.view == View::Square { self.tab_shown } else { self.tab };
             self.tab_shown = self.tab;
-            self.tab_at = Instant::now();
+            self.tab_at = self.clock.at;
             if let Some(p) = self.last_page.get_mut(panel::group_of(self.tab) as usize) {
                 *p = self.tab;
             }
@@ -3609,11 +3617,23 @@ impl App {
             self.dirty = true;
         }
         // hover highlights fade in and out instead of switching at once
-        let fx_moving = self.step_hover_fx(dt);
+        let fx_moving = self.step_hover_fx(adt);
+        // the preview sheet glides to where the wheel sent it
+        let peek_moving = if self.peek_glide {
+            self.peek_glide = vsync::glide(&mut self.peek_shown, self.peek_scroll, adt, 0.06);
+            self.dirty = true;
+            self.peek_glide
+        } else {
+            if self.peek_shown != self.peek_scroll {
+                self.peek_shown = self.peek_scroll;
+                self.dirty = true;
+            }
+            false
+        };
         if fx_moving {
             self.dirty = true;
         }
-        let animating = !settled || fading || tab_moving || fx_moving;
+        let animating = !settled || fading || tab_moving || fx_moving || peek_moving;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
@@ -3639,7 +3659,7 @@ impl App {
             // the ringing alarm shakes; a download of unknown size runs a light along its bar
             || matches!(self.act, Some((Act::Alarm { .. } | Act::Progress { pct: None, .. }, _)));
         // a lyric line rolling in: full frame rate, like the other animations
-        let lyric_rolling = playing && self.lyr_at.0 != usize::MAX && self.lyr_at.2.elapsed().as_secs_f32() < LYRIC_ROLL + 0.05;
+        let lyric_rolling = playing && self.lyr_at.0 != usize::MAX && self.clock.at.saturating_duration_since(self.lyr_at.2).as_secs_f32() < LYRIC_ROLL + 0.05;
 
         // Only redraw when something visible changed. The open panel and the small live views
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
@@ -3685,7 +3705,7 @@ impl App {
         } else if lyric_rolling || liquid == 2 {
             Motion::Soft
         } else if bars_moving || liquid_moving || eyes_moving || voice::since().is_some() {
-            // the eyes, the bars, the rippling edge and a voice note's level: 30 fps is plenty
+            // the eyes, the bars, the rippling edge and a voice note's level: every refresh of this screen
             Motion::Bars
         } else {
             Motion::Still
@@ -5464,7 +5484,8 @@ fn main() -> windows::core::Result<()> {
             h: Spring::new(PILL_H),
             view: View::Pill,
             content_a: 1.0,
-            last: Instant::now(),
+            clock: vsync::Clock::new(),
+            waited: vsync::Wait::Idle,
             start: Instant::now(),
             open: false,
             tab: panel::T_HOME,
@@ -5573,6 +5594,8 @@ fn main() -> windows::core::Result<()> {
             peek_rx: None,
             peek_src: None,
             peek_scroll: 0.0,
+            peek_shown: 0.0,
+            peek_glide: false,
             peek_max: std::cell::Cell::new(0.0),
             peek_stack: Vec::new(),
             peek_zoom: 1.0,
@@ -5783,37 +5806,46 @@ fn main() -> windows::core::Result<()> {
             }
             let mut motion = Motion::Still;
             with_app(|a| motion = a.tick());
-            // the settings window's highlights fade at the music bars' pace
+            // the settings window's highlights fade and its page glides at the full frame rate
             with_app(|a| {
-                if a.sw_tick() && motion == Motion::Still {
-                    motion = Motion::Bars;
+                if a.sw_tick() && matches!(motion, Motion::Still | Motion::Bars) {
+                    motion = Motion::Soft;
                 }
             });
             frame_log(matches!(motion, Motion::Shape | Motion::Soft));
             events::thread_cpu("main");
             // on battery / Battery saver: ~60 fps animations, slower bars and idle polling
             let saving = sys::power_saving();
-            match motion {
-                // island resizing: one frame per display refresh
-                Motion::Shape | Motion::Soft => {
+            // wait for the display's next refresh(es), at least `gap` after the last frame
+            let vsync = |gap: u64| {
+                if DwmFlush().is_err() {
+                    std::thread::sleep(Duration::from_millis(8));
+                    return vsync::Wait::Timer;
+                }
+                // skip refreshes on a fast screen so frames land evenly `gap` apart, still on vsync
+                while last_frame.elapsed() < Duration::from_micros(gap) {
                     if DwmFlush().is_err() {
-                        std::thread::sleep(Duration::from_millis(8));
-                    }
-                    // a 120-180 Hz screen: skip refreshes so frames land ~16 ms apart, still on vsync
-                    while (saving || motion == Motion::Soft) && last_frame.elapsed() < Duration::from_micros(SAVER_FRAME_US) {
-                        if DwmFlush().is_err() {
-                            break;
-                        }
+                        break;
                     }
                 }
-                // only the music bars move: 30 fps is plenty, wake early on input
+                vsync::Wait::Vsync
+            };
+            let waited = match motion {
+                // anything sliding, growing or fading: one frame per display refresh
+                Motion::Shape | Motion::Soft => vsync(if saving { SAVER_FRAME_US } else { 0 }),
+                // the bars, the rippling edge, the eyes: every refresh too, at whatever rate this
+                // screen runs (DWM says), so they glide like the rest
+                Motion::Bars if !saving => vsync(0),
                 Motion::Bars => {
-                    MsgWaitForMultipleObjects(None, false, if saving { 50 } else { 33 }, QS_ALLINPUT);
+                    MsgWaitForMultipleObjects(None, false, 50, QS_ALLINPUT);
+                    vsync::Wait::Timer
                 }
                 Motion::Still => {
                     MsgWaitForMultipleObjects(None, false, if saving { IDLE_MS * 2 } else { IDLE_MS }, QS_ALLINPUT);
+                    vsync::Wait::Idle
                 }
-            }
+            };
+            with_app(|a| a.waited = waited);
             last_frame = Instant::now();
         }
     }

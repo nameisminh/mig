@@ -33,7 +33,12 @@ pub struct Win {
     pub mouse: Option<(f32, f32)>,
     /// hover highlights fading in and out, like the island's
     pub fx: Vec<(Hit, f32)>,
+    /// where the page is scrolled to; `shown` glides there after a wheel notch
     pub scroll: f32,
+    pub shown: f32,
+    pub glide: bool,
+    /// the highlights or the page moved last frame
+    pub moving: bool,
     /// how tall the page is (logical px)
     pub height: f32,
     pub dirty: bool,
@@ -74,7 +79,7 @@ pub fn create(proc_: WNDPROC, title: &str) -> Option<Win> {
         let dc = CreateCompatibleDC(None);
         let (bmp, bits) = dib(dc, &canvas)?;
         SelectObject(dc, bmp.into());
-        let mut win = Win { hwnd, canvas, dc, bmp, bits, hits: Hits(Vec::new()), mouse: None, fx: Vec::new(), scroll: 0.0, height: 0.0, dirty: true, tracking: false, drawn_at: std::time::Instant::now(), ticked: std::time::Instant::now() };
+        let mut win = Win { hwnd, canvas, dc, bmp, bits, hits: Hits(Vec::new()), mouse: None, fx: Vec::new(), scroll: 0.0, shown: 0.0, glide: false, moving: false, height: 0.0, dirty: true, tracking: false, drawn_at: std::time::Instant::now(), ticked: std::time::Instant::now() };
         win.place(None);
         Some(win)
     }

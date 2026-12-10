@@ -10,7 +10,27 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.0 · Mới nhất
+## Phiên bản 0.21.1 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Mọi chuyển động mượt hơn, nhất là trên màn hình tần số quét cao.
+
+- **Cải thiện · Chuyển động khớp từng nhịp màn hình**
+  Island mở ra, thu lại, đổi tab, hiện thông báo giờ đi đúng một bước cho mỗi lần màn hình làm mới. Trước đây máy thỉnh thoảng vẽ trễ hay sớm một chút, làm chuyển động hơi run nhẹ.
+
+- **Cải thiện · Không còn giật ở khung đầu**
+  Mỗi animation bắt đầu êm từ chỗ đứng yên. Trước đây khung hình đầu tiên có thể nhảy một đoạn, nhất là khi island vừa nghỉ.
+
+- **Cải thiện · Sóng nhạc, viền chất lỏng và đôi mắt chạy theo tần số quét của máy**
+  Trước đây chạy 30 hình mỗi giây. Giờ mig tự hỏi Windows màn hình đang chạy bao nhiêu Hz và vẽ đúng bấy nhiêu: màn 60 Hz là 60 hình mỗi giây, màn 144 Hz là 144, màn 180 Hz là 180. Lời bài hát cuộn và lớp sáng khi rê chuột trong cửa sổ Cài đặt cũng vậy. Đổi tần số quét trong Windows thì mig tự theo trong vòng 2 giây. Lúc chạy pin hoặc bật Battery saver vẫn tiết kiệm như cũ.
+
+- **Cải thiện · Cuộn mượt**
+  Lăn chuột trong cửa sổ Cài đặt và trong tấm xem trước file giờ trượt êm tới chỗ mới thay vì nhảy cóc.
+
+---
+
+## Phiên bản 0.21.0
 
 **10 tháng 12, 2026**
 

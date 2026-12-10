@@ -90,7 +90,7 @@ impl App {
         let mut hits = Hits(Vec::new());
         {
             let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
-            sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.scroll, (panel::SW_W, panel::SW_H), &mut hits);
+            sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
         }
         sw.hits = hits;
         sw.present();
@@ -108,14 +108,25 @@ impl App {
     /// changed (live values, like the gallery's CPU, once a second). True while it animates.
     pub(super) fn sw_tick(&mut self) -> bool {
         let Some(sw) = self.sw.as_mut() else { return false };
-        let dt = sw.ticked.elapsed().as_secs_f32().min(0.05);
+        // the first step after a rest is one refresh, not the whole rest
+        let raw = sw.ticked.elapsed().as_secs_f32();
+        let dt = if sw.moving { raw.min(0.05) } else { raw.min(crate::vsync::period()) };
         sw.ticked = Instant::now();
         // minimized: nothing to see, nothing to draw
         if unsafe { IsIconic(sw.hwnd).as_bool() } {
             return false;
         }
         let target = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
-        let moving = step_fx(&mut sw.fx, target, dt);
+        let mut moving = step_fx(&mut sw.fx, target, dt);
+        if sw.glide {
+            sw.glide = crate::vsync::glide(&mut sw.shown, sw.scroll, dt, 0.06);
+            sw.dirty = true;
+            moving |= sw.glide;
+        } else if sw.shown != sw.scroll {
+            sw.shown = sw.scroll;
+            sw.dirty = true;
+        }
+        sw.moving = moving;
         let stale = sw.drawn_at.elapsed() > Duration::from_secs(1);
         if moving || sw.dirty || stale {
             self.sw_draw();
@@ -138,6 +149,7 @@ impl App {
         let Some(sw) = self.sw.as_mut() else { return };
         let room = (sw.height - (panel::SW_H - panel::SW_TOP)).max(0.0);
         sw.scroll = (sw.scroll - delta as f32 / 120.0 * 60.0).clamp(0.0, room);
+        sw.glide = true;
         sw.dirty = true;
         self.menu = None;
     }
