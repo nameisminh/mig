@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.6 · Mới nhất
+## Phiên bản 0.22.0 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Kệ file thành kho cất file lâu dài**
+  Kệ file không còn là chỗ để tạm nữa. File thả vào được island chép sang **Documents\mig**, nên file gốc có bị xoá hay chuyển chỗ thì bản trong kho vẫn còn. Tắt island hay tắt máy cũng không mất, và không còn giới hạn 8 file.
+- **Mới · Chia theo loại**
+  Hàng chip phía trên lọc theo Nhạc, Ghi âm, Tài liệu, Ảnh, Video, Khác, cùng hai mục **Chưa xem** và **Để lâu**. Danh sách dài thì lăn chuột để cuộn mượt.
+- **Mới · Tự vào kho**
+  Video quay màn hình, bản ghi âm và file nhận từ điện thoại tự hiện trong kho (vẫn nằm ở thư mục cũ, không chép thêm). Thanh dưới của kho có nút **Ghi âm** để ghi ngay.
+- **Mới · Nhắc file**
+  File chưa mở sau một ngày có chấm màu cạnh tên, và island nhắc "N file trong kho chưa xem". File một tháng không dùng hiện chữ cam "N ngày chưa dùng", island nhắc "N file để lâu không dùng". Bấm vào lời nhắc là mở kho đúng mục đó. Mỗi loại nhắc nhiều nhất một lần mỗi ngày; tắt ở Cài đặt → Chung → **Nhắc file trong Kệ file**.
+- **Cải thiện · Mở và xoá**
+  Bấm vào file là mở bằng app mặc định. Nút ✕ đưa file vào **Thùng rác** (lấy lại được); file chỉ đi qua kho (như file gửi sang điện thoại từ menu khay) thì chỉ bỏ khỏi kho, file gốc giữ nguyên. Mục Để lâu có nút **Xoá hết** để dọn một lần.
+
+---
+
+## Phiên bản 0.21.6
 
 **10 tháng 12, 2026**
 

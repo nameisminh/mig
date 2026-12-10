@@ -470,6 +470,13 @@ struct App {
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
+    shelf_nudge: Option<u8>,           // the island reminds about shelf files: the filter a click opens
+    shelf_after: Instant,              // no shelf reminder before this
+    shelf_filter: u8,                  // the shelf shows: all, a kind, not opened yet, long unused (shelf::FILTER_*)
+    shelf_scroll: f32,                 // ... scrolled this far (px), and as it shows, gliding there
+    shelf_shown: f32,
+    shelf_glide: bool,
+    shelf_max: std::cell::Cell<f32>,   // ... how far it can go (the panel measures it)
     tip_after: Instant,                // no tip before this (a while after mig starts)
     w_pins: [u8; widgets::CARDS],          // Widget tab: how each item shows on the closed island
     w_cities: [usize; widgets::CLOCKS],    // the world clock's cities
@@ -593,6 +600,8 @@ macro_rules! panel_ctx {
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
+                shelf_view: ($s.shelf_filter, $s.shelf_shown),
+                shelf_max: &$s.shelf_max,
                 set_find: (&$s.set_query, $s.ask_focus && $s.set_find),
                 set_first: &$s.set_first,
                 set_flash: $s.set_flash.map(|(p, y, at)| (p, y, (1.0 - at.elapsed().as_secs_f32() / SET_FLASH).max(0.0))),
@@ -1053,6 +1062,22 @@ impl App {
                 return;
             }
         }
+        // the shelf's files glide half a row a notch
+        if self.open && self.peek_src.is_none() && self.tab == panel::T_SHELF {
+            let to = (self.shelf_scroll - delta as f32 / 120.0 * 52.0).clamp(0.0, self.shelf_max.get());
+            if to != self.shelf_scroll {
+                self.shelf_scroll = to;
+                self.shelf_glide = true;
+                self.clip_wheel_at = Some(Instant::now());
+                self.wheel_acc = 0;
+                self.dirty = true;
+                return;
+            }
+            if self.clip_wheel_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+                self.clip_wheel_at = Some(Instant::now());
+                return;
+            }
+        }
         if self.open && self.peek_src.is_some() {
             if matches!(self.sheet.as_ref().map(|p| &p.body), Some(peek::Body::Image(_))) {
                 let [bx, by, bw, bh, _, _] = self.peek_geom.get();
@@ -1173,6 +1198,7 @@ impl App {
             if (m.0 - p.0).abs() + (m.1 - p.1).abs() > 6.0 && sys::left_down() {
                 self.press = None;
                 if let Some(item) = shelf::get(id) {
+                    shelf::mark_used(id);
                     shelf::drag_out(&item.path);
                 }
             }
@@ -1349,6 +1375,18 @@ impl App {
                 self.shutdown_in(0);
                 return;
             }
+            // a shelf reminder: open the shelf on those files
+            if let (Some(f), Some((Act::Info { .. }, _))) = (self.shelf_nudge, &self.act) {
+                self.act = None;
+                self.shelf_nudge = None;
+                self.open = true;
+                self.tab = panel::T_SHELF;
+                self.shelf_filter = f;
+                self.shelf_scroll = 0.0;
+                self.shelf_shown = 0.0;
+                self.dirty = true;
+                return;
+            }
             // a tip: open the settings page where it is turned on
             if let (Some(page), Some((Act::Info { .. }, _))) = (self.tip_page, &self.act) {
                 self.act = None;
@@ -1451,9 +1489,17 @@ impl App {
             Hit::Dock => self.set_taskbar(!self.taskbar),
             Hit::Set(s) => self.apply_setting(s),
             Hit::ShelfClear => {
-                for it in shelf::items() {
+                // only offered on "kept long unused": those go to the Recycle Bin
+                let now = shelf::now();
+                for it in shelf::items().into_iter().filter(|i| i.old(now)) {
                     shelf::remove(it.id);
                 }
+                self.shelf_scroll = 0.0;
+            }
+            Hit::ShelfFilter(f) => {
+                self.shelf_filter = f;
+                self.shelf_scroll = 0.0;
+                self.shelf_shown = 0.0;
             }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
@@ -1658,6 +1704,7 @@ impl App {
                 }
             }
             Hit::ShelfView(id) => {
+                shelf::mark_used(id);
                 if let Some(it) = shelf::get(id) {
                     self.sheet = None;
                     self.peek_rx = Some(peek::file(it.path.clone(), it.name));
@@ -1734,12 +1781,21 @@ impl App {
                 }
                 None => {}
             },
-            Hit::Shelf(_) => {}
+            Hit::Shelf(id) => {
+                // a click opens it in its app
+                if let Some(it) = shelf::get(id).filter(|i| !i.copying) {
+                    shelf::mark_used(id);
+                    controls::open_url(&it.path);
+                    self.open = false;
+                }
+            }
             Hit::ShelfDel(id) => shelf::remove(id),
             Hit::ShelfPhone(id) => {
+                shelf::mark_used(id);
                 remote::push(id);
             }
             Hit::ShelfConvert(id) => {
+                shelf::mark_used(id);
                 if let Some(it) = shelf::get(id) {
                     self.conv = Some((ConvSrc::Files(vec![it.path]), convert::Opts::load()));
                 }
@@ -2075,7 +2131,7 @@ impl App {
             return;
         }
         for f in files.iter().rev() {
-            shelf::add(f.clone());
+            shelf::keep(f.clone());
         }
         let n = files.len();
         let ids: Vec<u32> = shelf::items().iter().filter(|i| files.contains(&i.path)).map(|i| i.id).collect();
@@ -2304,6 +2360,21 @@ impl App {
         if let Some(v) = update::take_announcement() {
             self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(), state: format!("v{v}"), on: true });
         }
+        // files on the shelf not opened yet, or kept long unused: at most once a day each
+        if Instant::now() >= self.shelf_after && self.act.is_none() && !self.open && sys::idle_secs() < 60 {
+            self.shelf_after = Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3600 } else { 600 });
+            if let Some((label, state, filter)) = shelf::nudge() {
+                self.show(Act::Info { icon: '\u{E8B7}', label, state: state.into(), on: true });
+                self.shelf_nudge = Some(filter);
+                // long enough to read it and reach for it
+                let until = Instant::now() + Duration::from_secs(9);
+                if let Some((_, u)) = self.act.as_mut() {
+                    *u = until;
+                }
+                self.happy_from = until;
+                self.happy_until = until + Duration::from_millis(1500);
+            }
+        }
         // now and then, a feature that is still off: only when the island is quiet and you're here
         if Instant::now() >= self.tip_after && self.act.is_none() && !self.open && sys::idle_secs() < 60 {
             self.tip_after = Instant::now() + Duration::from_secs(600);
@@ -2380,6 +2451,7 @@ impl App {
         let until = Instant::now() + act.duration();
         self.act = Some((act, until));
         self.tip_page = None;
+        self.shelf_nudge = None;
         self.shutdown_ask = false;
         // the idle eyes smile for a moment once the activity is done (a wink when it went well)
         let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
@@ -2465,6 +2537,7 @@ impl App {
                     });
                 }
             }
+            Event::ShelfChanged => {}
             Event::Received(name) => {
                 if !self.open {
                     self.show(Act::Info {
@@ -2491,7 +2564,7 @@ impl App {
             }
             Event::Converted { done, failed, format } => {
                 for p in &done {
-                    shelf::add(p.clone());
+                    shelf::keep(p.clone());
                 }
                 let state = match (done.len(), failed) {
                     (n, 0) if n == 1 => std::path::Path::new(&done[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -2900,6 +2973,10 @@ impl App {
         // full screen and not a browser / video player, or a known game even in a window
         self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || (!exe.is_empty() && is_known_game(&exe, &self.games));
         self.fs_hidden |= self.fs_game;
+        // debug: ISLAND_NO_FS=1 stays up over full-screen apps (for screenshots)
+        if std::env::var_os("ISLAND_NO_FS").is_some() {
+            (self.fs_hidden, self.fs_game) = (false, false);
+        }
         // while the island shows in captures the open panel would read itself: wait until it closes
         if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) && !(self.capture && self.open) {
             self.tb_sampled = Instant::now();
@@ -3761,7 +3838,19 @@ impl App {
             }
             false
         };
-        let animating = !settled || fading || tab_moving || fx_moving || peek_moving || zoom_moving || clip_moving;
+        let to = self.shelf_scroll.min(self.shelf_max.get());
+        let shelf_moving = if self.shelf_glide {
+            self.shelf_glide = vsync::glide_to(&mut self.shelf_shown, to, adt, 0.06, 0.3);
+            self.dirty = true;
+            self.shelf_glide
+        } else {
+            if self.shelf_shown != to {
+                self.shelf_shown = to;
+                self.dirty = true;
+            }
+            false
+        };
+        let animating = !settled || fading || tab_moving || fx_moving || peek_moving || zoom_moving || clip_moving || shelf_moving;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
@@ -4468,6 +4557,7 @@ impl App {
                 }
             }
             Setting::Tips => tips::set(!tips::enabled()),
+            Setting::ShelfRemind => shelf::set_remind(!shelf::remind_on()),
             Setting::VCam => vcam::toggle(),
             Setting::RunAsAdmin => {
                 // on: Windows asks (UAC), the elevated mig takes over; off: back to a normal app
@@ -5783,6 +5873,14 @@ fn main() -> windows::core::Result<()> {
             shutdown_at: None,
             shutdown_ask: false,
             tip_page: None,
+            shelf_nudge: None,
+            shelf_after: Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3 } else { 180 }),
+            // debug: ISLAND_SHELF_FILTER=<n> opens the shelf on that filter
+            shelf_filter: std::env::var("ISLAND_SHELF_FILTER").ok().and_then(|v| v.parse().ok()).unwrap_or(shelf::FILTER_ALL),
+            shelf_scroll: 0.0,
+            shelf_shown: 0.0,
+            shelf_glide: false,
+            shelf_max: std::cell::Cell::new(0.0),
             tip_after: Instant::now() + Duration::from_secs(tips::FIRST_AFTER_SECS),
             w_pins: widgets::load_pins(),
             w_cities: widgets::load_cities(),
@@ -5885,7 +5983,7 @@ fn main() -> windows::core::Result<()> {
                 let (what, scroll) = v.split_once('|').unwrap_or((&v, "0"));
                 // "shelf:a;b": only put these files on the shelf
                 if let Some(fs) = what.strip_prefix("shelf:") {
-                    fs.split(';').for_each(|f| shelf::add(f.to_string()));
+                    fs.split(';').for_each(|f| shelf::keep(f.to_string()));
                 } else {
                 match what.strip_prefix("clip:") {
                     // a clip with the text of this file

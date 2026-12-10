@@ -267,6 +267,8 @@ pub enum Hit {
     ConvBlock,
     /// empty the shelf
     ShelfClear,
+    /// the shelf's filter chip (shelf::FILTER_*, or a kind + 1)
+    ShelfFilter(u8),
     Phone,
     /// phone remote: replace the key (unpairs every phone)
     PhoneKey,
@@ -389,6 +391,8 @@ pub enum Setting {
     RunAsAdmin,
     /// general: now and then suggest a feature that is still off (tips)
     Tips,
+    /// general: remind about shelf files not opened yet, or kept long unused
+    ShelfRemind,
     /// general: notifications 0 shown, 1 without their text, 2 off
     NotifMode(usize),
     /// general: show the notifications of every app turned off again
@@ -507,6 +511,9 @@ pub struct Ctx<'a> {
     pub clip_find: (&'a str, bool, f32),
     /// the panel tells how far the clipboard list can scroll
     pub clip_max: &'a std::cell::Cell<usize>,
+    /// the shelf: its filter, and how far it is scrolled (px); how far it can go
+    pub shelf_view: (u8, f32),
+    pub shelf_max: &'a std::cell::Cell<f32>,
     /// the settings search: what is typed, typing in it; the first result (for Enter); a
     /// setting just jumped to, glowing for a moment (page, y on the page, 1..0)
     pub set_find: (&'a str, bool),
@@ -1352,89 +1359,200 @@ fn ease_out(t: f32) -> f32 {
 // ---------------------------------------------------------------- file shelf
 
 fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let bar = y + h - 10.0;
     if cx.shelf.is_empty() {
         // a drop zone with a fine outline
-        let (zx, zy, zw, zh) = (x, y + 2.0, w, h - 8.0);
+        let (zx, zy, zw, zh) = (x, y + 2.0, w, h - 34.0);
         c.rrect(zx, zy, zw, zh, 18.0, WHITE, a * 0.035);
         if let Some(p) = crate::draw::rrect_path(zx + 0.5, zy + 0.5, zw - 1.0, zh - 1.0, 17.5) {
             c.stroke(&p, 1.0, WHITE, a * 0.12);
         }
         let hint = tr(
-            "Keep files here for later: drag them out, preview them, or get them on your phone.",
-            "Để tạm file ở đây: kéo ra khi cần, xem trước, hoặc tải về điện thoại.",
+            "Kept here for good, copied into Documents\\mig. Screen recordings, voice notes and files from the phone come here too.",
+            "Cất lâu dài ở đây, island chép vào Documents\\mig. Video quay màn hình, ghi âm và file từ điện thoại cũng tự vào đây.",
         );
         empty_state(c, IC_FOLDER, tr("Drop files here", "Thả file vào đây"), hint, (x + w / 2.0, zy + zh / 2.0 - 6.0, w), a);
+        shelf_voice(c, cx, x, bar, a, hits);
         return;
     }
-    let col = w / 4.0;
-    for (i, it) in cx.shelf.iter().enumerate().take(shelf::MAX) {
-        let (r, k) = (i / 4, i % 4);
-        let tx = x + col * k as f32;
-        let ty = y + 4.0 + r as f32 * 104.0;
-        let hov = matches!(cx.hover, Some(Hit::Shelf(id)) | Some(Hit::ShelfDel(id)) | Some(Hit::ShelfPhone(id)) | Some(Hit::ShelfConvert(id)) | Some(Hit::ShelfView(id)) if id == it.id);
-        if hov || cx.hv(Hit::Shelf(it.id)) > 0.0 {
-            c.rrect(tx + 2.0, ty - 2.0, col - 4.0, 98.0, 14.0, WHITE, a * 0.08 * cx.hv(Hit::Shelf(it.id)).max(cx.hv(Hit::ShelfDel(it.id))));
-        }
-        // document shape with the extension on it
-        let (dx, dw, dh) = (tx + col / 2.0 - 22.0, 44.0, 54.0);
-        c.rrect(dx, ty + 6.0, dw, dh, 8.0, ext_color(&it.name), a * 0.9);
-        let ext = std::path::Path::new(&it.name)
-            .extension()
-            .map(|e| e.to_string_lossy().to_uppercase())
-            .unwrap_or_default();
-        let ext = c.fit(&ext, 11.0, dw - 4.0);
-        c.text(&ext, dx + dw / 2.0, ty + 6.0 + dh / 2.0, 11.0, 0.5, 0.5, WHITE, a);
-        let name = c.fit(&it.name, 11.0, col - 8.0);
-        c.text(&name, tx + col / 2.0, ty + 72.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
-        c.text(&size_text(it.size), tx + col / 2.0, ty + 87.0, 10.0, 0.5, 0.5, WHITE, a * 0.4);
-        hits.add(tx, ty - 2.0, col, 98.0, Hit::Shelf(it.id));
-        if hov {
-            let (qx, qy) = (dx + dw, ty + 6.0);
-            c.circle(qx, qy, 9.0, [60, 60, 64], a);
-            ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
-            hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(it.id));
-            // look inside (bottom-right corner of the document)
-            let (vx, vy) = (dx + dw, ty + 6.0 + dh);
-            let lit = cx.hover == Some(Hit::ShelfView(it.id));
-            c.circle(vx, vy, 11.0, [60, 60, 64], a);
-            if lit {
-                c.circle(vx, vy, 11.0, WHITE, a * 0.18);
-            }
-            ic(c, IC_VIEW, "o", vx, vy, 11.0, WHITE, a);
-            hits.add(vx - 12.0, vy - 12.0, 24.0, 24.0, Hit::ShelfView(it.id));
-            // an image: convert it (the button sits over the extension label)
-            if crate::convert::is_image(&it.path) || crate::convert::is_media(&it.path) {
-                let (bx, by) = (dx + dw / 2.0, ty + 6.0 + dh / 2.0);
-                let lit = cx.hover == Some(Hit::ShelfConvert(it.id));
-                c.rrect(bx - 20.0, by - 10.0, 40.0, 20.0, 10.0, [28, 28, 32], a * if lit { 1.0 } else { 0.88 });
-                c.text(tr("Convert", "Đổi"), bx, by, 11.0, 0.5, 0.5, WHITE, a);
-                hits.add(bx - 22.0, by - 12.0, 44.0, 24.0, Hit::ShelfConvert(it.id));
-            }
-            // a phone with mig open: send it there
-            if cx.clients > 0 {
-                let (px, py) = (dx, ty + 6.0);
-                let lit = cx.hover == Some(Hit::ShelfPhone(it.id));
-                c.circle(px, py, 11.0, [10, 132, 255], a * if lit { 1.0 } else { 0.85 });
-                ic(c, IC_PHONE, "P", px, py, 10.0, WHITE, a);
-                hits.add(px - 12.0, py - 12.0, 24.0, 24.0, Hit::ShelfPhone(it.id));
-            }
+    let now = shelf::now();
+    let (filter, scroll) = cx.shelf_view;
+
+    // ---- the filter chips: all, each kind there is, not opened yet, long unused
+    let count = |f: u8| cx.shelf.iter().filter(|i| shelf::passes(i, f, now)).count();
+    let mut chips = vec![(shelf::FILTER_ALL, tr("All", "Tất cả"), cx.shelf.len())];
+    for k in 0..shelf::KINDS {
+        let n = count(k + 1);
+        if n > 0 {
+            chips.push((k + 1, shelf::kind_name(k), n));
         }
     }
-    let s = if cx.clients > 0 {
-        tr("Drag a file out · the blue button sends it to the phone", "Kéo file ra để dùng · nút xanh gửi sang điện thoại")
+    for (f, name) in [(shelf::FILTER_UNSEEN, tr("New", "Chưa xem")), (shelf::FILTER_OLD, tr("Unused", "Để lâu"))] {
+        let n = count(f);
+        if n > 0 {
+            chips.push((f, name, n));
+        }
+    }
+    // the one picked has emptied: all of them
+    let filter = if chips.iter().any(|ch| ch.0 == filter) { filter } else { shelf::FILTER_ALL };
+    // too many for the row: the kinds with the fewest files go (All still has them); never the
+    // one picked, New or Unused
+    let chip_w = |c: &Canvas, name: &str, n: usize| c.text_width(name, 11.5) + c.text_width(&n.to_string(), 10.5) + 26.0;
+    while chips.iter().map(|ch| chip_w(c, ch.1, ch.2) + 6.0).sum::<f32>() - 6.0 > w {
+        let kinds = chips.iter().enumerate().filter(|(_, ch)| ch.0 >= 1 && ch.0 <= shelf::KINDS && ch.0 != filter);
+        let Some(i) = kinds.min_by_key(|(_, ch)| ch.2).map(|(i, _)| i) else { break };
+        chips.remove(i);
+    }
+    let mut px = x;
+    for (f, name, n) in chips {
+        let num = n.to_string();
+        let cw = chip_w(c, name, n);
+        if px + cw > x + w {
+            break;
+        }
+        let on = f == filter;
+        let hit = Hit::ShelfFilter(f);
+        let hov = cx.hv(hit);
+        c.rrect(px, y - 1.0, cw, 22.0, 11.0, WHITE, a * if on { 0.92 } else { mix(0.07, 0.14, hov) });
+        let fg = if on { BLACK } else { WHITE };
+        c.text(name, px + 10.0, y + 10.0, 11.5, 0.0, 0.5, fg, a * if on { 1.0 } else { 0.85 });
+        let numc = if f == shelf::FILTER_OLD && !on { [255, 159, 10] } else if f == shelf::FILTER_UNSEEN && !on { cx.accent } else { fg };
+        c.text(&num, px + cw - 10.0, y + 10.0, 10.5, 1.0, 0.5, numc, a * if on { 0.6 } else { 0.75 });
+        hits.add(px, y - 1.0, cw, 22.0, hit);
+        px += cw + 6.0;
+    }
+
+    // ---- the files, four a row; the wheel glides through them
+    let list: Vec<&shelf::Item> = cx.shelf.iter().filter(|i| shelf::passes(i, filter, now)).collect();
+    let (gy, gb) = (y + 30.0, y + h - 26.0);
+    let (row, colw) = (86.0, w / 4.0);
+    let content = list.len().div_ceil(4) as f32 * row;
+    let max = (content - (gb - gy)).max(0.0);
+    cx.shelf_max.set(max);
+    let scroll = scroll.clamp(0.0, max);
+    if max > 0.0 {
+        let vh = gb - gy;
+        let th = (vh * vh / content).max(18.0);
+        let ty = gy + (vh - th) * scroll / max;
+        c.rrect(x + w + 5.0, ty, 3.0, th, 1.5, WHITE, a * 0.3);
+    }
+    // files cut by the list's edges can't be clicked
+    let mut cut = Hits(Vec::new());
+    c.clip_v(x - 16.0, x + w + 4.0, gy - 4.0, gb, row + 16.0, |c| {
+        for (i, it) in list.iter().enumerate() {
+            let ty = gy + (i / 4) as f32 * row - scroll;
+            if ty + row < gy - 4.0 || ty > gb {
+                continue;
+            }
+            let whole = ty >= gy - 5.0 && ty + row - 4.0 <= gb + 1.0;
+            let tx = x + colw * (i % 4) as f32;
+            shelf_item(c, cx, it, (tx, ty, colw), now, a, if whole { &mut *hits } else { &mut cut });
+        }
+    });
+
+    // ---- the bar: a voice note, what a click does, and on "unused": clear them out
+    let vw = shelf_voice(c, cx, x, bar, a, hits);
+    let mut end = x + w;
+    if filter == shelf::FILTER_OLD {
+        let label = tr("Delete all", "Xoá hết");
+        let bw = c.text_width(label, 11.0) + 20.0;
+        let bx = x + w - bw;
+        let hov = cx.hv(Hit::ShelfClear);
+        c.rrect(bx, bar - 11.0, bw, 22.0, 11.0, RED, a * mix(0.22, 0.36, hov));
+        c.text(label, bx + bw / 2.0, bar, 11.0, 0.5, 0.5, [255, 140, 130], a);
+        hits.add(bx, bar - 11.0, bw, 22.0, Hit::ShelfClear);
+        end = bx - 8.0;
+    }
+    let s = if filter == shelf::FILTER_OLD {
+        tr("Deleted files go to the Recycle Bin", "File xoá sẽ vào Thùng rác")
+    } else if cx.clients > 0 {
+        tr("Click to open · drag out · blue sends to the phone", "Bấm để mở · kéo ra để dùng · nút xanh gửi sang điện thoại")
     } else {
-        tr("Drag a file out to use it · phone can download", "Kéo file ra để dùng · điện thoại tải được")
+        tr("Click to open · drag out to use it", "Bấm để mở · kéo ra để dùng")
     };
-    let s = c.fit(s, 11.0, w - 84.0);
-    c.text(&s, x, y + h - 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
-    // clear the whole shelf in one tap
-    let label = tr("Clear all", "Xoá hết");
-    let bw = c.text_width(label, 11.0) + 20.0;
-    let (bx, by) = (x + w - bw, y + h - 21.0);
-    let hov = cx.hv(Hit::ShelfClear);
-    c.rrect(bx, by, bw, 22.0, 11.0, RED, a * mix(0.22, 0.36, hov));
-    c.text(label, bx + bw / 2.0, by + 11.0, 11.0, 0.5, 0.5, [255, 140, 130], a);
-    hits.add(bx, by, bw, 22.0, Hit::ShelfClear);
+    let s = c.fit(s, 11.0, end - (x + vw + 10.0));
+    c.text(&s, x + vw + 10.0, bar, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+}
+
+/// The shelf's voice note button (stop, with the time, while one records): its width.
+fn shelf_voice(c: &mut Canvas, cx: &Ctx, x: f32, mid: f32, a: f32, hits: &mut Hits) -> f32 {
+    let label = match cx.voice {
+        Some(s) => format!("{} {}:{:02}", tr("Stop", "Dừng"), s / 60, s % 60),
+        None => tr("Voice note", "Ghi âm").to_string(),
+    };
+    let bw = c.text_width(&label, 11.0) + 36.0;
+    let hov = cx.hv(Hit::Voice);
+    c.rrect(x, mid - 11.0, bw, 22.0, 11.0, RED, a * if cx.voice.is_some() { 0.9 } else { mix(0.22, 0.36, hov) });
+    let fg = if cx.voice.is_some() { WHITE } else { [255, 140, 130] };
+    ic(c, IC_MIC, "", x + 14.0, mid, 11.0, fg, a);
+    c.text(&label, x + 26.0, mid, 11.0, 0.0, 0.5, fg, a);
+    hits.add(x, mid - 11.0, bw, 22.0, Hit::Voice);
+    bw
+}
+
+/// One file on the shelf: its type on a little document, the name (a dot: not opened yet), and
+/// the size (or how long it has sat unused); hovered, its buttons.
+fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f32, f32), now: u64, a: f32, hits: &mut Hits) {
+    let id = it.id;
+    let hov = matches!(cx.hover, Some(Hit::Shelf(i)) | Some(Hit::ShelfDel(i)) | Some(Hit::ShelfPhone(i)) | Some(Hit::ShelfConvert(i)) | Some(Hit::ShelfView(i)) if i == id);
+    let lit = cx.hv(Hit::Shelf(id)).max(cx.hv(Hit::ShelfDel(id)));
+    if hov || lit > 0.0 {
+        c.rrect(tx + 2.0, ty, col - 4.0, 80.0, 14.0, WHITE, a * 0.08 * lit.max(if hov { 1.0 } else { 0.0 }));
+    }
+    let (dw, dh) = (38.0, 46.0);
+    let (dx, dy) = (tx + col / 2.0 - dw / 2.0, ty + 6.0);
+    c.rrect(dx, dy, dw, dh, 8.0, ext_color(&it.name), a * if it.copying { 0.45 } else { 0.9 });
+    let ext = std::path::Path::new(&it.name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+    let ext = c.fit(&ext, 10.5, dw - 4.0);
+    c.text(&ext, dx + dw / 2.0, dy + dh / 2.0, 10.5, 0.5, 0.5, WHITE, a);
+    let name = c.fit(&it.name, 11.0, col - 18.0);
+    let nw = c.text_width(&name, 11.0);
+    if it.unseen() {
+        c.circle(tx + col / 2.0 - nw / 2.0 - 7.0, ty + 62.0, 3.0, cx.accent, a);
+    }
+    c.text(&name, tx + col / 2.0, ty + 62.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
+    let (sub, sc, sa) = if it.copying {
+        (tr("Copying…", "Đang chép…").to_string(), WHITE, 0.4)
+    } else if it.old(now) {
+        (format!("{} {}", it.idle_days(now), tr("days unused", "ngày chưa dùng")), [255, 159, 10], 0.8)
+    } else {
+        (size_text(it.size), WHITE, 0.4)
+    };
+    let sub = c.fit(&sub, 10.0, col - 8.0);
+    c.text(&sub, tx + col / 2.0, ty + 76.0, 10.0, 0.5, 0.5, sc, a * sa);
+    hits.add(tx, ty, col, 82.0, Hit::Shelf(id));
+    if !hov || it.copying {
+        return;
+    }
+    // remove it (a copy goes to the Recycle Bin)
+    let (qx, qy) = (dx + dw, dy);
+    c.circle(qx, qy, 9.0, [60, 60, 64], a);
+    ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
+    hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(id));
+    // look inside (bottom-right corner of the document)
+    let (vx, vy) = (dx + dw, dy + dh);
+    c.circle(vx, vy, 11.0, [60, 60, 64], a);
+    if cx.hover == Some(Hit::ShelfView(id)) {
+        c.circle(vx, vy, 11.0, WHITE, a * 0.18);
+    }
+    ic(c, IC_VIEW, "o", vx, vy, 11.0, WHITE, a);
+    hits.add(vx - 12.0, vy - 12.0, 24.0, 24.0, Hit::ShelfView(id));
+    // an image, a video or music: convert it (the button sits over the extension label)
+    if crate::convert::is_image(&it.path) || crate::convert::is_media(&it.path) {
+        let (bx, by) = (dx + dw / 2.0, dy + dh / 2.0);
+        let lit = cx.hover == Some(Hit::ShelfConvert(id));
+        c.rrect(bx - 20.0, by - 10.0, 40.0, 20.0, 10.0, [28, 28, 32], a * if lit { 1.0 } else { 0.88 });
+        c.text(tr("Convert", "Đổi"), bx, by, 11.0, 0.5, 0.5, WHITE, a);
+        hits.add(bx - 22.0, by - 12.0, 44.0, 24.0, Hit::ShelfConvert(id));
+    }
+    // a phone with mig open: send it there
+    if cx.clients > 0 {
+        let (px, py) = (dx, dy);
+        let lit = cx.hover == Some(Hit::ShelfPhone(id));
+        c.circle(px, py, 11.0, [10, 132, 255], a * if lit { 1.0 } else { 0.85 });
+        ic(c, IC_PHONE, "P", px, py, 10.0, WHITE, a);
+        hits.add(px - 12.0, py - 12.0, 24.0, 24.0, Hit::ShelfPhone(id));
+    }
 }
 
 fn ext_color(name: &str) -> Rgb {
@@ -2043,6 +2161,7 @@ fn preview_text(s: Setting) -> String {
         Setting::HomeWide => t("Home opens wide: music (or recent copies, or the sound), eight tools and your pinned apps", "Trang Chính mở rộng: nhạc (hoặc mục vừa copy, âm lượng), 8 ô công cụ và app ghim"),
         Setting::AutoRestart => t("A small helper opens mig again if it ever crashes", "Một tiến trình nhỏ mở lại mig nếu nó tắt đột ngột"),
         Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
+        Setting::ShelfRemind => t("Files on the shelf you haven't opened after a day, or haven't used for a month: the island says so, once a day at most", "File trong Kệ file để một ngày chưa mở, hoặc một tháng không dùng: island nhắc, nhiều nhất mỗi ngày một lần"),
         Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần"),
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
@@ -2225,6 +2344,10 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::Tips => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E82F}', "T", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::ShelfRemind => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            ic(c, '\u{E8B7}', "F", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::RunAsAdmin => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
@@ -2433,7 +2556,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     menu = pick_row(c, cx, 4, tr("Notifications", "Thông báo"), (x, ry, w), &modes, Setting::NotifMode(cx.notif.0), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
-    card(c, x, ry, w, &[ROW_H; 7], a);
+    card(c, x, ry, w, &[ROW_H; 8], a);
     for (text, on, set) in [
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
@@ -2441,6 +2564,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         (tr("Reopen after a crash", "Tự mở lại khi lỗi"), crate::guard::enabled(), Setting::AutoRestart),
         (tr("Run as administrator", "Chạy bằng quyền admin"), crate::admin::wanted(), Setting::RunAsAdmin),
         (tr("Suggest features", "Gợi ý tính năng"), crate::tips::enabled(), Setting::Tips),
+        (tr("Shelf reminders", "Nhắc file trong Kệ file"), crate::shelf::remind_on(), Setting::ShelfRemind),
     ] {
         // the whole row flips the switch
         row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);

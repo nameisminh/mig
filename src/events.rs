@@ -19,6 +19,8 @@ pub enum Event {
     Notification { app: String, title: String, body: String, icon: Option<std::sync::Arc<Vec<u8>>>, aumid: String },
     /// a phone remote connected (true) or left (false)
     Phone(bool),
+    /// a file finished copying onto the shelf: draw it again
+    ShelfChanged,
     /// the phone sent a file up (its saved name); it is already on the shelf
     Received(String),
     /// the phone wants to send files: ask on the island (answer with remote::answer)
