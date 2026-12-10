@@ -113,7 +113,10 @@ fn index(cx: &Ctx) -> std::rc::Rc<Vec<(u8, String, f32)>> {
     }
     set_buttons(false);
     let ix = std::rc::Rc::new(out);
-    INDEX.with(|i| *i.borrow_mut() = Some((vi, ix.clone())));
+    // without the widget gallery's data its page drew nothing: build it again next time
+    if cx.widgets.is_some() {
+        INDEX.with(|i| *i.borrow_mut() = Some((vi, ix.clone())));
+    }
     ix
 }
 

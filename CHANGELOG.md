@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.4 · Mới nhất
+## Phiên bản 0.21.5 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Sửa · Tìm cài đặt ra cả widget**
+  Trước đây ô Tìm cài đặt không thấy các thẻ trên trang Widget (gõ "codex", "ping", "pin"… không ra gì). Giờ tìm được, bấm vào là trang tự cuộn xuống tới thẻ đó.
+
+---
+
+## Phiên bản 0.21.4
 
 **10 tháng 12, 2026**
 

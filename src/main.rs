@@ -567,7 +567,7 @@ macro_rules! panel_ctx {
                 timer_len: $s.timer_len,
                 shutdown_left: $s.shutdown_at.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().div_ceil(60) as u32),
                 typing: $s.w_edit.map(|k| (k, $s.w_text.clone())),
-                widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && $s.settings_page == panel::SP_WIDGETS)).then(|| $s.widget_view(info)),
+                widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && ($s.settings_page == panel::SP_WIDGETS || !$s.set_query.trim().is_empty()))).then(|| $s.widget_view(info)),
                 notif: (if !$s.notif_on.load(Ordering::Relaxed) { 2 } else if $s.notif_private { 1 } else { 0 }, $s.notif_muted.len()),
                 settings: if tab == panel::T_SETTINGS {
                     ($s.notif_on.load(Ordering::Relaxed), reg::autostart(), $s.capture)
