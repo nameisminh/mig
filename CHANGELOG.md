@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.24.1 · Mới nhất
+## Phiên bản 0.24.2 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Công tắc trượt**
+  Bật/tắt một mục trong Cài đặt: nút tròn trượt sang, hơi kéo dài ra trên đường đi, nền xanh hiện dần thay vì đổi ngay.
+- **Cải thiện · Lựa chọn trượt theo**
+  Chọn ngôn ngữ, vị trí, thông báo, nhắc nghỉ mắt…: viên sáng trượt từ lựa chọn cũ sang lựa chọn mới, đổi cả bề rộng, chữ đổi màu theo.
+- **Cải thiện · Chuyển trang mượt**
+  Khung sáng ở thanh bên trái trượt tới trang bạn chọn, trang mới trượt vào và hiện dần. Kết quả tìm kiếm cũng hiện dần.
+- **Cải thiện · Nút phồng khi bấm**
+  Xuất, Nhập, Chọn ảnh, các nút − / +, mũi tên ‹ › và nút giờ báo thức phồng nhẹ một nhịp khi bấm.
+
+Tất cả chạy cùng nhịp với island và tắt theo **Hiệu ứng hoạt hình** của Windows.
+
+---
+
+## Phiên bản 0.24.1
 
 **10 tháng 12, 2026**
 

@@ -34,19 +34,22 @@ const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, 4, 5, 6, SP_
 /// Draw the whole window. Returns how tall the page is (logical px, for scrolling).
 pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
     let a = 1.0;
+    motion_frame(NS_SETTINGS);
     backdrop(c, (0.0, 0.0, ww, wh), (ww, wh), a);
     let page = cx.settings_page.min(SETTINGS_PAGES - 1);
     let pages = page_list();
     let (x, w) = (SIDEBAR + 18.0, CONTENT_W);
-    let top = TOP - scroll;
     let (query, typing) = cx.set_find;
     let searching = !query.trim().is_empty();
+    // a new page (or the search results) slides in from the side of the sidebar it is on
+    let (dy, pa) = page_in(if searching { u8::MAX } else { page });
+    let top = TOP - scroll + dy;
     set_buttons(true);
     let menu = if searching {
-        results_page(c, cx, query, (x, top, w), a, hits);
+        results_page(c, cx, query, (x, top, w), a * pa, hits);
         None
     } else {
-        draw_page(c, cx, page, (x, top, w), a, hits)
+        draw_page(c, cx, page, (x, top, w), a * pa, hits)
     };
     set_buttons(false);
     // a setting just jumped to glows for a moment
@@ -54,7 +57,7 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
         c.rrect(x + 2.0, fy - scroll - 17.0, w - 4.0, 34.0, 10.0, cx.accent, a * 0.28 * k);
     }
     // how far the page reaches (its lowest control), unscrolled
-    let height = hits.0.iter().map(|r| r.y + r.h).fold(top, f32::max) + scroll - TOP + 28.0;
+    let height = hits.0.iter().map(|r| r.y + r.h).fold(top, f32::max) - dy + scroll - TOP + 28.0;
     // rows scrolled up under the title can't be clicked there
     hits.0.retain(|r| r.y + r.h / 2.0 > TOP - 16.0);
 
@@ -68,6 +71,38 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
     search_box(c, cx, query, typing, (x + w - 230.0, 22.0, 230.0, 28.0), a, hits);
     settings_rest(c, cx, page, searching, (ww, wh), menu, a, hits);
     height
+}
+
+/// The page shown just changed: how far from its place it is (px) and how much it shows. It
+/// comes 14 px from where it lies in the sidebar (below or above the last one) and settles over
+/// 0.3 s, fading in; the search results just fade in.
+fn page_in(page: u8) -> (f32, f32) {
+    thread_local!(static SHOWN: std::cell::Cell<Option<(u8, std::time::Instant, f32)>> = const { std::cell::Cell::new(None) });
+    let now = std::time::Instant::now();
+    let (at, dir) = match SHOWN.with(|s| s.get()) {
+        Some((p, at, dir)) if p == page => (at, dir),
+        Some((was, _, _)) => {
+            let place = |p: u8| ORDER.iter().position(|&o| o == p).map(|i| i as f32);
+            let dir = match (place(was), place(page)) {
+                (Some(a), Some(b)) => (b - a).signum(),
+                _ => 0.0,
+            };
+            SHOWN.with(|s| s.set(Some((page, now, dir))));
+            (now, dir)
+        }
+        // the window just opened: it grows in as a whole
+        None => {
+            SHOWN.with(|s| s.set(Some((page, now - std::time::Duration::from_secs(1), 0.0))));
+            return (0.0, 1.0);
+        }
+    };
+    let p = (now.duration_since(at).as_secs_f32() / 0.3).min(1.0);
+    if p >= 1.0 || crate::sys::reduce_motion() {
+        return (0.0, 1.0);
+    }
+    motion_keep();
+    let e = 1.0 - (1.0 - p).powi(3);
+    (dir * 14.0 * (1.0 - e), e.min(1.0))
 }
 
 /// One settings page, its rows from `top`.
@@ -215,22 +250,31 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
     c.rect(SIDEBAR - 1.0, 0.0, 1.0, wh, WHITE, a * 0.07);
     home::bold(c, "mig", 24.0, 36.0, 17.0, 0.0, 0.5, WHITE, a);
     c.text(tr("Settings", "Cài đặt"), 24.0 + c.text_width("mig", 17.0) + 10.0, 37.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+    // under the cursor, then the light of the page shown sliding to it
+    let row_y = |row: f32| 60.0 + row * 34.0;
+    for (row, &i) in ORDER.iter().enumerate() {
+        let hv = cx.hv(Hit::Set(Setting::Page(i)));
+        if (i != page || searching) && hv > 0.0 {
+            c.rrect(8.0, row_y(row as f32), SIDEBAR - 16.0, 31.0, 9.0, WHITE, a * 0.05 * hv);
+        }
+    }
+    let at = ORDER.iter().position(|&o| o == page).filter(|_| !searching);
+    let (pos, shown) = pill(mkey("sidebar", 0), at);
+    if shown > 0.0 {
+        c.rrect(8.0, row_y(pos), SIDEBAR - 16.0, 31.0, 9.0, WHITE, a * 0.10 * shown);
+    }
     for (row, &i) in ORDER.iter().enumerate() {
         let (name, icon, col) = &pages[i as usize];
-        let (ix, iy, iw, ih) = (8.0, 60.0 + row as f32 * 34.0, SIDEBAR - 16.0, 31.0);
+        let (ix, iy, iw, ih) = (8.0, row_y(row as f32), SIDEBAR - 16.0, 31.0);
         let hit = Hit::Set(Setting::Page(i));
-        let on = i == page && !searching;
-        let k = if on { 1.0 } else { cx.hv(hit) * 0.5 };
-        if k > 0.0 {
-            c.rrect(ix, iy, iw, ih, 9.0, WHITE, a * 0.10 * k);
-        }
+        let k = chosen_k(pos, row, shown);
         let mid = iy + ih / 2.0;
         // a colored square with the icon, like a phone's settings
         c.rrect(ix + 9.0, mid - 11.0, 22.0, 22.0, 6.0, *col, a);
         if !c.icon(*icon, ix + 20.0, mid, 12.0, [255, 255, 254], a) {
             c.circle(ix + 20.0, mid, 3.0, [255, 255, 254], a);
         }
-        c.text(name, ix + 42.0, mid, 13.0, 0.0, 0.5, WHITE, a * if on { 1.0 } else { 0.8 });
+        c.text(name, ix + 42.0, mid, 13.0, 0.0, 0.5, WHITE, a * mix(0.8, 1.0, k));
         hits.add(ix, iy, iw, ih, hit);
     }
 
@@ -282,10 +326,11 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let x0 = right - (2.0 * bw + tw);
     for (up, bx) in [(false, x0 + bw / 2.0), (true, right - bw / 2.0)] {
         let hov = cx.hv(Hit::AlarmStep(up));
-        c.circle(bx, mid, 14.0, WHITE, a * mix(0.10, 0.22, hov));
-        c.rrect(bx - 6.0, mid - 1.0, 12.0, 2.0, 1.0, WHITE, a);
+        let k = bump(cx, Hit::AlarmStep(up));
+        c.circle(bx, mid, 14.0 * k, WHITE, a * mix(0.10, 0.22, hov));
+        c.rrect(bx - 6.0 * k, mid - k, 12.0 * k, 2.0 * k, k, WHITE, a);
         if up {
-            c.rrect(bx - 1.0, mid - 6.0, 2.0, 12.0, 1.0, WHITE, a);
+            c.rrect(bx - k, mid - 6.0 * k, 2.0 * k, 12.0 * k, k, WHITE, a);
         }
         hits.add(bx - 16.0, mid - 16.0, 32.0, 32.0, Hit::AlarmStep(up));
     }
@@ -331,17 +376,21 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let n = crate::remind::BREAKS.len() as f32;
     let x0 = right + 6.0 - seg_w * n;
     c.rrect(x0, mid - 11.0, seg_w * n, 22.0, 11.0, WHITE, a * 0.07);
+    let (pos, shown) = pill(mkey("breaks", 1), crate::remind::BREAKS.iter().position(|m| *m == cx.break_every));
+    for (i, m) in crate::remind::BREAKS.iter().enumerate() {
+        let hv = cx.hv(Hit::Break(*m));
+        if cx.break_every != *m && hv > 0.0 {
+            c.rrect(x0 + seg_w * i as f32 + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.12 * hv);
+        }
+    }
+    if shown > 0.0 {
+        c.rrect(x0 + seg_w * pos + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92 * shown);
+    }
     for (i, m) in crate::remind::BREAKS.iter().enumerate() {
         let sx = x0 + seg_w * i as f32;
-        let chosen = cx.break_every == *m;
-        let hv = cx.hv(Hit::Break(*m));
+        let k = chosen_k(pos, i, shown);
         let t = if *m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m} {}", tr("min", "phút")) };
-        if chosen {
-            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92);
-        } else if hv > 0.0 {
-            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.12 * hv);
-        }
-        c.text(&t, sx + seg_w / 2.0, mid, 11.5, 0.5, 0.5, if chosen { BLACK } else { WHITE }, a * if chosen { 1.0 } else { 0.75 });
+        c.text(&t, sx + seg_w / 2.0, mid, 11.5, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(0.75, 1.0, k));
         hits.add(sx, mid - 14.0, seg_w, 28.0, Hit::Break(*m));
     }
     ry += 50.0;

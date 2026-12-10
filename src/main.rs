@@ -643,7 +643,7 @@ macro_rules! panel_ctx {
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
                 mouse: $s.mouse,
                 hop: $s.hop.map(|(i, at)| (i, $s.clock.at.saturating_duration_since(at).as_secs_f32())),
-                pressed: $s.pressed.filter(|_| !sys::reduce_motion()).map(|(h, at)| (h, $s.clock.at.saturating_duration_since(at).as_secs_f32())),
+                pressed: $s.pressed.filter(|_| !sys::reduce_motion()).map(|(h, at)| (h, at.elapsed().as_secs_f32())),
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
                 shelf_view: ($s.shelf_filter, $s.shelf_shown),
@@ -3930,7 +3930,7 @@ impl App {
         }
         let since = self.clock.at.saturating_duration_since(self.pop_at.max(self.tab_at)).as_secs_f32();
         let pressing = self.pressed.is_some_and(|(_, at)| self.clock.at.saturating_duration_since(at).as_secs_f32() < panel::PRESS_SECS);
-        let tab_moving = self.tab_progress() < 1.0 || (self.view == View::Square && since < panel::POP_SECS) || pressing;
+        let tab_moving = self.tab_progress() < 1.0 || (self.view == View::Square && since < panel::POP_SECS) || pressing || panel::motion_busy(panel::NS_ISLAND);
         if tab_moving {
             self.dirty = true;
         }
@@ -4069,6 +4069,7 @@ impl App {
     }
 
     fn render(&mut self, info: &SysInfo) {
+        panel::motion_frame(panel::NS_ISLAND);
         // the converter lives in the open panel; folding the panel drops it
         if !self.open {
             self.conv = None;

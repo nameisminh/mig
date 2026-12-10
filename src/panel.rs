@@ -797,6 +797,8 @@ thread_local! {
     static SHOWN_NUMBERS: std::cell::RefCell<std::collections::HashMap<u8, String>> = Default::default();
     /// The − / + of each number row when last drawn: the wheel does the same.
     static ROW_STEPS: std::cell::RefCell<std::collections::HashMap<u8, (Option<Setting>, Option<Setting>)>> = Default::default();
+    /// The − / + last clicked (row, which, the click): it bumps though it now sets the next step.
+    static STEP_HIT: std::cell::Cell<Option<(u8, bool, Hit)>> = const { std::cell::Cell::new(None) };
 }
 
 /// The text number field `id` showed when last drawn.
@@ -824,17 +826,27 @@ pub(super) fn num_field(c: &mut Canvas, cx: &Ctx, id: u8, text: &str, (ax, mid):
 /// A row with a number: its label, then − value +. The buttons step to `dec` / `inc` (None: at the
 /// end, shown dim); the value can be clicked and typed (field `id`).
 fn num_row(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), id: u8, text: &str, dec: Option<Setting>, inc: Option<Setting>, a: f32, hits: &mut Hits) {
-    ROW_STEPS.with(|m| {
-        m.borrow_mut().insert(id, (dec, inc));
-    });
+    let before = ROW_STEPS.with(|m| m.borrow_mut().insert(id, (dec, inc))).unwrap_or((None, None));
     row_label(c, label, x, ry, a);
     let right = x + w - IN + 6.0;
     let mid = ry + ROW_H / 2.0;
     let (plus_x, minus_x) = (right - 11.0, right - 11.0 - 76.0);
     for (bx, up, set) in [(minus_x, false, dec), (plus_x, true, inc)] {
         let lit = set.map_or(0.0, |s| cx.hv(Hit::Set(s)));
-        c.circle(bx, mid, 11.0, WHITE, a * if set.is_some() { mix(0.10, 0.20, lit) } else { 0.04 });
-        c.text(if up { "+" } else { "\u{2212}" }, bx, mid - 0.5, 14.0, 0.5, 0.5, WHITE, a * if set.is_some() { 0.9 } else { 0.3 });
+        // a click steps the value, so the button now sets the next step: the one clicked was
+        // what it set before
+        let was = if up { before.1 } else { before.0 };
+        if let (Some(w), Some((ph, _))) = (was, cx.pressed) {
+            if ph == Hit::Set(w) {
+                STEP_HIT.with(|s| s.set(Some((id, up, ph))));
+            }
+        }
+        let k = match (STEP_HIT.with(|s| s.get()), cx.pressed) {
+            (Some((i, u, h)), Some((ph, _))) if i == id && u == up && h == ph => bump(cx, ph),
+            _ => set.map_or(1.0, |s| bump(cx, Hit::Set(s))),
+        };
+        c.circle(bx, mid, 11.0 * k, WHITE, a * if set.is_some() { mix(0.10, 0.20, lit) } else { 0.04 });
+        c.text(if up { "+" } else { "\u{2212}" }, bx, mid - 0.5, 14.0 * k, 0.5, 0.5, WHITE, a * if set.is_some() { 0.9 } else { 0.3 });
         if let Some(s) = set {
             hits.add(bx - 14.0, ry, 28.0, ROW_H, Hit::Set(s));
         }
@@ -1416,6 +1428,146 @@ pub fn flash(cx: &Ctx, hit: Hit) -> (f32, f32, f32) {
 /// How long a click's flash lasts (s).
 pub const PRESS_SECS: f32 = 0.5;
 
+// ---------------------------------------------------------------- control motion
+
+/// The island's own window (0) and the settings window (1): each keeps its controls' motion.
+pub const NS_ISLAND: usize = 0;
+pub const NS_SETTINGS: usize = 1;
+
+/// Where a control's moving part is (a switch's knob, a choice's pill): (place, speed, aimed
+/// at, the frame it was last drawn in).
+type Glide = (f32, f32, f32, u64);
+
+struct Motion {
+    ns: usize,
+    frame: [u64; 2],
+    dt: [f32; 2],
+    last: [Option<std::time::Instant>; 2],
+    busy: [bool; 2],
+    vals: std::collections::HashMap<(usize, u64), Glide>,
+}
+
+thread_local! {
+    static MOTION: std::cell::RefCell<Motion> = std::cell::RefCell::new(Motion {
+        ns: 0,
+        frame: [0; 2],
+        dt: [0.0; 2],
+        last: [None; 2],
+        busy: [false; 2],
+        vals: std::collections::HashMap::new(),
+    });
+}
+
+/// A window starts drawing a frame: its controls move on by the time since its last one.
+pub fn motion_frame(ns: usize) {
+    MOTION.with(|m| {
+        let mut m = m.borrow_mut();
+        m.ns = ns;
+        m.frame[ns] += 1;
+        // the first frame after a rest moves one refresh, not the whole rest
+        m.dt[ns] = m.last[ns].map_or(0.0, |t| t.elapsed().as_secs_f32().min(1.0 / 30.0));
+        m.last[ns] = Some(std::time::Instant::now());
+        m.busy[ns] = false;
+    });
+}
+
+/// Something of that window's controls is still moving: keep drawing it.
+pub fn motion_busy(ns: usize) -> bool {
+    MOTION.with(|m| m.borrow().busy[ns])
+}
+
+/// Keep the window drawing this frame (an animation timed some other way).
+fn motion_keep() {
+    MOTION.with(|m| {
+        let mut m = m.borrow_mut();
+        let ns = m.ns;
+        m.busy[ns] = true;
+    });
+}
+
+/// A key for a control's motion: what it is and which one.
+fn mkey(tag: &str, which: impl std::fmt::Debug) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tag.hash(&mut h);
+    format!("{which:?}").hash(&mut h);
+    h.finish()
+}
+
+/// Where a control's moving part is now, on its way to `to`: the island's own spring (a quick
+/// start, a hint of swing past, settled in ~0.45 s). A control seen for the first time, or not
+/// drawn in the last frame (another page), is simply there.
+fn glide(key: u64, to: f32) -> f32 {
+    if crate::sys::reduce_motion() {
+        return to;
+    }
+    MOTION.with(|m| {
+        let mut m = m.borrow_mut();
+        let m: &mut Motion = &mut m;
+        let ns = m.ns;
+        let (frame, dt) = (m.frame[ns], m.dt[ns]);
+        let e = m.vals.entry((ns, key)).or_insert((to, 0.0, to, 0));
+        if e.3 + 1 < frame {
+            *e = (to, 0.0, to, frame);
+        }
+        e.3 = frame;
+        if e.2 != to {
+            e.2 = to;
+            e.1 = crate::SHAPE_KICK * (to - e.0);
+        }
+        if e.0 != to || e.1 != 0.0 {
+            let mut left = dt;
+            while left > 0.0 {
+                let s = left.min(1.0 / 480.0);
+                e.1 += (crate::SHAPE_K * (to - e.0) - crate::SHAPE_C * e.1) * s;
+                e.0 += e.1 * s;
+                left -= s;
+            }
+            if (to - e.0).abs() < 0.002 && e.1.abs() < 0.02 {
+                (e.0, e.1) = (to, 0.0);
+            } else {
+                m.busy[ns] = true;
+            }
+        }
+        e.0
+    })
+}
+
+/// How chosen the `i`th of a row of choices looks while its pill slides at `pos` (1 under it).
+fn chosen_k(pos: f32, i: usize, shown: f32) -> f32 {
+    (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0) * shown
+}
+
+/// The pill of a row of choices: (where it is, in choices; how much it shows). It slides to the
+/// chosen one, and fades when none is chosen.
+fn pill(key: u64, chosen: Option<usize>) -> (f32, f32) {
+    let shown = glide(key ^ 1, chosen.is_some() as u8 as f32).clamp(0.0, 1.0);
+    let pos = match chosen {
+        Some(i) => glide(key, i as f32),
+        // none chosen: it stays where it was while it fades
+        None => MOTION.with(|m| {
+            let m = m.borrow();
+            m.vals.get(&(m.ns, key)).map_or(0.0, |v| v.0)
+        }),
+    };
+    (pos, shown)
+}
+
+/// A place along choices of different widths (starts and widths, in order): (x, width).
+fn along(pos: f32, starts: &[f32], widths: &[f32]) -> (f32, f32) {
+    let n = starts.len();
+    if n == 0 {
+        return (0.0, 0.0);
+    }
+    let p = pos.clamp(0.0, (n - 1) as f32);
+    let (i, f) = (p.floor() as usize, p.fract());
+    let j = (i + 1).min(n - 1);
+    // a swing past either end carries on at the end's width
+    let over = pos - p;
+    let x = mix(starts[i], starts[j], f) + over * widths[if over < 0.0 { 0 } else { n - 1 }];
+    (x, mix(widths[i], widths[j], f))
+}
+
 /// How long the last tile of a page takes to land (`pop` with up to 16 tiles).
 pub const POP_SECS: f32 = 0.03 * 16.0 + 0.4;
 
@@ -1652,8 +1804,11 @@ pub fn size_text(b: u64) -> String {
 fn button(c: &mut Canvas, cx: &Ctx, label: &str, x: f32, y: f32, w: f32, h: f32, hit: Hit, primary: bool, a: f32, hits: &mut Hits) {
     let hov = cx.hv(hit);
     let (bg, al, fg) = if primary { (WHITE, mix(1.0, 0.85, hov), BLACK) } else { (WHITE, mix(0.13, 0.22, hov), WHITE) };
-    c.rrect(x, y, w, h, h / 2.0, bg, a * al);
-    c.text(label, x + w / 2.0, y + h / 2.0, 13.0, 0.5, 0.5, fg, a);
+    // a click: a soft press-and-spring, smaller than an icon bump
+    let k = 1.0 + (bump(cx, hit) - 1.0) * 0.3;
+    let (bw, bh) = (w * k, h * k);
+    c.rrect(x + (w - bw) / 2.0, y + (h - bh) / 2.0, bw, bh, bh / 2.0, bg, a * al);
+    c.text(label, x + w / 2.0, y + h / 2.0, 13.0 * k, 0.5, 0.5, fg, a);
     hits.add(x, y, w, h, hit);
 }
 
@@ -2032,20 +2187,30 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
     if total <= room {
         let x0 = right - total;
         c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.07);
-        let mut tx = x0 + inset;
+        let starts: Vec<f32> = widths.iter().scan(x0 + inset, |at, w| {
+            let s = *at;
+            *at += w;
+            Some(s)
+        }).collect();
+        // under the cursor, then the pill sliding to the chosen one, then the names
+        for (i, (_, set)) in items.iter().enumerate() {
+            let hv = cx.hv(Hit::Set(*set));
+            if *set != chosen && hv > 0.0 {
+                c.rrect(starts[i], py, widths[i], ph, ph / 2.0, WHITE, a * 0.12 * hv);
+            }
+        }
+        let (pos, shown) = pill(mkey("pick", items.first().map(|i| i.1)), items.iter().position(|i| i.1 == chosen));
+        if shown > 0.0 {
+            let (px0, pw) = along(pos, &starts, &widths);
+            c.rrect(px0, py, pw, ph, ph / 2.0, WHITE, a * 0.92 * shown);
+        }
         for (i, (t, set)) in items.iter().enumerate() {
             let (on, sw, hit) = (*set == chosen, widths[i], Hit::Set(*set));
-            let hv = cx.hv(hit);
-            if on {
-                c.rrect(tx, py, sw, ph, ph / 2.0, WHITE, a * 0.92);
-            } else {
-                if hv > 0.0 {
-                    c.rrect(tx, py, sw, ph, ph / 2.0, WHITE, a * 0.12 * hv);
-                }
-                hits.add(tx, ry, sw, ROW_H, hit);
+            let k = chosen_k(pos, i, shown);
+            if !on {
+                hits.add(starts[i], ry, sw, ROW_H, hit);
             }
-            c.text(t, tx + sw / 2.0, mid, px, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { mix(0.65, 0.95, hv) });
-            tx += sw;
+            c.text(t, starts[i] + sw / 2.0, mid, px, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(mix(0.65, 0.95, cx.hv(hit)), 1.0, k));
         }
         return;
     }
@@ -2067,7 +2232,7 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
         let hit = Hit::Set(set);
         let hv = cx.hv(hit);
         c.rrect(bx + inset, py, bw - 2.0 * inset, ph, ph / 2.0, WHITE, a * mix(0.08, 0.2, hv));
-        ic(c, icon, fb, bx + bw / 2.0, mid, 9.0, WHITE, a * mix(0.7, 1.0, hv));
+        ic(c, icon, fb, bx + bw / 2.0, mid, 9.0 * bump(cx, hit), WHITE, a * mix(0.7, 1.0, hv));
         hits.add(bx, ry, bw, ROW_H, hit);
     }
     let value = cur.map_or(other, |i| items[i].0);
@@ -2132,13 +2297,19 @@ fn text_tabs(c: &mut Canvas, cx: &Ctx, center: f32, mid: f32, items: &[(&str, Hi
     let total: f32 = widths.iter().sum::<f32>() + 2.0 * inset;
     let x0 = center - total / 2.0;
     c.rrect(x0, mid - th / 2.0, total, th, th / 2.0, WHITE, a * 0.07);
+    let starts: Vec<f32> = widths.iter().scan(x0 + inset, |at, w| {
+        let s = *at;
+        *at += w;
+        Some(s)
+    }).collect();
+    let (pos, shown) = pill(mkey("tabs", items.first().map(|i| i.1)), Some(chosen));
+    let (px0, pw) = along(pos, &starts, &widths);
+    c.rrect(px0, mid - th / 2.0 + inset, pw, th - 2.0 * inset, (th - 2.0 * inset) / 2.0, WHITE, a * 0.17 * shown);
     let mut tx = x0 + inset;
     for (i, (t, hit)) in items.iter().enumerate() {
         let on = i == chosen;
         let sw = widths[i];
-        if on {
-            c.rrect(tx, mid - th / 2.0 + inset, sw, th - 2.0 * inset, (th - 2.0 * inset) / 2.0, WHITE, a * 0.17);
-        } else {
+        if !on {
             let hov = cx.hv(*hit);
             if hov > 0.0 {
                 c.rrect(tx, mid - th / 2.0 + inset, sw, th - 2.0 * inset, (th - 2.0 * inset) / 2.0, WHITE, a * 0.06 * hov);
@@ -2879,8 +3050,11 @@ fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
 /// A small rounded text button.
 fn button_small(c: &mut Canvas, cx: &Ctx, label: &str, x: f32, y: f32, w: f32, hit: Hit, a: f32, hits: &mut Hits) {
     let hov = cx.hv(hit);
-    c.rrect(x, y, w, 20.0, 10.0, WHITE, a * mix(0.1, 0.2, hov));
-    c.text(label, x + w / 2.0, y + 10.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
+    let k = 1.0 + (bump(cx, hit) - 1.0) * 0.35;
+    let (bw, bh) = (w * k, 20.0 * k);
+    let (fl, _, _) = flash(cx, hit);
+    c.rrect(x + (w - bw) / 2.0, y + 10.0 - bh / 2.0, bw, bh, bh / 2.0, WHITE, a * (mix(0.1, 0.2, hov) + fl));
+    c.text(label, x + w / 2.0, y + 10.0, 11.0 * k, 0.5, 0.5, WHITE, a * 0.85);
     hits.add(x, y - 4.0, w, 28.0, hit);
 }
 
@@ -3126,16 +3300,22 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
     let total = seg_w * items.len() as f32;
     let x0 = right - total;
     c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.08);
+    let (pos, shown) = pill(mkey("seg", items.first().map(|i| i.1)), items.iter().position(|i| i.1 == chosen));
+    for (i, (_, set)) in items.iter().enumerate() {
+        let sx = x0 + seg_w * i as f32;
+        if *set != chosen && cx.hv(Hit::Set(*set)) > 0.0 {
+            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.14 * cx.hv(Hit::Set(*set)));
+        }
+    }
+    if shown > 0.0 {
+        c.rrect(x0 + seg_w * pos + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.92 * shown);
+    }
     for (i, (text, set)) in items.iter().enumerate() {
         let sx = x0 + seg_w * i as f32;
         let on = *set == chosen;
-        if on {
-            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.92);
-        } else if cx.hv(Hit::Set(*set)) > 0.0 {
-            c.rrect(sx + 2.0, mid - h / 2.0 + 2.0, seg_w - 4.0, h - 4.0, (h - 4.0) / 2.0, WHITE, a * 0.14 * cx.hv(Hit::Set(*set)));
-        }
+        let k = chosen_k(pos, i, shown);
         let t = c.fit(text, 11.0, seg_w - 8.0);
-        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
+        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(0.75, 1.0, k));
         if !on {
             hits.add(sx, mid - h / 2.0 - 4.0, seg_w, h + 8.0, Hit::Set(*set));
         }
@@ -3144,17 +3324,30 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
 
 /// An on / off switch ending at `right`.
 fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting, a: f32, hits: &mut Hits) {
+    knob_switch(c, cx, right, mid, on, Hit::Set(set), a);
+    hits.add(right - 42.0, mid - 13.0, 48.0, 26.0, Hit::Set(set));
+}
+
+/// An on / off switch: the knob slides over (a little past, then back) as the green fills in.
+fn knob_switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32) {
     let (w, h) = (36.0, 21.0);
     let x0 = right - w;
-    let hov = cx.hv(Hit::Set(set));
-    if on {
-        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a);
-    } else {
-        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * mix(0.18, 0.28, hov));
+    let hov = cx.hv(hit);
+    let t = glide(mkey("switch", hit), on as u8 as f32);
+    let k = t.clamp(0.0, 1.0);
+    if k < 1.0 {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * mix(0.18, 0.28, hov) * (1.0 - k));
     }
-    let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
-    c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
-    hits.add(x0 - 6.0, mid - 13.0, w + 12.0, 26.0, Hit::Set(set));
+    if k > 0.0 {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a * k);
+    }
+    let r = h / 2.0 - 2.5;
+    // on the way the knob stretches a little, like a drop of something
+    let travel = w - h;
+    let kx = x0 + h / 2.0 + travel * t;
+    let stretch = 5.0 * (1.0 - (2.0 * k - 1.0).abs());
+    let left = kx - r - stretch * (1.0 - k);
+    c.rrect(left, mid - r, 2.0 * r + stretch, 2.0 * r, r, WHITE, a);
 }
 
 // ---------------------------------------------------------------- reminders
@@ -3192,11 +3385,12 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let tx = right - 38.0 - 14.0 - 22.0 - 52.0 - 22.0;
     for (up, bx) in [(false, tx + 11.0), (true, tx + 22.0 + 52.0 + 11.0)] {
         let hov = cx.hv(Hit::AlarmStep(up));
-        c.circle(bx, mid, 11.0, WHITE, a * mix(0.12, 0.24, hov));
+        let k = bump(cx, Hit::AlarmStep(up));
+        c.circle(bx, mid, 11.0 * k, WHITE, a * mix(0.12, 0.24, hov));
         // minus / plus drawn as bars
-        c.rrect(bx - 5.0, mid - 1.0, 10.0, 2.0, 1.0, WHITE, a);
+        c.rrect(bx - 5.0 * k, mid - k, 10.0 * k, 2.0 * k, k, WHITE, a);
         if up {
-            c.rrect(bx - 1.0, mid - 5.0, 2.0, 10.0, 1.0, WHITE, a);
+            c.rrect(bx - k, mid - 5.0 * k, 2.0 * k, 10.0 * k, k, WHITE, a);
         }
         hits.add(bx - 13.0, mid - 13.0, 26.0, 26.0, Hit::AlarmStep(up));
     }
@@ -3211,16 +3405,20 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let n = crate::remind::BREAKS.len() as f32;
     let x0 = right - seg_w * n;
     c.rrect(x0, mid - 11.0, seg_w * n, 22.0, 11.0, WHITE, a * 0.08);
+    let (pos, shown) = pill(mkey("breaks", 0), crate::remind::BREAKS.iter().position(|m| *m == cx.break_every));
+    for (i, m) in crate::remind::BREAKS.iter().enumerate() {
+        if cx.break_every != *m && cx.hv(Hit::Break(*m)) > 0.0 {
+            c.rrect(x0 + seg_w * i as f32 + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.14 * cx.hv(Hit::Break(*m)));
+        }
+    }
+    if shown > 0.0 {
+        c.rrect(x0 + seg_w * pos + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92 * shown);
+    }
     for (i, m) in crate::remind::BREAKS.iter().enumerate() {
         let sx = x0 + seg_w * i as f32;
-        let chosen = cx.break_every == *m;
+        let k = chosen_k(pos, i, shown);
         let t = if *m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m}'") };
-        if chosen {
-            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92);
-        } else if cx.hv(Hit::Break(*m)) > 0.0 {
-            c.rrect(sx + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.14 * cx.hv(Hit::Break(*m)));
-        }
-        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, if chosen { BLACK } else { WHITE }, a * if chosen { 1.0 } else { 0.75 });
+        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(0.75, 1.0, k));
         hits.add(sx, mid - 13.0, seg_w, 26.0, Hit::Break(*m));
     }
 
@@ -3298,17 +3496,8 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
 
 /// An on / off switch ending at `right` for any hit.
 fn toggle(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32, hits: &mut Hits) {
-    let (w, h) = (36.0, 21.0);
-    let x0 = right - w;
-    let hov = cx.hv(hit);
-    if on {
-        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, GREEN, a);
-    } else {
-        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * mix(0.18, 0.28, hov));
-    }
-    let kx = if on { x0 + w - h / 2.0 } else { x0 + h / 2.0 };
-    c.circle(kx, mid, h / 2.0 - 2.5, WHITE, a);
-    hits.add(x0 - 6.0, mid - 15.0, w + 12.0, 30.0, hit);
+    knob_switch(c, cx, right, mid, on, hit, a);
+    hits.add(right - 42.0, mid - 15.0, 48.0, 30.0, hit);
 }
 
 // ---------------------------------------------------------------- preview sheet

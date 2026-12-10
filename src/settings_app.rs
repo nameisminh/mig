@@ -230,6 +230,12 @@ impl App {
                 sw.dirty = true;
             }
         }
+        // a switch sliding, a choice's pill on its way, a page coming in, a click's bump
+        let pressing = self.pressed.is_some_and(|(_, at)| at.elapsed().as_secs_f32() < panel::PRESS_SECS);
+        if panel::motion_busy(panel::NS_SETTINGS) || pressing {
+            moving = true;
+            sw.dirty = true;
+        }
         sw.moving = moving;
         let stale = sw.drawn_at.elapsed() > Duration::from_secs(1);
         if moving || sw.dirty || stale {
