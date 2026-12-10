@@ -511,6 +511,8 @@ pub struct Ctx<'a> {
     pub mouse: Option<(f32, f32)>,
     /// a pinned app just opened: (which, seconds since) — it hops while it starts
     pub hop: Option<(usize, f32)>,
+    /// what was just clicked, and how long ago (s): it bumps, a tile flashes (`bump`, `flash`)
+    pub pressed: Option<(Hit, f32)>,
     /// the clipboard search: what is typed, typing in it, the first entry shown
     pub clip_find: (&'a str, bool, f32),
     /// the panel tells how far the clipboard list can scroll
@@ -963,8 +965,20 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
         } else {
             c.rrect(bx, by, tw, th, 13.0, WHITE, a * mix(0.07, 0.13, hov));
         }
+        // just clicked: a flash over it and a ring spreading off its edge, the icon bumps
+        let (fl, ring, ra) = flash(cx, t.hit);
+        if ra > 0.0 {
+            if let Some(p) = draw::rrect_path(bx - ring / 2.0, by - ring / 2.0, tw + ring, th + ring, 13.0 + ring / 2.0) {
+                c.stroke(&p, ring, WHITE, a * ra);
+            }
+        }
+        if fl > 0.0 {
+            c.rrect(bx, by, tw, th, 13.0, WHITE, a * fl);
+        }
         let r = (th * 0.30).clamp(9.0, 14.0);
         let (icx, icy) = (bx + 8.0 + r, by + th / 2.0);
+        let r0 = r;
+        let r = r * bump(cx, t.hit);
         c.circle(icx, icy, r, if t.on { tint } else { WHITE }, a * if t.on { 1.0 } else { 0.10 });
         let dim = if t.dim { 0.4 } else { 1.0 };
         if t.hit == Hit::Dock {
@@ -973,6 +987,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
             let fg = if t.on { [255, 255, 254] } else if matches!(t.hit, Hit::Record | Hit::Voice) { RED } else { WHITE };
             ic(c, t.icon, t.fb, icx, icy, r * 1.05, fg, a * dim);
         }
+        let r = r0;
         let (nx, room) = (icx + r + 7.0, bx + tw - (icx + r + 7.0) - 6.0);
         let name = c.fit(&t.name, 11.5, room);
         match t.sub.as_ref().filter(|_| th >= 36.0) {
@@ -1376,6 +1391,30 @@ pub fn pop(cx: &Ctx, i: usize) -> (f32, f32) {
     let e = 1.0 + 2.2 * q * q * q + 1.2 * q * q;
     ((p / 0.5).min(1.0), (1.0 - e) * 8.0)
 }
+
+/// Just clicked: a button swells to ~1.25× and back over 0.3 s (a notch's "bump"), 1 otherwise.
+pub fn bump(cx: &Ctx, hit: Hit) -> f32 {
+    match cx.pressed {
+        Some((h, t)) if h == hit && t < 0.3 => 1.0 + 0.25 * (std::f32::consts::PI * t / 0.3).sin(),
+        _ => 1.0,
+    }
+}
+
+/// Just clicked tile: a light flash that dies away and a ring spreading off its edge
+/// (flash alpha, ring width px, ring alpha); all 0 otherwise.
+pub fn flash(cx: &Ctx, hit: Hit) -> (f32, f32, f32) {
+    match cx.pressed {
+        Some((h, t)) if h == hit && t < PRESS_SECS => {
+            let p = t / PRESS_SECS;
+            let out = 1.0 - (1.0 - p) * (1.0 - p);
+            (0.22 * (1.0 - (t / 0.3).min(1.0)), 10.0 * out, 0.18 * (1.0 - p))
+        }
+        _ => (0.0, 0.0, 0.0),
+    }
+}
+
+/// How long a click's flash lasts (s).
+pub const PRESS_SECS: f32 = 0.5;
 
 /// How long the last tile of a page takes to land (`pop` with up to 16 tiles).
 pub const POP_SECS: f32 = 0.03 * 16.0 + 0.4;

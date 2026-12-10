@@ -158,7 +158,7 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
         if cx.hv(Hit::Media(cmd)) > 0.0 {
             c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
         }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
+        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9 * super::bump(cx, Hit::Media(cmd)));
         hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
     }
 }
@@ -302,17 +302,19 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
         if cx.hv(Hit::Media(cmd)) > 0.0 {
             c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
         }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9);
+        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9 * super::bump(cx, Hit::Media(cmd)));
         hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
     }
     // the big white play / pause button, swelling a little under the cursor
-    let r = 18.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle));
+    // ... and bumping when clicked
+    let k = super::bump(cx, Hit::Media(MediaCmd::Toggle));
+    let r = (18.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle))) * k;
     c.circle(mid, cy, r, WHITE, a);
     if m.playing {
-        c.rrect(mid - 6.0, cy - 7.0, 4.0, 14.0, 1.5, BLACK, a);
-        c.rrect(mid + 2.0, cy - 7.0, 4.0, 14.0, 1.5, BLACK, a);
+        c.rrect(mid - 6.0 * k, cy - 7.0 * k, 4.0 * k, 14.0 * k, 1.5, BLACK, a);
+        c.rrect(mid + 2.0 * k, cy - 7.0 * k, 4.0 * k, 14.0 * k, 1.5, BLACK, a);
     } else {
-        c.poly(&[(mid - 4.5, cy - 8.0), (mid - 4.5, cy + 8.0), (mid + 8.0, cy)], BLACK, a);
+        c.poly(&[(mid - 4.5 * k, cy - 8.0 * k), (mid - 4.5 * k, cy + 8.0 * k), (mid + 8.0 * k, cy)], BLACK, a);
     }
     hits.add(mid - 22.0, cy - 22.0, 44.0, 44.0, Hit::Media(MediaCmd::Toggle));
 
@@ -514,9 +516,15 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         let hit = Hit::Tool(i as u8);
         let hv = cx.hv(hit);
         c.rrect(tx, ty, tw, th, 12.0, WHITE, a * mix(0.07, 0.14, hv));
-        // the icon in a small tinted square
-        c.rrect(tx + 7.0, ty + 7.0, 26.0, 26.0, 8.0, acc, a * mix(0.22, 0.34, hv));
-        ic(c, *code, fb, tx + 20.0, ty + 20.0, 13.0, WHITE, a * 0.95);
+        let (fl, _, _) = super::flash(cx, hit);
+        if fl > 0.0 {
+            c.rrect(tx, ty, tw, th, 12.0, WHITE, a * fl);
+        }
+        // the icon in a small tinted square (it bumps when clicked)
+        let k = super::bump(cx, hit);
+        let q = 26.0 * k;
+        c.rrect(tx + 20.0 - q / 2.0, ty + 20.0 - q / 2.0, q, q, 8.0 * k, acc, a * mix(0.22, 0.34, hv));
+        ic(c, *code, fb, tx + 20.0, ty + 20.0, 13.0 * k, WHITE, a * 0.95);
         let name = tr(en, vi);
         let room = tw - 44.0;
         if c.text_width(name, 11.0) <= room {
@@ -662,16 +670,17 @@ fn left_player(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f
         if cx.hv(Hit::Media(cmd)) > 0.0 {
             c.circle(bx, cy, 17.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
         }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.85);
+        crate::icon(c, cmd, m.playing, bx, cy, a, 0.85 * super::bump(cx, Hit::Media(cmd)));
         hits.add(bx - 18.0, cy - 18.0, 36.0, 36.0, Hit::Media(cmd));
     }
-    let r = 16.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle));
+    let k = super::bump(cx, Hit::Media(MediaCmd::Toggle));
+    let r = (16.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle))) * k;
     c.circle(mid, cy, r, WHITE, a);
     if m.playing {
-        c.rrect(mid - 5.5, cy - 6.5, 3.5, 13.0, 1.5, BLACK, a);
-        c.rrect(mid + 2.0, cy - 6.5, 3.5, 13.0, 1.5, BLACK, a);
+        c.rrect(mid - 5.5 * k, cy - 6.5 * k, 3.5 * k, 13.0 * k, 1.5, BLACK, a);
+        c.rrect(mid + 2.0 * k, cy - 6.5 * k, 3.5 * k, 13.0 * k, 1.5, BLACK, a);
     } else {
-        c.poly(&[(mid - 4.0, cy - 7.5), (mid - 4.0, cy + 7.5), (mid + 7.5, cy)], BLACK, a);
+        c.poly(&[(mid - 4.0 * k, cy - 7.5 * k), (mid - 4.0 * k, cy + 7.5 * k), (mid + 7.5 * k, cy)], BLACK, a);
     }
     hits.add(mid - 20.0, cy - 20.0, 40.0, 40.0, Hit::Media(MediaCmd::Toggle));
     // mute on the right end of the buttons

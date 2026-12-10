@@ -544,3 +544,28 @@ mod music_app_tests {
         assert!(super::is_music_app("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod")); // an installed web app
     }
 }
+
+
+/// Windows' "Animation effects" is off (Settings → Accessibility → Visual effects): the island
+/// changes at once instead of moving. Read once, again on `refresh_motion` (WM_SETTINGCHANGE).
+/// Debug: env ISLAND_NO_MOTION=1 acts as if it were off.
+pub fn reduce_motion() -> bool {
+    use std::sync::atomic::Ordering;
+    match REDUCE.load(Ordering::Relaxed) {
+        0 => refresh_motion(),
+        v => v == 2,
+    }
+}
+
+static REDUCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn refresh_motion() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut on = windows::core::BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    let reduce = !on.as_bool() || std::env::var_os("ISLAND_NO_MOTION").is_some();
+    REDUCE.store(if reduce { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    reduce
+}

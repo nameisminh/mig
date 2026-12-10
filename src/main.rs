@@ -570,6 +570,7 @@ struct App {
     tab_at: Instant,
     pop_at: Instant, // when the open panel's page came into view (its tiles rise in from then)
     hop: Option<(usize, Instant)>, // a pinned app just opened: it hops, then the panel folds
+    pressed: Option<(Hit, Instant)>, // what was just clicked (it bumps / flashes for a moment)
     mic_since: Option<Instant>,
     shot_at: Option<Instant>,
     dark: bool,
@@ -642,6 +643,7 @@ macro_rules! panel_ctx {
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
                 mouse: $s.mouse,
                 hop: $s.hop.map(|(i, at)| (i, $s.clock.at.saturating_duration_since(at).as_secs_f32())),
+                pressed: $s.pressed.filter(|_| !sys::reduce_motion()).map(|(h, at)| (h, $s.clock.at.saturating_duration_since(at).as_secs_f32())),
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
                 shelf_view: ($s.shelf_filter, $s.shelf_shown),
@@ -661,7 +663,7 @@ macro_rules! panel_ctx {
                 }),
                 hold: $s.clip_hold(),
                 tab_anim: ($s.tab_from, $s.tab_progress()),
-                pop_t: $s.clock.at.saturating_duration_since($s.pop_at.max($s.tab_at)).as_secs_f32(),
+                pop_t: if sys::reduce_motion() { 99.0 } else { $s.clock.at.saturating_duration_since($s.pop_at.max($s.tab_at)).as_secs_f32() },
                 place: ($s.align_index(), $s.drag_lock),
                 settings_page: $s.settings_page,
                 hover_mode: $s.hover_mode,
@@ -1375,6 +1377,10 @@ impl App {
         let pressed = self.press.take().map(|p| p.0);
         let Some(m) = self.mouse else { return };
         self.dirty = true;
+        // a real click (let go where it was pressed): it answers with a bump / flash
+        if let Some(h) = self.hovered().filter(|h| pressed == Some(*h)) {
+            self.pressed = Some((h, Instant::now()));
+        }
         if !self.open && !self.in_sw {
             if !self.contains(m, 0.0) {
                 return;
@@ -1724,7 +1730,11 @@ impl App {
                 if let Some(p) = pins::list().get(i) {
                     // it hops while it starts, like on a dock; the panel folds after (see tick)
                     controls::open_url(&p.path);
-                    self.hop = Some((i, self.clock.at));
+                    if sys::reduce_motion() {
+                        self.open = false;
+                    } else {
+                        self.hop = Some((i, Instant::now()));
+                    }
                     self.dirty = true;
                 }
             }
@@ -1989,6 +1999,9 @@ impl App {
 
     /// 0..1 through the last tab change (1 = done).
     fn tab_progress(&self) -> f32 {
+        if sys::reduce_motion() {
+            return 1.0;
+        }
         (self.clock.at.saturating_duration_since(self.tab_at).as_secs_f32() / TAB_ANIM).min(1.0)
     }
 
@@ -3826,6 +3839,11 @@ impl App {
             self.h.aim(target.1);
             self.lift.aim(lift_to);
         }
+        if sys::reduce_motion() && notch {
+            self.w.snap(target.0);
+            self.h.snap(target.1);
+            self.lift.snap(lift_to);
+        }
         let mut left = adt;
         while left > 0.0 {
             let s = left.min(SUB);
@@ -3872,6 +3890,11 @@ impl App {
         }
 
         // Content: old content fades out fast, the new one fades in once the shape is close.
+        if sys::reduce_motion() {
+            // no fades either: the new content at once
+            self.view = target_view;
+            self.content_a = 1.0;
+        }
         if self.view != target_view {
             self.content_a = (self.content_a - adt * 12.0).max(0.0);
             if self.content_a == 0.0 {
@@ -3906,7 +3929,8 @@ impl App {
             self.dirty = true;
         }
         let since = self.clock.at.saturating_duration_since(self.pop_at.max(self.tab_at)).as_secs_f32();
-        let tab_moving = self.tab_progress() < 1.0 || (self.view == View::Square && since < panel::POP_SECS);
+        let pressing = self.pressed.is_some_and(|(_, at)| self.clock.at.saturating_duration_since(at).as_secs_f32() < panel::PRESS_SECS);
+        let tab_moving = self.tab_progress() < 1.0 || (self.view == View::Square && since < panel::POP_SECS) || pressing;
         if tab_moving {
             self.dirty = true;
         }
@@ -5637,7 +5661,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             with_app(|a| a.on_device_change(wp, lp));
             return LRESULT(1);
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => with_app(|a| a.place()),
+        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => with_app(|a| {
+            // "Animation effects" may have been switched
+            sys::refresh_motion();
+            a.place()
+        }),
         WM_DESTROY => {
             tray::remove(hwnd);
             unsafe { PostQuitMessage(0) };
@@ -6067,6 +6095,7 @@ fn main() -> windows::core::Result<()> {
             tab_at: Instant::now(),
             pop_at: Instant::now(),
             hop: None,
+            pressed: None,
             mic_since: None,
             shot_at: None,
             dark: controls::dark_mode(),

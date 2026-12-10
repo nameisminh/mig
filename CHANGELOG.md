@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.24.0 · Mới nhất
+## Phiên bản 0.24.1 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Bấm là thấy**
+  Bấm một ô ở tab Điều khiển: ô lóe sáng và một vòng sáng tỏa ra từ viền, icon phồng lên một nhịp. Nút phát/dừng, bài trước/sau và các ô công cụ ở tab Chính cũng phồng nhẹ khi bấm.
+- **Mới · Theo cài đặt hiệu ứng của Windows**
+  Nếu bạn tắt **Hiệu ứng hoạt hình** trong Cài đặt Windows (Trợ năng → Hiệu ứng hình ảnh), island mở, đóng và đổi tab ngay lập tức, không nảy, không mờ dần. Bật lại là có hiệu ứng ngay, không cần khởi động lại mig.
+- **Sửa lỗi · App ghim nảy đủ**
+  Bấm app ghim sau một lúc không đụng tới island: icon giờ nảy đủ rồi bảng mới thu lại.
+
+---
+
+## Phiên bản 0.24.0
 
 **10 tháng 12, 2026**
 

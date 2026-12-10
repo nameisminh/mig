@@ -185,6 +185,14 @@ impl App {
             sw.open_to = to;
             sw.open_v = SHAPE_KICK * (to - sw.open_k);
         }
+        // Windows' animations off: open or gone at once
+        if sys::reduce_motion() {
+            (sw.open_k, sw.open_v) = (to, 0.0);
+            if sw.closing {
+                self.drop_settings();
+                return false;
+            }
+        }
         if sw.open_k != to || sw.open_v != 0.0 {
             let mut left = dt;
             while left > 0.0 {
