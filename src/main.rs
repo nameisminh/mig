@@ -3502,7 +3502,9 @@ impl App {
         } else if self.open {
             let home = self.tab == panel::T_HOME;
             let big = self.music.big || !self.music.home_wide;
-            (View::Square, if home && info.media.is_some() && big { MUSIC_WIDE } else if home && self.music.home_wide { HOME_WIDE } else { SQUARE })
+            // every tab the same size: wide like Home, or compact like Controls (Home's compact
+            // card with music playing keeps its own wide, short shape)
+            (View::Square, if home && info.media.is_some() && big { MUSIC_WIDE } else if self.music.home_wide { HOME_WIDE } else { SQUARE })
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
@@ -4150,6 +4152,11 @@ impl App {
             Setting::HomeWide => {
                 self.music.home_wide = !self.music.home_wide;
                 reg::set_bool("HomeWide", self.music.home_wide);
+            }
+            Setting::PanelWide(on) => {
+                self.music.home_wide = on;
+                reg::set_bool("HomeWide", on);
+                self.menu = None;
             }
             Setting::MusicOnly => {
                 self.music.only = !self.music.only;

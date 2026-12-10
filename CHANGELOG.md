@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.20.3 · Mới nhất
+## Phiên bản 0.20.4 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Mọi tab cùng một cỡ: rộng như trang Chính, hoặc gọn như tab Điều khiển.
+
+- **Mới · Cỡ bảng: Gọn hay Rộng**
+  Trước đây chỉ trang Chính mở rộng, các tab khác vẫn nhỏ nên bảng co giãn mỗi khi đổi tab. Giờ Cài đặt → Giao diện có dòng **Cỡ bảng**: **Rộng** cho mọi tab to bằng trang Chính, **Gọn** cho mọi tab nhỏ như tab Điều khiển. Đổi tab không còn bị giật kích thước. Công tắc "Bảng rộng" ở trang Nhạc là cùng một lựa chọn.
+
+---
+
+## Phiên bản 0.20.3
 
 **10 tháng 12, 2026**
 

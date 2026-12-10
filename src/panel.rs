@@ -329,6 +329,8 @@ pub enum Setting {
     DragLock,
     /// the Home page opens wide
     HomeWide,
+    /// look: the open panel compact (every tab like Controls) or wide (every tab like Home)
+    PanelWide(bool),
     /// 0 = left, 1 = center, 2 = right
     Align(usize),
     /// index into theme::THEMES
@@ -2752,7 +2754,7 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     ry += sw + GAP;
 
     // ---- shape and size
-    card(c, x, ry, w, &[ROW_H, ROW_H], a);
+    card(c, x, ry, w, &[ROW_H, ROW_H, ROW_H], a);
     let names = theme::skin_names();
     let skins: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::Skin(i))).collect();
     menu = pick_row(c, cx, 10, tr("Shape", "Kiểu dáng"), (x, ry, w), &skins, Setting::Skin(theme::skin()), "", a, hits).or(menu);
@@ -2762,6 +2764,10 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     let dec = (pct > SIZE_MIN).then(|| Setting::Size(pct.saturating_sub(SIZE_STEP).max(SIZE_MIN) as usize));
     let inc = (pct < SIZE_MAX).then(|| Setting::Size((pct + SIZE_STEP).min(SIZE_MAX) as usize));
     num_row(c, cx, tr("Size", "Kích thước"), (x, ry, w), N_SIZE, &format!("{pct}%"), dec, inc, a, hits);
+    ry += ROW_H;
+    // the open panel: the same size on every tab, compact or wide
+    let widths = [(tr("Compact", "Gọn"), Setting::PanelWide(false)), (tr("Wide", "Rộng"), Setting::PanelWide(true))];
+    menu = pick_row(c, cx, 22, tr("Panel", "Cỡ bảng"), (x, ry, w), &widths, Setting::PanelWide(cx.music.home_wide), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
     // ---- the tab bar: tap a button to hide / show it, drag it to move it
@@ -2866,7 +2872,7 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     card(c, x, ry, w, &[ROW_H], a);
     row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::HomeWide)), a);
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::HomeWide));
-    row_label(c, tr("Wide Home page (tools, pinned apps)", "Trang Chính kiểu rộng (công cụ, app ghim)"), x, ry, a);
+    row_label(c, tr("Wide panel (Home: tools, pinned apps)", "Bảng rộng (trang Chính có công cụ, app ghim)"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, m.home_wide, Setting::HomeWide, a, hits);
     ry += ROW_H + GAP;
 
@@ -3615,6 +3621,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Background tone", "Tông nền", 1, "tone nen toi dark"),
     ("Shape", "Kiểu dáng", 1, "skin notch pill dao noi"),
     ("Size", "Kích thước", 1, "size scale to nho zoom phong"),
+    ("Panel: compact or wide", "Cỡ bảng: Gọn hay Rộng", 1, "panel bang rong gon wide compact tab"),
     ("Tab bar", "Thanh tab", 1, "tabs an hien"),
     ("Eye style", "Kiểu mắt", 2, "eyes mat"),
     ("Eye color", "Màu mắt", 2, "eyes mat mau"),
