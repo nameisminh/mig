@@ -83,6 +83,29 @@ impl Canvas {
     }
 
     /// Clear only pixel rows r0..r1 (the rest is already clear).
+    /// Draw with `f`, keeping only what lands between `y0` and `y1` (logical) in the columns
+    /// `x0`..`x1`: the `margin` px above and below are put back as they were (a list whose
+    /// rows glide past its top and bottom edges).
+    pub fn clip_v<R>(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, margin: f32, f: impl FnOnce(&mut Canvas) -> R) -> R {
+        let s = self.scale;
+        let (pw, ph) = (self.pm.width() as usize, self.pm.height() as usize);
+        let px = |v: f32, max: usize| ((v * s).round().max(0.0) as usize).min(max);
+        let (c0, c1) = (px(x0, pw), px(x1, pw));
+        let bands = [(px(y0 - margin, ph), px(y0, ph)), (px(y1, ph), px(y1 + margin, ph))];
+        let saved: Vec<Vec<u8>> = bands.iter().flat_map(|&(r0, r1)| r0..r1).map(|r| self.pm.data()[(r * pw + c0) * 4..(r * pw + c1) * 4].to_vec()).collect();
+        let out = f(self);
+        let mut it = saved.into_iter();
+        let data = self.pm.data_mut();
+        for &(r0, r1) in &bands {
+            for r in r0..r1 {
+                if let Some(row) = it.next() {
+                    data[(r * pw + c0) * 4..(r * pw + c1) * 4].copy_from_slice(&row);
+                }
+            }
+        }
+        out
+    }
+
     pub fn clear_rows(&mut self, r0: usize, r1: usize) {
         let row = self.pm.width() as usize * 4;
         let h = self.pm.height() as usize;
@@ -151,12 +174,12 @@ impl Canvas {
 
     /// Like `image`, for a picture `pw` x `ph` px.
     pub fn image_wh(&mut self, px: &[u8], pw: u32, ph: u32, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
-        let Some(size) = tiny_skia::IntSize::from_wh(pw, ph) else { return };
-        let Some(img) = Pixmap::from_vec(px.to_vec(), size) else { return };
+        // read in place: no copy of the picture each frame
+        let Some(img) = tiny_skia::PixmapRef::from_bytes(px, pw, ph) else { return };
         let Some(path) = rrect_path(x, y, w, h, r) else { return };
         let k = (w / pw as f32, h / ph as f32);
         let shader = tiny_skia::Pattern::new(
-            img.as_ref(),
+            img,
             SpreadMode::Pad,
             tiny_skia::FilterQuality::Bicubic,
             a.clamp(0.0, 1.0),
@@ -314,7 +337,10 @@ impl Canvas {
             }
             along.push(run);
         }
+        // the pieces' alphas; neighbors with the same one (all of the middle, past the fades)
+        // go out as one stroke: one stroke costs about what each short piece did
         let pieces = 36.min(n - 1);
+        let mut runs: Vec<(usize, usize, u8)> = Vec::with_capacity(16);
         for k in 0..pieces {
             let (i0, i1) = (k * (n - 1) / pieces, ((k + 1) * (n - 1) / pieces).min(n - 1));
             if i1 <= i0 {
@@ -322,6 +348,16 @@ impl Canvas {
             }
             let mid = (along[i0] + along[i1]) / 2.0;
             let fade = smooth_step((mid.min(run - mid) / 12.0).min(1.0));
+            let alpha = (rim_a * fade * 255.0) as u8;
+            match runs.last_mut() {
+                Some(last) if last.2 == alpha && last.1 == i0 => last.1 = i1,
+                _ => runs.push((i0, i1, alpha)),
+            }
+        }
+        for (i0, i1, alpha) in runs {
+            if alpha == 0 {
+                continue;
+            }
             let mut pb = PathBuilder::new();
             let m = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
             let start = if i0 == 0 { inner[0] } else { m(inner[i0], inner[i0 + 1]) };
@@ -332,7 +368,7 @@ impl Canvas {
             }
             let Some(path) = pb.finish() else { continue };
             let mut paint = Paint::default();
-            paint.set_color_rgba8(rim[0], rim[1], rim[2], (rim_a * fade * 255.0) as u8);
+            paint.set_color_rgba8(rim[0], rim[1], rim[2], alpha);
             paint.anti_alias = true;
             self.pm.stroke_path(&path, &paint, &stroke, Transform::from_scale(s, s), None);
         }
@@ -940,4 +976,18 @@ pub fn hanging_path(x: f32, top: f32, w: f32, bottom: f32, r: f32, f: f32) -> Op
 
 fn smooth_step(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod clip_tests {
+    #[test]
+    fn clip_v_keeps_the_edges() {
+        let mut c = super::Canvas::new(40.0, 40.0, 1.0);
+        c.rect(0.0, 0.0, 40.0, 10.0, [255, 0, 0], 1.0); // something above the list
+        c.clip_v(0.0, 40.0, 10.0, 30.0, 10.0, |c| c.rect(0.0, 4.0, 40.0, 32.0, [0, 0, 255], 1.0));
+        let px = |y: usize| &c.pm.data()[(y * 40 + 20) * 4..(y * 40 + 20) * 4 + 4];
+        assert_eq!(px(5), &[255, 0, 0, 255]); // above: untouched
+        assert_eq!(px(20), &[0, 0, 255, 255]); // inside: drawn
+        assert_eq!(px(33), &[0, 0, 0, 0]); // below: put back
+    }
 }

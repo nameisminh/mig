@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.21.2 · Mới nhất
+## Phiên bản 0.21.3 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Phóng ảnh và cuộn Clipboard giờ trượt mượt, viên thuốc lúc phát nhạc vẽ nhẹ hơn.
+
+- **Cải thiện · Phóng ảnh mượt**
+  Lăn chuột để phóng to, thu nhỏ ảnh trong tấm xem trước giờ trượt êm thay vì nhảy 1,25 lần mỗi nấc. Chỗ dưới con trỏ vẫn đứng yên suốt lúc phóng. Lăn liên tục thì các nấc nối nhau liền mạch, đang trượt mà kéo ảnh thì ảnh dừng ngay chỗ đang hiện.
+
+- **Cải thiện · Cuộn Clipboard mượt**
+  Danh sách Clipboard giờ trượt từng dòng thay vì nhảy cóc. Dòng đang trượt qua mép bị cắt gọn ở đó, không đè lên ô tìm kiếm.
+
+- **Cải thiện · Viên thuốc lúc phát nhạc vẽ nhanh hơn ~10 %**
+  Viền sáng của sóng nhạc vẽ một nét liền thay vì 36 đoạn nhỏ (phần sóng nhanh hơn ~30 %, và hết những chấm sáng li ti ở chỗ nối các đoạn). Ảnh bìa không còn bị chép lại mỗi khung hình.
+
+---
+
+## Phiên bản 0.21.2
 
 **10 tháng 12, 2026**
 

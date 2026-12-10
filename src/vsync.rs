@@ -109,7 +109,12 @@ impl Clock {
 
 /// Eases `v` toward `to` (time constant `tau` s); true while it still moves.
 pub fn glide(v: &mut f32, to: f32, dt: f32, tau: f32) -> bool {
-    if (*v - to).abs() < 0.3 {
+    glide_to(v, to, dt, tau, 0.3)
+}
+
+/// `glide`, landing once within `eps` (for values not in pixels).
+pub fn glide_to(v: &mut f32, to: f32, dt: f32, tau: f32, eps: f32) -> bool {
+    if (*v - to).abs() < eps {
         let moved = *v != to;
         *v = to;
         return moved;

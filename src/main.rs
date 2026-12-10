@@ -423,11 +423,19 @@ struct App {
     peek_stack: Vec<(peek::Peek, f32)>,   // sheets to go back to (an archive, copied files), with their scroll
     peek_zoom: f32,                       // an image: 1 = fitted
     peek_pan: (f32, f32),                 // ... the image point (0..1) at the middle
+    /// the zoom and pan on screen: they glide to `peek_zoom` / `peek_pan` after a wheel notch,
+    /// keeping `peek_anchor` (the pointer, and the image point under it) where it is
+    peek_zoom_shown: f32,
+    peek_pan_shown: (f32, f32),
+    peek_anchor: Option<((f32, f32), (f32, f32))>,
     peek_geom: std::cell::Cell<[f32; 6]>, // ... where the panel drew it: x, y, w, h, fitted w, fitted h
     peek_drag: Option<((f32, f32), (f32, f32), bool)>, // dragging it: press point, pan then, moved
     peek_qr: Option<(Vec<bool>, usize)>, // the QR code of a clip, shown instead of its text
     clip_query: String,                   // the clipboard search
     clip_scroll: usize,                   // the first clipboard entry shown
+    /// ... as it shows: glides to `clip_scroll` (in rows) after a wheel notch
+    clip_shown: f32,
+    clip_glide: bool,
     clip_max: std::cell::Cell<usize>,     // ... how far it can go (the panel measures it)
     bd_sprite: (String, Option<(tiny_skia::Pixmap, i32, i32)>), // the background cut to the island's shape (and the shape it was cut for) // the picture picked for the background (the dialog runs on its own thread)
     liquid_dir: f32,              // ... which way it hangs (1 down, -1 up): a flip starts it flat
@@ -530,8 +538,8 @@ macro_rules! panel_ctx {
                         _ => "",
                     },
                     back: !$s.peek_stack.is_empty(),
-                    zoom: $s.peek_zoom,
-                    pan: $s.peek_pan,
+                    zoom: $s.peek_zoom_shown,
+                    pan: $s.peek_pan_shown,
                     geom: &$s.peek_geom,
                     tools: &tools,
                     qr: $s.peek_qr.as_ref(),
@@ -574,7 +582,7 @@ macro_rules! panel_ctx {
                 clips: &$s.clips,
                 mirror: (tab == panel::T_MIRROR && $s.open).then(camera::view),
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
-                clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_scroll),
+                clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
                 conv: $s.conv.as_ref().map(|(src, opts)| panel::ConvView {
                     label: match src {
@@ -678,6 +686,11 @@ impl App {
             self.hover_opened = false;
         }
         if r.hit == Hit::PeekImage {
+            // grabbed mid-glide: it stays where it shows
+            if self.peek_anchor.take().is_some() {
+                self.peek_zoom = self.peek_zoom_shown;
+                self.peek_pan = self.peek_pan_shown;
+            }
             self.peek_drag = Some((m, self.peek_pan, false));
             unsafe { SetCapture(self.cap_hwnd()) };
         }
@@ -843,6 +856,7 @@ impl App {
         self.peek_stack.clear();
         self.peek_qr = None;
         self.peek_zoom = 1.0;
+        self.peek_anchor = None;
         self.peek_drag = None;
         self.dirty = true;
     }
@@ -921,6 +935,7 @@ impl App {
         self.peek_rx = Some(rx);
         self.peek_scroll = 0.0;
         self.peek_zoom = 1.0;
+        self.peek_anchor = None;
         self.peek_pan = (0.5, 0.5);
     }
 
@@ -930,16 +945,49 @@ impl App {
         if dw0 <= 0.0 {
             return;
         }
-        let z0 = self.peek_zoom;
-        let z1 = (z0 * k).clamp(1.0, 8.0);
+        let z0 = self.peek_zoom_shown;
+        let z1 = (self.peek_zoom * k).clamp(1.0, 8.0);
         let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
-        // the image point under the pointer stays under it
-        let u = self.peek_pan.0 + (m.0 - cx) / (dw0 * z0);
-        let v = self.peek_pan.1 + (m.1 - cy) / (dh0 * z0);
+        // the image point under the pointer (as it shows now, mid-glide too) stays under it
+        let u = self.peek_pan_shown.0 + (m.0 - cx) / (dw0 * z0);
+        let v = self.peek_pan_shown.1 + (m.1 - cy) / (dh0 * z0);
         self.peek_zoom = z1;
         self.peek_pan = (u - (m.0 - cx) / (dw0 * z1), v - (m.1 - cy) / (dh0 * z1));
         self.peek_clamp_pan();
+        self.peek_anchor = Some((m, (u, v)));
         self.dirty = true;
+    }
+
+    /// Moves the shown zoom toward `peek_zoom` (evenly in scale, so each notch feels the same),
+    /// the pan following from the anchor; true while it moves. Without a glide (a drag, a new
+    /// sheet) the shown values are the targets.
+    fn step_peek_zoom(&mut self, dt: f32) -> bool {
+        let Some((m, (u, v))) = self.peek_anchor else {
+            if (self.peek_zoom_shown, self.peek_pan_shown) != (self.peek_zoom, self.peek_pan) {
+                self.peek_zoom_shown = self.peek_zoom;
+                self.peek_pan_shown = self.peek_pan;
+                self.dirty = true;
+            }
+            return false;
+        };
+        let [bx, by, bw, bh, dw0, dh0] = self.peek_geom.get();
+        let (lz, lt) = (self.peek_zoom_shown.ln(), self.peek_zoom.ln());
+        let done = (lt - lz).abs() < 0.002 || dw0 <= 0.0;
+        let z = if done { self.peek_zoom } else { (lz + (lt - lz) * (1.0 - (-dt / 0.06).exp())).exp() };
+        self.peek_zoom_shown = z;
+        self.peek_pan_shown = if done {
+            self.peek_pan
+        } else {
+            let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
+            let (dw, dh) = (dw0 * z, dh0 * z);
+            let fit = |p: f32, d: f32, b: f32| if d <= b { 0.5 } else { p.clamp(b / 2.0 / d, 1.0 - b / 2.0 / d) };
+            (fit(u - (m.0 - cx) / dw, dw, bw), fit(v - (m.1 - cy) / dh, dh, bh))
+        };
+        if done {
+            self.peek_anchor = None;
+        }
+        self.dirty = true;
+        !done
     }
 
     /// Keep the zoomed image covering the body (centered on a side that fits).
@@ -958,6 +1006,7 @@ impl App {
             let at_end = if up { self.clip_scroll == 0 } else { self.clip_scroll >= self.clip_max.get() };
             if !at_end {
                 self.clip_scroll = if up { self.clip_scroll - 1 } else { self.clip_scroll + 1 };
+                self.clip_glide = true;
                 self.clip_wheel_at = Some(Instant::now());
                 self.wheel_acc = 0;
                 self.dirty = true;
@@ -1171,6 +1220,7 @@ impl App {
             if !moved {
                 if self.peek_zoom > 1.01 {
                     self.peek_zoom = 1.0;
+                    self.peek_anchor = None;
                     self.peek_pan = (0.5, 0.5);
                 } else {
                     self.peek_zoom_at(2.5, m0);
@@ -1582,6 +1632,7 @@ impl App {
                     self.peek_rx = None;
                     self.peek_scroll = scroll;
                     self.peek_zoom = 1.0;
+                    self.peek_anchor = None;
                 }
             }
             Hit::PeekImage => {}
@@ -3317,6 +3368,21 @@ impl App {
                 self.open = false;
             }
         }
+        // Debug: env ISLAND_CLIP_SCROLL=<from>,<to> (rows) glides the Clipboard list 4 s in, to see it with ISLAND_SNAP
+        if self.start.elapsed() > Duration::from_secs(4) {
+            static GLIDED: AtomicBool = AtomicBool::new(false);
+            if let Some((from, to)) = std::env::var("ISLAND_CLIP_SCROLL").ok().and_then(|v| v.split_once(',').and_then(|(f, t)| Some((f.parse::<f32>().ok()?, t.parse::<usize>().ok()?)))) {
+                if !GLIDED.swap(true, Ordering::Relaxed) {
+                    // an empty history (a test run): rows to scroll through
+                    if self.clips.is_empty() {
+                        self.clips = (1..=14).map(|i| clip::Item::text(format!("Clip row {i}"))).collect();
+                    }
+                    self.clip_shown = from;
+                    self.clip_scroll = to;
+                    self.clip_glide = true;
+                }
+            }
+        }
         if self.shot_at.is_some_and(|t| Instant::now() >= t) {
             self.shot_at = None;
             self.take_shot();
@@ -3392,6 +3458,7 @@ impl App {
             self.peek_rx = None;
             self.sheet = Some(p);
             self.peek_zoom = 1.0;
+            self.peek_anchor = None;
             self.peek_pan = (0.5, 0.5);
             self.dirty = true;
         }
@@ -3638,7 +3705,21 @@ impl App {
         if fx_moving {
             self.dirty = true;
         }
-        let animating = !settled || fading || tab_moving || fx_moving || peek_moving;
+        let zoom_moving = self.step_peek_zoom(adt);
+        // the Clipboard list glides a row per notch
+        let to = self.clip_scroll.min(self.clip_max.get()) as f32;
+        let clip_moving = if self.clip_glide {
+            self.clip_glide = vsync::glide_to(&mut self.clip_shown, to, adt, 0.06, 0.01);
+            self.dirty = true;
+            self.clip_glide
+        } else {
+            if self.clip_shown != to {
+                self.clip_shown = to;
+                self.dirty = true;
+            }
+            false
+        };
+        let animating = !settled || fading || tab_moving || fx_moving || peek_moving || zoom_moving || clip_moving;
 
         let playing = info.media.as_ref().is_some_and(|m| m.playing);
         // idle eyes: follow the cursor and blink (30 fps while they move)
@@ -5618,11 +5699,16 @@ fn main() -> windows::core::Result<()> {
             peek_stack: Vec::new(),
             peek_zoom: 1.0,
             peek_pan: (0.5, 0.5),
+            peek_zoom_shown: 1.0,
+            peek_pan_shown: (0.5, 0.5),
+            peek_anchor: None,
             peek_geom: std::cell::Cell::new([0.0; 6]),
             peek_drag: None,
             peek_qr: None,
             clip_query: String::new(),
             clip_scroll: 0,
+            clip_shown: 0.0,
+            clip_glide: false,
             clip_max: std::cell::Cell::new(0),
             bd_sprite: (String::new(), None),
             accent: (String::new(), ACCENT),

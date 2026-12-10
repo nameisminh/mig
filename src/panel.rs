@@ -500,7 +500,7 @@ pub struct Ctx<'a> {
     /// wide Home: the pinned apps (only while it shows)
     pub pins: Vec<crate::pins::Pin>,
     /// the clipboard search: what is typed, typing in it, the first entry shown
-    pub clip_find: (&'a str, bool, usize),
+    pub clip_find: (&'a str, bool, f32),
     /// the panel tells how far the clipboard list can scroll
     pub clip_max: &'a std::cell::Cell<usize>,
     /// the image converter sheet, when open
@@ -1129,16 +1129,23 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     // as many rows as fit above the hint; the wheel moves through the rest
     let fit = (((h - 26.0 - 18.0) / (row + 2.0)).floor() as usize).max(1);
     cx.clip_max.set(found.len().saturating_sub(fit));
-    let first = scroll.min(found.len().saturating_sub(fit));
+    // the scroll glides between rows: rows partly past the list's edges are cut off there
+    let first = scroll.clamp(0.0, found.len().saturating_sub(fit) as f32);
+    let (base, frac) = (first.floor() as usize, first.fract());
     if found.len() > fit {
         let total = found.len();
         let th = (h - 44.0) * fit as f32 / total as f32;
-        let ty = y + 26.0 + (h - 44.0 - th) * first as f32 / (total - fit) as f32;
+        let ty = y + 26.0 + (h - 44.0 - th) * first / (total - fit) as f32;
         c.rrect(x + w + 5.0, ty, 3.0, th, 1.5, WHITE, a * 0.3);
     }
-    for (k, &i) in found.iter().skip(first).take(fit).enumerate() {
+    let (top, bottom) = (y + 26.0, y + 26.0 + fit as f32 * (row + 2.0) - 2.0);
+    let rows = fit + (frac > 0.0) as usize;
+    c.clip_v(x - 1.0, x + w + 1.0, top, bottom, row + 2.0, |c| for (k, &i) in found.iter().skip(base).take(rows).enumerate() {
         let it = &cx.clips[i];
-        let ry = y + 26.0 + k as f32 * (row + 2.0);
+        let ry = top + (k as f32 - frac) * (row + 2.0);
+        // a row cut off at an edge takes no clicks (the search box is right above)
+        let mut cut = Hits(Vec::new());
+        let hits: &mut Hits = if ry >= top - 0.5 && ry + row <= bottom + 0.5 { &mut *hits } else { &mut cut };
         let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) | Some(Hit::ClipConvert(j)) | Some(Hit::ClipView(j)) if j == i);
         c.rrect(x, ry, w, row, 9.0, WHITE, a * mix(0.07, 0.16, cx.hv(Hit::Clip(i)).max(cx.hv(Hit::ClipPin(i)))));
         // held down: the row fills up until it pastes
@@ -1222,7 +1229,7 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             c.text(tr("Save", "Lưu"), px, ry + row / 2.0, 11.0, 0.5, 0.5, WHITE, a);
             hits.add(px - 22.0, ry, 44.0, row, Hit::ClipConvert(i));
         }
-    }
+    });
     if cx.clips.len() > 1 && cx.hold.is_none() {
         let hint = tr("Hold to paste right away, or drag it out", "Nhấn giữ để dán ngay, hoặc kéo ra ngoài");
         c.text(hint, x + w / 2.0, y + h - 6.0, 11.0, 0.5, 0.5, WHITE, a * 0.35);
