@@ -3360,6 +3360,15 @@ impl App {
         (self.home.0 + self.nudge_px, self.home.1)
     }
 
+    /// The island's outline on screen (px): the settings panel grows out of it.
+    fn island_screen(&self) -> RECT {
+        let (ox, oy) = self.origin();
+        let s = self.canvas.scale;
+        let (x, y, w, h) = self.shape();
+        let px = |v: f32| (v * s).round() as i32;
+        RECT { left: ox + px(x), top: oy + px(y), right: ox + px(x + w), bottom: oy + px(y + h) }
+    }
+
     /// The global cursor in this window's logical coordinates.
     fn local_cursor(&self) -> Option<(f32, f32)> {
         let (ox, oy) = self.origin();

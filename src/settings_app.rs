@@ -16,22 +16,24 @@ impl App {
             self.settings_page = p.min(panel::SETTINGS_PAGES - 1);
         }
         self.menu = None;
+        // the panel grows out of the island: the island's own panel folds away meanwhile
+        self.open = false;
+        self.dirty = true;
         if let Some(sw) = self.sw.as_mut() {
             if page.is_some() {
                 sw.scroll = 0.0;
             }
+            // folding away: open again from where it is
+            sw.closing = false;
             sw.dirty = true;
             let h = sw.hwnd;
             unsafe {
-                if IsIconic(h).as_bool() {
-                    let _ = ShowWindow(h, SW_RESTORE);
-                }
                 let _ = SetForegroundWindow(h);
             }
             return;
         }
         let title = format!("mig · {}", tr("Settings", "Cài đặt"));
-        let Some(mut sw) = setwin::create(Some(sw_proc), &title) else { return };
+        let Some(mut sw) = setwin::create(Some(sw_proc), &title, self.island_screen()) else { return };
         if let Some(s) = std::env::var("ISLAND_SW_SCROLL").ok().and_then(|v| v.parse().ok()) {
             sw.scroll = s;
         }
@@ -49,12 +51,21 @@ impl App {
         }
     }
 
-    /// Close the settings window (what was being typed is kept).
+    /// Close the settings panel: it folds back into the island, then goes (what was being typed
+    /// is kept).
     pub(super) fn close_settings(&mut self) {
         if self.sw_typing {
             self.ask_blur();
         }
         self.menu = None;
+        if let Some(sw) = self.sw.as_mut() {
+            sw.closing = true;
+            sw.dirty = true;
+        }
+    }
+
+    /// The panel has folded into the island: it goes.
+    fn drop_settings(&mut self) {
         self.sw_hwnd = None;
         // dropping it destroys the window and frees its canvas
         self.sw = None;
@@ -104,6 +115,8 @@ impl App {
         }
         let jumped = sw.glide;
         sw.hits = hits;
+        // cut to the panel's outline: the island's shape while it grows out of it
+        sw.shape(sw.open_k);
         sw.present();
         // debug: ISLAND_SW_SNAP=<file.png> saves each frame of the window (for screenshots
         // without the screen); ISLAND_SW_SCROLL=<px> scrolls the page first
@@ -139,6 +152,20 @@ impl App {
         }
         let target = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
         let mut moving = step_fx(&mut sw.fx, target, dt);
+        // growing out of the island, or folding back into it
+        let to = if sw.closing { 0.0 } else { 1.0 };
+        if sw.open_k != to {
+            sw.open_k += (to - sw.open_k) * (1.0 - (-dt / setwin::OPEN_TAU).exp());
+            if (to - sw.open_k).abs() < 0.002 {
+                sw.open_k = to;
+            }
+            sw.dirty = true;
+            moving = true;
+            if sw.closing && sw.open_k == 0.0 {
+                self.drop_settings();
+                return false;
+            }
+        }
         if sw.glide {
             sw.glide = crate::vsync::glide(&mut sw.shown, sw.scroll, dt, 0.06);
             sw.dirty = true;
@@ -292,28 +319,24 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 sw.dirty = true;
             }
         }),
-        WM_PAINT => {
-            let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
-            unsafe {
-                let hdc = windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps);
-                with_app(|a| {
-                    if let Some(sw) = a.sw.as_ref() {
-                        sw.repaint(hdc);
-                    }
-                });
-                let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
-            }
-            return LRESULT(0);
-        }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_DPICHANGED => {
-            let r = unsafe { *(lp.0 as *const RECT) };
+        WM_DPICHANGED | WM_DISPLAYCHANGE => {
             with_app(|a| {
                 if let Some(sw) = a.sw.as_mut() {
-                    sw.place(Some(r));
+                    sw.place();
                 }
             });
             return LRESULT(0);
+        }
+        // a click anywhere else: it folds back into the island (not for mig's own windows,
+        // like a file dialog it opened)
+        WM_ACTIVATE if wp.0 & 0xFFFF == 0 => {
+            let other = HWND(lp.0 as *mut _);
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(other, Some(&mut pid)) };
+            if pid != std::process::id() {
+                with_app(|a| a.close_settings());
+            }
         }
         WM_CLOSE => {
             with_app(|a| a.close_settings());

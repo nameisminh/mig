@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.22.1 · Mới nhất
+## Phiên bản 0.23.0 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Cài đặt mở ra từ island**
+  Bấm bánh răng (hoặc Cài đặt ở menu khay) thì island phình ra thành bảng Cài đặt lớn, nền tối, bo góc tròn, ngay cạnh island: phía trên khi island nằm trên taskbar, phía dưới khi island ở mép trên màn hình. Không còn cửa sổ Windows riêng có thanh tiêu đề.
+- **Mới · Đóng gọn**
+  Nhấn **Esc** hoặc bấm ra ngoài là bảng thu lại vào island. Hộp thoại do mig mở (như Xuất / Nhập cài đặt) không làm bảng đóng.
+
+---
+
+## Phiên bản 0.22.1
 
 **10 tháng 12, 2026**
 

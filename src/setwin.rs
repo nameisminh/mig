@@ -1,27 +1,30 @@
-//! The settings window: an ordinary window (dark title bar, on the taskbar, in Alt+Tab) that
-//! the island's own canvas draws into. Only what makes the window lives here; what it shows is
+//! The settings panel: a borderless see-through window anchored on the island, that grows out of
+//! the island's own shape when it opens and folds back into it when it closes. The island's own
+//! canvas draws into it. Only what makes the window lives here; what it shows is
 //! panel::settings_window, and its clicks go through the island's own handlers (settings_app.rs).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
-    HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+    DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use windows::Win32::UI::HiDpi::GetDpiForMonitor;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::draw::Canvas;
 use crate::panel::{Hit, Hits};
 
-/// The window draws well larger than the island (easier to read and click): its rows were
+/// The panel draws well larger than the island (easier to read and click): its rows were
 /// made for the island's small panel.
 const ZOOM: f32 = 1.4;
-const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
+/// The open panel's corner radius (logical px).
+pub const RADIUS: f32 = 26.0;
+/// From the island to open, and back (seconds: the time constant of the ease).
+pub const OPEN_TAU: f32 = 0.075;
 
 pub struct Win {
     pub hwnd: HWND,
@@ -29,6 +32,15 @@ pub struct Win {
     dc: HDC,
     bmp: HBITMAP,
     bits: *mut u8,
+    /// where the window sits on screen (px)
+    pos: (i32, i32),
+    /// the island it grows out of (screen px)
+    pub anchor: RECT,
+    /// 0 folded into the island .. 1 open; `closing` heads back to 0 (then the window goes)
+    pub open_k: f32,
+    pub closing: bool,
+    /// the rounded corners' coverage of the open panel, worked out once (size, scale)
+    corners: Option<((u32, u32), tiny_skia::Mask)>,
     pub hits: Hits,
     pub mouse: Option<(f32, f32)>,
     /// hover highlights fading in and out, like the island's
@@ -50,8 +62,9 @@ pub struct Win {
     pub ticked: std::time::Instant,
 }
 
-/// Open the window (hidden until the first frame is drawn: `show`).
-pub fn create(proc_: WNDPROC, title: &str) -> Option<Win> {
+/// Open the panel over the island at `anchor` (screen px), folded into it: `show` it, then let
+/// `open_k` run up to 1.
+pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
     static REGISTERED: AtomicBool = AtomicBool::new(false);
     unsafe {
         let hinst = GetModuleHandleW(None).ok()?;
@@ -67,20 +80,37 @@ pub fn create(proc_: WNDPROC, title: &str) -> Option<Win> {
             };
             RegisterClassW(&wc);
         }
-        let hwnd = CreateWindowExW(WS_EX_APPWINDOW, class, &HSTRING::from(title), STYLE, CW_USEDEFAULT, CW_USEDEFAULT, 400, 300, None, None, Some(hinst.into()), None).ok()?;
-        // a dark title bar, in the window's own color
-        let dark: i32 = 1;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &dark as *const _ as _, 4);
-        let bg = crate::theme::map(crate::draw::BLACK);
-        let caption = bg[0] as u32 | (bg[1] as u32) << 8 | (bg[2] as u32) << 16;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(35), &caption as *const _ as _, 4);
-        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0 * ZOOM;
-        let canvas = Canvas::new(crate::panel::SW_W, crate::panel::SW_H, scale);
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        let hwnd = CreateWindowExW(ex, class, &HSTRING::from(title), WS_POPUP, 0, 0, 1, 1, None, None, Some(hinst.into()), None).ok()?;
+        let canvas = Canvas::new(crate::panel::SW_W, crate::panel::SW_H, 1.0);
         let dc = CreateCompatibleDC(None);
         let (bmp, bits) = dib(dc, &canvas)?;
         SelectObject(dc, bmp.into());
-        let mut win = Win { hwnd, canvas, dc, bmp, bits, hits: Hits(Vec::new()), mouse: None, fx: Vec::new(), scroll: 0.0, shown: 0.0, glide: false, moving: false, height: 0.0, dirty: true, tracking: false, drawn_at: std::time::Instant::now(), ticked: std::time::Instant::now() };
-        win.place(None);
+        let mut win = Win {
+            hwnd,
+            canvas,
+            dc,
+            bmp,
+            bits,
+            pos: (0, 0),
+            anchor,
+            open_k: 0.0,
+            closing: false,
+            corners: None,
+            hits: Hits(Vec::new()),
+            mouse: None,
+            fx: Vec::new(),
+            scroll: 0.0,
+            shown: 0.0,
+            glide: false,
+            moving: false,
+            height: 0.0,
+            dirty: true,
+            tracking: false,
+            drawn_at: std::time::Instant::now(),
+            ticked: std::time::Instant::now(),
+        };
+        win.place();
         Some(win)
     }
 }
@@ -105,32 +135,22 @@ unsafe fn dib(dc: HDC, canvas: &Canvas) -> Option<(HBITMAP, *mut u8)> {
 }
 
 impl Win {
-    /// Size the window for its DPI: in the middle of the screen the cursor is on, or in the
-    /// rectangle Windows suggests after a DPI change.
-    pub fn place(&mut self, suggested: Option<RECT>) {
+    /// Size the panel for the screen the island is on and put it next to the island: above it
+    /// when the island is low (on the taskbar), hanging below it when it is at the top.
+    pub fn place(&mut self) {
         unsafe {
-            let dpi = GetDpiForWindow(self.hwnd).max(96);
-            // the screen's free area (without the taskbar): the window must fit in it whole, or
-            // its bottom rows hide under the taskbar; on a small or highly scaled screen it is
-            // drawn a bit smaller instead
-            let wa = {
-                let mut p = POINT::default();
-                let _ = GetCursorPos(&mut p);
-                let mon = match suggested {
-                    Some(s) => windows::Win32::Graphics::Gdi::MonitorFromRect(&s, MONITOR_DEFAULTTONEAREST),
-                    None => MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST),
-                };
-                let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                let _ = GetMonitorInfoW(mon, &mut mi);
-                mi.rcWork
-            };
-            let mut frame = RECT::default();
-            let _ = AdjustWindowRectExForDpi(&mut frame, STYLE, false, WS_EX_APPWINDOW, dpi);
-            let (fw, fh) = ((frame.right - frame.left) as f32, (frame.bottom - frame.top) as f32);
-            let margin = 16.0 * dpi as f32 / 96.0;
-            let fit_h = ((wa.bottom - wa.top) as f32 - fh - margin) / crate::panel::SW_H;
-            let fit_w = ((wa.right - wa.left) as f32 - fw - margin) / crate::panel::SW_W;
-            let scale = (dpi as f32 / 96.0 * ZOOM).min(fit_h).min(fit_w).max(0.5);
+            let mon = MonitorFromRect(&self.anchor, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(mon, &mut mi);
+            let (wa, mr) = (mi.rcWork, mi.rcMonitor);
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let _ = GetDpiForMonitor(mon, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            let dpi = dx.max(96) as f32 / 96.0;
+            // whole on the free area (on a small or highly scaled screen it is drawn smaller)
+            let margin = 10.0 * dpi;
+            let fit_h = ((wa.bottom - wa.top) as f32 - 2.0 * margin) / crate::panel::SW_H;
+            let fit_w = ((wa.right - wa.left) as f32 - 2.0 * margin) / crate::panel::SW_W;
+            let scale = (dpi * ZOOM).min(fit_h).min(fit_w).max(0.5);
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.canvas.resize(crate::panel::SW_W, crate::panel::SW_H, scale);
                 let _ = DeleteObject(self.bmp.into());
@@ -138,22 +158,80 @@ impl Win {
                     SelectObject(self.dc, bmp.into());
                     (self.bmp, self.bits) = (bmp, bits);
                 }
+                self.corners = None;
             }
-            let (cw, ch) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
-            let mut r = RECT { left: 0, top: 0, right: cw, bottom: ch };
-            let _ = AdjustWindowRectExForDpi(&mut r, STYLE, false, WS_EX_APPWINDOW, dpi);
-            let (w, h) = (r.right - r.left, r.bottom - r.top);
-            let (x, y) = match suggested {
-                // where Windows suggests, but pulled back above the taskbar if it would reach under
-                Some(s) => (s.left.min(wa.right - w).max(wa.left), s.top.min(wa.bottom - h).max(wa.top)),
-                None => (wa.left + ((wa.right - wa.left - w) / 2).max(0), wa.top + ((wa.bottom - wa.top - h) / 2).max(0)),
-            };
-            let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            let (w, h) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
+            let a = self.anchor;
+            let cx = (a.left + a.right) / 2;
+            let x = (cx - w / 2).clamp(wa.left + margin as i32, (wa.right - w - margin as i32).max(wa.left));
+            let low = (a.top + a.bottom) / 2 > (mr.top + mr.bottom) / 2;
+            let y = if low { wa.bottom - h - margin as i32 } else { wa.top + margin as i32 };
+            self.pos = (x, y.max(wa.top));
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE);
         }
         self.dirty = true;
     }
 
-    /// Copy the drawn canvas into the window.
+    /// The island it grows out of, in the panel's logical px.
+    fn origin(&self) -> (f32, f32, f32, f32) {
+        let s = self.canvas.scale;
+        let a = self.anchor;
+        ((a.left - self.pos.0) as f32 / s, (a.top - self.pos.1) as f32 / s, (a.right - a.left) as f32 / s, (a.bottom - a.top) as f32 / s)
+    }
+
+    /// The panel's outline at `k` (0 the island, 1 open), logical px: (x, y, w, h, radius).
+    pub fn outline(&self, k: f32) -> (f32, f32, f32, f32, f32) {
+        let (ox, oy, ow, oh) = self.origin();
+        let (fw, fh) = (crate::panel::SW_W, crate::panel::SW_H);
+        let l = |a: f32, b: f32| a + (b - a) * k;
+        (l(ox, 0.0), l(oy, 0.0), l(ow, fw), l(oh, fh), l((oh / 2.0).min(RADIUS), RADIUS))
+    }
+
+    /// Cut the drawn canvas to the panel's outline at `k`; while it grows the content comes up
+    /// out of the island's black.
+    pub fn shape(&mut self, k: f32) {
+        let e = 1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3);
+        let (x, y, w, h, r) = self.outline(e);
+        let s = self.canvas.scale;
+        let (pw, ph) = (self.canvas.pm.width(), self.canvas.pm.height());
+        if e >= 0.999 {
+            // open: only the four corners need cutting, with coverage worked out once
+            if self.corners.as_ref().is_none_or(|c| c.0 != (pw, ph)) {
+                let mut m = tiny_skia::Mask::new(pw, ph).expect("mask");
+                if let Some(p) = crate::draw::rrect_path(0.0, 0.0, crate::panel::SW_W, crate::panel::SW_H, RADIUS) {
+                    m.fill_path(&p, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::from_scale(s, s));
+                }
+                self.corners = Some(((pw, ph), m));
+            }
+            let m = &self.corners.as_ref().unwrap().1;
+            let band = ((RADIUS * s).ceil() as usize + 1).min(ph as usize / 2);
+            let (cov, data) = (m.data(), self.canvas.pm.data_mut());
+            let (pw, ph) = (pw as usize, ph as usize);
+            for row in (0..band).chain(ph - band..ph) {
+                for col in (0..band).chain(pw - band..pw) {
+                    let c = cov[row * pw + col] as u32;
+                    if c != 255 {
+                        let i = (row * pw + col) * 4;
+                        for v in &mut data[i..i + 4] {
+                            *v = (*v as u32 * c / 255) as u8;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        let Some(path) = crate::draw::rrect_path(x, y, w.max(1.0), h.max(1.0), r) else { return };
+        // the content fades in over the second half
+        let dark = 1.0 - ((e - 0.35) / 0.65).clamp(0.0, 1.0);
+        if dark > 0.0 {
+            self.canvas.fill(Some(path.clone()), crate::draw::BLACK, dark);
+        }
+        let mut m = tiny_skia::Mask::new(pw, ph).expect("mask");
+        m.fill_path(&path, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::from_scale(s, s));
+        self.canvas.pm.apply_mask(&m);
+    }
+
+    /// Put the drawn canvas on screen (see-through outside the panel's outline).
     pub fn present(&self) {
         let pm = &self.canvas.pm;
         let src = pm.data();
@@ -162,20 +240,23 @@ impl Win {
             d[0] = s[2];
             d[1] = s[1];
             d[2] = s[0];
-            d[3] = 255;
+            d[3] = s[3];
         }
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
         unsafe {
-            let wdc = GetDC(Some(self.hwnd));
-            let _ = BitBlt(wdc, 0, 0, pm.width() as i32, pm.height() as i32, Some(self.dc), 0, 0, SRCCOPY);
-            ReleaseDC(Some(self.hwnd), wdc);
-        }
-    }
-
-    /// WM_PAINT: the last frame again (the window was covered, or restored).
-    pub fn repaint(&self, hdc: HDC) {
-        let pm = &self.canvas.pm;
-        unsafe {
-            let _ = BitBlt(hdc, 0, 0, pm.width() as i32, pm.height() as i32, Some(self.dc), 0, 0, SRCCOPY);
+            let screen = GetDC(None);
+            let _ = UpdateLayeredWindow(
+                self.hwnd,
+                Some(screen),
+                Some(&POINT { x: self.pos.0, y: self.pos.1 }),
+                Some(&SIZE { cx: pm.width() as i32, cy: pm.height() as i32 }),
+                Some(self.dc),
+                Some(&POINT { x: 0, y: 0 }),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+            ReleaseDC(None, screen);
         }
     }
 }
