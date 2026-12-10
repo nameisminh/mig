@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.23.1 · Mới nhất
+## Phiên bản 0.23.2 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Sửa lỗi · Đóng Cài đặt không còn giật**
+  Bấm ra ngoài để đóng Cài đặt: island không còn mở ra rồi tự thu lại ngay (cú bấm đó trước đây bị island coi là bấm ra ngoài island).
+- **Cải thiện · Một chuyển động liền**
+  Bảng Cài đặt thu nhỏ và mờ dần vào island trong khi island mở lại đúng tab bạn đang xem, thay vì chờ bảng Cài đặt biến mất rồi island mới mở.
+- **Sửa lỗi · Bấm vào island khi Cài đặt đang mở**
+  Bấm vào island lúc bảng Cài đặt đang mở chỉ đóng Cài đặt và quay về tab cũ, không nhảy sang tab Chính. Bảng Cài đặt cũng luôn nằm trên island.
+
+---
+
+## Phiên bản 0.23.1
 
 **10 tháng 12, 2026**
 

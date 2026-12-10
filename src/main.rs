@@ -681,6 +681,12 @@ impl App {
     }
 
     fn on_down(&mut self) {
+        // the settings are open over the island: a press on the island folds them back into it
+        // (onto the tab they came from), and does nothing else
+        if !self.in_sw && self.sw.as_ref().is_some_and(|sw| !sw.closing) {
+            self.close_settings();
+            return;
+        }
         // a press can arrive without a move first (touch, pen, a jump of the pointer): take the
         // position from the cursor itself so it hits what is under it
         if !self.in_sw {
@@ -2901,6 +2907,10 @@ impl App {
         if self.taskbar && self.shown {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                // the settings panel stays over the island
+                if let Some(h) = self.sw_hwnd {
+                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
             }
         }
     }

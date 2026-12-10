@@ -66,6 +66,16 @@ impl App {
             sw.closing = true;
             sw.dirty = true;
         }
+        // opened from a tab of the island: the island opens back on it while the settings fold
+        // into it, one motion rather than one after the other
+        if let Some(tab) = self.sw_back.take() {
+            self.open = true;
+            self.tab = tab;
+            self.dirty = true;
+            // the click that folded the settings may still be held: it is not a click beside the
+            // island (which would close it again)
+            self.was_down = true;
+        }
     }
 
     /// The panel has folded into the island: it goes.
@@ -152,7 +162,12 @@ impl App {
     /// The settings window's frame: hover highlights fade, and it redraws when something
     /// changed (live values, like the gallery's CPU, once a second). True while it animates.
     pub(super) fn sw_tick(&mut self) -> bool {
+        // folding away: into the island as it is now (it may be opening meanwhile)
+        let island = self.island_screen();
         let Some(sw) = self.sw.as_mut() else { return false };
+        if sw.closing {
+            sw.anchor = island;
+        }
         // the first step after a rest is one refresh, not the whole rest
         let raw = sw.ticked.elapsed().as_secs_f32();
         let dt = if sw.moving { raw.min(0.05) } else { raw.min(crate::vsync::period()) };

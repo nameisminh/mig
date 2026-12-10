@@ -242,7 +242,14 @@ impl Win {
             d[2] = s[0];
             d[3] = s[3];
         }
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        // folding away it also fades, so it melts into the island under it instead of vanishing
+        let fade = if self.closing { (1.0 - (1.0 - self.open_k).powi(2)).clamp(0.0, 1.0) } else { 1.0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: (255.0 * fade).round() as u8,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
         unsafe {
             let screen = GetDC(None);
             let _ = UpdateLayeredWindow(
