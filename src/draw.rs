@@ -109,6 +109,39 @@ impl Canvas {
         out
     }
 
+    /// Keep what is in `outer` but outside `inner` (logical x0, y0, x1, y1) as it is now: draw,
+    /// then `restore_outside` puts it back, so only what lands inside `inner` stays.
+    pub fn save_outside(&self, inner: (f32, f32, f32, f32), outer: (f32, f32, f32, f32)) -> Outside {
+        let s = self.scale;
+        let (pw, ph) = (self.pm.width() as usize, self.pm.height() as usize);
+        let px = |v: f32, max: usize| ((v * s).round().max(0.0) as usize).min(max);
+        let o = (px(outer.0, pw), px(outer.1, ph), px(outer.2, pw), px(outer.3, ph));
+        let i = (px(inner.0, pw).max(o.0), px(inner.1, ph).max(o.1), px(inner.2, pw).min(o.2), px(inner.3, ph).min(o.3));
+        let mut pixels = Vec::with_capacity((o.2 - o.0) * (o.3 - o.1) * 4);
+        for r in o.1..o.3 {
+            pixels.extend_from_slice(&self.pm.data()[(r * pw + o.0) * 4..(r * pw + o.2) * 4]);
+        }
+        Outside { outer: o, inner: i, pixels }
+    }
+
+    pub fn restore_outside(&mut self, k: Outside) {
+        let pw = self.pm.width() as usize;
+        let (o, i) = (k.outer, k.inner);
+        let span = (o.2 - o.0) * 4;
+        let data = self.pm.data_mut();
+        for (n, r) in (o.1..o.3).enumerate() {
+            let src = &k.pixels[n * span..(n + 1) * span];
+            let dst = &mut data[(r * pw + o.0) * 4..(r * pw + o.2) * 4];
+            if r < i.1 || r >= i.3 || i.0 >= i.2 {
+                dst.copy_from_slice(src);
+            } else {
+                let (a, b) = ((i.0 - o.0) * 4, (i.2 - o.0) * 4);
+                dst[..a].copy_from_slice(&src[..a]);
+                dst[b..].copy_from_slice(&src[b..]);
+            }
+        }
+    }
+
     pub fn clear_rows(&mut self, r0: usize, r1: usize) {
         let row = self.pm.width() as usize * 4;
         let h = self.pm.height() as usize;
@@ -997,4 +1030,11 @@ mod clip_tests {
         assert_eq!(px(20), &[0, 0, 255, 255]); // inside: drawn
         assert_eq!(px(33), &[0, 0, 0, 0]); // below: put back
     }
+}
+
+/// Pixels kept by `Canvas::save_outside` (device px boxes: x0, y0, x1, y1).
+pub struct Outside {
+    outer: (usize, usize, usize, usize),
+    inner: (usize, usize, usize, usize),
+    pixels: Vec<u8>,
 }

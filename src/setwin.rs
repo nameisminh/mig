@@ -23,8 +23,6 @@ use crate::panel::{Hit, Hits};
 const ZOOM: f32 = 1.4;
 /// The open panel's corner radius (logical px).
 pub const RADIUS: f32 = 26.0;
-/// From the island to open, and back (seconds: the time constant of the ease).
-pub const OPEN_TAU: f32 = 0.075;
 
 pub struct Win {
     pub hwnd: HWND,
@@ -38,6 +36,9 @@ pub struct Win {
     pub anchor: RECT,
     /// 0 folded into the island .. 1 open; `closing` heads back to 0 (then the window goes)
     pub open_k: f32,
+    /// how fast `open_k` moves, and where it was last sent (a spring, like the island's shape)
+    pub open_v: f32,
+    pub open_to: f32,
     pub closing: bool,
     /// the rounded corners' coverage of the open panel, worked out once (size, scale)
     corners: Option<((u32, u32), tiny_skia::Mask)>,
@@ -95,6 +96,8 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             pos: (0, 0),
             anchor,
             open_k: 0.0,
+            open_v: 0.0,
+            open_to: 0.0,
             closing: false,
             corners: None,
             hits: Hits(Vec::new()),
@@ -190,7 +193,8 @@ impl Win {
     /// Cut the drawn canvas to the panel's outline at `k`; while it grows the content comes up
     /// out of the island's black.
     pub fn shape(&mut self, k: f32) {
-        let e = 1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3);
+        // the spring is the ease already (its small swing past open is held at the full panel)
+        let e = k.clamp(0.0, 1.0);
         let (x, y, w, h, r) = self.outline(e);
         let s = self.canvas.scale;
         let (pw, ph) = (self.canvas.pm.width(), self.canvas.pm.height());

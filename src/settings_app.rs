@@ -179,15 +179,27 @@ impl App {
         let target = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
         let mut moving = step_fx(&mut sw.fx, target, dt);
         // growing out of the island, or folding back into it
+        // with the island's own motion (SHAPE_K): off at once, settled by ~0.45 s
         let to = if sw.closing { 0.0 } else { 1.0 };
-        if sw.open_k != to {
-            sw.open_k += (to - sw.open_k) * (1.0 - (-dt / setwin::OPEN_TAU).exp());
-            if (to - sw.open_k).abs() < 0.002 {
-                sw.open_k = to;
+        if sw.open_to != to {
+            sw.open_to = to;
+            sw.open_v = SHAPE_KICK * (to - sw.open_k);
+        }
+        if sw.open_k != to || sw.open_v != 0.0 {
+            let mut left = dt;
+            while left > 0.0 {
+                let s = left.min(1.0 / 480.0);
+                sw.open_v += (SHAPE_K * (to - sw.open_k) - SHAPE_C * sw.open_v) * s;
+                sw.open_k += sw.open_v * s;
+                left -= s;
+            }
+            if (to - sw.open_k).abs() < 0.002 && sw.open_v.abs() < 0.02 {
+                (sw.open_k, sw.open_v) = (to, 0.0);
             }
             sw.dirty = true;
             moving = true;
-            if sw.closing && sw.open_k == 0.0 {
+            // folded into the island (the spring would swing a little past it): gone
+            if sw.closing && sw.open_k <= 0.002 {
                 self.drop_settings();
                 return false;
             }

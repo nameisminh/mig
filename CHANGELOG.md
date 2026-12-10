@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.23.3 · Mới nhất
+## Phiên bản 0.24.0 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Cải thiện · Nội dung hiện ra khi island đang mở**
+  Nội dung bảng nằm sẵn ở chỗ của nó và lộ ra dần khi island lớn lên, thay vì chờ island gần đủ to mới hiện. Mở bảng thấy nhanh và liền hơn.
+- **Cải thiện · Đóng là một động tác liền**
+  Khi island thu lại, nội dung bảng đứng yên và bị thu dần; giờ, mắt và nhạc của island thu gọn hiện ra ngay trong lúc đó.
+- **Cải thiện · Cài đặt cùng nhịp với island**
+  Bảng Cài đặt mở và đóng theo cùng đường cong với island: bật đi ngay, êm vào chỗ.
+- **Mới · Ô nảy lần lượt**
+  Mở bảng hoặc đổi tab: các ô công cụ ở tab Chính, các ô và thanh trượt ở tab Điều khiển, hàng app ghim lần lượt trồi lên và hiện dần, ô sau chậm hơn ô trước một chút.
+- **Mới · Hàng app ghim kiểu Dock**
+  Rê chuột trên hàng app ghim: icon gần chuột phóng to, icon bên cạnh to vừa. Bấm mở app: icon nảy lên hai nhịp rồi bảng mới thu lại.
+
+---
+
+## Phiên bản 0.23.3
 
 **10 tháng 12, 2026**
 

@@ -508,7 +508,9 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
     let (tw, th, gap) = ((rw - 8.0) / 2.0, 40.0, 8.0);
     for (i, (code, fb, en, vi)) in TOOLS.iter().enumerate() {
         let (col, row) = (i % 2, i / 2);
-        let (tx, ty) = (rx + col as f32 * (tw + gap), y + row as f32 * (th + gap));
+        let (pa, dy) = super::pop(cx, i);
+        let a = a * pa;
+        let (tx, ty) = (rx + col as f32 * (tw + gap), y + dy + row as f32 * (th + gap));
         let hit = Hit::Tool(i as u8);
         let hv = cx.hv(hit);
         c.rrect(tx, ty, tw, th, 12.0, WHITE, a * mix(0.07, 0.14, hv));
@@ -536,19 +538,42 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
     let step = 50.0;
     let mut px = x + 10.0;
     let mid = by + bh / 2.0;
+    // like a dock: the icons near the pointer grow (most under it, less a step or two away),
+    // fading in and out with the row's hover
+    let row_hv = (0..cx.pins.len()).map(|i| cx.hv(Hit::AppPin(i)).max(cx.hv(Hit::AppPinDel(i)))).fold(0.0, f32::max);
+    let near = cx.mouse.filter(|m| m.1 >= by - 6.0 && m.1 <= by + bh + 6.0).map(|m| m.0);
     for (i, p) in cx.pins.iter().enumerate() {
         let hit = Hit::AppPin(i);
         let hv = cx.hv(hit).max(cx.hv(Hit::AppPinDel(i)));
+        let (pa, dy) = super::pop(cx, TOOLS.len() + i);
+        let a = a * pa;
+        let grow = near.map_or(0.0, |mx| {
+            let d = (1.0 - ((mx - (px + 20.0)).abs() / (step * 2.2)).min(1.0)).max(0.0);
+            d * d * (3.0 - 2.0 * d)
+        }) * row_hv;
+        // opened: a hop up, a smaller one, then still (like a dock's bounce)
+        let hop = cx.hop.filter(|h| h.0 == i).map_or(0.0, |(_, t)| {
+            let t = t / crate::HOP_SECS;
+            if t < 0.55 {
+                -(std::f32::consts::PI * t / 0.55).sin() * 13.0
+            } else if t < 1.0 {
+                -(std::f32::consts::PI * (t - 0.55) / 0.45).sin() * 5.0
+            } else {
+                0.0
+            }
+        });
         if hv > 0.0 {
-            c.rrect(px - 2.0, mid - 22.0, 44.0, 44.0, 12.0, WHITE, a * 0.12 * hv);
+            c.rrect(px - 2.0, mid - 22.0 + dy, 44.0, 44.0, 12.0, WHITE, a * 0.12 * hv);
         }
-        let s = 32.0 + 2.0 * hv;
+        // it grows up from its foot
+        let s = 32.0 * (1.0 + 0.3 * grow);
+        let foot = mid + 16.0 + dy + hop;
         match &p.icon {
-            Some(icon) => c.image_wh(&icon.2, icon.0, icon.1, px + 20.0 - s / 2.0, mid - s / 2.0, s, s, 0.0, a),
+            Some(icon) => c.image_wh(&icon.2, icon.0, icon.1, px + 20.0 - s / 2.0, foot - s, s, s, 0.0, a),
             None => {
-                c.rrect(px + 4.0, mid - 16.0, 32.0, 32.0, 9.0, acc, a * 0.3);
+                c.rrect(px + 20.0 - s / 2.0, foot - s, s, s, 9.0 * s / 32.0, acc, a * 0.3);
                 let first: String = p.name.chars().take(1).collect();
-                c.text(&first, px + 20.0, mid, 14.0, 0.5, 0.5, WHITE, a * 0.9);
+                c.text(&first, px + 20.0, foot - s / 2.0, 14.0 * s / 32.0, 0.5, 0.5, WHITE, a * 0.9);
             }
         }
         hits.add(px - 4.0, by, 48.0, bh, hit);

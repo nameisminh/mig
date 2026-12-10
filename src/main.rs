@@ -121,6 +121,8 @@ const HOLD_PASTE: f32 = 0.65;
 const TB_SEAM: f32 = 2.0;
 /// seconds a tab change takes (highlight slide + page ease-in)
 const TAB_ANIM: f32 = 0.26;
+/// A pinned app's hop when it is opened (seconds), before the panel folds.
+pub const HOP_SECS: f32 = 0.6;
 /// seconds a setting found by the search glows after the jump to it
 const SET_FLASH: f32 = 1.4;
 const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
@@ -339,6 +341,11 @@ struct App {
     h: Spring,
     view: View,
     content_a: f32,
+    // where the shape is heading (logical rect) and as what: the content is laid out there at
+    // once and shows as the shape grows over it, like a notch revealing its page
+    lay_to: (f32, f32, f32, f32),
+    lay_view: View,
+    lay_was: (f32, f32, f32, f32), // where the content on show was laid out (it stays there while it fades)
     /// frame steps locked to the display's refreshes (`vsync::Clock`)
     clock: vsync::Clock,
     /// how the frame loop waited before the coming frame (set by the loop)
@@ -561,6 +568,8 @@ struct App {
     tab_shown: u8,
     tab_from: u8,
     tab_at: Instant,
+    pop_at: Instant, // when the open panel's page came into view (its tiles rise in from then)
+    hop: Option<(usize, Instant)>, // a pinned app just opened: it hops, then the panel folds
     mic_since: Option<Instant>,
     shot_at: Option<Instant>,
     dark: bool,
@@ -631,6 +640,8 @@ macro_rules! panel_ctx {
                 clips: &$s.clips,
                 mirror: (tab == panel::T_MIRROR && $s.open).then(camera::view),
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
+                mouse: $s.mouse,
+                hop: $s.hop.map(|(i, at)| (i, $s.clock.at.saturating_duration_since(at).as_secs_f32())),
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
                 shelf_view: ($s.shelf_filter, $s.shelf_shown),
@@ -650,6 +661,7 @@ macro_rules! panel_ctx {
                 }),
                 hold: $s.clip_hold(),
                 tab_anim: ($s.tab_from, $s.tab_progress()),
+                pop_t: $s.clock.at.saturating_duration_since($s.pop_at.max($s.tab_at)).as_secs_f32(),
                 place: ($s.align_index(), $s.drag_lock),
                 settings_page: $s.settings_page,
                 hover_mode: $s.hover_mode,
@@ -685,6 +697,16 @@ thread_local! {
 }
 
 impl App {
+    /// The island's rect once it is `w` × `h` and lifted `lift` (logical).
+    fn shape_for(&self, w: f32, h: f32, lift: f32) -> (f32, f32, f32, f32) {
+        if self.taskbar {
+            ((WIN_W - w) / 2.0, self.pill_bottom() - lift - h, w, h)
+        } else {
+            let gap = if theme::skin() == theme::SKIN_FLOAT { SKIN_GAP } else { 0.0 };
+            ((WIN_W - w) / 2.0, TOP + gap, w, h)
+        }
+    }
+
     /// Current island rect (logical): x, y, w, h.
     fn shape(&self) -> (f32, f32, f32, f32) {
         let (w, h) = (self.w.pos.max(20.0), self.h.pos.max(20.0));
@@ -1700,8 +1722,10 @@ impl App {
             }
             Hit::AppPin(i) => {
                 if let Some(p) = pins::list().get(i) {
-                    self.open = false;
+                    // it hops while it starts, like on a dock; the panel folds after (see tick)
                     controls::open_url(&p.path);
+                    self.hop = Some((i, self.clock.at));
+                    self.dirty = true;
                 }
             }
             Hit::AppPinDel(i) => pins::remove(i),
@@ -3852,10 +3876,17 @@ impl App {
             self.content_a = (self.content_a - adt * 12.0).max(0.0);
             if self.content_a == 0.0 {
                 self.view = target_view;
+                if target_view == View::Square {
+                    self.pop_at = self.clock.at;
+                }
             }
-        } else if (self.w.pos - target.0).abs() < 28.0 && (self.h.pos - target.1).abs() < 28.0 {
-            self.content_a = (self.content_a + adt * 7.0).min(1.0);
+        } else {
+            // laid out where the shape is going, it can show while the shape still grows
+            // (a notch fades its page in over ~0.3 s, starting early in the motion)
+            self.content_a = (self.content_a + adt * 4.0).min(1.0);
         }
+        self.lay_view = target_view;
+        self.lay_to = if self.switch.is_some() { self.shape() } else { self.shape_for(target.0, target.1, lift_to) };
         let fading = self.view != target_view || self.content_a < 1.0;
         // a tab change: the highlight slides over and the new page eases in
         if self.tab != self.tab_shown {
@@ -3866,7 +3897,16 @@ impl App {
                 *p = self.tab;
             }
         }
-        let tab_moving = self.tab_progress() < 1.0;
+        // a pinned app hopped: the panel folds once it has landed
+        if let Some((_, at)) = self.hop {
+            if self.clock.at.saturating_duration_since(at).as_secs_f32() >= HOP_SECS || !self.open {
+                self.hop = None;
+                self.open = false;
+            }
+            self.dirty = true;
+        }
+        let since = self.clock.at.saturating_duration_since(self.pop_at.max(self.tab_at)).as_secs_f32();
+        let tab_moving = self.tab_progress() < 1.0 || (self.view == View::Square && since < panel::POP_SECS);
         if tab_moving {
             self.dirty = true;
         }
@@ -4218,6 +4258,23 @@ impl App {
                 c.rrect(bx, by, bw * frac, 1.5, 0.75, WHITE, 0.40 * a);
             }
         }
+        // the content sits where the shape is going and shows only inside the shape as it is now
+        let shape_now = (x, y, w, h);
+        if view == self.lay_view && self.lay_to.2 > 0.0 {
+            self.lay_was = self.lay_to;
+        }
+        // going: it stays where it was and the shape folds over it as it fades
+        let (x, y, w, h) = if view == self.lay_view && self.lay_to.2 > 0.0 {
+            self.lay_to
+        } else if self.lay_was.2 > 0.0 {
+            self.lay_was
+        } else {
+            shape_now
+        };
+        let cut = ((x, y, w, h) != shape_now).then(|| {
+            let outer = (x.min(shape_now.0), y.min(shape_now.1), (x + w).max(shape_now.0 + shape_now.2), (y + h).max(shape_now.1 + shape_now.3));
+            self.canvas.save_outside((shape_now.0, shape_now.1, shape_now.0 + shape_now.2, shape_now.1 + shape_now.3), outer)
+        });
         if a > 0.01 {
             match view {
                 View::Pill => {
@@ -4304,6 +4361,10 @@ impl App {
                 }
             }
         }
+        if let Some(cut) = cut {
+            self.canvas.restore_outside(cut);
+        }
+        let (x, y, w, h) = shape_now;
         if self.taskbar && self.tb_light && self.tb_color.is_some() && k == 0.0 {
             // light taskbar: the white text and icons turn dark
             self.canvas.invert_grays(x - 4.0, y - 4.0, w + 8.0, h + 8.0);
@@ -5789,6 +5850,9 @@ fn main() -> windows::core::Result<()> {
             h: Spring::new(PILL_H),
             view: View::Pill,
             content_a: 1.0,
+            lay_to: (0.0, 0.0, 0.0, 0.0),
+            lay_view: View::Pill,
+            lay_was: (0.0, 0.0, 0.0, 0.0),
             clock: vsync::Clock::new(),
             waited: vsync::Wait::Idle,
             start: Instant::now(),
@@ -6001,6 +6065,8 @@ fn main() -> windows::core::Result<()> {
             tab_shown: 0,
             tab_from: 0,
             tab_at: Instant::now(),
+            pop_at: Instant::now(),
+            hop: None,
             mic_since: None,
             shot_at: None,
             dark: controls::dark_mode(),

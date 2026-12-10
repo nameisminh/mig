@@ -507,6 +507,10 @@ pub struct Ctx<'a> {
     pub mirror: Option<crate::camera::View>,
     /// wide Home: the pinned apps (only while it shows)
     pub pins: Vec<crate::pins::Pin>,
+    /// the pointer (logical, the panel's own coordinates): the pinned apps grow toward it
+    pub mouse: Option<(f32, f32)>,
+    /// a pinned app just opened: (which, seconds since) — it hops while it starts
+    pub hop: Option<(usize, f32)>,
     /// the clipboard search: what is typed, typing in it, the first entry shown
     pub clip_find: (&'a str, bool, f32),
     /// the panel tells how far the clipboard list can scroll
@@ -525,6 +529,9 @@ pub struct Ctx<'a> {
     pub hold: Option<(usize, f32)>,
     /// the last tab change: (tab it came from, 0..1 through it)
     pub tab_anim: (u8, f32),
+    /// seconds since this page came into view (the panel opened or the tab changed): its tiles
+    /// rise in one after another (`pop`)
+    pub pop_t: f32,
     /// the preset position the island sits at (left, center, right), and the drag lock
     pub place: (Option<usize>, bool),
     /// settings: 0 = general, 1 = look (theme, skin, eyes)
@@ -922,6 +929,8 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     let (sw, sg) = (54.0, 8.0);
     let mut lx = x;
     for id in &sliders {
+        let (pa, dy) = pop(cx, sliders.iter().position(|s| s == id).unwrap_or(0));
+        let (y, a) = (y + dy, a * pa);
         if *id == 0 {
             let v = if muted { 0.0 } else { cx.volume };
             let label = if muted { tr("Mute", "Tắt").to_string() } else { pct(cx.volume) };
@@ -942,7 +951,9 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     let th = ((body - tg * (rows as f32 - 1.0)) / rows as f32).min(54.0);
     let tw = (tw_all - tg * (cols as f32 - 1.0)) / cols as f32;
     for (i, t) in rest.iter().enumerate() {
-        let (bx, by) = (tx0 + (i % cols) as f32 * (tw + tg), y + (i / cols) as f32 * (th + tg));
+        let (pa, dy) = pop(cx, sliders.len() + i);
+        let a = a * pa;
+        let (bx, by) = (tx0 + (i % cols) as f32 * (tw + tg), y + dy + (i / cols) as f32 * (th + tg));
         let hov = cx.hv(t.hit);
         let tint = t.col;
         // lit: tinted glass and a filled circle; off: plain glass
@@ -1351,6 +1362,23 @@ pub fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let t = t.clamp(0.0, 1.0);
     std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
 }
+
+/// The `i`th tile of a page coming into view: (alpha factor, how far below its place, px).
+/// Each starts 30 ms after the one before, rises 8 px with a soft overshoot and fades in, like
+/// a notch's control tiles (cubic-bezier(0.2, 1.2, 0.3, 1)).
+pub fn pop(cx: &Ctx, i: usize) -> (f32, f32) {
+    let p = ((cx.pop_t - 0.03 * i as f32) / 0.4).clamp(0.0, 1.0);
+    if p >= 1.0 {
+        return (1.0, 0.0);
+    }
+    // ease out with a little swing past (back-out, c = 1.2)
+    let q = p - 1.0;
+    let e = 1.0 + 2.2 * q * q * q + 1.2 * q * q;
+    ((p / 0.5).min(1.0), (1.0 - e) * 8.0)
+}
+
+/// How long the last tile of a page takes to land (`pop` with up to 16 tiles).
+pub const POP_SECS: f32 = 0.03 * 16.0 + 0.4;
 
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
