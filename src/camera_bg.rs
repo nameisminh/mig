@@ -123,10 +123,9 @@ impl Bg {
             self.ai = crate::segment::Segmenter::new().map_err(|e| crate::events::log(&format!("mirror: AI model: {e}"))).ok();
         }
         match self.ai.as_ref()?.person(w, h, px) {
-            Ok(mut m) => {
-                soften(w, h, &mut m);
-                Some(m)
-            }
+            // the model sees the frame at 256 x 256: its edge is right but coarse. Fitted to the
+            // full-size frame's own edges (hair, shoulders), then made a little crisper
+            Ok(m) => Some(refine(w, h, px, &m)),
             Err(e) => {
                 crate::events::log(&format!("mirror: AI model: {e}"));
                 self.ai = None;
@@ -392,6 +391,74 @@ fn cut_out(w: u32, h: u32, px: &[u8], face: Face, colors: &mut Colors, motion: O
 }
 
 /// Two passes of a 3x3 average: no speckles, soft edges.
+/// A coarse person mask fitted to the frame's own edges: a guided filter (He, Sun & Tang),
+/// with the frame in gray as the guide. Near an edge in the picture the mask takes that edge's
+/// shape (a strand of hair, the line of a shoulder); in flat areas it stays as it was. Then the
+/// soft band is narrowed so the cut-out reads crisp, not hazy.
+fn refine(w: u32, h: u32, px: &[u8], mask: &[u8]) -> Vec<u8> {
+    let (wu, hu) = (w as usize, h as usize);
+    let n = wu * hu;
+    let guide: Vec<f32> = px.chunks_exact(4).map(|p| (p[0] as f32 * 0.299 + p[1] as f32 * 0.587 + p[2] as f32 * 0.114) / 255.0).collect();
+    let p: Vec<f32> = mask.iter().map(|v| *v as f32 / 255.0).collect();
+    // window radius ~1% of the width (4 px at 480), and how much an edge must stand out
+    let r = (wu / 120).max(2);
+    let eps = 0.004;
+    let ip: Vec<f32> = guide.iter().zip(&p).map(|(a, b)| a * b).collect();
+    let ii: Vec<f32> = guide.iter().map(|a| a * a).collect();
+    let (mi, mp, mip, mii) = (box_mean(wu, hu, &guide, r), box_mean(wu, hu, &p, r), box_mean(wu, hu, &ip, r), box_mean(wu, hu, &ii, r));
+    let mut a = vec![0f32; n];
+    let mut b = vec![0f32; n];
+    for k in 0..n {
+        let var = mii[k] - mi[k] * mi[k];
+        let cov = mip[k] - mi[k] * mp[k];
+        a[k] = cov / (var + eps);
+        b[k] = mp[k] - a[k] * mi[k];
+    }
+    let (ma, mb) = (box_mean(wu, hu, &a, r), box_mean(wu, hu, &b, r));
+    (0..n)
+        .map(|k| {
+            let v = ma[k] * guide[k] + mb[k];
+            // crisper: 0.25 .. 0.75 spread to 0 .. 1, smoothly
+            let t = ((v - 0.25) / 0.5).clamp(0.0, 1.0);
+            (smooth(t) * 255.0).round() as u8
+        })
+        .collect()
+}
+
+/// The mean of each (2r+1)² window, clipped at the edges: two sliding sums, across then down.
+fn box_mean(w: usize, h: usize, src: &[f32], r: usize) -> Vec<f32> {
+    let mut tmp = vec![0f32; w * h];
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        let mut sum: f32 = row[..(r + 1).min(w)].iter().sum();
+        for x in 0..w {
+            let (lo, hi) = (x.saturating_sub(r), (x + r).min(w - 1));
+            tmp[y * w + x] = sum / (hi - lo + 1) as f32;
+            if x + r + 1 < w {
+                sum += row[x + r + 1];
+            }
+            if x >= r {
+                sum -= row[x - r];
+            }
+        }
+    }
+    let mut out = vec![0f32; w * h];
+    for x in 0..w {
+        let mut sum: f32 = (0..(r + 1).min(h)).map(|y| tmp[y * w + x]).sum();
+        for y in 0..h {
+            let (lo, hi) = (y.saturating_sub(r), (y + r).min(h - 1));
+            out[y * w + x] = sum / (hi - lo + 1) as f32;
+            if y + r + 1 < h {
+                sum += tmp[(y + r + 1) * w + x];
+            }
+            if y >= r {
+                sum -= tmp[(y - r) * w + x];
+            }
+        }
+    }
+    out
+}
+
 fn soften(w: u32, h: u32, m: &mut [u8]) {
     let (w, h) = (w as usize, h as usize);
     let mut tmp = vec![0u8; m.len()];
@@ -629,6 +696,36 @@ mod tests {
     }
 
     #[test]
+    fn refine_snaps_a_coarse_edge_to_the_picture() {
+        // the picture: dark person left of x = 40, light room right of it; the model's mask
+        // edge is coarse, a ramp from x = 30 to x = 50
+        let (w, h) = (80u32, 20u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let mut mask = vec![0u8; (w * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let o = ((y * w + x) * 4) as usize;
+                let v = if x < 40 { 30 } else { 220 };
+                px[o..o + 4].copy_from_slice(&[v, v, v, 255]);
+                mask[(y * w + x) as usize] = ((50.0 - x as f32) / 20.0 * 255.0).clamp(0.0, 255.0) as u8;
+            }
+        }
+        let m = refine(w, h, &px, &mask);
+        let at = |x: u32| m[(10 * w + x) as usize];
+        assert!(at(37) > 220, "just inside the real edge: {}", at(37));
+        assert!(at(43) < 35, "just outside it: {}", at(43));
+        assert!(at(5) > 250 && at(75) < 5, "far from it: as it was");
+    }
+
+    #[test]
+    fn box_mean_averages_windows() {
+        let v: Vec<f32> = (0..25).map(|i| i as f32).collect();
+        let m = box_mean(5, 5, &v, 1);
+        assert!((m[12] - 12.0).abs() < 1e-4, "middle: {}", m[12]);
+        assert!((m[0] - 3.0).abs() < 1e-4, "corner: mean of 0, 1, 5, 6 = {}", m[0]);
+    }
+
+    #[test]
     fn frost_keeps_a_flat_color_milky_and_softens_an_edge() {
         let (w, h) = (64, 48);
         let mut px = vec![0u8; (w * h * 4) as usize];
@@ -668,6 +765,8 @@ mod timing {
         super::Motion::update(&mut motion, w, h, &px);
         time("motion", &mut || super::Motion::update(&mut motion, w, h, &px));
         time("cut_out", &mut || drop(super::cut_out(w, h, &px, (200.0, 80.0, 80.0, 95.0), &mut colors, motion.as_ref())));
+        let mask: Vec<u8> = (0..w * h).map(|i| (i % 256) as u8).collect();
+        time("refine", &mut || drop(super::refine(w, h, &px, &mask)));
         time("frost 0", &mut || drop(super::frosted(w, h, &px, 0.0)));
         time("frost 1", &mut || drop(super::frosted(w, h, &px, 1.0)));
     }

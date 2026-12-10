@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.20.0 · Mới nhất
+## Phiên bản 0.20.1 · Mới nhất
+
+**10 tháng 12, 2026**
+
+Viền người trong Gương sắc nét hơn.
+
+- **Cải thiện · Viền AI chi tiết hơn**
+  Mô hình AI nhìn khung hình ở cỡ nhỏ nên viền trước đây hơi nhoè. Giờ mig dùng chính khung hình đủ cỡ để nắn viền theo đúng mép thật của tóc, vai và tay, rồi thu gọn dải chuyển tiếp, nên người hiện rõ, nền mờ sát tới mép thay vì một quầng mờ quanh người.
+
+---
+
+## Phiên bản 0.20.0
 
 **10 tháng 12, 2026**
 
