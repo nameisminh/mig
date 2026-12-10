@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.24.2 · Mới nhất
+## Phiên bản 0.24.3 · Mới nhất
+
+**10 tháng 12, 2026**
+
+- **Mới · Bấm xuyên qua Cài đặt**
+  Đưa chuột ra khỏi bảng Cài đặt: bảng mờ đi, còn thấy app phía sau, và bạn bấm, gõ trong app đó bình thường. Bảng vẫn nằm trên cùng, chỉnh đến đâu thấy đến đó. Đưa chuột vào lại là bảng rõ lên.
+- **Cải thiện · Bảng không tự đóng nữa**
+  Bấm sang app khác không còn làm bảng Cài đặt thu lại. Muốn đóng: bấm vào island, hoặc bấm vào bảng rồi nhấn Esc.
+
+---
+
+## Phiên bản 0.24.2
 
 **10 tháng 12, 2026**
 

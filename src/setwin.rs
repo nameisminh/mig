@@ -61,7 +61,14 @@ pub struct Win {
     pub drawn_at: std::time::Instant,
     /// the last frame (for the highlights' fading)
     pub ticked: std::time::Instant,
+    /// the cursor has been over the panel since it opened (before that it never dims)
+    pub entered: bool,
+    /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
+    pub dim: f32,
 }
+
+/// How see-through the panel gets while the cursor is off it (its opacity then).
+pub const DIM_ALPHA: f32 = 0.35;
 
 /// Open the panel over the island at `anchor` (screen px), folded into it: `show` it, then let
 /// `open_k` run up to 1.
@@ -111,6 +118,8 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             dirty: true,
             tracking: false,
             drawn_at: std::time::Instant::now(),
+            entered: false,
+            dim: 0.0,
             ticked: std::time::Instant::now(),
         };
         win.place();
@@ -248,6 +257,8 @@ impl Win {
         }
         // folding away it also fades, so it melts into the island under it instead of vanishing
         let fade = if self.closing { (1.0 - (1.0 - self.open_k).powi(2)).clamp(0.0, 1.0) } else { 1.0 };
+        // the cursor is off it: see-through, the apps behind it in front of the eye
+        let fade = fade * (1.0 - (1.0 - DIM_ALPHA) * self.dim);
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,

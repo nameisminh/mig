@@ -212,6 +212,17 @@ impl App {
                 return false;
             }
         }
+        // the cursor off the panel (after it has been on it): it dims so the apps behind show
+        // through, and clears as the cursor comes back
+        let dim_to = if sw.entered && sw.mouse.is_none() && !sw.closing { 1.0 } else { 0.0 };
+        if sw.dim != dim_to {
+            sw.dim = if sys::reduce_motion() { dim_to } else { sw.dim + (dim_to - sw.dim) * (1.0 - (-dt / 0.09).exp()) };
+            if (sw.dim - dim_to).abs() < 0.01 {
+                sw.dim = dim_to;
+            }
+            sw.dirty = true;
+            moving = true;
+        }
         if sw.glide {
             sw.glide = crate::vsync::glide(&mut sw.shown, sw.scroll, dt, 0.06);
             sw.dirty = true;
@@ -276,6 +287,7 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             with_app(|a| {
                 let m = at(a);
                 if let Some(sw) = a.sw.as_mut() {
+                    sw.entered = true;
                     if !sw.tracking {
                         let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         unsafe { TrackMouseEvent(&mut tme).ok() };
@@ -380,16 +392,8 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             });
             return LRESULT(0);
         }
-        // a click anywhere else: it folds back into the island (not for mig's own windows,
-        // like a file dialog it opened)
-        WM_ACTIVATE if wp.0 & 0xFFFF == 0 => {
-            let other = HWND(lp.0 as *mut _);
-            let mut pid = 0u32;
-            unsafe { GetWindowThreadProcessId(other, Some(&mut pid)) };
-            if pid != std::process::id() {
-                with_app(|a| a.close_settings());
-            }
-        }
+        // a click on another app no longer folds it: it stays on top, dimmed, while the app
+        // behind is used (Esc or a click on the island folds it)
         WM_CLOSE => {
             with_app(|a| a.close_settings());
             return LRESULT(0);
