@@ -40,8 +40,8 @@
 - **Pin thiết bị Bluetooth:** tab Chính hiện pin của tai nghe, chuột, bàn phím Bluetooth đang kết nối (máy yếu nhất đứng đầu). Dưới 20 % thì island nhắc một lần.
 - **Chọn màn hình:** dùng nhiều màn hình thì chọn island nằm trên màn hình nào trong menu khay → Màn hình. Độ sáng và tự ẩn toàn màn hình theo đúng màn hình đó.
 - **Tự ẩn khi chơi game:** island ẩn hẳn khi bạn đang chơi game, kể cả game chạy dạng cửa sổ (nhận theo danh sách game của Windows Game Bar và thư viện Steam). Alt+Tab ra ngoài là island hiện lại.
-- **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn.
-- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Đặt island trong taskbar, Hiện trong ảnh chụp và quay màn hình, Mắt (kiểu và màu), Khởi động cùng Windows, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
+- **Khi có app toàn màn hình khác** (xem phim, trình chiếu): island tự ẩn. Muốn island vẫn hiện trên một game hay app toàn màn hình nào đó: chuột phải icon khay → "Hiện trên app toàn màn hình" → tick app đó.
+- **Icon khay hệ thống:** bấm trái để ẩn/hiện. Bấm phải để mở menu: Ẩn island, Hiện thông báo, Đặt island trong taskbar, Hiện trong ảnh chụp và quay màn hình, Mắt (kiểu và màu), Khởi động cùng Windows, Hiện trên app toàn màn hình, Màn hình (khi có nhiều màn hình), Ngôn ngữ, Thoát.
 - **Tự mở lại khi bị lỗi:** island tắt đột ngột thì mig mở lại ngay và ghi lý do vào `%APPDATA%\mig\crash.log`. Vì vậy Task Manager hiện hai mục mig.exe (một cái nhỏ chỉ để trông chừng); muốn chỉ một tiến trình thì tắt "Tự mở lại khi bị lỗi" trong Cài đặt → Chung.
 - Nhẹ: khoảng 40 MB RAM. Animation lò xo chạy theo tần số quét màn hình; khi chạy pin hoặc bật Battery saver thì giảm còn khoảng 60 khung hình mỗi giây. Không cài keyboard hook nên không đụng tới anti-cheat (Vanguard…).
 

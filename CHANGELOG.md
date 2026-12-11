@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.11 · Mới nhất
+## Phiên bản 0.25.12 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Mới · Chọn app toàn màn hình vẫn hiện island**
+  Game và app toàn màn hình vẫn tự ẩn island như trước, nhưng giờ bạn chọn được app nào thì island vẫn hiện. Chuột phải icon mig ở khay → "Hiện trên app toàn màn hình" → tick app đó. Danh sách gồm các app toàn màn hình bạn mở gần đây.
+
+- **Sửa lỗi · Island mất khi thoát game bằng phím Win**
+  Đang chơi game mà bấm phím Win để ra ngoài thì island hiện lên, nhưng đóng menu Start là island lại mất dù game đã thu nhỏ. Giờ island chỉ ẩn khi cửa sổ game thật sự đang hiện trên màn hình.
+
+---
+
+## Phiên bản 0.25.11
 
 **11 tháng 12, 2026**
 

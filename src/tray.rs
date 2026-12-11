@@ -26,6 +26,8 @@ pub const CMD_SEND: usize = 11;
 pub const CMD_MON: usize = 100;
 pub const CMD_EYE_STYLE: usize = 200; // + style index
 pub const CMD_EYE_COLOR: usize = 220; // + color index
+/// "Show over full-screen apps" submenu: CMD_FS_APP + index into MenuState::fs_apps.
+pub const CMD_FS_APP: usize = 300;
 
 pub struct MenuState {
     pub hidden: bool,
@@ -38,6 +40,8 @@ pub struct MenuState {
     pub monitors: Vec<(String, bool)>,
     pub eye_style: usize,
     pub eye_color: usize,
+    /// (name, the island stays up over it) per full-screen app seen lately
+    pub fs_apps: Vec<(String, bool)>,
 }
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -84,6 +88,16 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         item(m, MF_STRING | check(s.taskbar), CMD_TASKBAR, tr("Put island in the taskbar", "Đặt island trong taskbar"));
         item(m, MF_STRING | check(s.capture), CMD_CAPTURE, tr("Show in screenshots and recordings", "Hiện trong ảnh chụp và quay màn hình"));
         item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
+        // full-screen apps (games, videos) hide the island: the ones ticked here keep it up
+        if let Ok(fs) = CreatePopupMenu() {
+            if s.fs_apps.is_empty() {
+                item(fs, MF_STRING | MF_GRAYED, 0, tr("Open a full-screen app first", "Mở một app toàn màn hình trước"));
+            }
+            for (i, (name, on)) in s.fs_apps.iter().enumerate() {
+                item(fs, MF_STRING | check(*on), CMD_FS_APP + i, name);
+            }
+            let _ = AppendMenuW(m, MF_POPUP, fs.0 as usize, &HSTRING::from(tr("Show over full-screen apps", "Hiện trên app toàn màn hình")));
+        }
         if s.monitors.len() > 1 {
             if let Ok(mons) = CreatePopupMenu() {
                 for (i, (label, on)) in s.monitors.iter().enumerate() {

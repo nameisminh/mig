@@ -1,6 +1,6 @@
 [package]
 name = "rust-dynamic-island"
-version = "0.25.11"
+version = "0.25.12"
 edition = "2024"
 
 [workspace]

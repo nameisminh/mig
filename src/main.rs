@@ -372,6 +372,8 @@ struct App {
     user_hidden: bool,
     fs_hidden: bool,
     fs_game: bool, // a game is in front (full screen, or a known game in a window)
+    fs_show: Vec<String>, // full-screen apps (lowercased exe paths) the island stays up over
+    fs_seen: Vec<String>, // full-screen apps the island hid for lately, newest first (for the tray)
     games: Vec<String>, // exe paths Windows lists as games, refreshed every minute
     games_at: Instant,
     click_through: bool,
@@ -3131,9 +3133,24 @@ impl App {
         }
         self.fs_hidden = unsafe { foreground_is_fullscreen(self.hwnd) };
         let exe = foreground_exe().unwrap_or_default();
-        // full screen and not a browser / video player, or a known game even in a window
-        self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || (!exe.is_empty() && is_known_game(&exe, &self.games));
+        // full screen and not a browser / video player, or a known game even in a window; a game
+        // left with the Win key stays the foreground window though minimised: the desktop shows then
+        let game_up = !exe.is_empty() && is_known_game(&exe, &self.games) && unsafe { foreground_on_screen() };
+        self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || game_up;
         self.fs_hidden |= self.fs_game;
+        if self.fs_hidden && !exe.is_empty() {
+            // remembered for the tray's "Show over full-screen apps"
+            if self.fs_seen.first() != Some(&exe) {
+                self.fs_seen.retain(|e| *e != exe);
+                self.fs_seen.insert(0, exe.clone());
+                self.fs_seen.truncate(FS_SEEN_MAX);
+                reg::set_string("FsSeenApps", &self.fs_seen.join("\n"));
+            }
+            // an app the user chose to keep the island over
+            if self.fs_show.contains(&exe) {
+                (self.fs_hidden, self.fs_game) = (false, false);
+            }
+        }
         // debug: ISLAND_NO_FS=1 stays up over full-screen apps (for screenshots)
         if std::env::var_os("ISLAND_NO_FS").is_some() {
             (self.fs_hidden, self.fs_game) = (false, false);
@@ -4849,8 +4866,21 @@ impl App {
             monitors: monitors::menu_items(&mons),
             eye_style: eyes::style(),
             eye_color: eyes::color(),
+            fs_apps: fs_menu_apps(&self.fs_show, &self.fs_seen).iter().map(|e| (exe_label(e), self.fs_show.contains(e))).collect(),
         };
+        let fs_apps = fs_menu_apps(&self.fs_show, &self.fs_seen);
         match tray::menu(self.hwnd, &st) {
+            cmd if (tray::CMD_FS_APP..tray::CMD_FS_APP + fs_apps.len()).contains(&cmd) => {
+                let exe = &fs_apps[cmd - tray::CMD_FS_APP];
+                if self.fs_show.contains(exe) {
+                    self.fs_show.retain(|e| e != exe);
+                } else {
+                    self.fs_show.push(exe.clone());
+                }
+                reg::set_string("FsShowApps", &self.fs_show.join("\n"));
+                // seen again at the next check: hidden or shown at once
+                self.fs_checked = Instant::now() - Duration::from_secs(1);
+            }
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
             // always a way in, even when no click on the island opens it any more
             tray::CMD_SETTINGS => {
@@ -5493,9 +5523,46 @@ fn is_video_app(path: &str) -> bool {
     )
 }
 
+/// How many full-screen apps the tray's "Show over full-screen apps" offers.
+const FS_SEEN_MAX: usize = 10;
+
+/// A list saved in the registry as one string, a line each.
+fn reg_lines(name: &str) -> Vec<String> {
+    reg::get_string(name).map(|s| s.lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
+}
+
+/// The full-screen apps the tray lists: the chosen ones, then the others seen lately.
+fn fs_menu_apps(show: &[String], seen: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = show.to_vec();
+    all.extend(seen.iter().filter(|e| !show.contains(e)).cloned());
+    all
+}
+
+/// "C:\games\foo\Foo.exe" → "foo": how an app is named in the tray.
+fn exe_label(path: &str) -> String {
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    file.strip_suffix(".exe").unwrap_or(file).to_string()
+}
+
 /// A game even when it runs in a window: Windows lists it as a game, or it lives in a Steam library.
 fn is_known_game(path: &str, games: &[String]) -> bool {
     games.iter().any(|g| g == path) || path.contains(r"\steamapps\common\")
+}
+
+/// Can the foreground window be seen: shown, not minimised, not cloaked (a window on another
+/// virtual desktop, or a suspended UWP app)?
+unsafe fn foreground_on_screen() -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let ok = DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, size_of::<u32>() as u32).is_ok();
+        !(ok && cloaked != 0)
+    }
 }
 
 /// Is the foreground window a full-screen app on the primary monitor (not the desktop)?
@@ -6010,6 +6077,8 @@ fn main() -> windows::core::Result<()> {
             user_hidden: false,
             fs_hidden: false,
             fs_game: false,
+            fs_show: reg_lines("FsShowApps"),
+            fs_seen: reg_lines("FsSeenApps"),
             games: Vec::new(),
             games_at: Instant::now() - Duration::from_secs(3600),
             click_through: false,
@@ -6394,6 +6463,16 @@ fn main() -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_screen_apps_menu() {
+        assert_eq!(exe_label(r"c:\games\valorant\valorant.exe"), "valorant");
+        assert_eq!(exe_label("vlc"), "vlc");
+        let show = vec![r"c:\b.exe".to_string()];
+        let seen = vec![r"c:\a.exe".to_string(), r"c:\b.exe".to_string(), r"c:\c.exe".to_string()];
+        // the chosen first, each app once
+        assert_eq!(fs_menu_apps(&show, &seen), vec![r"c:\b.exe", r"c:\a.exe", r"c:\c.exe"]);
+    }
 
     /// The shape follows a notch's cubic-bezier(0.3, 1.25, 0.4, 1) over 0.5 s.
     #[test]
