@@ -106,7 +106,23 @@ fn watch_downloads(dir: &Path, growing: &mut HashMap<PathBuf, Growing>) {
 fn shown_name(p: &Path) -> String {
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let base = temp_end(&name).map_or(name.as_str(), |e| &name[..name.len() - e.len()]).to_string();
-    if base.starts_with("Unconfirmed ") || base.is_empty() { tr("Downloading…", "Đang tải…").to_string() } else { base }
+    if unnamed(&base) { tr("Downloading…", "Đang tải…").to_string() } else { base }
+}
+
+/// Chrome / Edge's placeholder for a download not named yet: "Unconfirmed 1234", worded in the
+/// browser's language ("Chưa xác nhận 638640", "Nicht bestätigt 1234"…): words, a space, then
+/// only digits, and no file extension.
+fn unnamed(base: &str) -> bool {
+    if base.is_empty() {
+        return true;
+    }
+    if base.contains('.') {
+        return false;
+    }
+    match base.rsplit_once(' ') {
+        Some((head, num)) => !head.trim().is_empty() && !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
 }
 
 /// The file a finished download became: its name without the temp ending, or (Chrome names it
@@ -115,7 +131,7 @@ fn finished(dir: &Path, temp: &Path) -> Option<PathBuf> {
     let name = temp.file_name()?.to_string_lossy().to_string();
     let base = &name[..name.len() - temp_end(&name)?.len()];
     let direct = dir.join(base);
-    if !base.starts_with("Unconfirmed ") && direct.is_file() {
+    if !unnamed(base) && direct.is_file() {
         return Some(direct);
     }
     let recent = |e: &std::fs::DirEntry| -> Option<SystemTime> {
@@ -335,6 +351,12 @@ mod tests {
     fn names() {
         assert_eq!(super::shown_name(std::path::Path::new("C:/d/a.zip.crdownload")), "a.zip");
         assert_eq!(super::temp_end("x.PART"), Some(".part"));
+        let downloading = crate::i18n::tr("Downloading…", "Đang tải…").to_string();
+        assert_eq!(super::shown_name(std::path::Path::new("C:/d/Unconfirmed 1234.crdownload")), downloading);
+        assert_eq!(super::shown_name(std::path::Path::new("C:/d/Chưa xác nhận 638640.crdownload")), downloading);
+        assert_eq!(super::shown_name(std::path::Path::new("C:/d/Nicht bestätigt 77.crdownload")), downloading);
+        assert_eq!(super::shown_name(std::path::Path::new("C:/d/report 2024.pdf.crdownload")), "report 2024.pdf");
+        assert_eq!(super::shown_name(std::path::Path::new("C:/d/setup.exe.part")), "setup.exe");
     }
 }
 

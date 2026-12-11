@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.10 · Mới nhất
+## Phiên bản 0.25.11 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Sửa lỗi · Tải file hiện "Chưa xác nhận 638640"**
+  Khi Chrome hay Edge đang tải file trên Windows tiếng Việt (hay ngôn ngữ khác ngoài tiếng Anh), island hiện tên file tạm "Chưa xác nhận …" thay vì "Đang tải…". Giờ island nhận ra tên tạm này ở mọi ngôn ngữ, và hiện đúng tên file khi tải xong.
+
+---
+
+## Phiên bản 0.25.10
 
 **11 tháng 12, 2026**
 
