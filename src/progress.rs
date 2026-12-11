@@ -31,7 +31,7 @@ pub fn spawn() {
     std::thread::spawn(|| {
         let dir = downloads_dir();
         let mut growing: HashMap<PathBuf, Growing> = HashMap::new();
-        let mut op: Option<u8> = None;
+        let mut op: Option<Job> = None;
         // UI Automation, to read what Explorer's progress window is doing
         let ua = unsafe {
             use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
@@ -132,9 +132,16 @@ fn finished(dir: &Path, temp: &Path) -> Option<PathBuf> {
         .map(|x| x.1)
 }
 
+/// An Explorer job going on: its kind, and (copy or move) the folder the files go to.
+#[derive(Clone)]
+struct Job {
+    kind: u8,
+    dest: Option<String>,
+}
+
 /// Explorer's progress window (copy, move, delete…): its title carries the percent, its text
 /// what it does. Returns what is going on, None once it has closed.
-fn watch_copy(was: Option<u8>, ua: Option<&windows::Win32::UI::Accessibility::IUIAutomation>) -> Option<u8> {
+fn watch_copy(was: Option<Job>, ua: Option<&windows::Win32::UI::Accessibility::IUIAutomation>) -> Option<Job> {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowTextW, IsWindowVisible};
     use windows::core::w;
     let (h, title) = unsafe {
@@ -151,22 +158,28 @@ fn watch_copy(was: Option<u8>, ua: Option<&windows::Win32::UI::Accessibility::IU
     // what it does: read once it can be, kept after (the text may lag behind the window)
     let read = ua.and_then(|ua| op_kind(ua, h));
     let kind = match &read {
-        Some((k, _)) => *k,
-        None => was.unwrap_or(FILES),
+        Some(r) => r.0,
+        None => was.as_ref().map_or(FILES, |j| j.kind),
     };
-    let Some(pct) = pct else { return was.map(|_| kind) };
+    // where the files go, once read (kept: the window drops it as it closes)
+    let dest = read.as_ref().and_then(|r| r.2.clone()).or_else(|| was.as_ref().and_then(|j| j.dest.clone()));
+    let job = Job { kind, dest };
+    let Some(pct) = pct else { return was.map(|_| job) };
     // with the time left when Explorer knows it ("57% · 12 seconds")
     let detail = match read.and_then(|r| r.1) {
         Some(left) => format!("{pct:.0}% · {left}"),
         None => format!("{pct:.0}%"),
     };
     emit(Event::Progress { kind, name: op_name(kind, false), pct: Some(pct / 100.0), detail, done: false, path: None });
-    Some(kind)
+    Some(job)
 }
 
-fn end_copy(was: Option<u8>) -> Option<u8> {
-    if let Some(kind) = was {
-        emit(Event::Progress { kind, name: op_name(kind, true), pct: Some(1.0), detail: String::new(), done: true, path: None });
+/// The window has closed: done. A copy or move says where the files went (a click opens it).
+fn end_copy(was: Option<Job>) -> Option<Job> {
+    if let Some(j) = was {
+        let dest = j.dest.filter(|d| matches!(j.kind, COPY | MOVE) && Path::new(d).is_dir());
+        let detail = dest.as_ref().and_then(|d| Path::new(d).file_name()).map(|n| format!("{} {}", tr("to", "vào"), n.to_string_lossy())).unwrap_or_default();
+        emit(Event::Progress { kind: j.kind, name: op_name(j.kind, true), pct: Some(1.0), detail, done: true, path: dest });
     }
     None
 }
@@ -188,8 +201,9 @@ fn op_name(kind: u8, done: bool) -> String {
 
 /// What Explorer's progress window is doing, from the first line of each of its tiles
 /// ("Copying 3 items from A to B", "Deleting 12 items", "Đang xóa…"), and the time it says is
-/// left (shown with more details only; not while it is still working it out).
-fn op_kind(ua: &windows::Win32::UI::Accessibility::IUIAutomation, h: windows::Win32::Foundation::HWND) -> Option<(u8, Option<String>)> {
+/// left (shown with more details only; not while it is still working it out), and the folder
+/// the files go to (the link's help text holds its full path).
+fn op_kind(ua: &windows::Win32::UI::Accessibility::IUIAutomation, h: windows::Win32::Foundation::HWND) -> Option<(u8, Option<String>, Option<String>)> {
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{TreeScope_Descendants, UIA_AutomationIdPropertyId};
     let root = unsafe { ua.ElementFromHandle(h).ok()? };
@@ -200,13 +214,22 @@ fn op_kind(ua: &windows::Win32::UI::Accessibility::IUIAutomation, h: windows::Wi
             (0..all.Length().unwrap_or(0)).filter_map(|i| all.GetElement(i).ok()?.CurrentName().ok().map(|s| String::from_utf16_lossy(&s))).collect()
         }
     };
+    let help = |id: &str| -> Option<String> {
+        unsafe {
+            let cond = ua.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(windows::core::BSTR::from(id))).ok()?;
+            let e = root.FindFirst(TreeScope_Descendants, &cond).ok()?;
+            let s = String::from_utf16_lossy(&e.CurrentHelpText().ok()?);
+            (!s.is_empty()).then_some(s)
+        }
+    };
     let lines = texts("eltStartText");
     let kinds: Vec<u8> = lines.iter().map(|l| kind_of(l)).collect();
     let first = *kinds.first()?;
     let kind = if kinds.iter().all(|k| *k == first) { first } else { FILES };
     // one job: its time left (several: none, which would it be?)
     let left = if lines.len() == 1 { texts("eltTimeRemaining").into_iter().next().and_then(|t| time_left(&t)) } else { None };
-    Some((kind, left))
+    let dest = if lines.len() == 1 && matches!(kind, COPY | MOVE) { help("eltSecondLocation") } else { None };
+    Some((kind, left, dest))
 }
 
 /// Explorer's "About 1 minute and 45 seconds" (or "Khoảng 2 phút") made short: "1:45 left",

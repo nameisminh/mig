@@ -66,6 +66,16 @@ impl Peek {
         Peek { title, sub, body, path: None, link: None }
     }
 
+    /// Notes to read (what is new in mig): the text under a title and a line of its own.
+    pub fn notes(title: String, sub: String, text: &str) -> Self {
+        let mut p = Peek::text(title, text);
+        p.sub = sub;
+        if let Body::Text { code, .. } = &mut p.body {
+            *code = false;
+        }
+        p
+    }
+
     fn text(title: String, text: &str) -> Self {
         let chars = text.chars().count();
         let more = chars > MAX_TEXT;

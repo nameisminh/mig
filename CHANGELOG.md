@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.8 · Mới nhất
+## Phiên bản 0.25.9 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Mới · Xem có gì mới ngay trên island**
+  Bấm thông báo "Đã cập nhật mig" giờ mở danh sách thay đổi ngay trên island, cuộn xem được, không cần mở trình duyệt. Nếu bỏ qua vài bản, danh sách gồm hết các bản đó.
+- **Cải thiện · Bấm "Đã chép xong" để mở thư mục**
+  Chép hay di chuyển file trong File Explorer xong, island ghi thư mục đích ("Đã chép xong · vào Tài liệu"). Bấm vào là mở thư mục đó.
+- **Cải thiện · Kính mờ không mất khi bảng mờ đi**
+  Với nền Kính mờ, bảng Cài đặt mờ đi khi chuột ra ngoài vẫn giữ lớp nhoè, chỉ nhạt bớt, nhìn liền mạch hơn.
+
+---
+
+## Phiên bản 0.25.8
 
 **11 tháng 12, 2026**
 

@@ -147,9 +147,41 @@ pub fn just_updated() -> Option<String> {
     last.filter(|l| newer(now, l))
 }
 
-/// The page of this version's release (what is new in it).
-pub fn this_release() -> String {
-    format!("https://github.com/nameisminh/mig/releases/tag/v{}", env!("CARGO_PKG_VERSION"))
+/// What is new since version `from` (exclusive) up to this one, from the CHANGELOG built in:
+/// each version's heading, then its entries ("• Mới · …" and their lines). `from` empty or not
+/// known: this version alone.
+pub fn whats_new(from: &str) -> String {
+    whats_new_in(include_str!("../CHANGELOG.md"), from, env!("CARGO_PKG_VERSION"))
+}
+
+fn whats_new_in(log: &str, from: &str, now: &str) -> String {
+    let mut out = String::new();
+    let mut keep = false;
+    for line in log.lines() {
+        if let Some(head) = line.strip_prefix("## ") {
+            // "Phiên bản 0.25.8 · Mới nhất" → "0.25.8"
+            let v = head.split_whitespace().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit())).unwrap_or("");
+            keep = !newer(v, now) && (if from.is_empty() { v == now } else { newer(v, from) });
+            if keep {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(&format!("{} {v}\n", crate::i18n::tr("Version", "Bản")));
+            }
+            continue;
+        }
+        let t = line.trim();
+        if !keep || t.is_empty() || t == "---" || t.starts_with("**") && t.ends_with("**") && !line.starts_with('-') {
+            continue;
+        }
+        let t = t.replace("**", "");
+        if let Some(item) = t.strip_prefix("- ") {
+            out.push_str(&format!("• {item}\n"));
+        } else {
+            out.push_str(&format!("   {t}\n"));
+        }
+    }
+    out.trim_end().to_string()
 }
 
 /// The newer release, if there is one.
@@ -184,6 +216,15 @@ fn newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes() {
+        let log = "# Có gì mới\n\n## Phiên bản 0.3.0 · Mới nhất\n\n**1 tháng 1, 2027**\n\n- **Mới · A**\n  Câu A.\n\n---\n\n## Phiên bản 0.2.0\n\n- **Sửa lỗi · B**\n  Câu B.\n\n---\n\n## Phiên bản 0.1.0\n\n- C\n";
+        let n = whats_new_in(log, "0.1.0", "0.3.0");
+        assert!(n.contains("0.3.0") && n.contains("• Mới · A") && n.contains("Câu B.") && !n.contains("• C") && !n.contains("tháng"));
+        let n = whats_new_in(log, "", "0.3.0");
+        assert!(n.contains("Câu A.") && !n.contains("Câu B."));
+    }
 
     #[test]
     fn versions() {

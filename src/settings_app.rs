@@ -238,8 +238,9 @@ impl App {
             sw.set_blur(false);
             sw.place();
         }
-        // the glass behind: only while it stands open and clear (not growing, folding or dimmed)
-        let glass = setwin::bg() == setwin::BG_GLASS && sw.open_k >= 0.999 && sw.open_v.abs() < 0.05 && !sw.closing && sw.dim < 0.5;
+        // the glass behind: only while it stands open (not growing or folding); dimmed it stays,
+        // only its tint thins
+        let glass = setwin::bg() == setwin::BG_GLASS && sw.open_k >= 0.999 && sw.open_v.abs() < 0.05 && !sw.closing;
         if glass != sw.blurred {
             sw.set_blur(glass);
             sw.dirty = true;

@@ -515,7 +515,8 @@ struct App {
     /// just updated (from the version given): said on the island once it settles; then a click on
     /// the notice opens what is new
     updated_from: Option<String>,
-    updated_nudge: bool,                // the island says a newer mig is out: a click installs it
+    /// ... the version it came from, while its notice shows (a click lists what is new since)
+    updated_nudge: Option<String>,                // the island says a newer mig is out: a click installs it
     shelf_nudge: Option<u8>,           // the island reminds about shelf files: the filter a click opens
     shelf_after: Instant,              // no shelf reminder before this
     shelf_filter: u8,                  // the shelf shows: all, a kind, not opened yet, long unused (shelf::FILTER_*)
@@ -1435,10 +1436,15 @@ impl App {
                 self.act = None;
                 return;
             }
-            // a finished download: show the file in its folder
+            // a finished download: show the file in its folder (copied or moved files: open the
+            // folder they went to)
             if let Some((Act::Progress { path, .. }, _)) = &self.act {
                 if let Some(p) = path.clone() {
-                    controls::show_in_folder(&p);
+                    if std::path::Path::new(&p).is_dir() {
+                        controls::open_url(&p);
+                    } else {
+                        controls::show_in_folder(&p);
+                    }
                 }
                 self.act = None;
                 return;
@@ -1449,11 +1455,11 @@ impl App {
                 self.shutdown_in(0);
                 return;
             }
-            // just updated: a click shows what is new
-            if self.updated_nudge && matches!(self.act, Some((Act::Info { .. }, _))) {
+            // just updated: a click shows what is new, in the island
+            if let (Some(from), Some((Act::Info { .. }, _))) = (self.updated_nudge.clone(), &self.act) {
                 self.act = None;
-                self.updated_nudge = false;
-                controls::open_url(&update::this_release());
+                self.updated_nudge = None;
+                self.show_whats_new(&from);
                 return;
             }
             // a newer mig is out: a click installs it
@@ -1872,6 +1878,7 @@ impl App {
                     controls::open_url(&path);
                     self.open = false;
                 }
+                Some(PeekSrc::Notes) => self.peek_src = Some(PeekSrc::Notes),
                 None => {}
             },
             Hit::Shelf(id) => {
@@ -2115,6 +2122,21 @@ impl App {
             },
             _ => self.tab_hover = None,
         }
+    }
+
+    /// What is new since version `from`: the island opens on Home with the notes in its preview
+    /// sheet.
+    fn show_whats_new(&mut self, from: &str) {
+        self.close_peek();
+        let title = format!("{} v{}", tr("What's new in mig", "Có gì mới ở mig"), env!("CARGO_PKG_VERSION"));
+        let sub = if from.is_empty() { tr("This version", "Bản này").to_string() } else { format!("{} v{from}", tr("Since", "Từ bản")) };
+        self.sheet = Some(peek::Peek::notes(title, sub, &update::whats_new(from)));
+        self.peek_src = Some(PeekSrc::Notes);
+        self.open = true;
+        self.tab = panel::T_HOME;
+        // the click that brought it may still be held: not a click beside the island
+        self.was_down = true;
+        self.dirty = true;
     }
 
     /// "Update automatically": a newer mig is installed by itself once the user has stepped away
@@ -2484,10 +2506,10 @@ impl App {
         }
         // just updated: say so once the island has settled
         if self.updated_from.is_some() && self.start.elapsed() > Duration::from_secs(3) && self.act.is_none() && !self.open {
-            self.updated_from = None;
+            let from = self.updated_from.take().unwrap_or_default();
             let state = format!("v{} · {}", env!("CARGO_PKG_VERSION"), tr("see what's new", "xem có gì mới"));
             self.show(Act::Info { icon: remind::IC_UPDATE, label: tr("mig updated", "Đã cập nhật mig").into(), state, on: true });
-            self.updated_nudge = true;
+            self.updated_nudge = Some(from);
             if let Some((_, u)) = self.act.as_mut() {
                 *u = Instant::now() + Duration::from_secs(9);
             }
@@ -2586,7 +2608,7 @@ impl App {
         self.tip_page = None;
         self.shelf_nudge = None;
         self.update_nudge = false;
-        self.updated_nudge = false;
+        self.updated_nudge = None;
         self.shutdown_ask = false;
         // the idle eyes smile for a moment once the activity is done (a wink when it went well)
         let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
@@ -6125,7 +6147,7 @@ fn main() -> windows::core::Result<()> {
             shelf_nudge: None,
             update_nudge: false,
             updated_from: update::just_updated(),
-            updated_nudge: false,
+            updated_nudge: None,
             shelf_after: Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3 } else { 180 }),
             // debug: ISLAND_SHELF_FILTER=<n> opens the shelf on that filter
             shelf_filter: std::env::var("ISLAND_SHELF_FILTER").ok().and_then(|v| v.parse().ok()).unwrap_or(shelf::FILTER_ALL),
@@ -6195,6 +6217,10 @@ fn main() -> windows::core::Result<()> {
             // started over by a switch in Settings: they open again where they were
             if let Some(p) = guard::settings_page() {
                 a.open_settings(Some(p));
+            }
+            // Debug: env ISLAND_WHATS_NEW=<version> opens what is new since that version
+            if let Ok(v) = std::env::var("ISLAND_WHATS_NEW") {
+                a.show_whats_new(&v);
             }
             // Debug: env ISLAND_OPEN=<tab>[,<settings page>][,<drop-down row id + 1>] opens the panel there (for screenshots)
             if let Ok(v) = std::env::var("ISLAND_OPEN") {
@@ -6540,6 +6566,8 @@ fn join_lines(s: &str) -> String {
 enum PeekSrc {
     Clip(clip::Item),
     File(String),
+    /// what is new in this mig (nothing to do with it but read)
+    Notes,
 }
 
 /// Ask for a picture (Settings → Music → background). The dialog runs on its own thread so

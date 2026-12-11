@@ -73,12 +73,15 @@ pub fn set_dim_now(d: f32) {
 /// How opaque the panel's own fill is over what is behind it. Dimmed (the cursor off it), only
 /// the fill thins out: the words and controls stay as they are.
 pub fn bg_alpha() -> f32 {
-    let base = match bg() {
-        BG_GLASS => 0.55,
-        _ => 1.0,
-    };
-    base * dim_k()
+    match bg() {
+        // on glass the blur stays when dimmed: the tint thins less, so the words keep a ground
+        BG_GLASS => 0.55 * (1.0 - (1.0 - GLASS_DIM) * f32::from_bits(DIM_NOW.load(Ordering::Relaxed))),
+        _ => dim_k(),
+    }
 }
+
+/// What the dim leaves of the glass's tint (its blur stays).
+const GLASS_DIM: f32 = 0.45;
 
 /// What the dim leaves of the panel's background (1 not dimmed .. DIM_ALPHA).
 pub fn dim_k() -> f32 {

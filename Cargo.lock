@@ -257,7 +257,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mig-vcam"
-version = "0.25.8"
+version = "0.25.9"
 dependencies = [
  "windows",
  "windows-core",
@@ -354,7 +354,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rust-dynamic-island"
-version = "0.25.8"
+version = "0.25.9"
 dependencies = [
  "ab_glyph",
  "miniz_oxide 0.8.9",
