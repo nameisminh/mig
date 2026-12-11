@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.7 · Mới nhất
+## Phiên bản 0.25.8 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Mới · Báo đã cập nhật**
+  Sau khi mig lên bản mới (tự cập nhật hay bạn bấm), lần mở đầu tiên island báo "Đã cập nhật mig · v…". Bấm vào là mở trang xem bản mới có gì.
+- **Cải thiện · Chép, xoá file có thời gian còn lại**
+  Khi File Explorer chép, di chuyển hay xoá file, island hiện thêm thời gian còn lại cạnh số phần trăm, ví dụ "57% · còn 1:45".
+
+---
+
+## Phiên bản 0.25.7
 
 **11 tháng 12, 2026**
 

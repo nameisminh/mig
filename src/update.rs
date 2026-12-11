@@ -132,6 +132,26 @@ fn run_setup(path: &std::path::Path) -> bool {
         .is_ok()
 }
 
+/// This version runs for the first time after an update: the version it came from (once; the
+/// next start says nothing). A first install says nothing either.
+pub fn just_updated() -> Option<String> {
+    let now = env!("CARGO_PKG_VERSION");
+    let last = crate::reg::get_string("LastVersion");
+    if last.as_deref() != Some(now) {
+        crate::reg::set_string("LastVersion", now);
+    }
+    // debug: ISLAND_JUST_UPDATED=1 says it as if just updated
+    if std::env::var_os("ISLAND_JUST_UPDATED").is_some() {
+        return Some(last.unwrap_or_default());
+    }
+    last.filter(|l| newer(now, l))
+}
+
+/// The page of this version's release (what is new in it).
+pub fn this_release() -> String {
+    format!("https://github.com/nameisminh/mig/releases/tag/v{}", env!("CARGO_PKG_VERSION"))
+}
+
 /// The newer release, if there is one.
 pub fn available() -> Option<(String, String)> {
     NEWER.lock().unwrap().clone()

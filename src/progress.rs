@@ -149,12 +149,18 @@ fn watch_copy(was: Option<u8>, ua: Option<&windows::Win32::UI::Accessibility::IU
     // ("Progress" while it is still finding the items: no number yet, but it is on)
     let pct = percent(&title);
     // what it does: read once it can be, kept after (the text may lag behind the window)
-    let kind = match ua.and_then(|ua| op_kind(ua, h)) {
-        Some(k) => k,
+    let read = ua.and_then(|ua| op_kind(ua, h));
+    let kind = match &read {
+        Some((k, _)) => *k,
         None => was.unwrap_or(FILES),
     };
     let Some(pct) = pct else { return was.map(|_| kind) };
-    emit(Event::Progress { kind, name: op_name(kind, false), pct: Some(pct / 100.0), detail: format!("{pct:.0}%"), done: false, path: None });
+    // with the time left when Explorer knows it ("57% · 12 seconds")
+    let detail = match read.and_then(|r| r.1) {
+        Some(left) => format!("{pct:.0}% · {left}"),
+        None => format!("{pct:.0}%"),
+    };
+    emit(Event::Progress { kind, name: op_name(kind, false), pct: Some(pct / 100.0), detail, done: false, path: None });
     Some(kind)
 }
 
@@ -181,19 +187,64 @@ fn op_name(kind: u8, done: bool) -> String {
 }
 
 /// What Explorer's progress window is doing, from the first line of each of its tiles
-/// ("Copying 3 items from A to B", "Deleting 12 items", "Đang xóa…").
-fn op_kind(ua: &windows::Win32::UI::Accessibility::IUIAutomation, h: windows::Win32::Foundation::HWND) -> Option<u8> {
+/// ("Copying 3 items from A to B", "Deleting 12 items", "Đang xóa…"), and the time it says is
+/// left (shown with more details only; not while it is still working it out).
+fn op_kind(ua: &windows::Win32::UI::Accessibility::IUIAutomation, h: windows::Win32::Foundation::HWND) -> Option<(u8, Option<String>)> {
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{TreeScope_Descendants, UIA_AutomationIdPropertyId};
-    let lines: Vec<String> = unsafe {
-        let root = ua.ElementFromHandle(h).ok()?;
-        let cond = ua.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(windows::core::BSTR::from("eltStartText"))).ok()?;
-        let all = root.FindAll(TreeScope_Descendants, &cond).ok()?;
-        (0..all.Length().ok()?).filter_map(|i| all.GetElement(i).ok()?.CurrentName().ok().map(|s| String::from_utf16_lossy(&s))).collect()
+    let root = unsafe { ua.ElementFromHandle(h).ok()? };
+    let texts = |id: &str| -> Vec<String> {
+        unsafe {
+            let Ok(cond) = ua.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(windows::core::BSTR::from(id))) else { return Vec::new() };
+            let Ok(all) = root.FindAll(TreeScope_Descendants, &cond) else { return Vec::new() };
+            (0..all.Length().unwrap_or(0)).filter_map(|i| all.GetElement(i).ok()?.CurrentName().ok().map(|s| String::from_utf16_lossy(&s))).collect()
+        }
     };
+    let lines = texts("eltStartText");
     let kinds: Vec<u8> = lines.iter().map(|l| kind_of(l)).collect();
     let first = *kinds.first()?;
-    Some(if kinds.iter().all(|k| *k == first) { first } else { FILES })
+    let kind = if kinds.iter().all(|k| *k == first) { first } else { FILES };
+    // one job: its time left (several: none, which would it be?)
+    let left = if lines.len() == 1 { texts("eltTimeRemaining").into_iter().next().and_then(|t| time_left(&t)) } else { None };
+    Some((kind, left))
+}
+
+/// Explorer's "About 1 minute and 45 seconds" (or "Khoảng 2 phút") made short: "1:45 left",
+/// "25 s left"; nothing while Explorer is still working it out.
+fn time_left(s: &str) -> Option<String> {
+    let low = s.trim().to_lowercase();
+    if low.contains("calculat") || low.contains("đang tính") {
+        return None;
+    }
+    // each number with the word after it: hours, minutes or seconds
+    let words: Vec<&str> = low.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
+    let mut secs = 0u64;
+    let mut any = false;
+    for (i, w) in words.iter().enumerate() {
+        let Ok(n) = w.parse::<u64>() else { continue };
+        let unit = words.get(i + 1).copied().unwrap_or("");
+        let mul = if unit.starts_with("hour") || unit.starts_with("giờ") {
+            3600
+        } else if unit.starts_with("min") || unit.starts_with("phút") {
+            60
+        } else if unit.starts_with("sec") || unit.starts_with("giây") {
+            1
+        } else {
+            continue;
+        };
+        secs += n * mul;
+        any = true;
+    }
+    if !any {
+        return None;
+    }
+    Some(if secs < 60 {
+        format!("{} {secs} {}", tr("", "còn"), tr("s left", "giây")).trim().to_string()
+    } else if secs < 3600 {
+        format!("{} {}:{:02} {}", tr("", "còn"), secs / 60, secs % 60, tr("left", "")).trim().to_string()
+    } else {
+        format!("{} {}:{:02}:{:02} {}", tr("", "còn"), secs / 3600, secs / 60 % 60, secs % 60, tr("left", "")).trim().to_string()
+    })
 }
 
 /// The kind of operation a progress line names (English or Vietnamese Windows).
@@ -233,6 +284,14 @@ pub fn bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn times_left() {
+        assert!(super::time_left("About 12 seconds").is_some_and(|t| t.contains("12")));
+        assert!(super::time_left("1 minute and 45 seconds").is_some_and(|t| t.contains("1:45")));
+        assert!(super::time_left("Khoảng 2 phút").is_some_and(|t| t.contains("2:00")));
+        assert!(super::time_left("2 hours, 5 minutes").is_some_and(|t| t.contains("2:05:00")));
+        assert_eq!(super::time_left("Calculating..."), None);
+    }
     #[test]
     fn operation_kinds() {
         assert_eq!(super::kind_of("Copying 20.001 items from scratchpad to dst"), super::COPY);

@@ -511,7 +511,11 @@ struct App {
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
-    update_nudge: bool,                // the island says a newer mig is out: a click installs it
+    update_nudge: bool,
+    /// just updated (from the version given): said on the island once it settles; then a click on
+    /// the notice opens what is new
+    updated_from: Option<String>,
+    updated_nudge: bool,                // the island says a newer mig is out: a click installs it
     shelf_nudge: Option<u8>,           // the island reminds about shelf files: the filter a click opens
     shelf_after: Instant,              // no shelf reminder before this
     shelf_filter: u8,                  // the shelf shows: all, a kind, not opened yet, long unused (shelf::FILTER_*)
@@ -1443,6 +1447,13 @@ impl App {
             if self.shutdown_ask && matches!(self.act, Some((Act::Info { .. }, _))) {
                 self.act = None;
                 self.shutdown_in(0);
+                return;
+            }
+            // just updated: a click shows what is new
+            if self.updated_nudge && matches!(self.act, Some((Act::Info { .. }, _))) {
+                self.act = None;
+                self.updated_nudge = false;
+                controls::open_url(&update::this_release());
                 return;
             }
             // a newer mig is out: a click installs it
@@ -2471,6 +2482,16 @@ impl App {
                 *u = Instant::now() + Duration::from_secs(9);
             }
         }
+        // just updated: say so once the island has settled
+        if self.updated_from.is_some() && self.start.elapsed() > Duration::from_secs(3) && self.act.is_none() && !self.open {
+            self.updated_from = None;
+            let state = format!("v{} · {}", env!("CARGO_PKG_VERSION"), tr("see what's new", "xem có gì mới"));
+            self.show(Act::Info { icon: remind::IC_UPDATE, label: tr("mig updated", "Đã cập nhật mig").into(), state, on: true });
+            self.updated_nudge = true;
+            if let Some((_, u)) = self.act.as_mut() {
+                *u = Instant::now() + Duration::from_secs(9);
+            }
+        }
         self.step_auto_update();
         // files on the shelf not opened yet, or kept long unused: at most once a day each
         if Instant::now() >= self.shelf_after && self.act.is_none() && !self.open && sys::idle_secs() < 60 {
@@ -2565,6 +2586,7 @@ impl App {
         self.tip_page = None;
         self.shelf_nudge = None;
         self.update_nudge = false;
+        self.updated_nudge = false;
         self.shutdown_ask = false;
         // the idle eyes smile for a moment once the activity is done (a wink when it went well)
         let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
@@ -6102,6 +6124,8 @@ fn main() -> windows::core::Result<()> {
             tip_page: None,
             shelf_nudge: None,
             update_nudge: false,
+            updated_from: update::just_updated(),
+            updated_nudge: false,
             shelf_after: Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3 } else { 180 }),
             // debug: ISLAND_SHELF_FILTER=<n> opens the shelf on that filter
             shelf_filter: std::env::var("ISLAND_SHELF_FILTER").ok().and_then(|v| v.parse().ok()).unwrap_or(shelf::FILTER_ALL),
