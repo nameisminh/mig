@@ -395,6 +395,8 @@ pub enum Setting {
     RunAsAdmin,
     /// general: now and then suggest a feature that is still off (tips)
     Tips,
+    /// install a newer mig by itself
+    AutoUpdate,
     /// general: remind about shelf files not opened yet, or kept long unused
     ShelfRemind,
     /// general: notifications 0 shown, 1 without their text, 2 off
@@ -2404,6 +2406,7 @@ fn preview_text(s: Setting) -> String {
         Setting::DragLock => t("The island stays put: it can't be dragged sideways", "Island đứng yên, không kéo sang ngang được"),
         Setting::HomeWide => t("Home opens wide: music (or recent copies, or the sound), eight tools and your pinned apps", "Trang Chính mở rộng: nhạc (hoặc mục vừa copy, âm lượng), 8 ô công cụ và app ghim"),
         Setting::AutoRestart => t("A small helper opens mig again if it ever crashes", "Một tiến trình nhỏ mở lại mig nếu nó tắt đột ngột"),
+        Setting::AutoUpdate => t("When a new version is out, mig installs it by itself while you are away from the computer, then opens again", "Có bản mới thì mig tự cài lúc bạn không dùng máy, rồi tự mở lại"),
         Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
         Setting::ShelfRemind => t("Files on the shelf you haven't opened after a day, or haven't used for a month: the island says so, once a day at most", "File trong Kệ file để một ngày chưa mở, hoặc một tháng không dùng: island nhắc, nhiều nhất mỗi ngày một lần"),
         Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần"),
@@ -2584,6 +2587,10 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::AutoRestart => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E72C}', "R", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::AutoUpdate => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            ic(c, crate::remind::IC_UPDATE, "U", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::Tips => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
@@ -2772,6 +2779,37 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let right = x + w - IN;
     let mut menu = None;
 
+    // a newer mig: said first, with its button
+    if let Some(v) = &cx.update {
+        let h = 64.0;
+        let mid = ry + h / 2.0;
+        c.rrect(x, ry, w, h, 14.0, GREEN, a * 0.16);
+        c.rrect(x + 1.0, ry + 1.0, w - 2.0, h - 2.0, 13.0, BLACK, a * 0.35);
+        c.rrect(x, ry, w, h, 14.0, GREEN, a * 0.08);
+        c.circle(x + IN + 16.0, mid, 16.0, GREEN, a);
+        ic(c, crate::remind::IC_UPDATE, "^", x + IN + 16.0, mid, 15.0, BLACK, a);
+        let tx = x + IN + 42.0;
+        home::bold(c, &format!("{} v{v}", tr("New version", "Có bản mới")), tx, mid - 9.0, 14.0, 0.0, 0.5, WHITE, a);
+        let sub = if crate::update::auto_on() {
+            tr("Installs by itself when you step away, or now with the button", "Tự cài lúc bạn không dùng máy, hoặc bấm nút để cài ngay")
+        } else {
+            tr("You are on", "Bạn đang dùng")
+        };
+        let sub = if crate::update::auto_on() { sub.to_string() } else { format!("{sub} v{}", env!("CARGO_PKG_VERSION")) };
+        let hit = Hit::Update;
+        let t = tr("Update now", "Cập nhật ngay");
+        let k = 1.0 + (bump(cx, hit) - 1.0) * 0.3;
+        let (bw, bh) = ((c.text_width(t, 12.5) + 32.0) * k, 32.0 * k);
+        let bx = x + w - IN - bw;
+        let sub = c.fit(&sub, 11.5, bx - tx - 12.0);
+        c.text(&sub, tx, mid + 10.0, 11.5, 0.0, 0.5, WHITE, a * 0.6);
+        let hov = cx.hv(hit);
+        c.rrect(bx, mid - bh / 2.0, bw, bh, bh / 2.0, GREEN, a * mix(0.88, 1.0, hov));
+        home::bold(c, t, bx + bw / 2.0, mid, 12.5 * k, 0.5, 0.5, BLACK, a);
+        hits.add(bx - 4.0, mid - 20.0, bw + 8.0, 40.0, hit);
+        ry += h + GAP;
+    }
+
     card(c, x, ry, w, &[ROW_H; 5], a);
     let langs = [("English", Setting::Lang(false)), ("Tiếng Việt", Setting::Lang(true))];
     menu = pick_row(c, cx, 0, tr("Language", "Ngôn ngữ"), (x, ry, w), &langs, Setting::Lang(vi), "", a, hits).or(menu);
@@ -2811,8 +2849,9 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     num_row(c, cx, tr("Settings size", "Cỡ bảng Cài đặt"), (x, ry, w), N_SETSIZE, &format!("{now} %"), dec.map(|n| Setting::SetSize(n as u8)), inc.map(|n| Setting::SetSize(n as u8)), a, hits);
     ry += ROW_H + GAP;
 
-    card(c, x, ry, w, &[ROW_H; 8], a);
+    card(c, x, ry, w, &[ROW_H; 9], a);
     for (text, on, set) in [
+        (tr("Update automatically", "Tự cập nhật"), crate::update::auto_on(), Setting::AutoUpdate),
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),
@@ -2833,15 +2872,6 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let mid_v = ry + ROW_H / 2.0;
     let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
     c.text(&ver, x + IN, mid_v, 12.0, 0.0, 0.5, WHITE, a * 0.5);
-    if let Some(v) = &cx.update {
-        let t = format!("{} v{v}", tr("Update to", "Cập nhật lên"));
-        let bx = x + IN + c.text_width(&ver, 12.0) + 8.0;
-        let bw = c.text_width(&t, 11.0) + 20.0;
-        let hov = cx.hv(Hit::Update);
-        c.rrect(bx, mid_v - 10.0, bw, 20.0, 10.0, GREEN, a * mix(0.85, 1.0, hov));
-        c.text(&t, bx + bw / 2.0, mid_v, 11.0, 0.5, 0.5, BLACK, a);
-        hits.add(bx, mid_v - 12.0, bw, 24.0, Hit::Update);
-    }
     let mut bx = right;
     for (label, set) in [(tr("Import", "Nhập"), Setting::SettingsImport), (tr("Export", "Xuất"), Setting::SettingsExport)] {
         let bw = c.text_width(label, 11.0) + 20.0;
@@ -4029,6 +4059,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Visible in captures", "Hiện trong ảnh chụp", 0, "screenshot chup man hinh capture"),
     ("Lock position", "Khoá vị trí", 0, "lock keo drag"),
     ("Reopen after a crash", "Tự mở lại khi lỗi", 0, "crash restart loi"),
+    ("Update automatically", "Tự cập nhật", 0, "update cap nhat tu dong phien ban version moi"),
     ("Suggest features", "Gợi ý tính năng", 0, "tip goi y meo suggest"),
     ("Update", "Cập nhật", 0, "version phien ban update"),
     ("Theme colors", "Chủ đề màu", 1, "theme mau sac color"),

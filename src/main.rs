@@ -125,6 +125,8 @@ const TAB_ANIM: f32 = 0.26;
 pub const HOP_SECS: f32 = 0.6;
 /// seconds a setting found by the search glows after the jump to it
 const SET_FLASH: f32 = 1.4;
+/// "Update automatically" waits for the user to be away this long (s).
+const AUTO_UPDATE_IDLE: u32 = 180;
 const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 // a lyric line in the pill: as wide as the line, within these
 /// The liquid edge's glow when the album art has no color to give.
@@ -509,6 +511,7 @@ struct App {
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
+    update_nudge: bool,                // the island says a newer mig is out: a click installs it
     shelf_nudge: Option<u8>,           // the island reminds about shelf files: the filter a click opens
     shelf_after: Instant,              // no shelf reminder before this
     shelf_filter: u8,                  // the shelf shows: all, a kind, not opened yet, long unused (shelf::FILTER_*)
@@ -1442,6 +1445,13 @@ impl App {
                 self.shutdown_in(0);
                 return;
             }
+            // a newer mig is out: a click installs it
+            if self.update_nudge && matches!(self.act, Some((Act::Info { .. }, _))) {
+                self.act = None;
+                self.update_nudge = false;
+                update::install(false);
+                return;
+            }
             // a shelf reminder: open the shelf on those files
             if let (Some(f), Some((Act::Info { .. }, _))) = (self.shelf_nudge, &self.act) {
                 self.act = None;
@@ -1656,7 +1666,7 @@ impl App {
             }
             Hit::Update => {
                 self.open = false; // the island shows how the download goes
-                update::install();
+                update::install(false);
             }
             Hit::Media(c) => {
                 let _ = self.cmd.send(c);
@@ -2096,6 +2106,25 @@ impl App {
         }
     }
 
+    /// "Update automatically": a newer mig is installed by itself once the user has stepped away
+    /// for a while and nothing would be cut short (a call, a recording, a timer, a game).
+    fn step_auto_update(&mut self) {
+        let away = sys::idle_secs() >= AUTO_UPDATE_IDLE || std::env::var_os("ISLAND_AUTO_UPDATE_NOW").is_some();
+        let quiet = !self.open
+            && self.sw.is_none()
+            && self.act.is_none()
+            && !self.fs_hidden
+            && !self.ringing
+            && self.mic_since.is_none()
+            && self.timer.is_none()
+            && self.shutdown_at.is_none()
+            && record::since().is_none()
+            && voice::since().is_none();
+        if away && quiet && update::auto_due() {
+            update::install(true);
+        }
+    }
+
     /// Starts a recording when its moment comes, and keeps the recording pill showing (with its
     /// timer) while one runs.
     fn step_recording(&mut self) {
@@ -2434,8 +2463,15 @@ impl App {
             }
         }
         if let Some(v) = update::take_announcement() {
-            self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(), state: format!("v{v}"), on: true });
+            let state = format!("v{v} · {}", tr("click to update", "bấm để cập nhật"));
+            self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(), state, on: true });
+            self.update_nudge = true;
+            // long enough to read it and reach for it
+            if let Some((_, u)) = self.act.as_mut() {
+                *u = Instant::now() + Duration::from_secs(9);
+            }
         }
+        self.step_auto_update();
         // files on the shelf not opened yet, or kept long unused: at most once a day each
         if Instant::now() >= self.shelf_after && self.act.is_none() && !self.open && sys::idle_secs() < 60 {
             self.shelf_after = Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3600 } else { 600 });
@@ -2528,6 +2564,7 @@ impl App {
         self.act = Some((act, until));
         self.tip_page = None;
         self.shelf_nudge = None;
+        self.update_nudge = false;
         self.shutdown_ask = false;
         // the idle eyes smile for a moment once the activity is done (a wink when it went well)
         let kind = if matches!(self.act, Some((Act::Info { on: true, .. }, _))) { Mood::Wink } else { Mood::Happy };
@@ -4729,6 +4766,7 @@ impl App {
                 }
             }
             Setting::Tips => tips::set(!tips::enabled()),
+            Setting::AutoUpdate => update::set_auto(!update::auto_on()),
             Setting::ShelfRemind => shelf::set_remind(!shelf::remind_on()),
             Setting::VCam => vcam::toggle(),
             Setting::RunAsAdmin => {
@@ -6053,6 +6091,7 @@ fn main() -> windows::core::Result<()> {
             shutdown_ask: false,
             tip_page: None,
             shelf_nudge: None,
+            update_nudge: false,
             shelf_after: Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3 } else { 180 }),
             // debug: ISLAND_SHELF_FILTER=<n> opens the shelf on that filter
             shelf_filter: std::env::var("ISLAND_SHELF_FILTER").ok().and_then(|v| v.parse().ok()).unwrap_or(shelf::FILTER_ALL),

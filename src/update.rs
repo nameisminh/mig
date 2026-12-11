@@ -1,6 +1,8 @@
 //! Update check: asks GitHub for the latest release of mig at start and twice a day, and
 //! remembers it when it is newer than this build. `install` downloads its installer and runs
 //! it silently: the installer closes mig, puts the new one in and starts it again.
+//! With "Update automatically" on (the default) the island does that by itself once the user
+//! is away (`App::step_auto_update`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,14 +23,40 @@ static SETUP_URL: Mutex<Option<String>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Set once the newer release has been announced on the island.
 static ANNOUNCED: Mutex<Option<String>> = Mutex::new(None);
+/// An automatic update of this version failed: it is not tried again (a click still can).
+static AUTO_FAILED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Install a newer release by itself, when the user is away (Settings → General, on by default).
+pub fn auto_on() -> bool {
+    crate::reg::get_bool("AutoUpdate", true)
+}
+
+pub fn set_auto(on: bool) {
+    crate::reg::set_bool("AutoUpdate", on);
+}
+
+/// A newer release that may be installed by itself now (not already on its way, not failed).
+pub fn auto_due() -> bool {
+    let Some((v, _)) = available() else { return false };
+    auto_on() && !BUSY.load(Ordering::SeqCst) && SETUP_URL.lock().unwrap().is_some() && AUTO_FAILED.lock().unwrap().as_deref() != Some(v.as_str())
+}
 
 pub fn spawn() {
     std::thread::spawn(|| {
+        // the installer of the last update is done with: clear it from Temp
+        if let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) {
+            for e in dir.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with("mig-Setup-") && n.ends_with(".exe") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
         // let the island settle first
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(if std::env::var_os("ISLAND_FAKE_VERSION").is_some() { 3 } else { 20 }));
         loop {
             check();
-            std::thread::sleep(Duration::from_secs(12 * 3600));
+            std::thread::sleep(Duration::from_secs(6 * 3600));
         }
     });
 }
@@ -38,7 +66,9 @@ fn check() {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else { return };
     let Some(tag) = json["tag_name"].as_str() else { return };
     let tag = tag.trim_start_matches(['v', 'V']).to_string();
-    if newer(&tag, env!("CARGO_PKG_VERSION")) {
+    // debug: ISLAND_FAKE_VERSION=0.1.0 makes this build count as that version (to try updating)
+    let me = std::env::var("ISLAND_FAKE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
+    if newer(&tag, &me) {
         let url = json["html_url"].as_str().unwrap_or(RELEASES).to_string();
         let setup = json["assets"].as_array().and_then(|a| {
             a.iter().find(|f| f["name"].as_str() == Some(SETUP)).and_then(|f| f["browser_download_url"].as_str()).map(str::to_string)
@@ -51,8 +81,8 @@ fn check() {
 
 /// Download the newer release's installer and run it silently; mig then closes (the island
 /// shows how far the download got through `Event::Updating`). Without an installer, or when the
-/// download fails, the release page opens instead.
-pub fn install() {
+/// download fails, the release page opens instead (`auto`: started by itself, it just stops).
+pub fn install(auto: bool) {
     let Some((v, page)) = available() else { return };
     let Some(url) = SETUP_URL.lock().unwrap().clone() else {
         crate::controls::open_url(&page);
@@ -83,7 +113,11 @@ pub fn install() {
             let _ = std::fs::remove_file(&path);
             BUSY.store(false, Ordering::SeqCst);
             emit(Event::Updating(None));
-            crate::controls::open_url(&page);
+            if auto {
+                *AUTO_FAILED.lock().unwrap() = Some(v);
+            } else {
+                crate::controls::open_url(&page);
+            }
         }
     });
 }

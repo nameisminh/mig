@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.4 · Mới nhất
+## Phiên bản 0.25.5 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Mới · Tự cập nhật**
+  Có bản mig mới thì mig tự tải và cài lúc bạn không dùng máy (rời máy khoảng 3 phút), rồi tự mở lại. Nó không cài khi bạn đang chơi game toàn màn hình, đang gọi, đang quay màn hình, đang hẹn giờ hay đang mở bảng. Tắt được ở Cài đặt → Chung → **Tự cập nhật**.
+- **Mới · Nút Cập nhật ngay**
+  Có bản mới thì đầu trang Cài đặt → Chung hiện thẻ "Có bản mới" với nút **Cập nhật ngay**. Thông báo bản mới trên island giờ cũng bấm được: bấm là cập nhật luôn.
+- **Cải thiện · Kiểm tra bản mới thường hơn**
+  mig hỏi GitHub mỗi 6 giờ (trước là 12 giờ), và tự dọn file cài đã tải sau khi cập nhật xong.
+
+---
+
+## Phiên bản 0.25.4
 
 **11 tháng 12, 2026**
 
