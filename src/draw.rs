@@ -15,7 +15,8 @@ type FontVec = ab_glyph::FontRef<'static>;
 
 /// Font file `name` in Windows\Fonts, parsed, or None. Every canvas shares one mapping.
 fn system_font(name: &str) -> Option<FontVec> {
-    font_file(name).and_then(|b| FontVec::try_from_slice(b).ok())
+    // a collection (.ttc): its first font
+    font_file(name).and_then(|b| FontVec::try_from_slice_and_index(b, 0).ok())
 }
 
 /// The bytes of a font file in Windows\Fonts, mapped read-only once for the whole process.
@@ -58,7 +59,7 @@ pub struct Canvas {
     font: FontVec,
     icons: Option<FontVec>,
     /// for characters the main font lacks (symbols, emoji), loaded on first use
-    fallback: [std::cell::OnceCell<Option<FontVec>>; 2],
+    fallback: [std::cell::OnceCell<Option<FontVec>>; FALLBACK.len()],
     /// measured text widths: (text, px bits) -> width
     widths: std::cell::RefCell<std::collections::HashMap<(String, u32), f32>>,
     /// rasterized glyphs, so a line of text costs a copy instead of a rasterization
@@ -68,8 +69,11 @@ pub struct Canvas {
     pub record: Option<Vec<(String, f32)>>,
 }
 
-/// Segoe UI Symbol, then Segoe UI Emoji.
-const FALLBACK: [&str; 2] = ["seguisym.ttf", "seguiemj.ttf"];
+/// Segoe UI Symbol, Segoe UI Emoji, then the scripts Segoe UI lacks (song titles and lyrics in
+/// them): Korean (Malgun Gothic), Japanese (Yu Gothic, also most Chinese), Chinese (Microsoft
+/// YaHei, the simplified forms Yu Gothic lacks), Thai and more (Leelawadee UI), Indian scripts
+/// (Nirmala UI). Each is read the first time a character needs it.
+const FALLBACK: [&str; 7] = ["seguisym.ttf", "seguiemj.ttf", "malgun.ttf", "YuGothM.ttc", "msyh.ttc", "LeelawUI.ttf", "Nirmala.ttc"];
 
 impl Canvas {
     pub fn new(w: f32, h: f32, scale: f32) -> Self {
@@ -1054,4 +1058,27 @@ pub struct Outside {
     outer: (usize, usize, usize, usize),
     inner: (usize, usize, usize, usize),
     pixels: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lyrics and titles in Korean, Japanese, Chinese, Thai and Hindi find a real glyph
+    /// (not the empty box). ISLAND_FONT_PNG=<file> saves them drawn, to look at.
+    #[test]
+    fn other_scripts() {
+        let lines = ["너를 사랑해 오늘 밤", "君の名は ありがとう", "我爱你 月亮代表我的心", "ฉันรักเธอ", "मैं तुमसे प्यार करता हूँ", "Ánh trăng ♥ 🎵"];
+        let mut c = Canvas::new(420.0, 30.0 * lines.len() as f32, 1.0);
+        for (i, l) in lines.iter().enumerate() {
+            for ch in l.chars().filter(|c| !c.is_whitespace()) {
+                let g = c.glyph(ch);
+                assert!(g.is_none() || g.is_some_and(|(_, id)| id.0 != 0), "no glyph for {ch:?} in {l}");
+            }
+            c.text(l, 10.0, 15.0 + 30.0 * i as f32, 18.0, 0.0, 0.5, [255, 255, 255], 1.0);
+        }
+        if let Ok(p) = std::env::var("ISLAND_FONT_PNG") {
+            let _ = c.pm.save_png(p);
+        }
+    }
 }

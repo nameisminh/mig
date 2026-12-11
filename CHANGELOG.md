@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.9 · Mới nhất
+## Phiên bản 0.25.10 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Sửa lỗi · Lời bài hát tiếng Hàn, Nhật, Trung hiện ô vuông**
+  Tên bài, ca sĩ và lời bài hát bằng tiếng Hàn, Nhật, Trung, Thái hay Ấn Độ trước đây hiện thành ô vuông. Giờ island dùng phông có sẵn trong Windows cho các chữ này.
+
+---
+
+## Phiên bản 0.25.9
 
 **11 tháng 12, 2026**
 
