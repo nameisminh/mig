@@ -108,14 +108,30 @@ pub fn crash_log(msg: &str) {
 
 /// Start a fresh mig that waits for this island to be gone (`--after <pid>`), outside the
 /// watcher's job so it survives the watcher. The caller then quits normally (exit code 0).
-pub fn restart() -> bool {
+/// `settings`: the Settings page to open again in the new mig (`--settings <page>`), so a
+/// switch that restarts mig doesn't look like the panel just vanished.
+pub fn restart(settings: Option<u8>) -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let Ok(exe) = std::env::current_exe() else { return false };
     let pid = std::process::id().to_string();
-    let spawn = |flags: u32| Command::new(&exe).args(["--after", &pid]).creation_flags(flags).spawn().is_ok();
+    let page = settings.map(|p| p.to_string());
+    let spawn = |flags: u32| {
+        let mut cmd = Command::new(&exe);
+        cmd.args(["--after", &pid]);
+        if let Some(p) = &page {
+            cmd.args(["--settings", p]);
+        }
+        cmd.creation_flags(flags).spawn().is_ok()
+    };
     // no watcher: nothing to break away from, and Windows refuses the flag outside a job
     spawn(CREATE_BREAKAWAY_FROM_JOB) || spawn(0)
+}
+
+/// `--settings <page>`: the Settings page a restart asked to open again.
+pub fn settings_page() -> Option<u8> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == "--settings").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok())
 }
 
 /// `--after <pid>`: wait (up to 10 s) for the mig being replaced to quit and free the island.

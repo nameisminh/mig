@@ -2802,7 +2802,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     // how big the settings panel is, %: − / + by tens, a click on it to type any (Ctrl + wheel
     // over the panel too)
     card(c, x, ry, w, &[ROW_H; 2], a);
-    let bgs = [(tr("Solid", "Đặc"), Setting::SetBg(0)), (tr("Frosted glass", "Kính mờ"), Setting::SetBg(1)), (tr("Clear", "Trong suốt"), Setting::SetBg(2))];
+    let bgs = [(tr("Solid", "Đặc"), Setting::SetBg(0)), (tr("Frosted glass", "Kính mờ"), Setting::SetBg(1))];
     menu = pick_row(c, cx, 71, tr("Settings background", "Nền bảng Cài đặt"), (x, ry, w), &bgs, Setting::SetBg(crate::setwin::bg()), "", a, hits).or(menu);
     ry += ROW_H;
     let now = crate::setwin::size() as u32;

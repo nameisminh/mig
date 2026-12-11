@@ -41,11 +41,10 @@ pub fn size() -> u8 {
     s
 }
 
-/// The panel's background: solid, frosted glass (what is behind blurred, like TranslucentTB's
-/// acrylic), or clear (what is behind shows as it is).
+/// The panel's background: solid, or frosted glass (what is behind blurred, like TranslucentTB's
+/// acrylic). (A clear one, 2, was dropped: saved, it reads as solid.)
 pub const BG_SOLID: u8 = 0;
 pub const BG_GLASS: u8 = 1;
-pub const BG_CLEAR: u8 = 2;
 static BG: AtomicU8 = AtomicU8::new(u8::MAX);
 
 pub fn bg() -> u8 {
@@ -53,13 +52,13 @@ pub fn bg() -> u8 {
     if b != u8::MAX {
         return b;
     }
-    let b = crate::reg::get_string("SettingsBg").and_then(|v| v.parse::<u8>().ok()).unwrap_or(BG_SOLID).min(BG_CLEAR);
+    let b = crate::reg::get_string("SettingsBg").and_then(|v| v.parse::<u8>().ok()).filter(|&b| b <= BG_GLASS).unwrap_or(BG_SOLID);
     BG.store(b, Ordering::Relaxed);
     b
 }
 
 pub fn set_bg(b: u8) {
-    let b = b.min(BG_CLEAR);
+    let b = if b <= BG_GLASS { b } else { BG_SOLID };
     BG.store(b, Ordering::Relaxed);
     crate::reg::set_string("SettingsBg", &b.to_string());
 }
@@ -76,7 +75,6 @@ pub fn set_dim_now(d: f32) {
 pub fn bg_alpha() -> f32 {
     let base = match bg() {
         BG_GLASS => 0.55,
-        BG_CLEAR => 0.6,
         _ => 1.0,
     };
     base * dim_k()

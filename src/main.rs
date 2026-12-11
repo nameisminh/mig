@@ -2052,7 +2052,9 @@ impl App {
     /// it, and it folds back once the cursor has left (unless it was clicked); resting on a tab
     /// icon switches to it.
     fn step_hover_open(&mut self, down: bool) {
-        let calm = !self.open && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
+        // (not while the settings are open: they stand where the island is, and pointing at them
+        // would open the island over them)
+        let calm = !self.open && self.sw.is_none() && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
         if calm && !down && self.cursor_over(0.0) {
             if self.hover_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(350) {
                 self.open = true;
@@ -2567,7 +2569,7 @@ impl App {
                 self.open = false;
                 self.show(Act::Info { icon: '\u{E713}', label: tr("Settings", "Cài đặt").into(), state, on: ok });
                 // every part reads its settings at start: start over with the imported ones
-                if ok && !save && guard::restart() {
+                if ok && !save && guard::restart(self.sw_hwnd.is_some().then_some(self.settings_page)) {
                     self.quit();
                 }
             }
@@ -4722,7 +4724,7 @@ impl App {
             Setting::AutoRestart => {
                 // the watcher exists from the start or not at all: start mig over the new way
                 reg::set_bool("AutoRestart", !guard::enabled());
-                if guard::restart() {
+                if guard::restart(self.sw_hwnd.is_some().then_some(self.settings_page)) {
                     self.quit();
                 }
             }
@@ -6117,6 +6119,10 @@ fn main() -> windows::core::Result<()> {
         with_app(|a| {
             a.canvas.scale = 0.0; // force place() to size everything for the real DPI
             a.place();
+            // started over by a switch in Settings: they open again where they were
+            if let Some(p) = guard::settings_page() {
+                a.open_settings(Some(p));
+            }
             // Debug: env ISLAND_OPEN=<tab>[,<settings page>][,<drop-down row id + 1>] opens the panel there (for screenshots)
             if let Ok(v) = std::env::var("ISLAND_OPEN") {
                 let mut it = v.split(',').map(|n| n.trim().parse::<u8>().unwrap_or(0));

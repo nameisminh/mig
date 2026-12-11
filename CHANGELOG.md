@@ -10,7 +10,22 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.2 · Mới nhất
+## Phiên bản 0.25.3 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Sửa lỗi · Bảng Cài đặt không còn biến mất khi đổi "Tự mở lại khi lỗi"**
+  Bật hoặc tắt công tắc này (hoặc nhập cài đặt từ file) thì mig phải khởi động lại, và trước đây bảng Cài đặt biến mất luôn, trông như bị lỗi. Giờ mig mở lại xong thì bảng Cài đặt hiện lại đúng trang bạn đang xem.
+- **Sửa lỗi · Ctrl + lăn chuột chắc chắn hơn**
+  Phóng to, thu nhỏ bảng Cài đặt bằng Ctrl + lăn chuột giờ đọc phím Ctrl ngay từ cú lăn, nên không bị trượt.
+- **Cải thiện · Rê chuột không mở island đè lên bảng Cài đặt**
+  Với kiểu mở "Rê chuột", trong lúc bảng Cài đặt đang mở, rê qua island sẽ không mở island ra nữa.
+- **Cải thiện · Bỏ kiểu nền Trong suốt**
+  Nền bảng Cài đặt giờ chỉ còn Đặc và Kính mờ. Nếu bạn đang dùng Trong suốt, bảng tự về Đặc.
+
+---
+
+## Phiên bản 0.25.2
 
 **10 tháng 12, 2026**
 

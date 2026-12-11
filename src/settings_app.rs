@@ -268,9 +268,10 @@ impl App {
     }
 
     /// The wheel over the settings window scrolls its page.
-    pub(super) fn sw_wheel(&mut self, delta: i16) {
+    /// `ctrl`: Ctrl was held as the wheel turned (the message's own MK_CONTROL).
+    pub(super) fn sw_wheel(&mut self, delta: i16, ctrl: bool) {
         // Ctrl + wheel: the panel grows or shrinks a size
-        if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0 {
+        if ctrl {
             // 10 % a notch, on the tens
             let now = setwin::size() as i32;
             let s = if delta > 0 { (now / 10 + 1) * 10 } else { (now + 9) / 10 * 10 - 10 };
@@ -349,7 +350,7 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             a.vol_drag = None;
         }),
         WM_MOUSEWHEEL => {
-            with_app(|a| a.sw_wheel((wp.0 >> 16) as u16 as i16));
+            with_app(|a| a.sw_wheel((wp.0 >> 16) as u16 as i16, wp.0 & 0x8 != 0));
             return LRESULT(0);
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
