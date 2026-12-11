@@ -1,5 +1,6 @@
 //! Live progress on the island: browser downloads (the half-done files growing in Downloads)
-//! and Explorer's file copies (its progress window, whose title reads "45% complete").
+//! and Explorer's file operations (its progress window, whose title reads "45% complete"; what
+//! it does, copy / move / delete, is read off its text through UI Automation).
 //! Checked once a second; nothing is hooked or injected.
 
 use std::collections::HashMap;
@@ -12,6 +13,10 @@ use crate::i18n::tr;
 /// What a progress activity is about.
 pub const DOWNLOAD: u8 = 0;
 pub const COPY: u8 = 1;
+pub const MOVE: u8 = 2;
+pub const DELETE: u8 = 3;
+/// another Explorer operation (extracting, several kinds at once, or not read)
+pub const FILES: u8 = 4;
 
 /// The endings browsers give a file still being downloaded.
 const TEMP: [&str; 4] = [".crdownload", ".part", ".partial", ".opdownload"];
@@ -26,12 +31,18 @@ pub fn spawn() {
     std::thread::spawn(|| {
         let dir = downloads_dir();
         let mut growing: HashMap<PathBuf, Growing> = HashMap::new();
-        let mut copying = false;
+        let mut op: Option<u8> = None;
+        // UI Automation, to read what Explorer's progress window is doing
+        let ua = unsafe {
+            use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoCreateInstance::<_, windows::Win32::UI::Accessibility::IUIAutomation>(&windows::Win32::UI::Accessibility::CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
+        };
         loop {
             if let Some(dir) = &dir {
                 watch_downloads(dir, &mut growing);
             }
-            copying = watch_copy(copying);
+            op = watch_copy(op, ua.as_ref());
             std::thread::sleep(Duration::from_secs(1));
         }
     });
@@ -121,36 +132,83 @@ fn finished(dir: &Path, temp: &Path) -> Option<PathBuf> {
         .map(|x| x.1)
 }
 
-/// Explorer's copy / move window: its title carries the percent. Returns whether one is open.
-fn watch_copy(was: bool) -> bool {
+/// Explorer's progress window (copy, move, delete…): its title carries the percent, its text
+/// what it does. Returns what is going on, None once it has closed.
+fn watch_copy(was: Option<u8>, ua: Option<&windows::Win32::UI::Accessibility::IUIAutomation>) -> Option<u8> {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowTextW, IsWindowVisible};
     use windows::core::w;
-    let title = unsafe {
+    let (h, title) = unsafe {
         let Ok(h) = FindWindowW(w!("OperationStatusWindow"), None) else { return end_copy(was) };
         if !IsWindowVisible(h).as_bool() {
             return end_copy(was);
         }
         let mut buf = [0u16; 256];
         let n = GetWindowTextW(h, &mut buf);
-        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+        (h, String::from_utf16_lossy(&buf[..n.max(0) as usize]))
     };
-    let Some(pct) = percent(&title) else { return end_copy(was) };
-    emit(Event::Progress {
-        kind: COPY,
-        name: tr("Copying files", "Đang chép file").to_string(),
-        pct: Some(pct / 100.0),
-        detail: format!("{pct:.0}%"),
-        done: false,
-        path: None,
-    });
-    true
+    // ("Progress" while it is still finding the items: no number yet, but it is on)
+    let pct = percent(&title);
+    // what it does: read once it can be, kept after (the text may lag behind the window)
+    let kind = match ua.and_then(|ua| op_kind(ua, h)) {
+        Some(k) => k,
+        None => was.unwrap_or(FILES),
+    };
+    let Some(pct) = pct else { return was.map(|_| kind) };
+    emit(Event::Progress { kind, name: op_name(kind, false), pct: Some(pct / 100.0), detail: format!("{pct:.0}%"), done: false, path: None });
+    Some(kind)
 }
 
-fn end_copy(was: bool) -> bool {
-    if was {
-        emit(Event::Progress { kind: COPY, name: tr("Files copied", "Đã chép xong").to_string(), pct: Some(1.0), detail: String::new(), done: true, path: None });
+fn end_copy(was: Option<u8>) -> Option<u8> {
+    if let Some(kind) = was {
+        emit(Event::Progress { kind, name: op_name(kind, true), pct: Some(1.0), detail: String::new(), done: true, path: None });
     }
-    false
+    None
+}
+
+/// "Copying files" / "Files copied", and so on for each kind.
+fn op_name(kind: u8, done: bool) -> String {
+    match (kind, done) {
+        (COPY, false) => tr("Copying files", "Đang chép file"),
+        (COPY, true) => tr("Files copied", "Đã chép xong"),
+        (MOVE, false) => tr("Moving files", "Đang di chuyển file"),
+        (MOVE, true) => tr("Files moved", "Đã di chuyển xong"),
+        (DELETE, false) => tr("Deleting files", "Đang xoá file"),
+        (DELETE, true) => tr("Files deleted", "Đã xoá xong"),
+        (_, false) => tr("Working on files", "Đang xử lý file"),
+        (_, true) => tr("Files done", "Xử lý file xong"),
+    }
+    .to_string()
+}
+
+/// What Explorer's progress window is doing, from the first line of each of its tiles
+/// ("Copying 3 items from A to B", "Deleting 12 items", "Đang xóa…").
+fn op_kind(ua: &windows::Win32::UI::Accessibility::IUIAutomation, h: windows::Win32::Foundation::HWND) -> Option<u8> {
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{TreeScope_Descendants, UIA_AutomationIdPropertyId};
+    let lines: Vec<String> = unsafe {
+        let root = ua.ElementFromHandle(h).ok()?;
+        let cond = ua.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(windows::core::BSTR::from("eltStartText"))).ok()?;
+        let all = root.FindAll(TreeScope_Descendants, &cond).ok()?;
+        (0..all.Length().ok()?).filter_map(|i| all.GetElement(i).ok()?.CurrentName().ok().map(|s| String::from_utf16_lossy(&s))).collect()
+    };
+    let kinds: Vec<u8> = lines.iter().map(|l| kind_of(l)).collect();
+    let first = *kinds.first()?;
+    Some(if kinds.iter().all(|k| *k == first) { first } else { FILES })
+}
+
+/// The kind of operation a progress line names (English or Vietnamese Windows).
+fn kind_of(line: &str) -> u8 {
+    let l = line.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
+    if has(&["delet", "recycl", "xóa", "xoá", "thùng rác"]) {
+        DELETE
+    } else if has(&["moving", "di chuyển"]) {
+        MOVE
+    } else if has(&["copying", "sao chép", "đang chép"]) {
+        COPY
+    } else {
+        FILES
+    }
 }
 
 /// The number before the first "%" in a title ("45% complete", "Đã hoàn tất 45%").
@@ -176,6 +234,16 @@ pub fn bytes(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn operation_kinds() {
+        assert_eq!(super::kind_of("Copying 20.001 items from scratchpad to dst"), super::COPY);
+        assert_eq!(super::kind_of("Moving 3 items from A to B"), super::MOVE);
+        assert_eq!(super::kind_of("Deleting 12 items from Downloads"), super::DELETE);
+        assert_eq!(super::kind_of("Đang xóa 12 mục khỏi Tải xuống"), super::DELETE);
+        assert_eq!(super::kind_of("Đang sao chép 3 mục từ A đến B"), super::COPY);
+        assert_eq!(super::kind_of("Đang di chuyển 3 mục từ A đến B"), super::MOVE);
+        assert_eq!(super::kind_of("Extracting 5 items"), super::FILES);
+    }
+    #[test]
     fn titles() {
         assert_eq!(super::percent("45% complete"), Some(45.0));
         assert_eq!(super::percent("Đã hoàn tất 7%"), Some(7.0));
@@ -187,3 +255,4 @@ mod tests {
         assert_eq!(super::temp_end("x.PART"), Some(".part"));
     }
 }
+

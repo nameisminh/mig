@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.6 · Mới nhất
+## Phiên bản 0.25.7 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Sửa lỗi · Xoá file không còn bị báo là chép file**
+  Xoá file trong File Explorer trước đây cũng hiện "Đang chép file" rồi "Đã chép xong". Giờ island đọc xem Explorer đang làm gì: xoá thì hiện thùng rác với "Đang xoá file" / "Đã xoá xong", di chuyển thì "Đang di chuyển file", chép thì vẫn là "Đang chép file".
+
+---
+
+## Phiên bản 0.25.6
 
 **11 tháng 12, 2026**
 

@@ -5246,7 +5246,17 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             // an arrow down (download) or two sheets (copy), green with a check when done
             let (ix, col) = (x + 26.0, if *done { GREEN } else { BLUE });
             c.circle(ix, cy, 14.0, col, a * 0.22);
-            let glyph = if *done { '\u{E73E}' } else if *kind == progress::COPY { '\u{E8C8}' } else { '\u{E896}' };
+            let glyph = if *done {
+                '\u{E73E}'
+            } else {
+                match *kind {
+                    progress::DOWNLOAD => '\u{E896}',
+                    progress::MOVE => '\u{E8DE}',
+                    progress::DELETE => '\u{E74D}',
+                    progress::COPY => '\u{E8C8}',
+                    _ => '\u{E8B7}',
+                }
+            };
             if !c.icon(glyph, ix, cy, 14.0, col, a) {
                 c.circle(ix, cy, 4.0, col, a);
             }
