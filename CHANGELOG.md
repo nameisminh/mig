@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.5 · Mới nhất
+## Phiên bản 0.25.6 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Mới · Hướng dẫn ở trang Điện thoại**
+  Cài đặt → Điện thoại giờ có thẻ **Cách dùng** gọn bên cạnh các công tắc: 5 bước ngắn từ bật điều khiển, quét mã QR, chung Wi-Fi và tường lửa, tới dùng qua internet khi ra ngoài.
+
+---
+
+## Phiên bản 0.25.5
 
 **11 tháng 12, 2026**
 

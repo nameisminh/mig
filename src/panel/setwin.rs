@@ -726,6 +726,10 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
 
 /// The phone remote: on or off, over the internet, files from the phone.
 fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    // the switches on the left, a short how-to beside them
+    let gw = (w * 0.38).clamp(170.0, 260.0);
+    phone_guide(c, (x + w - gw, ry + 16.0, gw), a);
+    let w = w - gw - 14.0;
     caption(c, tr("Remote", "Điều khiển"), x, ry, a);
     ry += 16.0;
     let rh = 48.0;
@@ -748,7 +752,36 @@ fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     ry += 16.0;
     phone_prefs(c, cx, (x, ry, w), a, hits);
     ry += 2.0 * 44.0 + 16.0;
-    let t = c.fit(tr("Pair your phone from the Phone tab on the island: scan its code with the mig app.", "Ghép điện thoại ở tab Điện thoại trên island: quét mã bằng app mig."), 11.0, w - 8.0);
-    c.text(&t, x + 4.0, ry, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    let _ = ry;
     None
+}
+
+/// The Phone page's how-to: numbered steps, each a line or two.
+fn phone_guide(c: &mut Canvas, (x, y, w): (f32, f32, f32), a: f32) {
+    let steps: [(&str, &str); 5] = [
+        (tr("Switch on Phone remote here.", "Bật Điều khiển bằng điện thoại ở bên trái."), ""),
+        (tr("Open the Phone tab on the island and scan its QR code with the phone's camera.", "Mở tab Điện thoại trên island, quét mã QR bằng camera điện thoại."), ""),
+        (tr("Phone and computer on the same Wi-Fi. The first time, let Windows Firewall allow private networks.", "Điện thoại và máy chung Wi-Fi. Lần đầu Windows hỏi tường lửa: cho phép mạng riêng."), ""),
+        (tr("Away from home: set up your relay (see README), copy its address, switch on Over the internet.", "Ra ngoài: dựng relay (xem README), copy địa chỉ relay rồi bật Qua internet."), ""),
+        (tr("On the phone: Mouse, Music and Files tabs.", "Trên điện thoại có 3 tab: Chuột, Nhạc, File."), ""),
+    ];
+    let (pad, px, lh) = (14.0, 11.0, 15.0);
+    let tw = w - pad * 2.0 - 24.0;
+    let lines: Vec<Vec<String>> = steps.iter().map(|(s, _)| super::wrap(c, s, px, tw, 4)).collect();
+    let body: f32 = lines.iter().map(|l| l.len() as f32 * lh + 10.0).sum();
+    let h = pad + 22.0 + body + pad - 10.0;
+    c.rrect(x, y, w, h, 14.0, WHITE, a * 0.06);
+    let accent = crate::theme::BASE_ACCENT;
+    ic(c, '\u{E897}', "?", x + pad + 7.0, y + pad + 7.0, 13.0, accent, a);
+    home::bold(c, tr("How to use", "Cách dùng"), x + pad + 22.0, y + pad + 7.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    let mut ty = y + pad + 22.0 + 4.0;
+    for (i, l) in lines.iter().enumerate() {
+        let cy = ty + lh / 2.0;
+        c.circle(x + pad + 8.0, cy, 8.0, accent, a * 0.22);
+        c.text(&(i + 1).to_string(), x + pad + 8.0, cy, 10.0, 0.5, 0.5, accent, a);
+        for (k, line) in l.iter().enumerate() {
+            c.text(line, x + pad + 24.0, cy + k as f32 * lh, px, 0.0, 0.5, WHITE, a * 0.7);
+        }
+        ty += l.len() as f32 * lh + 10.0;
+    }
 }
