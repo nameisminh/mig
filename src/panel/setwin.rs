@@ -428,9 +428,128 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
 
 /// The Widget tab on or off, the gallery of widgets (pin to a side of the island, show in the
 /// tab), and the widgets' own choices.
+/// A gallery card at rest, drawn once and then copied (again every few seconds, for its numbers):
+/// what its look depends on, the picture
+/// (from 6 px outside the card) and its click areas (from the card's corner).
+struct Still {
+    key: (bool, bool, u8, bool, u32, u32, bool),
+    pic: tiny_skia::Pixmap,
+    made: std::time::Instant,
+    hits: Vec<HitRect>,
+}
+
+/// (when the page was last drawn, card -> its still). Only a card being pointed at or moving is
+/// drawn for real (its numbers live); the rest are copies, so the page of twenty-odd widgets
+/// costs a few copies a frame.
+/// How long a card at rest shows the same numbers.
+const STILL_SECS: u64 = 10;
+
+/// (+ when the page came up: its first seconds refresh every second, while the numbers come in)
+type Stills = (Option<std::time::Instant>, std::collections::HashMap<usize, Still>, Option<std::time::Instant>);
+thread_local! {
+    static STILLS: std::cell::RefCell<Stills> = std::cell::RefCell::new((None, std::collections::HashMap::new(), None));
+}
+
+/// Where a gallery card's motion is this frame.
+struct CardLook {
+    /// pinned (springs past 1 a little), shown in the tab
+    pg: f32,
+    tk: f32,
+    /// pointed at: the card, its eye, its icon / number chip
+    hov: f32,
+    ek: f32,
+    mk: f32,
+    /// a click's flash on the card, and the bumps of the eye and the chip
+    flash: (f32, f32, f32),
+    eye_s: f32,
+    mode_s: f32,
+}
+
+/// One card of the gallery: its plate, the widget's picture, the side badge, name, eye and chip.
+#[allow(clippy::too_many_arguments)]
+fn gallery_card(c: &mut Canvas, cx: &Ctx, v: &WidgetView, id: usize, (bx, by, cw, ch, pv_h): (f32, f32, f32, f32, f32), k: &CardLook, (accent, on_acc): (Rgb, Rgb), left: bool, a: f32, hits: &mut Hits) {
+    use crate::widgets as wd;
+    let pinnable = wd::pinnable(id);
+    let mode = if pinnable { v.pins[id] } else { wd::OFF };
+    let pinned = mode != wd::OFF;
+    let (pg, tk, hov) = (k.pg, k.tk, k.hov);
+    let pk = pg.clamp(0.0, 1.0);
+    let hit = Hit::Set(Setting::WGal(id));
+    let (fl, ring, ra) = k.flash;
+    if ra > 0.0 {
+        c.rrect(bx - ring, by - ring, cw + 2.0 * ring, ch + 2.0 * ring, 15.0 + ring, accent, a * ra);
+    }
+    // a thin light edge (the accent, glowing, when pinned), then a soft top-lit face
+    c.rrect(bx - 4.0, by - 4.0, cw + 8.0, ch + 8.0, 20.0, accent, a * 0.14 * pk);
+    c.rrect(bx - 1.5, by - 1.5, cw + 3.0, ch + 3.0, 17.0, accent, a * pk);
+    c.rrect(bx - 1.0, by - 1.0, cw + 2.0, ch + 2.0, 16.0, WHITE, a * mix(0.10, 0.22, hov) * (1.0 - pk));
+    c.rrect(bx, by, cw, ch, 15.0, BLACK, a * 0.6);
+    c.rrect(bx, by, cw, ch, 15.0, WHITE, a * (0.07 + 0.04 * hov + fl));
+    c.rrect(bx, by, cw, ch, 15.0, accent, a * 0.10 * pk);
+    hits.add(bx, by, cw, ch, hit);
+    // the picture on its own dark plate: dimmed when the card is out of the tab
+    let (px, py, pw) = (bx + 7.0, by + 7.0, cw - 14.0);
+    c.rrect(px - 1.0, py - 1.0, pw + 2.0, pv_h + 2.0, 11.0, WHITE, a * 0.09);
+    c.rrect(px, py, pw, pv_h, 10.0, BLACK, a * 0.85);
+    let lit = tk.max(pk);
+    card_preview(c, cx, v, id, (px, py, pw, pv_h), a * mix(0.45, 1.0, lit));
+    // its side on the island: a badge that pops out
+    if pg > 0.01 {
+        let (kx, ky, s) = (bx + cw - 6.0, by + 6.0, pg.max(0.0));
+        c.circle(kx, ky, 13.0 * s, accent, a * 0.18 * pk);
+        c.circle(kx, ky, 10.0 * s, accent, a * pk);
+        let t = if left { tr("L", "T") } else { tr("R", "P") };
+        home::bold(c, t, kx, ky, 10.0 * s.max(0.3), 0.5, 0.5, on_acc, a * pk);
+    }
+    // the name, then (right) how it pins and whether it shows in the tab
+    let ny = by + 7.0 + pv_h + 18.0;
+    let mut right = bx + cw - 6.0;
+    let eye = Hit::Set(Setting::WShow(id));
+    if k.ek > 0.0 {
+        c.circle(right - 11.0, ny, 11.0, WHITE, a * 0.12 * k.ek);
+    }
+    // the eye opens and shuts: one icon fades into the other, with a little bump
+    let es = 12.0 * k.eye_s;
+    ic(c, '\u{E7B3}', "o", right - 11.0, ny, es, WHITE, a * 0.85 * tk);
+    ic(c, '\u{ED1A}', "-", right - 11.0, ny, es, WHITE, a * 0.35 * (1.0 - tk));
+    hits.add(right - 23.0, ny - 12.0, 24.0, 24.0, eye);
+    right -= 26.0;
+    if pk > 0.01 {
+        // icon or number on the island: a click switches (it grows in as the card is pinned)
+        let s = k.mode_s;
+        let (mw, mh) = (28.0 * pk * s, 18.0 * s);
+        let mx = right - 14.0 * pk;
+        c.rrect(mx - mw / 2.0, ny - mh / 2.0, mw, mh, mh / 2.0, accent, a * (0.22 + 0.15 * k.mk) * pk);
+        if mode == wd::NUMBER {
+            c.text("123", mx, ny, 9.5 * s, 0.5, 0.5, WHITE, a * pk);
+        } else {
+            c.circle(mx, ny, 3.5 * s, WHITE, a * pk);
+        }
+        if pinned {
+            hits.add(right - 30.0, ny - 12.0, 32.0, 24.0, Hit::Set(Setting::WPinMode(id)));
+        }
+        right -= 32.0 * pk;
+    }
+    let name = c.fit(wd::card_name(id), 13.0, right - bx - 12.0);
+    home::bold(c, &name, bx + 10.0, ny, 13.0, 0.0, 0.5, WHITE, a * mix(0.5, 1.0, lit));
+    if !pinnable && hov > 0.0 {
+        // these can only show in the tab: say so where the side would be
+        c.text(tr("tab only", "chỉ ở tab"), bx + cw - 10.0, by + 14.0, 9.0, 1.0, 0.5, WHITE, a * 0.5 * hov);
+    }
+}
+
 fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::widgets as wd;
     let Some(v) = cx.widgets.as_ref() else { return None };
+    // back on the page after a while: the cards show what is current
+    STILLS.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.0.is_none_or(|t| t.elapsed().as_secs_f32() > 1.5) {
+            p.1.clear();
+            p.2 = Some(std::time::Instant::now());
+        }
+        p.0 = Some(std::time::Instant::now());
+    });
     let mut menu = None;
 
     // ---- the tab
@@ -457,24 +576,35 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     };
     caption(c, tr("Choose widgets", "Chọn widget"), x, ry, a);
     ry += 18.0;
-    // the side new pins go to: two pills, the chosen one lit
+    // the side new pins go to: two pills, the lit one slides to the chosen side
     let (l, r) = (tr("Left", "Trái"), tr("Right", "Phải"));
     let (pw, ph) = (78.0, 28.0);
-    for (i, (t, right)) in [(l, false), (r, true)].into_iter().enumerate() {
-        let (sx, on) = (x + i as f32 * (pw + 8.0), cx.w_right == right);
+    let (pos, _) = pill(mkey("wside", 0), Some(cx.w_right as usize));
+    for (i, right) in [false, true].into_iter().enumerate() {
+        let sx = x + i as f32 * (pw + 8.0);
         let hit = Hit::Set(Setting::WSide(right));
-        if on {
-            c.rrect(sx - 3.0, ry - 3.0, pw + 6.0, ph + 6.0, ph / 2.0 + 3.0, accent, a * 0.16);
-            c.rrect(sx, ry, pw, ph, ph / 2.0, accent, a);
-            home::bold(c, t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, on_acc, a);
-        } else {
-            let hv = cx.hv(hit);
-            c.rrect(sx, ry, pw, ph, ph / 2.0, WHITE, a * mix(0.14, 0.24, hv));
-            c.rrect(sx + 1.0, ry + 1.0, pw - 2.0, ph - 2.0, ph / 2.0 - 1.0, BLACK, a);
-            c.rrect(sx + 1.0, ry + 1.0, pw - 2.0, ph - 2.0, ph / 2.0 - 1.0, WHITE, a * mix(0.05, 0.10, hv));
-            c.text(t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, WHITE, a * mix(0.75, 1.0, hv));
+        let (hv, off) = (cx.hv(hit), 1.0 - chosen_k(pos, i, 1.0));
+        c.rrect(sx, ry, pw, ph, ph / 2.0, WHITE, a * mix(0.14, 0.24, hv) * off);
+        c.rrect(sx + 1.0, ry + 1.0, pw - 2.0, ph - 2.0, ph / 2.0 - 1.0, BLACK, a * off);
+        c.rrect(sx + 1.0, ry + 1.0, pw - 2.0, ph - 2.0, ph / 2.0 - 1.0, WHITE, a * mix(0.05, 0.10, hv) * off);
+        if cx.w_right != right {
             hits.add(sx, ry - 4.0, pw, ph + 8.0, hit);
         }
+    }
+    {
+        // the lit pill, swelling a touch as it is clicked
+        let k = 1.0 + (bump(cx, Hit::Set(Setting::WSide(cx.w_right))) - 1.0) * 0.3;
+        let (bw, bh) = (pw * k, ph * k);
+        let (sx, sy) = (x + pos * (pw + 8.0) + (pw - bw) / 2.0, ry + (ph - bh) / 2.0);
+        c.rrect(sx - 3.0, sy - 3.0, bw + 6.0, bh + 6.0, bh / 2.0 + 3.0, accent, a * 0.16);
+        c.rrect(sx, sy, bw, bh, bh / 2.0, accent, a);
+    }
+    for (i, t) in [l, r].into_iter().enumerate() {
+        let sx = x + i as f32 * (pw + 8.0);
+        let k = chosen_k(pos, i, 1.0);
+        let hv = cx.hv(Hit::Set(Setting::WSide(i == 1)));
+        c.text(t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, WHITE, a * mix(0.75, 1.0, hv) * (1.0 - k));
+        home::bold(c, t, sx + pw / 2.0, ry + ph / 2.0, 12.5, 0.5, 0.5, on_acc, a * k);
     }
     ry += ph + 12.0;
     let hint = format!(
@@ -490,73 +620,67 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let cw = (w - gap * (cols - 1) as f32) / cols as f32;
     let (pv_h, ch) = (64.0, 106.0);
     let lefts = wd::left();
+    let colors = (accent, on_acc);
+    let s = c.scale;
     for id in 0..wd::CARDS {
         let (col, row) = (id % cols, id / cols);
         let (bx, by) = (x + col as f32 * (cw + gap), ry + row as f32 * (ch + gap));
-        let pinnable = wd::pinnable(id);
-        let mode = if pinnable { v.pins[id] } else { wd::OFF };
-        let pinned = mode != wd::OFF;
-        let in_tab = v.hidden & (1 << id) == 0;
-        let hit = Hit::Set(Setting::WGal(id));
-        let hov = cx.hv(hit);
-        // a thin light edge (the accent, glowing, when pinned), then a soft top-lit face
-        if pinned {
-            c.rrect(bx - 4.0, by - 4.0, cw + 8.0, ch + 8.0, 20.0, accent, a * 0.14);
-            c.rrect(bx - 1.5, by - 1.5, cw + 3.0, ch + 3.0, 17.0, accent, a);
-        } else {
-            c.rrect(bx - 1.0, by - 1.0, cw + 2.0, ch + 2.0, 16.0, WHITE, a * mix(0.10, 0.22, hov));
+        let mode = if wd::pinnable(id) { v.pins[id] } else { wd::OFF };
+        let (pinned, in_tab, left) = (mode != wd::OFF, v.hidden & (1 << id) == 0, lefts & (1 << id) != 0);
+        let (hit, eye, chip) = (Hit::Set(Setting::WGal(id)), Hit::Set(Setting::WShow(id)), Hit::Set(Setting::WPinMode(id)));
+        // pinning lights the card up (and pops its side badge) rather than switching at once
+        let look = CardLook {
+            pg: glide(mkey("wgal", id), pinned as u8 as f32),
+            tk: glide(mkey("wtab", id), in_tab as u8 as f32).clamp(0.0, 1.0),
+            hov: cx.hv(hit),
+            ek: cx.hv(eye),
+            mk: cx.hv(chip),
+            flash: flash(cx, hit),
+            eye_s: bump(cx, eye),
+            mode_s: bump(cx, chip),
+        };
+        // off the window: only its click areas matter (none can be clicked)
+        if (by + ch + 8.0) * s < 0.0 || (by - 8.0) * s > c.pm.height() as f32 {
+            continue;
         }
-        c.rrect(bx, by, cw, ch, 15.0, BLACK, a * 0.6);
-        c.rrect(bx, by, cw, ch, 15.0, WHITE, a * (0.07 + 0.04 * hov));
-        if pinned {
-            c.rrect(bx, by, cw, ch, 15.0, accent, a * 0.10);
+        let at_rest = look.hov == 0.0
+            && look.ek == 0.0
+            && look.mk == 0.0
+            && look.pg == pinned as u8 as f32
+            && look.tk == in_tab as u8 as f32
+            && look.flash == (0.0, 0.0, 0.0)
+            && look.eye_s == 1.0
+            && look.mode_s == 1.0
+            && c.record.is_none();
+        if !at_rest {
+            gallery_card(c, cx, v, id, (bx, by, cw, ch, pv_h), &look, colors, left, a, hits);
+            continue;
         }
-        hits.add(bx, by, cw, ch, hit);
-        // the picture on its own dark plate: dimmed when the card is out of the tab
-        let (px, py, pw) = (bx + 7.0, by + 7.0, cw - 14.0);
-        c.rrect(px - 1.0, py - 1.0, pw + 2.0, pv_h + 2.0, 11.0, WHITE, a * 0.09);
-        c.rrect(px, py, pw, pv_h, 10.0, BLACK, a * 0.85);
-        card_preview(c, cx, v, id, (px, py, pw, pv_h), a * if in_tab || pinned { 1.0 } else { 0.45 });
-        // its side on the island
-        if pinned {
-            let left = lefts & (1 << id) != 0;
-            let (kx, ky) = (bx + cw - 6.0, by + 6.0);
-            c.circle(kx, ky, 13.0, accent, a * 0.18);
-            c.circle(kx, ky, 10.0, accent, a);
-            let t = if left { tr("L", "T") } else { tr("R", "P") };
-            home::bold(c, t, kx, ky, 10.0, 0.5, 0.5, on_acc, a);
-        }
-        // the name, then (right) how it pins and whether it shows in the tab
-        let ny = by + 7.0 + pv_h + 18.0;
-        let mut right = bx + cw - 6.0;
-        let eye = Hit::Set(Setting::WShow(id));
-        let ek = cx.hv(eye);
-        if ek > 0.0 {
-            c.circle(right - 11.0, ny, 11.0, WHITE, a * 0.12 * ek);
-        }
-        ic(c, if in_tab { '\u{E7B3}' } else { '\u{ED1A}' }, if in_tab { "o" } else { "-" }, right - 11.0, ny, 12.0, WHITE, a * if in_tab { 0.85 } else { 0.35 });
-        hits.add(right - 23.0, ny - 12.0, 24.0, 24.0, eye);
-        right -= 26.0;
-        if pinned {
-            // icon or number on the island: a click switches
-            let m = Hit::Set(Setting::WPinMode(id));
-            let mk = cx.hv(m);
-            let (mw, mh) = (28.0, 18.0);
-            c.rrect(right - mw, ny - mh / 2.0, mw, mh, mh / 2.0, accent, a * (0.22 + 0.15 * mk));
-            if mode == wd::NUMBER {
-                c.text("123", right - mw / 2.0, ny, 9.5, 0.5, 0.5, WHITE, a);
-            } else {
-                c.circle(right - mw / 2.0, ny, 3.5, WHITE, a);
+        // at rest: its still (drawn now if there is none for this look and size)
+        let key = (pinned, in_tab, mode, left, cw.to_bits(), s.to_bits(), v.stats.is_some());
+        const M: f32 = 6.0;
+        STILLS.with(|p| {
+            let mut p = p.borrow_mut();
+            let every = if p.2.is_some_and(|t| t.elapsed().as_secs() < 5) { 1 } else { STILL_SECS };
+            if p.1.get(&id).is_none_or(|st| st.key != key || st.made.elapsed().as_secs() >= every) {
+                let Some(small) = tiny_skia::Pixmap::new(((cw + 2.0 * M) * s).ceil() as u32, ((ch + 2.0 * M) * s).ceil() as u32) else { return };
+                let big = std::mem::replace(&mut c.pm, small);
+                let mut own = Hits(Vec::new());
+                gallery_card(c, cx, v, id, (M, M, cw, ch, pv_h), &look, colors, left, 1.0, &mut own);
+                let pic = std::mem::replace(&mut c.pm, big);
+                let hits = own.0.into_iter().map(|r| HitRect { x: r.x - M, y: r.y - M, ..r }).collect();
+                p.1.insert(id, Still { key, pic, made: std::time::Instant::now(), hits });
             }
-            hits.add(right - mw - 2.0, ny - 12.0, mw + 4.0, 24.0, m);
-            right -= mw + 4.0;
-        }
-        let name = c.fit(wd::card_name(id), 13.0, right - bx - 12.0);
-        home::bold(c, &name, bx + 10.0, ny, 13.0, 0.0, 0.5, WHITE, a * if in_tab || pinned { 1.0 } else { 0.5 });
-        if !pinnable && hov > 0.0 {
-            // these can only show in the tab: say so where the side would be
-            c.text(tr("tab only", "chỉ ở tab"), bx + cw - 10.0, by + 14.0, 9.0, 1.0, 0.5, WHITE, a * 0.5 * hov);
-        }
+            let Some(st) = p.1.get(&id) else { return };
+            let paint = tiny_skia::PixmapPaint { opacity: a.clamp(0.0, 1.0), ..Default::default() };
+            let (ox, oy) = (((bx - M) * s).round(), ((by - M) * s).round());
+            c.pm.draw_pixmap(ox as i32, oy as i32, st.pic.as_ref(), &paint, tiny_skia::Transform::identity(), None);
+            // (snapped to the pixel the picture went to)
+            let (fx, fy) = (ox / s + M, oy / s + M);
+            for r in &st.hits {
+                hits.add(fx + r.x, fy + r.y, r.w, r.h, r.hit);
+            }
+        });
     }
     ry += wd::CARDS.div_ceil(cols) as f32 * (ch + gap) + 12.0;
 

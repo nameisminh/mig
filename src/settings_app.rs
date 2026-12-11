@@ -125,6 +125,7 @@ impl App {
         let hover = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
         let mut hits = Hits(Vec::new());
         setwin::set_dim_now(sw.dim);
+        let t0 = Instant::now();
         {
             let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
             sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
@@ -139,7 +140,15 @@ impl App {
         sw.hits = hits;
         // cut to the panel's outline: the island's shape while it grows out of it
         sw.shape(sw.open_k);
+        let t1 = Instant::now();
         sw.present();
+        // debug: ISLAND_SW_PROF=<file> logs each frame's drawing and presenting time (ms)
+        if let Ok(p) = std::env::var("ISLAND_SW_PROF") {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = writeln!(f, "{} {:.2} {:.2}", self.settings_page, (t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3);
+            }
+        }
         // debug: ISLAND_SW_SNAP=<file.png> saves each frame of the window (for screenshots
         // without the screen); ISLAND_SW_SCROLL=<px> scrolls the page first
         // ({n} in the name: every frame numbered)

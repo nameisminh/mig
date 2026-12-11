@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.3 · Mới nhất
+## Phiên bản 0.25.4 · Mới nhất
+
+**11 tháng 12, 2026**
+
+- **Mới · Hiệu ứng ở trang Cài đặt → Widget**
+  Trang Widget giờ chuyển động mượt như các trang khác: nút Trái / Phải có viên sáng trượt qua; bấm ghim một thẻ thì thẻ loé lên, viền màu sáng dần, huy hiệu T / P nảy ra và chip icon / số mọc ra; bấm con mắt thì mắt mở / nhắm dần và thẻ mờ đi hay sáng lại.
+- **Cải thiện · Trang Widget hết giật**
+  Các thẻ widget giờ đứng yên, chỉ thẻ bạn đang chỉ chuột vào mới chạy số liệu sống. Số trên các thẻ khác vẫn được cập nhật, khoảng 10 giây một lần. Nhờ vậy trang vẽ nhanh gấp 2–3 lần, ngang các trang khác.
+- **Cải thiện · Mọi trang Cài đặt nhẹ hơn**
+  Phần nằm ngoài khung nhìn (đã cuộn qua) không còn bị vẽ thừa.
+
+---
+
+## Phiên bản 0.25.3
 
 **11 tháng 12, 2026**
 

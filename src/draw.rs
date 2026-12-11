@@ -149,6 +149,12 @@ impl Canvas {
         self.pm.data_mut()[r0 * row..r1 * row].fill(0);
     }
 
+    /// Nothing of the band y0 ..= y1 (logical px) lands on the canvas: drawing it can be skipped
+    /// (a long page draws everything, most of it scrolled out of sight).
+    fn off_v(&self, y0: f32, y1: f32) -> bool {
+        y1 * self.scale < -2.0 || y0 * self.scale > self.pm.height() as f32 + 2.0
+    }
+
     pub fn fill(&mut self, path: Option<Path>, c: Rgb, a: f32) {
         let c = crate::theme::map(c);
         let Some(path) = path else { return };
@@ -282,10 +288,16 @@ impl Canvas {
     }
 
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgb, a: f32) {
+        if a <= 0.004 || self.off_v(y, y + h) {
+            return;
+        }
         self.fill(rrect_path(x, y, w, h, r), c, a);
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
+        if a <= 0.004 || self.off_v(cy - r, cy + r) {
+            return;
+        }
         self.fill(PathBuilder::from_circle(cx, cy, r), c, a);
     }
 
@@ -313,6 +325,9 @@ impl Canvas {
 
     /// A ring of radius `r`, drawn from the top clockwise for `k` of a full turn (a gauge).
     pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, c: Rgb, a: f32, k: f32) {
+        if self.off_v(cy - r - width, cy + r + width) {
+            return;
+        }
         let k = k.clamp(0.0, 1.0);
         let n = ((48.0 * k).ceil() as usize).max(2);
         let pts: Vec<(f32, f32)> = (0..=n)
@@ -682,7 +697,7 @@ impl Canvas {
             return;
         }
         let c = crate::theme::map(c);
-        if a <= 0.01 {
+        if a <= 0.01 || self.off_v(y - px * 1.5, y + px * 1.5) {
             return;
         }
         let scale = self.scale;
@@ -741,7 +756,7 @@ impl Canvas {
     pub fn icon(&mut self, code: char, cx: f32, cy: f32, px: f32, c: Rgb, a: f32) -> bool {
         let c = crate::theme::map(c);
         let Some(font) = &self.icons else { return false };
-        if a <= 0.01 {
+        if a <= 0.01 || self.off_v(cy - px, cy + px) {
             return true;
         }
         let ppx = px * self.scale;
