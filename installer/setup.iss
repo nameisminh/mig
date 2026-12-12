@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.25.13"
+#define AppVersion "0.25.14"
 #define AppExe "mig.exe"
 
 [Setup]

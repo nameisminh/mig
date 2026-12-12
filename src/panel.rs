@@ -267,6 +267,9 @@ pub enum Hit {
     ConvBlock,
     /// empty the shelf
     ShelfClear,
+    /// the shelf: pick files to keep on it; pick files to send to the phone
+    ShelfPick,
+    ShelfToPhone,
     /// the shelf's filter chip (shelf::FILTER_*, or a kind + 1)
     ShelfFilter(u8),
     Phone,
@@ -1603,7 +1606,8 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
             "Cất lâu dài ở đây, island chép vào Documents\\mig. Video quay màn hình, ghi âm và file từ điện thoại cũng tự vào đây.",
         );
         empty_state(c, IC_FOLDER, tr("Drop files here", "Thả file vào đây"), hint, (x + w / 2.0, zy + zh / 2.0 - 6.0, w), a);
-        shelf_voice(c, cx, x, bar, a, hits);
+        let vw = shelf_voice(c, cx, x, bar, a, hits);
+        shelf_buttons(c, cx, x + vw + 6.0, bar, a, hits);
         return;
     }
     let now = shelf::now();
@@ -1683,6 +1687,7 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
 
     // ---- the bar: a voice note, what a click does, and on "unused": clear them out
     let vw = shelf_voice(c, cx, x, bar, a, hits);
+    let vw = vw + 6.0 + shelf_buttons(c, cx, x + vw + 6.0, bar, a, hits);
     let mut end = x + w;
     if filter == shelf::FILTER_OLD {
         let label = tr("Delete all", "Xoá hết");
@@ -1697,12 +1702,30 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     let s = if filter == shelf::FILTER_OLD {
         tr("Deleted files go to the Recycle Bin", "File xoá sẽ vào Thùng rác")
     } else if cx.clients > 0 {
-        tr("Click to open · drag out · blue sends to the phone", "Bấm để mở · kéo ra để dùng · nút xanh gửi sang điện thoại")
+        tr("Click to open · drag out · blue sends to the phone", "Bấm để mở · kéo ra · nút xanh gửi điện thoại")
     } else {
         tr("Click to open · drag out to use it", "Bấm để mở · kéo ra để dùng")
     };
     let s = c.fit(s, 11.0, end - (x + vw + 10.0));
     c.text(&s, x + vw + 10.0, bar, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+}
+
+/// The shelf's "Add files" and "To phone" buttons, from `x` on the bar: their width together.
+fn shelf_buttons(c: &mut Canvas, cx: &Ctx, x: f32, mid: f32, a: f32, hits: &mut Hits) -> f32 {
+    let mut bx = x;
+    for (hit, icon, label, fill, fg) in [
+        (Hit::ShelfPick, IC_FOLDER, tr("Add files", "Thêm file"), WHITE, WHITE),
+        (Hit::ShelfToPhone, IC_PHONE, tr("To phone", "Gửi điện thoại"), [10, 132, 255], [120, 185, 255]),
+    ] {
+        let bw = c.text_width(label, 11.0) + 36.0;
+        let hov = cx.hv(hit);
+        c.rrect(bx, mid - 11.0, bw, 22.0, 11.0, fill, a * if fill == WHITE { mix(0.10, 0.20, hov) } else { mix(0.22, 0.36, hov) });
+        ic(c, icon, "", bx + 14.0, mid, 11.0, fg, a);
+        c.text(label, bx + 26.0, mid, 11.0, 0.0, 0.5, fg, a);
+        hits.add(bx, mid - 11.0, bw, 22.0, hit);
+        bx += bw + 6.0;
+    }
+    bx - 6.0 - x
 }
 
 /// The shelf's voice note button (stop, with the time, while one records): its width.
@@ -1776,8 +1799,8 @@ fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f
         c.text(tr("Convert", "Đổi"), bx, by, 11.0, 0.5, 0.5, WHITE, a);
         hits.add(bx - 22.0, by - 12.0, 44.0, 24.0, Hit::ShelfConvert(id));
     }
-    // a phone with mig open: send it there
-    if cx.clients > 0 {
+    // send it to the phone (none connected yet: the Phone tab shows how to connect one)
+    {
         let (px, py) = (dx, dy);
         let lit = cx.hover == Some(Hit::ShelfPhone(id));
         c.circle(px, py, 11.0, [10, 132, 255], a * if lit { 1.0 } else { 0.85 });

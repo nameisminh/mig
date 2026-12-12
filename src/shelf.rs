@@ -297,6 +297,87 @@ pub fn register(hwnd: HWND) {
             crate::events::log(&format!("shelf: RegisterDragDrop {e:?}"));
         }
     }
+    make_catcher(hwnd);
+}
+
+// ---------------------------------------------------------------- the catch zone
+
+/// An invisible window around the island, up only while the mouse button is held (a drag on its
+/// way): files dropped anywhere near the island land on the shelf, not only right on its small
+/// shape. It takes nothing else: a press is already captured by the window it began in.
+static CATCHER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static CATCH_AT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+
+fn make_catcher(island: HWND) {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::{PCWSTR, w};
+    unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+        unsafe { DefWindowProcW(h, m, wp, lp) }
+    }
+    unsafe {
+        let inst = GetModuleHandleW(None).unwrap_or_default();
+        let class = w!("mig.dropzone");
+        let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        let Ok(h) = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class,
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        ) else {
+            return;
+        };
+        // all but invisible, yet still there for the pointer (alpha 0 would let drags through)
+        let _ = SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0), 1, LWA_ALPHA);
+        // drops on it count as drops on the island
+        let target: IDropTarget = DropTarget { hwnd: island.0 as isize }.into();
+        if let Err(e) = RegisterDragDrop(h, &target) {
+            crate::events::log(&format!("shelf: catch zone {e:?}"));
+            let _ = DestroyWindow(h);
+            return;
+        }
+        CATCHER.store(h.0 as isize, Ordering::Relaxed);
+    }
+}
+
+/// Put the catch zone over this screen rectangle (left, top, right, bottom), or take it away.
+pub fn catch_zone(at: Option<(i32, i32, i32, i32)>) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let h = CATCHER.load(Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    let mut now = CATCH_AT.lock().unwrap();
+    if *now == at {
+        return;
+    }
+    *now = at;
+    let h = HWND(h as *mut _);
+    unsafe {
+        match at {
+            Some((l, t, r, b)) => {
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), l, t, r - l, b - t, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            None => {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+    }
+}
+
+/// The catch zone: the island's outline grown by `pad` px on every side, kept on its monitor.
+pub fn catch_rect(island: (i32, i32, i32, i32), pad: i32, mon: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let (l, t, r, b) = island;
+    ((l - pad).max(mon.0), (t - pad).max(mon.1), (r + pad).min(mon.2), (b + pad).min(mon.3))
 }
 
 fn hdrop_format() -> FORMATETC {

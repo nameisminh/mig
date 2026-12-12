@@ -143,6 +143,8 @@ const MUSIC_WIDE: (f32, f32) = (500.0, 200.0);
 const HOME_WIDE: (f32, f32) = (500.0, 362.0);
 const SQUARE_RADIUS: f32 = 48.0;
 const IDLE_MS: u32 = 60;
+/// How far around the island (logical px) a dragged file is still caught.
+const DROP_CATCH_PAD: f32 = 90.0;
 /// on battery / Battery saver: animation frames at least this far apart (~60 fps)
 const SAVER_FRAME_US: u64 = 15_500;
 
@@ -372,6 +374,7 @@ struct App {
     user_hidden: bool,
     fs_hidden: bool,
     fs_game: bool, // a game is in front (full screen, or a known game in a window)
+    press_from: Option<((i32, i32), bool)>, // where the held mouse button went down (screen px), and whether the drop catch zone is up for it
     fs_cover: bool, // a full-screen app (or a game) would hide the island now
     fs_popup: bool, // ... but it is up for a moment, to show an activity ("Dynamic over full screen")
     fs_show: Vec<String>, // full-screen apps (lowercased exe paths) the island stays up over
@@ -457,7 +460,8 @@ struct App {
     mirror_pick_rx: Option<Receiver<String>>,
     conv_rx: Option<Receiver<String>>, // a picture picked for the converter
     pin_rx: Option<Receiver<String>>,  // an app picked to pin on the wide Home page
-    send_rx: Option<Receiver<Vec<String>>>, // files picked from the tray menu to send to the phone
+    send_rx: Option<Receiver<Vec<String>>>, // files picked (tray menu, the shelf's "To phone") to send to the phone
+    shelf_pick_rx: Option<Receiver<Vec<String>>>, // files picked with the shelf's "Add files"
     shot_area: Option<RECT>,           // the next screenshot takes only this (desktop pixels)
     sheet: Option<peek::Peek>,             // the preview sheet's content (None while a file is read)
     peek_rx: Option<Receiver<peek::Peek>>, // ... a file being read on a worker thread
@@ -1896,8 +1900,15 @@ impl App {
             Hit::ShelfDel(id) => shelf::remove(id),
             Hit::ShelfPhone(id) => {
                 shelf::mark_used(id);
-                remote::push(id);
+                // no phone yet: the same as sending from the tray (how to connect one, it waits)
+                if !remote::push(id) {
+                    if let Some(it) = shelf::get(id) {
+                        self.send_to_phone(vec![it.path]);
+                    }
+                }
             }
+            Hit::ShelfPick => self.shelf_pick_rx = Some(pick_files(tr("Files to keep on the shelf", "Chọn file đưa vào Kệ file"))),
+            Hit::ShelfToPhone => self.send_rx = Some(pick_files(tr("Files to send to the phone", "Chọn file gửi sang điện thoại"))),
             Hit::ShelfConvert(id) => {
                 shelf::mark_used(id);
                 if let Some(it) = shelf::get(id) {
@@ -3122,6 +3133,31 @@ impl App {
         }
     }
 
+    /// Files dragged near the island land on the shelf, not only right on its shape: while the
+    /// mouse button is held and has moved from somewhere outside, an invisible zone around the
+    /// island takes the drop (see shelf::catch_zone). A press that begins in the zone (a click on
+    /// a tab of the window under it) never raises it, so that window gets its click as always.
+    fn step_drop_catch(&mut self) {
+        let held = sys::primary_down();
+        let cur = sys::cursor_pos();
+        if !held {
+            self.press_from = None;
+            shelf::catch_zone(None);
+            return;
+        }
+        let (from, raised) = *self.press_from.get_or_insert((cur.unwrap_or_default(), false));
+        let isl = self.island_screen();
+        let m = self.mon_rect;
+        let pad = (DROP_CATCH_PAD * self.canvas.scale).round() as i32;
+        let zone = shelf::catch_rect((isl.left, isl.top, isl.right, isl.bottom), pad, (m.left, m.top, m.right, m.bottom));
+        let inside = |p: (i32, i32)| p.0 >= zone.0 && p.0 < zone.2 && p.1 >= zone.1 && p.1 < zone.3;
+        let moved = cur.is_some_and(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs() > 8);
+        // once up it stays for the rest of the drag, also when the island opens for the drop
+        let up = self.shown && !self.click_through && (raised || (!self.open && !inside(from) && moved));
+        self.press_from = Some((from, up));
+        shelf::catch_zone(up.then_some(zone));
+    }
+
     /// "Dynamic over full screen": while a full-screen app hides the island, something happening
     /// (a notification, the volume, an alarm…) brings it up just for as long as that shows; then
     /// it hides again. Run every frame, so an activity that just came is never dropped unseen.
@@ -3687,6 +3723,7 @@ impl App {
         self.poll_keys();
         self.check_fullscreen();
         self.settle_fullscreen();
+        self.step_drop_catch();
         // Debug: env ISLAND_CLOSE=<ms> (with ISLAND_SNAP) closes the panel once, that long after start
         if std::env::var_os("ISLAND_SNAP").is_some() {
             static DONE: AtomicBool = AtomicBool::new(false);
@@ -3794,6 +3831,19 @@ impl App {
         if let Some(files) = self.send_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.send_rx = None;
             self.send_to_phone(files);
+        }
+        // files picked with the shelf's "Add files": on the shelf, as if dropped there
+        if let Some(files) = self.shelf_pick_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.shelf_pick_rx = None;
+            for f in files.into_iter().rev() {
+                shelf::add(f);
+            }
+            self.user_hidden = false;
+            self.open = true;
+            self.tab = panel::T_SHELF;
+            self.shelf_filter = shelf::FILTER_ALL;
+            self.shelf_scroll = 0.0;
+            self.dirty = true;
         }
         if let Some(path) = self.pin_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pin_rx = None;
@@ -6139,6 +6189,7 @@ fn main() -> windows::core::Result<()> {
             user_hidden: false,
             fs_hidden: false,
             fs_game: false,
+            press_from: None,
             fs_cover: false,
             fs_popup: false,
             fs_show: reg_lines("FsShowApps"),
@@ -6228,6 +6279,7 @@ fn main() -> windows::core::Result<()> {
             conv_rx: None,
             pin_rx: None,
             send_rx: None,
+            shelf_pick_rx: None,
             shot_area: None,
             sheet: None,
             peek_rx: None,
@@ -6536,6 +6588,32 @@ mod tests {
         let seen = vec![r"c:\a.exe".to_string(), r"c:\b.exe".to_string(), r"c:\c.exe".to_string()];
         // the chosen first, each app once
         assert_eq!(fs_menu_apps(&show, &seen), vec![r"c:\b.exe", r"c:\a.exe", r"c:\c.exe"]);
+    }
+
+    /// The drop catch zone: the island's outline grown on every side, never off its monitor.
+    #[test]
+    fn drop_catch_zone() {
+        let mon = (0, 0, 1920, 1080);
+        assert_eq!(shelf::catch_rect((860, 0, 1060, 40), 90, mon), (770, 0, 1150, 130));
+        assert_eq!(shelf::catch_rect((10, 1040, 200, 1080), 90, mon), (0, 950, 290, 1080));
+    }
+
+    /// The catch zone is all but invisible (alpha 1), yet the pointer still finds it there: what
+    /// a drag-and-drop asks (WindowFromPoint) to pick the window a file is over.
+    #[test]
+    #[ignore = "opens a window on the screen"]
+    fn drop_catch_zone_is_hit() {
+        unsafe {
+            let _ = OleInitialize(None);
+            let island = HWND(std::ptr::null_mut());
+            shelf::register(island);
+            shelf::catch_zone(Some((300, 300, 500, 400)));
+            let under = WindowFromPoint(POINT { x: 400, y: 350 });
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(under, &mut class) as usize;
+            shelf::catch_zone(None);
+            assert_eq!(String::from_utf16_lossy(&class[..n]), "mig.dropzone");
+        }
     }
 
     /// "Dynamic over full screen": short news brings the island up, a recording or a download

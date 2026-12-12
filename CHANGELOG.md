@@ -10,7 +10,25 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.13 · Mới nhất
+## Phiên bản 0.25.14 · Mới nhất
+
+**12 tháng 12, 2026**
+
+- **Mới · Thả file gần island là nhận**
+  Không cần nhắm trúng island nữa: kéo file từ Explorer, Desktop hay trình duyệt rồi thả trong khoảng 90 px quanh island, island tự mở Kệ file và cất file vào. Vùng nhận file chỉ có khi bạn đang kéo, nên bấm chuột bình thường vào cửa sổ bên dưới không bị ảnh hưởng.
+
+- **Mới · Nút "Thêm file" ở Kệ file**
+  Chọn file từ máy để đưa vào Kệ file, không cần kéo thả. Chọn được nhiều file một lúc.
+
+- **Mới · Nút "Gửi điện thoại" ở Kệ file**
+  Chọn file rồi gửi thẳng sang mig trên điện thoại. Chưa kết nối điện thoại thì island chỉ cách kết nối, file chờ sẵn trên kệ.
+
+- **Cải thiện · Nút gửi điện thoại trên từng file luôn hiện**
+  Rê chuột lên một file trên kệ là có nút xanh hình điện thoại, kể cả khi chưa kết nối điện thoại.
+
+---
+
+## Phiên bản 0.25.13
 
 **12 tháng 12, 2026**
 
