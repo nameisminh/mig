@@ -372,6 +372,8 @@ struct App {
     user_hidden: bool,
     fs_hidden: bool,
     fs_game: bool, // a game is in front (full screen, or a known game in a window)
+    fs_cover: bool, // a full-screen app (or a game) would hide the island now
+    fs_popup: bool, // ... but it is up for a moment, to show an activity ("Dynamic over full screen")
     fs_show: Vec<String>, // full-screen apps (lowercased exe paths) the island stays up over
     fs_seen: Vec<String>, // full-screen apps the island hid for lately, newest first (for the tray)
     games: Vec<String>, // exe paths Windows lists as games, refreshed every minute
@@ -3120,6 +3122,22 @@ impl App {
         }
     }
 
+    /// "Dynamic over full screen": while a full-screen app hides the island, something happening
+    /// (a notification, the volume, an alarm…) brings it up just for as long as that shows; then
+    /// it hides again. Run every frame, so an activity that just came is never dropped unseen.
+    fn settle_fullscreen(&mut self) {
+        let pops = self.fs_cover && fs_dynamic() && (self.ringing || self.act.as_ref().is_some_and(|(a, _)| pops_over_fullscreen(a)));
+        if pops != self.fs_popup {
+            self.fs_popup = pops;
+            self.dirty = true;
+        }
+        self.fs_hidden = self.fs_cover && !self.fs_popup;
+        if self.fs_popup {
+            // just a glance: no panel opens over the game
+            self.open = false;
+        }
+    }
+
     /// Hide while a full-screen app (game, video) is in front on the primary monitor.
     fn check_fullscreen(&mut self) {
         if self.fs_checked.elapsed() < Duration::from_millis(400) {
@@ -3133,9 +3151,10 @@ impl App {
         }
         self.fs_hidden = unsafe { foreground_is_fullscreen(self.hwnd) };
         let exe = foreground_exe().unwrap_or_default();
-        // full screen and not a browser / video player, or a known game even in a window; a game
-        // left with the Win key stays the foreground window though minimised: the desktop shows then
-        let game_up = !exe.is_empty() && is_known_game(&exe, &self.games) && unsafe { foreground_on_screen() };
+        // full screen and not a browser / video player, or a known game even in a window (unless
+        // "Show over windowed games" is on); a game left with the Win key stays the foreground
+        // window though minimised: the desktop shows then
+        let game_up = !fs_windowed() && !exe.is_empty() && is_known_game(&exe, &self.games) && unsafe { foreground_on_screen() };
         self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || game_up;
         self.fs_hidden |= self.fs_game;
         if self.fs_hidden && !exe.is_empty() {
@@ -3155,6 +3174,7 @@ impl App {
         if std::env::var_os("ISLAND_NO_FS").is_some() {
             (self.fs_hidden, self.fs_game) = (false, false);
         }
+        self.fs_cover = self.fs_hidden;
         // while the island shows in captures the open panel would read itself: wait until it closes
         if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) && !(self.capture && self.open) {
             self.tb_sampled = Instant::now();
@@ -3666,6 +3686,7 @@ impl App {
         }
         self.poll_keys();
         self.check_fullscreen();
+        self.settle_fullscreen();
         // Debug: env ISLAND_CLOSE=<ms> (with ISLAND_SNAP) closes the panel once, that long after start
         if std::env::var_os("ISLAND_SNAP").is_some() {
             static DONE: AtomicBool = AtomicBool::new(false);
@@ -3718,7 +3739,9 @@ impl App {
             self.apply_setting(panel::Setting::AutoRestart);
         }
         self.step_hold();
-        self.set_click_through(self.peek);
+        // popped up over a full-screen game: clicks go on to the game, except on what waits for one
+        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. }, _)));
+        self.set_click_through(self.peek || (self.fs_popup && !answer));
         if !self.shown {
             self.open = false;
             self.act = None;
@@ -4829,6 +4852,13 @@ impl App {
             Setting::Tips => tips::set(!tips::enabled()),
             Setting::AutoUpdate => update::set_auto(!update::auto_on()),
             Setting::ShelfRemind => shelf::set_remind(!shelf::remind_on()),
+            Setting::FsWindowed | Setting::FsDynamic => {
+                let windowed = matches!(s, Setting::FsWindowed);
+                let on = if windowed { !fs_windowed() } else { !fs_dynamic() };
+                if windowed { set_fs_windowed(on) } else { set_fs_dynamic(on) }
+                // checked again at once: shown or hidden the new way
+                self.fs_checked = Instant::now() - Duration::from_secs(1);
+            }
             Setting::VCam => vcam::toggle(),
             Setting::RunAsAdmin => {
                 // on: Windows asks (UAC), the elevated mig takes over; off: back to a normal app
@@ -4867,6 +4897,8 @@ impl App {
             eye_style: eyes::style(),
             eye_color: eyes::color(),
             fs_apps: fs_menu_apps(&self.fs_show, &self.fs_seen).iter().map(|e| (exe_label(e), self.fs_show.contains(e))).collect(),
+            fs_windowed: fs_windowed(),
+            fs_dynamic: fs_dynamic(),
         };
         let fs_apps = fs_menu_apps(&self.fs_show, &self.fs_seen);
         match tray::menu(self.hwnd, &st) {
@@ -4893,6 +4925,8 @@ impl App {
             tray::CMD_AUTOSTART => self.apply_setting(Setting::Autostart),
             tray::CMD_TASKBAR => self.apply_setting(Setting::Dock(!self.taskbar)),
             tray::CMD_CAPTURE => self.apply_setting(Setting::Capture),
+            tray::CMD_FS_WINDOWED => self.apply_setting(Setting::FsWindowed),
+            tray::CMD_FS_DYNAMIC => self.apply_setting(Setting::FsDynamic),
             cmd if (tray::CMD_EYE_STYLE..tray::CMD_EYE_STYLE + eyes::STYLES).contains(&cmd) => {
                 self.apply_setting(Setting::EyeStyle(cmd - tray::CMD_EYE_STYLE))
             }
@@ -5523,6 +5557,34 @@ fn is_video_app(path: &str) -> bool {
     )
 }
 
+/// "Show over windowed games" (on by default): a game in a window (not full screen) leaves the
+/// island up; off, a known game hides it even in a window.
+pub(crate) fn fs_windowed() -> bool {
+    reg::get_bool("FsWindowed", true)
+}
+pub(crate) fn set_fs_windowed(on: bool) {
+    reg::set_bool("FsWindowed", on);
+}
+
+/// "Dynamic over full screen" (off by default): a full-screen app still hides the island, but
+/// it comes up for a moment when something happens, then hides again.
+pub(crate) fn fs_dynamic() -> bool {
+    reg::get_bool("FsDynamic", false)
+}
+pub(crate) fn set_fs_dynamic(on: bool) {
+    reg::set_bool("FsDynamic", on);
+}
+
+/// Which activities bring the island up over a full-screen app ("Dynamic over full screen"):
+/// the short ones, not a recording or a download still running (they would stay for minutes).
+fn pops_over_fullscreen(a: &Act) -> bool {
+    match a {
+        Act::Rec { .. } | Act::Voice { .. } => false,
+        Act::Progress { done, .. } => *done,
+        _ => true,
+    }
+}
+
 /// How many full-screen apps the tray's "Show over full-screen apps" offers.
 const FS_SEEN_MAX: usize = 10;
 
@@ -6077,6 +6139,8 @@ fn main() -> windows::core::Result<()> {
             user_hidden: false,
             fs_hidden: false,
             fs_game: false,
+            fs_cover: false,
+            fs_popup: false,
             fs_show: reg_lines("FsShowApps"),
             fs_seen: reg_lines("FsSeenApps"),
             games: Vec::new(),
@@ -6472,6 +6536,19 @@ mod tests {
         let seen = vec![r"c:\a.exe".to_string(), r"c:\b.exe".to_string(), r"c:\c.exe".to_string()];
         // the chosen first, each app once
         assert_eq!(fs_menu_apps(&show, &seen), vec![r"c:\b.exe", r"c:\a.exe", r"c:\c.exe"]);
+    }
+
+    /// "Dynamic over full screen": short news brings the island up, a recording or a download
+    /// still running doesn't (it would stay over the game for minutes).
+    #[test]
+    fn what_pops_over_full_screen() {
+        assert!(pops_over_fullscreen(&Act::Volume { level: 0.5, muted: false }));
+        assert!(pops_over_fullscreen(&Act::Alarm { label: "x".into(), time: "7:00".into() }));
+        assert!(!pops_over_fullscreen(&Act::Rec { secs: 3 }));
+        assert!(!pops_over_fullscreen(&Act::Voice { secs: 3 }));
+        let dl = |done| Act::Progress { kind: 0, name: "a.zip".into(), pct: Some(0.5), detail: String::new(), done, path: None };
+        assert!(!pops_over_fullscreen(&dl(false)));
+        assert!(pops_over_fullscreen(&dl(true)));
     }
 
     /// The shape follows a notch's cubic-bezier(0.3, 1.25, 0.4, 1) over 0.5 s.

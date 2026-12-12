@@ -22,6 +22,8 @@ pub const CMD_TASKBAR: usize = 8;
 pub const CMD_CAPTURE: usize = 9;
 pub const CMD_SETTINGS: usize = 10;
 pub const CMD_SEND: usize = 11;
+pub const CMD_FS_WINDOWED: usize = 12;
+pub const CMD_FS_DYNAMIC: usize = 13;
 /// "Display" submenu: CMD_MON + index into MenuState::monitors.
 pub const CMD_MON: usize = 100;
 pub const CMD_EYE_STYLE: usize = 200; // + style index
@@ -42,6 +44,10 @@ pub struct MenuState {
     pub eye_color: usize,
     /// (name, the island stays up over it) per full-screen app seen lately
     pub fs_apps: Vec<(String, bool)>,
+    /// a game in a window leaves the island up
+    pub fs_windowed: bool,
+    /// over a full-screen app the island drops in while something happens
+    pub fs_dynamic: bool,
 }
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -88,15 +94,20 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         item(m, MF_STRING | check(s.taskbar), CMD_TASKBAR, tr("Put island in the taskbar", "Đặt island trong taskbar"));
         item(m, MF_STRING | check(s.capture), CMD_CAPTURE, tr("Show in screenshots and recordings", "Hiện trong ảnh chụp và quay màn hình"));
         item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
-        // full-screen apps (games, videos) hide the island: the ones ticked here keep it up
+        // games and full-screen apps hide the island: a game in a window may leave it up, a
+        // full-screen one may let it drop in for a moment, and the apps ticked keep it up always
         if let Ok(fs) = CreatePopupMenu() {
+            item(fs, MF_STRING | check(s.fs_windowed), CMD_FS_WINDOWED, tr("Show over windowed games", "Hiện khi game ở dạng cửa sổ"));
+            item(fs, MF_STRING | check(s.fs_dynamic), CMD_FS_DYNAMIC, tr("Dynamic over full screen (pops up on news)", "Hiện kiểu dynamic khi toàn màn hình (có tin mới mới hiện)"));
+            let _ = AppendMenuW(fs, MF_SEPARATOR, 0, None);
+            item(fs, MF_STRING | MF_GRAYED, 0, tr("Always show over these apps:", "Luôn hiện trên các app này:"));
             if s.fs_apps.is_empty() {
                 item(fs, MF_STRING | MF_GRAYED, 0, tr("Open a full-screen app first", "Mở một app toàn màn hình trước"));
             }
             for (i, (name, on)) in s.fs_apps.iter().enumerate() {
                 item(fs, MF_STRING | check(*on), CMD_FS_APP + i, name);
             }
-            let _ = AppendMenuW(m, MF_POPUP, fs.0 as usize, &HSTRING::from(tr("Show over full-screen apps", "Hiện trên app toàn màn hình")));
+            let _ = AppendMenuW(m, MF_POPUP, fs.0 as usize, &HSTRING::from(tr("Games & full screen", "Game & toàn màn hình")));
         }
         if s.monitors.len() > 1 {
             if let Ok(mons) = CreatePopupMenu() {

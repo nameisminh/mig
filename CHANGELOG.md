@@ -10,7 +10,22 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.12 · Mới nhất
+## Phiên bản 0.25.13 · Mới nhất
+
+**12 tháng 12, 2026**
+
+- **Mới · Hiện kiểu dynamic khi toàn màn hình**
+  Khi chơi game hay xem phim toàn màn hình, island vẫn ẩn, nhưng có gì mới (thông báo, chỉnh âm lượng, báo thức, tải xong file) thì nó trượt xuống hiện một lát rồi tự ẩn lại. Bấm chuột lúc đó vẫn vào game. Mặc định tắt: bật ở Cài đặt → Chung → "Game & toàn màn hình", hoặc chuột phải icon mig ở khay → "Game & toàn màn hình".
+
+- **Mới · Island vẫn hiện khi game ở dạng cửa sổ**
+  Trước đây cứ mở game là island ẩn, kể cả khi game chạy trong cửa sổ. Giờ game ở dạng cửa sổ thì island vẫn hiện; game toàn màn hình thì vẫn ẩn như cũ. Muốn ẩn như trước thì tắt "Hiện khi game ở dạng cửa sổ" ở cùng chỗ trên.
+
+- **Cải thiện · Gom tuỳ chọn game vào một chỗ**
+  Mục "Hiện trên app toàn màn hình" trong menu khay đổi thành "Game & toàn màn hình", gồm hai công tắc mới và danh sách app luôn hiện island.
+
+---
+
+## Phiên bản 0.25.12
 
 **11 tháng 12, 2026**
 

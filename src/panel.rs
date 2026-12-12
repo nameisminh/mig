@@ -399,6 +399,10 @@ pub enum Setting {
     AutoUpdate,
     /// general: remind about shelf files not opened yet, or kept long unused
     ShelfRemind,
+    /// general: a game in a window (not full screen) leaves the island up
+    FsWindowed,
+    /// general: over a full-screen app the island comes up just while something happens
+    FsDynamic,
     /// general: notifications 0 shown, 1 without their text, 2 off
     NotifMode(usize),
     /// general: show the notifications of every app turned off again
@@ -2409,6 +2413,14 @@ fn preview_text(s: Setting) -> String {
         Setting::AutoUpdate => t("When a new version is out, mig installs it by itself while you are away from the computer, then opens again", "Có bản mới thì mig tự cài lúc bạn không dùng máy, rồi tự mở lại"),
         Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
         Setting::ShelfRemind => t("Files on the shelf you haven't opened after a day, or haven't used for a month: the island says so, once a day at most", "File trong Kệ file để một ngày chưa mở, hoặc một tháng không dùng: island nhắc, nhiều nhất mỗi ngày một lần"),
+        Setting::FsWindowed => t(
+            "On: a game played in a window (not full screen) leaves the island up. Off: the island hides over a game even in a window",
+            "Bật: chơi game ở dạng cửa sổ (không toàn màn hình) thì island vẫn hiện. Tắt: cứ mở game là island ẩn, kể cả khi game ở dạng cửa sổ",
+        ),
+        Setting::FsDynamic => t(
+            "Over a full-screen game or video the island stays hidden, but drops down for a moment when something happens (a notification, the volume, an alarm), then hides again. Clicks go on to the game",
+            "Khi game hoặc video toàn màn hình, island vẫn ẩn, nhưng có gì mới (thông báo, âm lượng, báo thức) thì nó hiện lên một lát rồi tự ẩn lại. Bấm chuột vẫn vào game, không bị island chặn",
+        ),
         Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần"),
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
@@ -2599,6 +2611,21 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::ShelfRemind => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E8B7}', "F", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::FsWindowed => {
+            // a game window on the screen, the island above it
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            c.rrect(mx - 26.0, y + 22.0, 52.0, 30.0, 4.0, WHITE, a * 0.25);
+            c.rrect(mx - 26.0, y + 22.0, 52.0, 6.0, 3.0, WHITE, a * 0.45);
+            ic(c, '\u{E7FC}', "G", mx, y + 40.0, 14.0, WHITE, a * 0.9);
+        }
+        Setting::FsDynamic => {
+            // the screen filled by a game, the island dropping in with a notification
+            c.rrect(x + 6.0, y + 2.0, w - 12.0, h - 8.0, 4.0, WHITE, a * 0.18);
+            ic(c, '\u{E7FC}', "G", mx, y + 40.0, 16.0, WHITE, a * 0.5);
+            c.fill(draw::hanging_path(mx - 34.0, y + 2.0, 68.0, y + 22.0, 9.0, 3.0), BLACK, a);
+            c.circle(mx - 22.0, y + 12.0, 4.5, [90, 170, 255], a);
+            c.rrect(mx - 13.0, y + 10.5, 36.0, 3.0, 1.5, WHITE, a * 0.8);
         }
         Setting::RunAsAdmin => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
@@ -2848,6 +2875,22 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let (dec, inc) = steps(now, &tens);
     num_row(c, cx, tr("Settings size", "Cỡ bảng Cài đặt"), (x, ry, w), N_SETSIZE, &format!("{now} %"), dec.map(|n| Setting::SetSize(n as u8)), inc.map(|n| Setting::SetSize(n as u8)), a, hits);
     ry += ROW_H + GAP;
+
+    // games and full-screen apps: the island over a game in a window, and over a full-screen one
+    c.text(tr("Games & full screen", "Game & toàn màn hình"), x + IN, ry + 8.0, 12.0, 0.0, 0.5, WHITE, a * 0.55);
+    ry += 20.0;
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    for (text, on, set) in [
+        (tr("Show over windowed games", "Hiện khi game ở dạng cửa sổ"), crate::fs_windowed(), Setting::FsWindowed),
+        (tr("Dynamic over full screen", "Hiện kiểu dynamic khi toàn màn hình"), crate::fs_dynamic(), Setting::FsDynamic),
+    ] {
+        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
+        hits.add(x, ry, w, ROW_H, Hit::Set(set));
+        row_label(c, text, x, ry, a);
+        switch(c, cx, right, ry + ROW_H / 2.0, on, set, a, hits);
+        ry += ROW_H;
+    }
+    ry += GAP;
 
     card(c, x, ry, w, &[ROW_H; 9], a);
     for (text, on, set) in [
