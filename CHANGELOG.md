@@ -10,7 +10,25 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.16 · Mới nhất
+## Phiên bản 0.25.17 · Mới nhất
+
+**13 tháng 12, 2026**
+
+- **Mới · 3 chủ đề màu mới**
+  Đại dương (xanh biển sâu), Than chì (xám trung tính) và Anh đào (chủ đề sáng thứ hai, nền trắng hồng). Giờ có 9 chủ đề ở Cài đặt → Giao diện.
+
+- **Cải thiện · Chủ đề đẹp hơn**
+  Khi mở island, nền mỗi chủ đề có hai vầng sáng màu mềm, một ở góc trên phải, một ở góc dưới trái. Màu các chủ đề cũ đậm và sạch hơn; chủ đề Sáng có thẻ trắng và màu nhấn xanh dương. Cổ điển vẫn đen tuyền như tai thỏ camera. Cửa sổ Cài đặt cũng đổi nền theo chủ đề, và thẻ xem trước chủ đề có vầng sáng như thật.
+
+- **Cải thiện · Nút chuyển trang Widget gọn hơn**
+  ‹ và › nằm ở hai đầu một viên thuốc, mỗi trang một chấm, trang đang xem là vạch dài màu nhấn. Không còn bị đè lên nhau.
+
+- **Sửa lỗi · Thẻ xem trước lệch với lựa chọn**
+  Rê chuột lên ‹ hoặc › ở các hàng chọn (ví dụ Nhạc → Nền) giờ thẻ xem trước khớp với tên đang hiện, không nhảy sang lựa chọn kế tiếp.
+
+---
+
+## Phiên bản 0.25.16
 
 **13 tháng 12, 2026**
 
