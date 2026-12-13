@@ -20,12 +20,16 @@ use windows::core::{HSTRING, Interface};
 
 use crate::i18n::tr;
 
-pub const FORMATS: [&str; 5] = ["PNG", "JPG", "WEBP", "PDF", "TXT"];
-const EXT: [&str; 5] = ["png", "jpg", "webp", "pdf", "txt"];
+pub const FORMATS: [&str; 7] = ["PNG", "JPG", "WEBP", "PDF", "TXT", "TIFF", "BMP"];
+const EXT: [&str; 7] = ["png", "jpg", "webp", "pdf", "txt", "tiff", "bmp"];
 pub const PDF: usize = 3;
 pub const TXT: usize = 4;
+pub const TIFF: usize = 5;
+pub const BMP: usize = 6;
 /// what video and music go to
-pub const MEDIA: [&str; 3] = ["MP4", "MP3", "M4A"];
+pub const MEDIA: [&str; 5] = ["MP4", "MP3", "M4A", "WAV", "FLAC"];
+/// what a PDF goes to: a picture of each page (PNG or JPG), or its text
+pub const PDF_TO: [&str; 3] = ["PNG", "JPG", "TXT"];
 /// Size choices: original, half, at most 1920 px, at most 1280 px (the longer side).
 pub const SIZES: usize = 4;
 /// JPG / WEBP quality: high, medium, small file.
@@ -49,12 +53,14 @@ pub struct Opts {
     pub quality: usize,
     /// index into MEDIA
     pub media: usize,
+    /// index into PDF_TO: what a PDF becomes
+    pub pdf: usize,
 }
 
 impl Opts {
     pub fn load() -> Self {
         let g = |k: &str, n: usize, d: u32| (crate::reg::get_dword(crate::reg::SETTINGS, k).unwrap_or(d) as usize).min(n - 1);
-        Opts { format: g("ConvFormat", FORMATS.len(), 0), size: g("ConvSize", SIZES, 0), quality: g("ConvQuality", 3, 0), media: g("ConvMedia", MEDIA.len(), 0) }
+        Opts { format: g("ConvFormat", FORMATS.len(), 0), size: g("ConvSize", SIZES, 0), quality: g("ConvQuality", 3, 0), media: g("ConvMedia", MEDIA.len(), 0), pdf: g("ConvPdf", PDF_TO.len(), 0) }
     }
 
     pub fn save(&self) {
@@ -62,6 +68,7 @@ impl Opts {
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvSize", self.size as u32);
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvQuality", self.quality as u32);
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvMedia", self.media as u32);
+        crate::reg::set_dword(crate::reg::SETTINGS, "ConvPdf", self.pdf as u32);
     }
 }
 
@@ -242,6 +249,101 @@ startxref
     out
 }
 
+/// A PDF (by its extension).
+pub fn is_pdf(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+/// Turn every PDF into pictures of its pages or into its text, in a background thread (Windows'
+/// own PDF reader draws the pages; the text is read off them). The island hears how it went.
+pub fn spawn_pdf(paths: Vec<String>, opts: Opts) {
+    std::thread::spawn(move || {
+        let _com = Com::new();
+        let mut done = Vec::new();
+        let mut failed = 0;
+        for p in &paths {
+            match from_pdf(p, opts) {
+                Ok(out) => done.push(out),
+                Err(e) => {
+                    crate::events::log(&format!("convert: {p}: {e}"));
+                    failed += 1;
+                }
+            }
+        }
+        crate::events::emit(crate::events::Event::Converted { done, failed, format: PDF_TO[opts.pdf.min(PDF_TO.len() - 1)] });
+    });
+}
+
+/// Every page of a PDF drawn as straight RGBA, `width` px wide (the page's own shape).
+fn pdf_pages(path: &str, width: u32) -> Result<Vec<(u32, u32, Vec<u8>)>, String> {
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Storage::StorageFile;
+    let e = |e: windows::core::Error| e.message().to_string();
+    let path = path.replace('/', "\\");
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_str())).and_then(|o| o.join()).map_err(e)?;
+    let doc = PdfDocument::LoadFromFileAsync(&file).and_then(|o| o.join()).map_err(|err| {
+        if err.code().0 as u32 == 0x8007_052B { "the PDF has a password".to_string() } else { e(err) }
+    })?;
+    let n = doc.PageCount().map_err(e)?;
+    let mut pages = Vec::new();
+    for i in 0..n {
+        let page = doc.GetPage(i).map_err(e)?;
+        let opts = PdfPageRenderOptions::new().map_err(e)?;
+        opts.SetDestinationWidth(width).map_err(e)?;
+        // a white sheet under the page (a PDF page's own background is see-through)
+        opts.SetBackgroundColor(windows::UI::Color { A: 255, R: 255, G: 255, B: 255 }).map_err(e)?;
+        let stream = InMemoryRandomAccessStream::new().map_err(e)?;
+        page.RenderWithOptionsToStreamAsync(&stream, &opts).and_then(|o| o.join()).map_err(e)?;
+        let size = stream.Size().map_err(e)? as u32;
+        let rd = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).map_err(e)?).map_err(e)?;
+        rd.LoadAsync(size).and_then(|o| o.join()).map_err(e)?;
+        let mut png = vec![0u8; size as usize];
+        rd.ReadBytes(&mut png).map_err(e)?;
+        pages.push(decode(&png, 0)?);
+    }
+    Ok(pages)
+}
+
+/// One PDF: its text in "name.txt", or a picture per page. One page goes next to the PDF
+/// ("name.png"); more go in a folder named after it ("name\Page 1.png"…), which is returned.
+fn from_pdf(path: &str, opts: Opts) -> Result<String, String> {
+    let src = Path::new(path);
+    let dir = src.parent().ok_or("no folder")?;
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
+    let to = opts.pdf.min(PDF_TO.len() - 1);
+    if to == 2 {
+        // the text: each page drawn large enough to read, then read
+        let mut text = String::new();
+        for (i, (w, h, px)) in pdf_pages(path, 1700)?.into_iter().enumerate() {
+            let t = crate::ocr::image_text(w, h, px).map_err(|e| e.to_string())?;
+            if i > 0 {
+                text.push_str("\r\n\r\n");
+            }
+            text.push_str(t.trim());
+        }
+        return write_unique(dir, &stem, "txt", text.as_bytes());
+    }
+    // pictures: the size choice picks how wide a page is drawn (sharp by default)
+    let width = [2000, 1000, 1920, 1280][opts.size.min(SIZES - 1)];
+    let pages = pdf_pages(path, width)?;
+    let ext = ["png", "jpg"][to];
+    let fmt = Opts { format: to, ..opts };
+    if pages.len() == 1 {
+        let (w, h, px) = pages.into_iter().next().ok_or("no pages")?;
+        return write_unique(dir, &stem, ext, &encode(w, h, px, fmt).map_err(|e| e.to_string())?);
+    }
+    let folder = (1..1000)
+        .map(|i| if i == 1 { dir.join(&stem) } else { dir.join(format!("{stem} ({i})")) })
+        .find(|p| !p.exists())
+        .ok_or("no free name")?;
+    std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
+    let word = crate::i18n::tr("Page", "Trang");
+    for (i, (w, h, px)) in pages.into_iter().enumerate() {
+        write_unique(&folder, &format!("{word} {}", i + 1), ext, &encode(w, h, px, fmt).map_err(|e| e.to_string())?)?;
+    }
+    Ok(folder.to_string_lossy().into_owned())
+}
+
 /// Transcode every video / music file in a background thread (Windows' MediaTranscoder, the
 /// graphics card's encoder when there is one); the island hears how it went.
 pub fn spawn_media(paths: Vec<String>, opts: Opts) {
@@ -297,9 +399,12 @@ fn transcode(path: &str, opts: Opts) -> Result<String, String> {
             p
         }
         1 => MediaEncodingProfile::CreateMp3(aq).map_err(e)?,
-        _ => MediaEncodingProfile::CreateM4a(aq).map_err(e)?,
+        2 => MediaEncodingProfile::CreateM4a(aq).map_err(e)?,
+        3 => MediaEncodingProfile::CreateWav(aq).map_err(e)?,
+        // FLAC is lossless: the quality only picks the sample rate it keeps
+        _ => MediaEncodingProfile::CreateFlac(aq).map_err(e)?,
     };
-    let name = format!("{stem}.{}", ["mp4", "mp3", "m4a"][fmt]);
+    let name = format!("{stem}.{}", ["mp4", "mp3", "m4a", "wav", "flac"][fmt]);
     let dst = folder.CreateFileAsync(&HSTRING::from(name), CreationCollisionOption::GenerateUniqueName).and_then(|o| o.join()).map_err(e)?;
     let out = dst.Path().map_err(e)?.to_string_lossy();
     let res = (|| -> Result<(), String> {
@@ -472,8 +577,8 @@ fn encode(w: u32, h: u32, mut px: Vec<u8>, opts: Opts) -> windows::core::Result<
         }
         f => {
             let jpg = f == 1;
-            if jpg {
-                // JPG has no transparency: lay it on white (not the black it would get)
+            if jpg || f == BMP {
+                // JPG (and BMP) have no transparency: lay it on white (not the black it would get)
                 for p in px.chunks_exact_mut(4) {
                     let a = p[3] as u32;
                     for c in 0..3 {
@@ -490,7 +595,12 @@ fn encode(w: u32, h: u32, mut px: Vec<u8>, opts: Opts) -> windows::core::Result<
                 let it: IIterable<IKeyValuePair<HSTRING, BitmapTypedValue>> = props.cast()?;
                 BitmapEncoder::CreateWithEncodingOptionsAsync(BitmapEncoder::JpegEncoderId()?, &out, &it)?.join()?
             } else {
-                BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId()?, &out)?.join()?
+                let id = match f {
+                    TIFF => BitmapEncoder::TiffEncoderId()?,
+                    BMP => BitmapEncoder::BmpEncoderId()?,
+                    _ => BitmapEncoder::PngEncoderId()?,
+                };
+                BitmapEncoder::CreateAsync(id, &out)?.join()?
             };
             enc.SetPixelData(BitmapPixelFormat::Rgba8, BitmapAlphaMode::Straight, w, h, 96.0, 96.0, &px)?;
             enc.FlushAsync()?.join()?;
@@ -574,12 +684,12 @@ mod tests {
         let src = dir.join("ảnh thử.webp");
         std::fs::write(&src, &*webp::Encoder::from_rgba(&px, w, h).encode_lossless()).unwrap();
         let src = src.to_string_lossy().into_owned();
-        let png = convert(&src, Opts { format: 0, size: 0, quality: 0, media: 0 }).unwrap();
+        let png = convert(&src, Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0 }).unwrap();
         assert!(png.ends_with("ảnh thử.png"), "{png}");
-        let again = convert(&src, Opts { format: 0, size: 1, quality: 0, media: 0 }).unwrap();
+        let again = convert(&src, Opts { format: 0, size: 1, quality: 0, media: 0, pdf: 0 }).unwrap();
         assert!(again.ends_with("ảnh thử (2).png"), "{again}");
-        let jpg = convert(&png, Opts { format: 1, size: 0, quality: 1, media: 0 }).unwrap();
-        let back = convert(&jpg, Opts { format: 2, size: 0, quality: 1, media: 0 }).unwrap();
+        let jpg = convert(&png, Opts { format: 1, size: 0, quality: 1, media: 0, pdf: 0 }).unwrap();
+        let back = convert(&jpg, Opts { format: 2, size: 0, quality: 1, media: 0, pdf: 0 }).unwrap();
         // read each result back: right size, PNG kept the transparent corner exactly
         let (pw, ph, p) = decode(&std::fs::read(&png).unwrap(), 0).unwrap();
         assert_eq!((pw, ph), (w, h));
@@ -609,7 +719,7 @@ mod real {
         let _com = Com::new();
         let png = format!("{dir}/a.png");
         let mp4 = format!("{dir}/v.mp4");
-        let o = Opts { format: TXT, size: 0, quality: 2, media: 0 };
+        let o = Opts { format: TXT, size: 0, quality: 2, media: 0, pdf: 0 };
         let txt = convert(&png, o).unwrap();
         println!("txt: {txt}: {:?}", std::fs::read_to_string(&txt).unwrap());
         let pdf = to_pdf(&[png.clone(), png.clone()], Opts { format: PDF, ..o }).unwrap();
@@ -618,5 +728,67 @@ mod real {
             let out = transcode(&mp4, Opts { media: m, ..o }).unwrap();
             println!("{}: {out} {} bytes", MEDIA[m], std::fs::metadata(&out).unwrap().len());
         }
+    }
+}
+
+/// The new formats, on made-up files: a picture to TIFF and BMP, a two-page PDF to a picture
+/// per page and to text, a WAV to FLAC (Windows does every step).
+#[cfg(test)]
+mod more_formats {
+    use super::*;
+
+    #[test]
+    fn new_formats() {
+        let _com = Com::new();
+        let dir = std::env::temp_dir().join(format!("mig-conv-more-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (64u32, 48u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        for (i, p) in px.chunks_exact_mut(4).enumerate() {
+            p[0] = (i % 64 * 4) as u8;
+            p[1] = 90;
+        }
+        let png = dir.join("a.png");
+        std::fs::write(&png, encode(w, h, px.clone(), Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0 }).unwrap()).unwrap();
+        let png = png.to_string_lossy().into_owned();
+        let o = Opts { format: TIFF, size: 0, quality: 0, media: 0, pdf: 0 };
+        for f in [TIFF, BMP] {
+            let out = convert(&png, Opts { format: f, ..o }).unwrap();
+            assert!(out.ends_with(EXT[f]), "{out}");
+            let (ow, oh, _) = decode(&std::fs::read(&out).unwrap(), 0).unwrap();
+            assert_eq!((ow, oh), (w, h), "{}", FORMATS[f]);
+        }
+        // a PDF of two pages (made from the picture), then back to pictures and to text
+        let pdf = to_pdf(&[png.clone(), png.clone()], Opts { format: PDF, ..o }).unwrap();
+        let folder = from_pdf(&pdf, Opts { pdf: 0, size: 3, ..o }).unwrap();
+        let pages: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(pages.len(), 2, "a picture per page in {folder}");
+        let (pw, _, _) = decode(&std::fs::read(&pages[0]).unwrap(), 0).unwrap();
+        assert_eq!(pw, 1280);
+        let txt = from_pdf(&pdf, Opts { pdf: 2, ..o }).unwrap();
+        assert!(txt.ends_with(".txt") && std::path::Path::new(&txt).is_file());
+        // a second of a tone as WAV, then FLAC
+        let rate = 44100u32;
+        let samples: Vec<i16> = (0..rate).map(|i| ((i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 8000.0) as i16).collect();
+        let mut wav = Vec::new();
+        let data = samples.len() as u32 * 2;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        for v in [16u32.to_le_bytes(), 0x0001_0001u32.to_le_bytes(), rate.to_le_bytes(), (rate * 2).to_le_bytes(), 0x0010_0002u32.to_le_bytes()] {
+            wav.extend_from_slice(&v);
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        for s in &samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        let wav_path = dir.join("tone.wav");
+        std::fs::write(&wav_path, wav).unwrap();
+        let flac = transcode(&wav_path.to_string_lossy(), Opts { media: 4, quality: 0, ..o }).unwrap();
+        let b = std::fs::read(&flac).unwrap();
+        assert_eq!(&b[..4], b"fLaC", "{flac}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -292,12 +292,125 @@ fn copy_in(id: u32, src: String) {
 
 pub fn register(hwnd: HWND) {
     unsafe {
-        let target: IDropTarget = DropTarget { hwnd: hwnd.0 as isize }.into();
+        let target: IDropTarget = DropTarget { hwnd: hwnd.0 as isize, remote: false }.into();
         if let Err(e) = RegisterDragDrop(hwnd, &target) {
             crate::events::log(&format!("shelf: RegisterDragDrop {e:?}"));
         }
     }
-    make_catcher(hwnd);
+    // run as administrator, the island never gets a drag from Explorer (Windows keeps a normal
+    // app's drags away from an elevated one): a helper of normal rights takes them for it
+    ISLAND.store(hwnd.0 as isize, Ordering::Relaxed);
+    if crate::admin::elevated() {
+        if let Ok(exe) = std::env::current_exe() {
+            start_helper(&exe, hwnd);
+        }
+    } else {
+        make_catcher(hwnd, false);
+    }
+}
+
+/// `mig.exe --dropzone <island>`: the drop helper. Run with normal rights next to an elevated
+/// island, it holds the catch zone (the island moves and shows it) and tells the island about
+/// each drag over it. It leaves with the island.
+pub fn helper_main(args: &[String]) -> Option<()> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let i = args.iter().position(|a| a == HELPER_ARG)?;
+    let island = HWND(args.get(i + 1)?.parse::<isize>().ok()? as *mut _);
+    unsafe {
+        let _ = windows::Win32::System::Ole::OleInitialize(None);
+        if !IsWindow(Some(island)).as_bool() {
+            return Some(());
+        }
+        make_catcher(island, true);
+        if CATCHER.load(Ordering::Relaxed) == 0 {
+            return Some(());
+        }
+        let mut msg = MSG::default();
+        loop {
+            // every second or so: still an island to help?
+            windows::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjects(None, false, 1000, QS_ALLINPUT);
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return Some(());
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if !IsWindow(Some(island)).as_bool() {
+                return Some(());
+            }
+        }
+    }
+}
+
+pub const HELPER_ARG: &str = "--dropzone";
+
+/// Start the drop helper with normal rights, from an elevated island: a child of Explorer (the
+/// shell), so it gets Explorer's rights, not ours. A helper already there (a restarted island) is
+/// told to leave first.
+pub fn start_helper(exe: &std::path::Path, island: HWND) {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    use windows::core::PWSTR;
+    unsafe {
+        let shell = GetShellWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(shell, Some(&mut pid));
+        if pid == 0 {
+            crate::events::log("shelf: no shell for the drop helper");
+            return;
+        }
+        let Ok(parent) = OpenProcess(PROCESS_CREATE_PROCESS, false, pid) else {
+            crate::events::log("shelf: can't open the shell for the drop helper");
+            return;
+        };
+        let res = (|| -> Result<()> {
+            let mut size = 0usize;
+            let _ = InitializeProcThreadAttributeList(None, 1, None, &mut size);
+            let mut buf = vec![0u8; size];
+            let list = LPPROC_THREAD_ATTRIBUTE_LIST(buf.as_mut_ptr() as *mut _);
+            InitializeProcThreadAttributeList(Some(list), 1, None, &mut size)?;
+            let parent_h: HANDLE = parent;
+            let set = UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+                Some(&parent_h as *const HANDLE as *const _),
+                size_of::<HANDLE>(),
+                None,
+                None,
+            );
+            let mut si = STARTUPINFOEXW::default();
+            si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            si.lpAttributeList = list;
+            let mut cmd: Vec<u16> = format!("\"{}\" {HELPER_ARG} {}", exe.display(), island.0 as isize).encode_utf16().chain([0]).collect();
+            let mut pi = PROCESS_INFORMATION::default();
+            let made = set.and_then(|_| {
+                CreateProcessW(
+                    None,
+                    Some(PWSTR(cmd.as_mut_ptr())),
+                    None,
+                    None,
+                    false,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                    None,
+                    None,
+                    &si.StartupInfo,
+                    &mut pi,
+                )
+            });
+            DeleteProcThreadAttributeList(list);
+            made?;
+            let _ = CloseHandle(pi.hThread);
+            let _ = CloseHandle(pi.hProcess);
+            Ok(())
+        })();
+        let _ = CloseHandle(parent);
+        if let Err(e) = res {
+            crate::events::log(&format!("shelf: drop helper {e:?}"));
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the catch zone
@@ -307,11 +420,13 @@ pub fn register(hwnd: HWND) {
 /// shape. It takes nothing else: a press is already captured by the window it began in.
 static CATCHER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static CATCH_AT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+/// The island's window (its drop helper's window is named after it).
+static ISLAND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-fn make_catcher(island: HWND) {
+fn make_catcher(island: HWND, remote: bool) {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::*;
-    use windows::core::{PCWSTR, w};
+    use windows::core::w;
     unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
         unsafe { DefWindowProcW(h, m, wp, lp) }
     }
@@ -323,7 +438,8 @@ fn make_catcher(island: HWND) {
         let Ok(h) = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            PCWSTR::null(),
+            // named after its island: an elevated island finds its own helper by it
+            &HSTRING::from((island.0 as isize).to_string()),
             WS_POPUP,
             0,
             0,
@@ -339,7 +455,7 @@ fn make_catcher(island: HWND) {
         // all but invisible, yet still there for the pointer (alpha 0 would let drags through)
         let _ = SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0), 1, LWA_ALPHA);
         // drops on it count as drops on the island
-        let target: IDropTarget = DropTarget { hwnd: island.0 as isize }.into();
+        let target: IDropTarget = DropTarget { hwnd: island.0 as isize, remote }.into();
         if let Err(e) = RegisterDragDrop(h, &target) {
             crate::events::log(&format!("shelf: catch zone {e:?}"));
             let _ = DestroyWindow(h);
@@ -352,8 +468,24 @@ fn make_catcher(island: HWND) {
 /// Put the catch zone over this screen rectangle (left, top, right, bottom), or take it away.
 pub fn catch_zone(at: Option<(i32, i32, i32, i32)>) {
     use windows::Win32::UI::WindowsAndMessaging::*;
-    let h = CATCHER.load(Ordering::Relaxed);
+    let mut h = CATCHER.load(Ordering::Relaxed);
+    if h == 0 && at.is_some() {
+        // an elevated island: the drop helper's window, named after this island (it may still
+        // be starting: looked for again next time)
+        let island = ISLAND.load(Ordering::Relaxed);
+        let found = unsafe { FindWindowW(windows::core::w!("mig.dropzone"), &HSTRING::from(island.to_string())) };
+        if let Ok(f) = found {
+            h = f.0 as isize;
+            CATCHER.store(h, Ordering::Relaxed);
+        }
+    }
     if h == 0 {
+        return;
+    }
+    // the helper went away (it leaves when it can't find its island): look for it again
+    if !unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool() {
+        CATCHER.store(0, Ordering::Relaxed);
+        *CATCH_AT.lock().unwrap() = None;
         return;
     }
     let mut now = CATCH_AT.lock().unwrap();
@@ -393,66 +525,170 @@ fn hdrop_format() -> FORMATETC {
 #[implement(IDropTarget)]
 struct DropTarget {
     hwnd: isize,
+    /// in the drop helper (`mig.exe --dropzone`): the island is another process, told by
+    /// WM_COPYDATA what the drag carries and where it is
+    remote: bool,
 }
+
+/// WM_COPYDATA tag of the drop helper's news ("MIGD"): "kind \t x \t y" then a file a line.
+pub const COPY_DRAG: usize = 0x4D49_4744;
 
 impl DropTarget {
     fn post(&self, what: usize) {
+        let island = HWND(self.hwnd as *mut _);
+        if !self.remote {
+            unsafe {
+                let _ = PostMessageW(Some(island), WM_SHELF, WPARAM(what), LPARAM(0));
+            }
+            return;
+        }
+        let (files, (x, y)) = match what {
+            DRAG_IN | DRAG_MOVE => DRAG.lock().unwrap().clone().unwrap_or_default(),
+            DRAG_DROP => take_drop(),
+            _ => (Vec::new(), (0, 0)),
+        };
+        // the pointer moving needs only where it is
+        let files = if what == DRAG_MOVE { Vec::new() } else { files };
+        let text = format!("{what}\t{x}\t{y}\n{}", files.join("\n"));
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let data = windows::Win32::System::DataExchange::COPYDATASTRUCT {
+            dwData: COPY_DRAG,
+            cbData: (units.len() * 2) as u32,
+            lpData: units.as_ptr() as *mut _,
+        };
         unsafe {
-            let _ = PostMessageW(Some(HWND(self.hwnd as *mut _)), WM_SHELF, WPARAM(what), LPARAM(0));
+            use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_COPYDATA};
+            let _ = SendMessageTimeoutW(island, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 500, None);
         }
     }
+}
+
+/// News from the drop helper (see `COPY_DRAG`), taken as if this island's own target heard it:
+/// the kind (DRAG_*), for the island's `on_drag`.
+pub fn from_helper(units: &[u16]) -> Option<usize> {
+    let text = String::from_utf16_lossy(units);
+    let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));
+    let mut it = head.split('\t');
+    let what: usize = it.next()?.parse().ok()?;
+    let x: i32 = it.next()?.parse().ok()?;
+    let y: i32 = it.next()?.parse().ok()?;
+    let files: Vec<String> = rest.split('\n').filter(|f| !f.is_empty() && std::path::Path::new(f).is_file()).map(String::from).collect();
+    match what {
+        DRAG_IN if !files.is_empty() => *DRAG.lock().unwrap() = Some((files, (x, y))),
+        DRAG_MOVE => {
+            if let Some(d) = DRAG.lock().unwrap().as_mut() {
+                d.1 = (x, y);
+            }
+        }
+        DRAG_OUT => {
+            DRAG.lock().unwrap().take();
+        }
+        DRAG_DROP if !files.is_empty() => {
+            DRAG.lock().unwrap().take();
+            *DROPPED.lock().unwrap() = files;
+            *DROP_AT.lock().unwrap() = (x, y);
+        }
+        _ => return None,
+    }
+    Some(what)
 }
 
 fn has_files(obj: &Option<IDataObject>) -> bool {
     obj.as_ref().is_some_and(|o| unsafe { o.QueryGetData(&hdrop_format()) }.is_ok())
 }
 
+/// The files a data object carries (files only, not folders).
+fn files_of(obj: &IDataObject) -> Vec<String> {
+    unsafe {
+        let Ok(mut medium) = obj.GetData(&hdrop_format()) else { return Vec::new() };
+        let hdrop = HDROP(medium.u.hGlobal.0);
+        let n = DragQueryFileW(hdrop, u32::MAX, None);
+        let mut out = Vec::new();
+        for i in 0..n {
+            let len = DragQueryFileW(hdrop, i, None) as usize;
+            let mut buf = vec![0u16; len + 1];
+            DragQueryFileW(hdrop, i, Some(&mut buf));
+            let path = String::from_utf16_lossy(&buf[..len]);
+            if std::path::Path::new(&path).is_file() {
+                out.push(path);
+            }
+        }
+        ReleaseStgMedium(&mut medium);
+        out
+    }
+}
+
+/// A drag of files over the island now: what it carries and where the pointer is (screen px).
+static DRAG: Mutex<Option<(Vec<String>, (i32, i32))>> = Mutex::new(None);
+/// Where the last drop landed (screen px), with `DROPPED`.
+static DROP_AT: Mutex<(i32, i32)> = Mutex::new((0, 0));
+
+/// The drag over the island now, if any: its files and the pointer (screen px).
+pub fn dragging() -> Option<(Vec<String>, (i32, i32))> {
+    DRAG.lock().unwrap().clone()
+}
+
+/// The files of the last drop and where it landed (empties the list).
+pub fn take_drop() -> (Vec<String>, (i32, i32)) {
+    (take_dropped(), *DROP_AT.lock().unwrap())
+}
+
+/// WM_SHELF's wParam: a drag came in (1), was dropped (2), moved (3), went away (4).
+pub const DRAG_IN: usize = 1;
+pub const DRAG_DROP: usize = 2;
+pub const DRAG_MOVE: usize = 3;
+pub const DRAG_OUT: usize = 4;
+
 impl IDropTarget_Impl for DropTarget_Impl {
-    fn DragEnter(&self, obj: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let ok = !DRAGGING_OUT.load(Ordering::Relaxed) && has_files(&obj.cloned());
+    fn DragEnter(&self, obj: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let files = match obj.cloned() {
+            Some(o) if !DRAGGING_OUT.load(Ordering::Relaxed) && has_files(&Some(o.clone())) => files_of(&o),
+            _ => Vec::new(),
+        };
+        let ok = !files.is_empty();
         unsafe { *effect = if ok { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         if ok {
-            self.post(1);
+            *DRAG.lock().unwrap() = Some((files, (pt.x, pt.y)));
+            self.post(DRAG_IN);
         }
         Ok(())
     }
 
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let ok = !DRAGGING_OUT.load(Ordering::Relaxed);
+    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let mut d = DRAG.lock().unwrap();
+        let ok = !DRAGGING_OUT.load(Ordering::Relaxed) && d.is_some();
         unsafe { *effect = if ok { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        if let Some((_, at)) = d.as_mut().filter(|(_, at)| *at != (pt.x, pt.y)) {
+            *at = (pt.x, pt.y);
+            drop(d);
+            self.post(DRAG_MOVE);
+        }
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        if DRAG.lock().unwrap().take().is_some() {
+            self.post(DRAG_OUT);
+        }
         Ok(())
     }
 
-    fn Drop(&self, obj: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+    fn Drop(&self, obj: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         unsafe { *effect = DROPEFFECT_NONE };
+        DRAG.lock().unwrap().take();
         if DRAGGING_OUT.load(Ordering::Relaxed) {
             return Ok(());
         }
         let Some(obj) = obj.cloned() else { return Ok(()) };
-        unsafe {
-            let mut medium = obj.GetData(&hdrop_format())?;
-            let hdrop = HDROP(medium.u.hGlobal.0);
-            let n = DragQueryFileW(hdrop, u32::MAX, None);
-            let mut dropped = Vec::new();
-            for i in 0..n {
-                let len = DragQueryFileW(hdrop, i, None) as usize;
-                let mut buf = vec![0u16; len + 1];
-                DragQueryFileW(hdrop, i, Some(&mut buf));
-                let path = String::from_utf16_lossy(&buf[..len]);
-                if std::path::Path::new(&path).is_file() {
-                    dropped.push(path.clone());
-                    add(path);
-                }
-            }
-            ReleaseStgMedium(&mut medium);
-            *DROPPED.lock().unwrap() = dropped;
-            *effect = DROPEFFECT_COPY;
+        // the island decides what becomes of them (by where they landed): see App::on_drag
+        let dropped = files_of(&obj);
+        if dropped.is_empty() {
+            return Ok(());
         }
-        self.post(2);
+        *DROPPED.lock().unwrap() = dropped;
+        *DROP_AT.lock().unwrap() = (pt.x, pt.y);
+        unsafe { *effect = DROPEFFECT_COPY };
+        self.post(DRAG_DROP);
         Ok(())
     }
 }
@@ -619,4 +855,14 @@ mod tests {
         assert!(!get(it.id).unwrap().unseen());
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Made-up files for a look at the shelf (ISLAND_DEMO_SHELF).
+pub fn demo_items() -> Vec<Item> {
+    let names = ["Holiday photo.jpg", "Report 2026.docx", "Budget.xlsx", "Song.mp3", "Sunset.png", "Trip plan.pdf", "Project", "A very long name for a file.txt"];
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Item { id: 9000 + i as u32, path: format!("C:\\demo\\{n}"), name: n.to_string(), size: 120_000 * (i as u64 + 1), kind: 0, added: now(), used: now(), copying: false })
+        .collect()
 }

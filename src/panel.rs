@@ -52,13 +52,13 @@ pub const SIZE_STEP: u32 = 5;
 /// Tab-bar buttons. A group holds one page or two (switched at the top of the page); the gear
 /// (settings) always comes last and is not one of these. Users can hide and reorder groups.
 pub const GROUPS: usize = 6;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER, T_SUN], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO], &[T_WIDGET]];
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO], &[T_WIDGET]];
 const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_WIDGETS, "W")];
 const IC_WIDGETS: char = '\u{ECA5}';
+/// The tab bar's order before the user changes it: Widgets third.
+pub const DEFAULT_ORDER: [u8; GROUPS] = [0, 5, 1, 2, 3, 4];
 /// the gear, as a group number
 pub const G_SETTINGS: u8 = GROUPS as u8;
-/// height of the page switch above a two-page group
-const SUB_H: f32 = 30.0;
 
 /// The tab-bar group a page belongs to.
 /// Every page of the visible tab-bar groups, in the bar's order (the wheel and ‹ › go through these).
@@ -74,22 +74,6 @@ pub fn group_of(page: u8) -> u8 {
     G_PAGES.iter().position(|p| p.contains(&page)).map_or(G_SETTINGS, |g| g as u8)
 }
 
-fn page_name(page: u8) -> &'static str {
-    match page {
-        T_HOME => tr("Home", "Chính"),
-        T_WEATHER => tr("Weather", "Thời tiết"),
-        T_CLIP => tr("Clipboard", "Clipboard"),
-        T_SHELF => tr("Files", "Kệ file"),
-        T_ASK => tr("Ask", "Hỏi nhanh"),
-        T_TODO => tr("Reminders", "Nhắc việc"),
-        T_CONTROLS => tr("Controls", "Điều khiển"),
-        T_LAUNCH => tr("Shortcuts", "Lối tắt"),
-        T_SUN => tr("Sun", "Mặt trời"),
-        T_MIRROR => tr("Mirror", "Gương"),
-        _ => "",
-    }
-}
-
 fn group_name(g: u8) -> &'static str {
     match g {
         0 => tr("Home & weather", "Chính & thời tiết"),
@@ -102,7 +86,10 @@ fn group_name(g: u8) -> &'static str {
 }
 
 const PAD: f32 = 22.0;
-const TOP_BAR: f32 = 60.0;
+const TOP_BAR: f32 = 46.0;
+/// The height the music card on Home was made for (the panel once opened 250 high for it);
+/// in a taller panel it sits in the middle, so every tab opens the same height.
+pub const MUSIC_PANEL_H: f32 = 250.0;
 
 const IC_HOME: char = '\u{E80F}';
 const IC_IMAGE: char = '\u{E91B}';
@@ -178,8 +165,6 @@ pub enum Hit {
     Snip,
     /// Shortcuts: an app (panel::LAUNCH)
     Launch(u8),
-    /// the ‹ › buttons on the panel's sides: the next page (true) or the one before
-    PageStep(bool),
     /// wide Home: open the player big (true) or go back to the page (false)
     MusicBig(bool),
     /// Mirror page: open Windows' camera privacy settings
@@ -245,6 +230,12 @@ pub enum Hit {
     WEdit(u8),
     /// Widget tab: the previous (false) or next (true) page
     WPage(bool),
+    /// Performance page: sort the apps by memory (true) or CPU; end the app (by its name's hash)
+    WAppSort(bool),
+    WEndApp(u32),
+    /// Screen time page: add up 1, 7 or 30 days; write the summary file and open it
+    WUsageDays(u32),
+    WUsageReport,
     /// Widget tab: the stopwatch's start / pause (false) or reset (true)
     WWatch(bool),
     /// Widget tab: one glass of water more (true) or less
@@ -299,6 +290,9 @@ pub enum Hit {
     TodoField,
     TodoToggle(usize),
     TodoDel(usize),
+    /// a to-do: show it on the closed island or not; remind of it in 15', 1h, 3h, or not
+    TodoPin(usize),
+    TodoRemind(usize),
     /// settings: download the newer release
     Update,
 }
@@ -322,6 +316,8 @@ pub enum Setting {
     Liquid(usize),
     /// music: only players that are music apps (not a browser tab)
     MusicOnly,
+    /// music: show the song on Discord (discord.rs)
+    Discord,
     /// music: the effect drawn while a song plays (index into fx::names)
     MusicFx(usize),
     /// music: the wave's and effect's color, 0 = the album art's, 1 = the theme's
@@ -412,6 +408,8 @@ pub enum Setting {
     NotifUnmute,
     /// general: save the settings to a file / take them from one
     SettingsExport,
+    /// the settings window's back button: close it, the island opens on its menu again
+    SettingsBack,
     SettingsImport,
     /// music: show this beside the lyric in the pill (bit: 1 time, 2 weather, 4 eyes), on / off
     LyricExtra(u8),
@@ -423,6 +421,8 @@ pub enum Setting {
     ConvQuality(usize),
     /// what video / music go to (convert::MEDIA)
     ConvMedia(usize),
+    /// what a PDF goes to (convert::PDF_TO)
+    ConvPdf(usize),
     /// settings: open (or close) the drop-down list of a choice row, by row id
     Menu(u8),
     /// settings: close the open drop-down list (a click beside it)
@@ -605,80 +605,65 @@ fn ic(c: &mut Canvas, code: char, fallback: &str, x: f32, y: f32, px: f32, col: 
     }
 }
 
-pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    // tab bar: the shown groups in the user's order, then the gear
-    let (order, hidden, _) = cx.tabs;
-    let mut bar: Vec<u8> = order.iter().copied().filter(|g| hidden & (1 << g) == 0).collect();
-    bar.push(G_SETTINGS);
-    let n = bar.len() as f32;
-    let tw = ((w - 2.0 * PAD) / n).min(60.0);
+/// A page's own icon in the tab bar.
+pub fn page_icon(page: u8) -> (char, &'static str) {
+    match page {
+        T_HOME => (IC_HOME, "H"),
+        T_WEATHER => (IC_CLOUD, "W"),
+        T_SUN => (IC_SUN, "S"),
+        T_CONTROLS => (IC_EQ, "C"),
+        T_LAUNCH => ('\u{E71D}', "L"),
+        T_MIRROR => ('\u{E722}', "M"),
+        T_CLIP => (IC_PASTE, "P"),
+        T_SHELF => (IC_FOLDER, "F"),
+        T_PHONE => (IC_PHONE, "M"),
+        T_ASK => (IC_SEARCH, "?"),
+        T_TODO => ('\u{E823}', "R"),
+        T_WIDGET => (IC_WIDGETS, "W"),
+        _ => (IC_GEAR, "*"),
+    }
+}
+
+/// The tab bar: one small icon per page of the shown groups (in the user's order), then the
+/// gear; the page shown is bright with a dot under it that slides to the next one chosen.
+fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    let pages: Vec<u8> = page_list(&cx.tabs.0, cx.tabs.1).into_iter().map(|p| p.1).collect();
+    let n = pages.len() as f32 + 1.0;
+    let tw = ((w - 2.0 * PAD) / n).min(34.0);
     let bx = x + w / 2.0 - tw * n / 2.0;
-    let ty = y + 16.0;
-    let slot = |page: u8| bar.iter().position(|g| *g == group_of(page)).map(|i| i as f32);
-    // a tab change: the highlight slides from the old tab, the page eases in from that side
+    let cy = y + 20.0;
+    let slot = |page: u8| pages.iter().position(|p| *p == page).map(|i| i as f32);
     let (from, k) = cx.tab_anim;
     let e = ease_out(k);
     let (s_from, s_to) = (slot(from), slot(cx.tab));
+    let at = s_from.zip(s_to).map_or(s_to.unwrap_or(-9.0), |(f, t)| f + (t - f) * e);
+    // the dot under the page shown, stretching a little on its way to a new one
     if let Some(to) = s_to {
         let fr = s_from.unwrap_or(to);
-        let at = fr + (to - fr) * e;
-        // the pill stretches a little toward where it is going, like it is being pulled
-        let stretch = if fr != to { (1.0 - (2.0 * k - 1.0).powi(2)).max(0.0) * tw * 0.35 } else { 0.0 };
-        let hx = bx + tw * at + 4.0 - if to < fr { stretch } else { 0.0 };
-        c.rrect(hx, ty, tw - 8.0 + stretch, 30.0, 15.0, WHITE, a * 0.16);
+        let stretch = if fr != to { (1.0 - (2.0 * k - 1.0).powi(2)).max(0.0) * tw * 0.5 } else { 0.0 };
+        let dx = bx + tw * at + tw / 2.0;
+        c.rrect(dx - 2.0 - stretch / 2.0, cy + 13.0, 4.0 + stretch, 4.0, 2.0, WHITE, a * 0.9);
     }
-    let at = s_from.zip(s_to).map_or(s_to.unwrap_or(-9.0), |(f, t)| f + (t - f) * e);
-    for (i, g) in bar.iter().enumerate() {
+    for (i, &p) in pages.iter().chain([T_SETTINGS].iter()).enumerate() {
         let tx = bx + tw * i as f32;
-        let sel = group_of(cx.tab) == *g;
-        let hov = cx.hv(Hit::Group(*g));
-        if hov > 0.0 && !sel {
-            c.rrect(tx + 4.0, ty, tw - 8.0, 30.0, 15.0, WHITE, a * 0.08 * hov);
-        }
-        let (code, fb) = if *g == G_SETTINGS { (IC_GEAR, "*") } else { G_ICONS[*g as usize] };
-        // icons brighten as the highlight reaches them
+        let hit = if p == T_SETTINGS { Hit::Group(G_SETTINGS) } else { Hit::Tab(p) };
+        let hov = cx.hv(hit);
+        let (code, fb) = page_icon(p);
+        // bright on the page shown (as the dot reaches it), a little brighter and higher hovered
         let near = (1.0 - (at - i as f32).abs()).clamp(0.0, 1.0);
-        ic(c, code, fb, tx + tw / 2.0, ty + 15.0, 15.0, WHITE, a * (0.55 + 0.45 * near));
-        hits.add(tx, ty - 4.0, tw, 38.0, Hit::Group(*g));
+        ic(c, code, fb, tx + tw / 2.0, cy - 1.5 * hov, 14.0 + hov, WHITE, a * (0.5 + 0.2 * hov + 0.5 * near).min(1.0));
+        hits.add(tx, cy - 16.0, tw, 34.0, hit);
     }
+}
+
+pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    tab_bar(c, cx, (x, y, w), a, hits);
+    let (from, k) = cx.tab_anim;
+    let e = ease_out(k);
     let dir = (cx.tab as f32 - from as f32).signum();
     let shift = dir * (1.0 - e) * 22.0;
     let a_page = a * (0.15 + 0.85 * e);
     let mut area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
-    // a two-page group: a switch between its pages on top
-    let g = group_of(cx.tab);
-    let wide_music = w > 420.0 && cx.tab == T_HOME && cx.info.media.is_some() && (!cx.music.home_wide || cx.music.big);
-    if let Some(pages) = G_PAGES.get(g as usize).filter(|p| p.len() > 1 && !wide_music) {
-        let items: Vec<(&str, Hit)> = pages.iter().map(|p| (page_name(*p), Hit::Tab(*p))).collect();
-        let chosen = pages.iter().position(|p| *p == cx.tab).unwrap_or(0);
-        text_tabs(c, cx, x + w / 2.0, area.1 + 7.0, &items, chosen, a, hits);
-        area.1 += SUB_H;
-        area.3 -= SUB_H;
-    }
-    // ‹ › on the sides and a dot per page along the bottom (not over a sheet)
-    if cx.conv.is_none() && cx.peek.is_none() {
-        let pages = page_list(&cx.tabs.0, cx.tabs.1);
-        if let Some(cur) = pages.iter().position(|p| p.1 == cx.tab) {
-            let mid = area.1 + area.3 / 2.0;
-            for (next, ax) in [(false, x + 11.0), (true, x + w - 11.0)] {
-                let hit = Hit::PageStep(next);
-                let hv = cx.hv(hit);
-                c.circle(ax, mid, 10.0, WHITE, a * mix(0.07, 0.2, hv));
-                ic(c, if next { '' } else { '' }, if next { ">" } else { "<" }, ax, mid, 9.0, WHITE, a * mix(0.45, 0.95, hv));
-                hits.add(ax - 11.0, mid - 22.0, 22.0, 44.0, hit);
-            }
-            let n = pages.len() as f32;
-            let (dot, gap, on_w) = (5.0, 5.0, 14.0);
-            let total = (n - 1.0) * (dot + gap) + on_w;
-            let mut dx = x + w / 2.0 - total / 2.0;
-            let dy = y + h - 9.0;
-            for (i, _) in pages.iter().enumerate() {
-                let dw = if i == cur { on_w } else { dot };
-                c.rrect(dx, dy - dot / 2.0, dw, dot, dot / 2.0, WHITE, a * if i == cur { 0.85 } else { 0.25 });
-                dx += dw + gap;
-            }
-        }
-    }
     area.0 += shift;
     let a = a_page;
     match cx.tab {
@@ -1657,11 +1642,11 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         px += cw + 6.0;
     }
 
-    // ---- the files, four a row; the wheel glides through them
+    // ---- the files, five a row; the wheel glides through them
     let list: Vec<&shelf::Item> = cx.shelf.iter().filter(|i| shelf::passes(i, filter, now)).collect();
     let (gy, gb) = (y + 30.0, y + h - 26.0);
-    let (row, colw) = (86.0, w / 4.0);
-    let content = list.len().div_ceil(4) as f32 * row;
+    let (row, colw) = (SHELF_TILE, w / SHELF_COLS as f32);
+    let content = list.len().div_ceil(SHELF_COLS) as f32 * row;
     let max = (content - (gb - gy)).max(0.0);
     cx.shelf_max.set(max);
     let scroll = scroll.clamp(0.0, max);
@@ -1675,12 +1660,12 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     let mut cut = Hits(Vec::new());
     c.clip_v(x - 16.0, x + w + 4.0, gy - 4.0, gb, row + 16.0, |c| {
         for (i, it) in list.iter().enumerate() {
-            let ty = gy + (i / 4) as f32 * row - scroll;
+            let ty = gy + (i / SHELF_COLS) as f32 * row - scroll;
             if ty + row < gy - 4.0 || ty > gb {
                 continue;
             }
             let whole = ty >= gy - 5.0 && ty + row - 4.0 <= gb + 1.0;
-            let tx = x + colw * (i % 4) as f32;
+            let tx = x + colw * (i % SHELF_COLS) as f32;
             shelf_item(c, cx, it, (tx, ty, colw), now, a, if whole { &mut *hits } else { &mut cut });
         }
     });
@@ -1749,22 +1734,27 @@ fn shelf_voice(c: &mut Canvas, cx: &Ctx, x: f32, mid: f32, a: f32, hits: &mut Hi
 fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f32, f32), now: u64, a: f32, hits: &mut Hits) {
     let id = it.id;
     let hov = matches!(cx.hover, Some(Hit::Shelf(i)) | Some(Hit::ShelfDel(i)) | Some(Hit::ShelfPhone(i)) | Some(Hit::ShelfConvert(i)) | Some(Hit::ShelfView(i)) if i == id);
-    let lit = cx.hv(Hit::Shelf(id)).max(cx.hv(Hit::ShelfDel(id)));
-    if hov || lit > 0.0 {
-        c.rrect(tx + 2.0, ty, col - 4.0, 80.0, 14.0, WHITE, a * 0.08 * lit.max(if hov { 1.0 } else { 0.0 }));
-    }
-    let (dw, dh) = (38.0, 46.0);
-    let (dx, dy) = (tx + col / 2.0 - dw / 2.0, ty + 6.0);
-    c.rrect(dx, dy, dw, dh, 8.0, ext_color(&it.name), a * if it.copying { 0.45 } else { 0.9 });
-    let ext = std::path::Path::new(&it.name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
-    let ext = c.fit(&ext, 10.5, dw - 4.0);
-    c.text(&ext, dx + dw / 2.0, dy + dh / 2.0, 10.5, 0.5, 0.5, WHITE, a);
-    let name = c.fit(&it.name, 11.0, col - 18.0);
+    let lit = cx.hv(Hit::Shelf(id)).max(cx.hv(Hit::ShelfDel(id))).max(if hov { 1.0 } else { 0.0 });
+    // the tile: a soft card, a little lighter (and lifted) under the cursor
+    let (cx0, cw, ch) = (tx + 4.0, col - 8.0, SHELF_TILE - 8.0);
+    let cy0 = ty - 1.5 * lit;
+    c.rrect(cx0, cy0, cw, ch, 14.0, WHITE, a * mix(0.07, 0.13, lit));
+    // the file's kind: a rounded square in its color with its glyph
+    let s = 40.0;
+    let (dx, dy) = (cx0 + cw / 2.0 - s / 2.0, cy0 + 12.0);
+    // (a name without an extension: a folder, in folder yellow)
+    let col_ = if it.name.contains('.') { ext_color(&it.name) } else { [240, 175, 50] };
+    c.rrect(dx, dy, s, s, 11.0, col_, a * if it.copying { 0.45 } else { 1.0 });
+    c.rrect(dx, dy, s, s / 2.0, 11.0, WHITE, a * 0.10);
+    ic(c, kind_glyph(&it.name), "", dx + s / 2.0, dy + s / 2.0, 18.0, WHITE, a);
+    // the name (a dot before it: not opened yet), then its size or how long it has sat unused
+    let name = c.fit(&it.name, 11.0, cw - 12.0);
     let nw = c.text_width(&name, 11.0);
+    let ny = dy + s + 15.0;
     if it.unseen() {
-        c.circle(tx + col / 2.0 - nw / 2.0 - 7.0, ty + 62.0, 3.0, cx.accent, a);
+        c.circle(cx0 + cw / 2.0 - nw / 2.0 - 7.0, ny, 3.0, cx.accent, a);
     }
-    c.text(&name, tx + col / 2.0, ty + 62.0, 11.0, 0.5, 0.5, WHITE, a * 0.85);
+    c.text(&name, cx0 + cw / 2.0, ny, 11.0, 0.5, 0.5, WHITE, a * 0.9);
     let (sub, sc, sa) = if it.copying {
         (tr("Copying…", "Đang chép…").to_string(), WHITE, 0.4)
     } else if it.old(now) {
@@ -1772,47 +1762,69 @@ fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f
     } else {
         (size_text(it.size), WHITE, 0.4)
     };
-    let sub = c.fit(&sub, 10.0, col - 8.0);
-    c.text(&sub, tx + col / 2.0, ty + 76.0, 10.0, 0.5, 0.5, sc, a * sa);
-    hits.add(tx, ty, col, 82.0, Hit::Shelf(id));
+    let sub = c.fit(&sub, 9.5, cw - 8.0);
+    c.text(&sub, cx0 + cw / 2.0, ny + 14.0, 9.5, 0.5, 0.5, sc, a * sa);
+    hits.add(cx0, cy0, cw, ch, Hit::Shelf(id));
     if !hov || it.copying {
         return;
     }
-    // remove it (a copy goes to the Recycle Bin)
-    let (qx, qy) = (dx + dw, dy);
-    c.circle(qx, qy, 9.0, [60, 60, 64], a);
-    ic(c, IC_X, "x", qx, qy, 8.0, WHITE, a);
-    hits.add(qx - 11.0, qy - 11.0, 22.0, 22.0, Hit::ShelfDel(id));
-    // look inside (bottom-right corner of the document)
-    let (vx, vy) = (dx + dw, dy + dh);
-    c.circle(vx, vy, 11.0, [60, 60, 64], a);
-    if cx.hover == Some(Hit::ShelfView(id)) {
-        c.circle(vx, vy, 11.0, WHITE, a * 0.18);
+    // remove it: a small × in the tile's corner (a copy goes to the Recycle Bin)
+    let (qx, qy) = (cx0 + cw - 11.0, cy0 + 11.0);
+    let qh = cx.hover == Some(Hit::ShelfDel(id));
+    c.circle(qx, qy, 8.5, [70, 70, 76], a * if qh { 1.0 } else { 0.85 });
+    ic(c, IC_X, "x", qx, qy, 7.5, WHITE, a);
+    hits.add(qx - 10.0, qy - 10.0, 20.0, 20.0, Hit::ShelfDel(id));
+    // send it to the phone, top-left (none connected yet: the Phone tab shows how)
+    let (px, py) = (cx0 + 11.0, cy0 + 11.0);
+    let ph = cx.hover == Some(Hit::ShelfPhone(id));
+    c.circle(px, py, 8.5, [10, 132, 255], a * if ph { 1.0 } else { 0.85 });
+    ic(c, IC_PHONE, "P", px, py, 8.0, WHITE, a);
+    hits.add(px - 10.0, py - 10.0, 20.0, 20.0, Hit::ShelfPhone(id));
+    // look inside: bottom-right of the glyph square
+    let (vx, vy) = (dx + s + 2.0, dy + s - 2.0);
+    let vh = cx.hover == Some(Hit::ShelfView(id));
+    c.circle(vx, vy, 9.5, [70, 70, 76], a);
+    if vh {
+        c.circle(vx, vy, 9.5, WHITE, a * 0.18);
     }
-    ic(c, IC_VIEW, "o", vx, vy, 11.0, WHITE, a);
-    hits.add(vx - 12.0, vy - 12.0, 24.0, 24.0, Hit::ShelfView(id));
-    // an image, a video or music: convert it (the button sits over the extension label)
-    if crate::convert::is_image(&it.path) || crate::convert::is_media(&it.path) {
-        let (bx, by) = (dx + dw / 2.0, dy + dh / 2.0);
+    ic(c, IC_VIEW, "o", vx, vy, 9.5, WHITE, a);
+    hits.add(vx - 11.0, vy - 11.0, 22.0, 22.0, Hit::ShelfView(id));
+    // an image, a video, music or a PDF: convert it (over the glyph)
+    if crate::convert::is_image(&it.path) || crate::convert::is_media(&it.path) || crate::convert::is_pdf(&it.path) {
+        let (bx, by) = (dx + s / 2.0, dy + s / 2.0);
         let lit = cx.hover == Some(Hit::ShelfConvert(id));
         c.rrect(bx - 20.0, by - 10.0, 40.0, 20.0, 10.0, [28, 28, 32], a * if lit { 1.0 } else { 0.88 });
         c.text(tr("Convert", "Đổi"), bx, by, 11.0, 0.5, 0.5, WHITE, a);
         hits.add(bx - 22.0, by - 12.0, 44.0, 24.0, Hit::ShelfConvert(id));
     }
-    // send it to the phone (none connected yet: the Phone tab shows how to connect one)
-    {
-        let (px, py) = (dx, dy);
-        let lit = cx.hover == Some(Hit::ShelfPhone(id));
-        c.circle(px, py, 11.0, [10, 132, 255], a * if lit { 1.0 } else { 0.85 });
-        ic(c, IC_PHONE, "P", px, py, 10.0, WHITE, a);
-        hits.add(px - 12.0, py - 12.0, 24.0, 24.0, Hit::ShelfPhone(id));
+}
+
+/// A shelf tile's height (with the gap under it).
+const SHELF_TILE: f32 = 104.0;
+/// Files a shelf row holds.
+const SHELF_COLS: usize = 5;
+
+/// The glyph for a file's kind on its tile.
+fn kind_glyph(name: &str) -> char {
+    if !name.contains('.') {
+        return IC_FOLDER;
+    }
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tif" | "tiff" => IC_IMAGE,
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => '\u{E8B2}',
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => '\u{EC4F}',
+        "xls" | "xlsx" | "csv" => '\u{E80A}',
+        "zip" | "rar" | "7z" => '\u{E7B8}',
+        "exe" | "msi" => '\u{E756}',
+        _ => '\u{E8A5}',
     }
 }
 
 fn ext_color(name: &str) -> Rgb {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" => [255, 149, 0],
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tif" | "tiff" => [255, 149, 0],
         "mp4" | "mkv" | "mov" | "avi" | "webm" => [175, 82, 222],
         "mp3" | "wav" | "flac" | "m4a" | "ogg" => [255, 55, 95],
         "pdf" => [255, 69, 58],
@@ -2322,41 +2334,6 @@ fn draw_menu(c: &mut Canvas, cx: &Ctx, m: &Menu, (ceil, bottom): (f32, f32), a: 
         }
     }
 }
-
-/// Page names in a segmented control: a soft track, the chosen page on a lighter pill.
-fn text_tabs(c: &mut Canvas, cx: &Ctx, center: f32, mid: f32, items: &[(&str, Hit)], chosen: usize, a: f32, hits: &mut Hits) {
-    let px = 12.5;
-    let pad = if items.len() > 4 { 9.0 } else { 16.0 };
-    let (th, inset) = (26.0, 3.0);
-    let widths: Vec<f32> = items.iter().map(|i| c.text_width(i.0, px) + 2.0 * pad).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 2.0 * inset;
-    let x0 = center - total / 2.0;
-    c.rrect(x0, mid - th / 2.0, total, th, th / 2.0, WHITE, a * 0.07);
-    let starts: Vec<f32> = widths.iter().scan(x0 + inset, |at, w| {
-        let s = *at;
-        *at += w;
-        Some(s)
-    }).collect();
-    let (pos, shown) = pill(mkey("tabs", items.first().map(|i| i.1)), Some(chosen));
-    let (px0, pw) = along(pos, &starts, &widths);
-    c.rrect(px0, mid - th / 2.0 + inset, pw, th - 2.0 * inset, (th - 2.0 * inset) / 2.0, WHITE, a * 0.17 * shown);
-    let mut tx = x0 + inset;
-    for (i, (t, hit)) in items.iter().enumerate() {
-        let on = i == chosen;
-        let sw = widths[i];
-        if !on {
-            let hov = cx.hv(*hit);
-            if hov > 0.0 {
-                c.rrect(tx, mid - th / 2.0 + inset, sw, th - 2.0 * inset, (th - 2.0 * inset) / 2.0, WHITE, a * 0.06 * hov);
-            }
-            hits.add(tx, mid - th / 2.0, sw, th, *hit);
-        }
-        let al = if on { 1.0 } else { mix(0.55, 0.8, cx.hv(*hit)) };
-        c.text(t, tx + sw / 2.0, mid, px, 0.5, 0.5, WHITE, a * al);
-        tx += sw;
-    }
-}
-
 /// What a page shows while it has nothing: an icon in a soft circle, a line, a hint.
 fn empty_state(c: &mut Canvas, icon: char, title: &str, hint: &str, (cx, cy, w): (f32, f32, f32), a: f32) {
     c.circle(cx, cy - 34.0, 26.0, WHITE, a * 0.07);
@@ -2403,7 +2380,7 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             _ => return None,
         },
         Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
-        Setting::SettingsExport | Setting::SettingsImport => return None,
+        Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
         // the widget page shows its own pictures
@@ -2465,6 +2442,7 @@ fn preview_text(s: Setting) -> String {
         Setting::Size(i) => format!("{} {}%", tr("Everything at", "Island và chữ cỡ"), i),
         Setting::Minimal => t("When idle only the eyes show, in a small notch", "Lúc nghỉ chỉ còn đôi mắt trong notch nhỏ"),
         Setting::MusicOnly => t("Only music shows here: music apps, and Spotify or YouTube Music on the web; a video in a browser tab doesn't", "Chỉ hiện nhạc: app nghe nhạc, Spotify hay YouTube Music trên web; video trong trình duyệt thì không"),
+        Setting::Discord => t("Your Discord profile shows the song, its cover and a link to its video (Discord must be open)", "Hồ sơ Discord hiện bài đang nghe, ảnh bìa và link mở video (cần mở Discord)"),
         Setting::LyricExtra(_) => t("Off: the island shows only the lyric, roomier and calmer", "Tắt thì island chỉ hiện lời bài hát, gọn và dễ đọc hơn"),
         Setting::MusicFx(0) => t("No effect, just the song", "Không có hiệu ứng, chỉ có bài hát"),
         Setting::MusicFx(i) => format!("{} · {}", tr("While music plays", "Khi phát nhạc"), crate::fx::names()[i.min(crate::fx::COUNT - 1)]),
@@ -2899,40 +2877,35 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     num_row(c, cx, tr("Settings size", "Cỡ bảng Cài đặt"), (x, ry, w), N_SETSIZE, &format!("{now} %"), dec.map(|n| Setting::SetSize(n as u8)), inc.map(|n| Setting::SetSize(n as u8)), a, hits);
     ry += ROW_H + GAP;
 
-    // games and full-screen apps: the island over a game in a window, and over a full-screen one
-    c.text(tr("Games & full screen", "Game & toàn màn hình"), x + IN, ry + 8.0, 12.0, 0.0, 0.5, WHITE, a * 0.55);
-    ry += 20.0;
-    card(c, x, ry, w, &[ROW_H; 2], a);
-    for (text, on, set) in [
-        (tr("Show over windowed games", "Hiện khi game ở dạng cửa sổ"), crate::fs_windowed(), Setting::FsWindowed),
-        (tr("Dynamic over full screen", "Hiện kiểu dynamic khi toàn màn hình"), crate::fs_dynamic(), Setting::FsDynamic),
-    ] {
-        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
-        hits.add(x, ry, w, ROW_H, Hit::Set(set));
-        row_label(c, text, x, ry, a);
-        switch(c, cx, right, ry + ROW_H / 2.0, on, set, a, hits);
-        ry += ROW_H;
-    }
-    ry += GAP;
-
-    card(c, x, ry, w, &[ROW_H; 9], a);
-    for (text, on, set) in [
+    // the switches, two to a row (the whole page fits the window, no scrolling)
+    let toggles = [
         (tr("Update automatically", "Tự cập nhật"), crate::update::auto_on(), Setting::AutoUpdate),
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
+        (tr("Over windowed games", "Hiện trên game cửa sổ"), crate::fs_windowed(), Setting::FsWindowed),
+        (tr("Dynamic in full screen", "Dynamic khi toàn màn hình"), crate::fs_dynamic(), Setting::FsDynamic),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),
         (tr("Reopen after a crash", "Tự mở lại khi lỗi"), crate::guard::enabled(), Setting::AutoRestart),
-        (tr("Run as administrator", "Chạy bằng quyền admin"), crate::admin::wanted(), Setting::RunAsAdmin),
+        (tr("Run as administrator", "Chạy quyền admin"), crate::admin::wanted(), Setting::RunAsAdmin),
         (tr("Suggest features", "Gợi ý tính năng"), crate::tips::enabled(), Setting::Tips),
-        (tr("Shelf reminders", "Nhắc file trong Kệ file"), crate::shelf::remind_on(), Setting::ShelfRemind),
-    ] {
-        // the whole row flips the switch
-        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
-        hits.add(x, ry, w, ROW_H, Hit::Set(set));
-        row_label(c, text, x, ry, a);
-        switch(c, cx, right, ry + ROW_H / 2.0, on, set, a, hits);
-        ry += ROW_H;
+        (tr("Shelf reminders", "Nhắc file trong Kệ"), crate::shelf::remind_on(), Setting::ShelfRemind),
+    ];
+    let rows = toggles.len().div_ceil(2);
+    let mut heights = vec![ROW_H; rows];
+    heights.push(ROW_H); // the version
+    card(c, x, ry, w, &heights, a);
+    let half = (w / 2.0).floor();
+    c.rect(x + half, ry + 5.0, 1.0, rows as f32 * ROW_H - 10.0, WHITE, a * 0.07);
+    for (i, (text, on, set)) in toggles.iter().enumerate() {
+        let (cx0, cy0) = (x + (i % 2) as f32 * half, ry + (i / 2) as f32 * ROW_H);
+        // the whole half-row flips the switch
+        row_hover(c, cx0, cy0, half, ROW_H, cx.hv(Hit::Set(*set)), a);
+        hits.add(cx0, cy0, half, ROW_H, Hit::Set(*set));
+        let label = c.fit(text, 12.5, half - IN - 58.0);
+        row_label(c, &label, cx0, cy0, a);
+        switch(c, cx, cx0 + half - IN, cy0 + ROW_H / 2.0, *on, *set, a, hits);
     }
+    ry += rows as f32 * ROW_H;
 
     // the version (or the update), and the settings to / from a file on the right
     let mid_v = ry + ROW_H / 2.0;
@@ -3193,23 +3166,46 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     };
 
     // ---- colors: the theme, then the accent and the background tone on top of it
-    let th = 34.0;
     let sw = ROW_H + 6.0;
-    card(c, x, ry, w, &[th, sw, sw], a);
-    c.text(tr("Theme", "Chủ đề"), x + IN, ry + th / 2.0 - 6.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
-    c.text(theme::theme_names()[theme::theme()], x + IN, ry + th / 2.0 + 8.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
-    let mid = ry + th / 2.0;
-    let n = theme::THEMES.len();
+    // a card per theme, each a small picture of the open island in its colors (the chosen one
+    // ringed); a click puts it on at once, so the whole window shows it too
+    let cols = 3usize;
+    let rows = theme::THEMES.len().div_ceil(cols);
+    let (tg, tw) = (10.0, (w - 2.0 * IN + 6.0 - 2.0 * 10.0) / 3.0);
+    let tcard = 92.0;
+    let gh = 30.0 + rows as f32 * (tcard + tg);
+    c.rrect(x, ry, w, gh, 14.0, WHITE, a * 0.06);
+    c.text(tr("Theme", "Chủ đề"), x + IN, ry + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
     for (i, p) in theme::THEMES.iter().enumerate() {
-        let dx = right - 10.0 - (n - 1 - i) as f32 * 28.0;
+        let (col, row) = (i % cols, i / cols);
+        let (tx, ty) = (x + IN - 3.0 + col as f32 * (tw + tg), ry + 30.0 + row as f32 * (tcard + tg));
         let set = Setting::Theme(i);
-        ring(c, dx, mid, 9.0, theme::theme() == i, cx.hv(Hit::Set(set)));
-        c.circle(dx, mid, 9.0, raw(p.bg), a);
-        c.circle(dx, mid, 8.0, raw(p.card), a * 0.6);
-        c.circle(dx, mid, 3.5, raw(p.accent), a);
-        hits.add(dx - 14.0, mid - 14.0, 28.0, 28.0, Hit::Set(set));
+        let on = theme::theme() == i;
+        let hov = cx.hv(Hit::Set(set));
+        if on {
+            c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, tcard - 14.0, 14.0, raw(p.accent), a);
+        } else if hov > 0.0 {
+            c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, tcard - 14.0, 14.0, WHITE, a * 0.25 * hov);
+        }
+        let ph = tcard - 20.0;
+        c.rrect(tx, ty, tw, ph, 11.0, raw(p.bg), a);
+        // the island's tab bar: a row of dots, the first in the accent
+        for k in 0..5 {
+            let dx = tx + tw / 2.0 + (k as f32 - 2.0) * 11.0;
+            c.circle(dx, ty + 10.0, 2.6, if k == 0 { raw(p.accent) } else { raw(p.fg) }, a * if k == 0 { 1.0 } else { 0.35 });
+        }
+        // a music card: a cover, two lines, a seek bar
+        c.rrect(tx + 7.0, ty + 19.0, tw - 14.0, 28.0, 7.0, raw(p.card), a);
+        c.rrect(tx + 11.0, ty + 23.0, 20.0, 20.0, 5.0, raw(p.accent), a * 0.85);
+        c.rrect(tx + 36.0, ty + 26.0, (tw - 56.0).max(10.0), 4.0, 2.0, raw(p.fg), a * 0.9);
+        c.rrect(tx + 36.0, ty + 35.0, ((tw - 56.0) * 0.6).max(6.0), 3.5, 1.75, raw(p.fg), a * 0.45);
+        c.rrect(tx + 7.0, ty + 54.0, tw - 14.0, 4.0, 2.0, raw(p.fg), a * 0.18);
+        c.rrect(tx + 7.0, ty + 54.0, (tw - 14.0) * 0.55, 4.0, 2.0, raw(p.accent), a);
+        c.text(theme::theme_names()[i], tx + tw / 2.0, ty + ph + 10.0, 11.0, 0.5, 0.5, WHITE, a * if on { 0.95 } else { 0.6 });
+        hits.add(tx - 3.0, ty - 3.0, tw + 6.0, tcard, Hit::Set(set));
     }
-    ry += th;
+    ry += gh + GAP;
+    card(c, x, ry, w, &[sw, sw], a);
     // the accent: the theme's own first (a ring with its color inside), then fixed colors
     row_label(c, tr("Accent", "Màu nhấn"), x, ry + 3.0, a);
     let mid = ry + sw / 2.0;
@@ -3342,7 +3338,7 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let m = &cx.music;
 
     // while a song plays: what rides beside the lyric, and which players count
-    card(c, x, ry, w, &[ROW_H; 2], a);
+    card(c, x, ry, w, &[ROW_H; 3], a);
     row_label(c, tr("Beside the lyric", "Hiện cạnh lời hát"), x, ry, a);
     let chips = [(tr("Time", "Giờ"), 1u8), (tr("Weather", "Thời tiết"), 2), (tr("Eyes", "Mắt"), 4)];
     let mut cx_r = right;
@@ -3362,6 +3358,11 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::MusicOnly));
     row_label(c, tr("Music apps only", "Chỉ app nghe nhạc"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, m.only, Setting::MusicOnly, a, hits);
+    ry += ROW_H;
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Discord)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
+    row_label(c, tr("Show the song on Discord", "Hiện bài đang nghe lên Discord"), x, ry, a);
+    switch(c, cx, right, ry + ROW_H / 2.0, crate::discord::on(), Setting::Discord, a, hits);
     ry += ROW_H + GAP;
 
     // the Home page: wide with tools and pinned apps, or the compact card
@@ -3572,7 +3573,7 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         let t = &cx.todos[i];
         let ry = top + k as f32 * row;
         let mid = ry + row / 2.0;
-        let hov = matches!(cx.hover, Some(Hit::TodoToggle(j)) | Some(Hit::TodoDel(j)) if j == i);
+        let hov = matches!(cx.hover, Some(Hit::TodoToggle(j)) | Some(Hit::TodoDel(j)) | Some(Hit::TodoPin(j)) | Some(Hit::TodoRemind(j)) if j == i);
         if hov || cx.hv(Hit::TodoToggle(i)) > 0.0 {
             c.rrect(x - 4.0, ry + 1.0, w + 8.0, row - 2.0, 8.0, WHITE, a * 0.06 * cx.hv(Hit::TodoToggle(i)).max(cx.hv(Hit::TodoDel(i))));
         }
@@ -3584,14 +3585,34 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             c.circle(x + 9.0, mid, 7.5, WHITE, a * 0.55);
             c.circle(x + 9.0, mid, 6.0, BLACK, a);
         }
-        let label = c.fit(&t.text, 12.5, w - 52.0);
+        // the pin and the reminder: shown when set, or under the cursor
+        let now = crate::remind::unix_now();
+        let bx = right - 34.0;
+        let when = (t.at > now).then(|| crate::remind::left_text(t.at, now));
+        let rw = when.as_ref().map_or(22.0, |s| c.text_width(s, 10.0) + 28.0);
+        let rx = bx - rw - 5.0;
+        if hov || when.is_some() {
+            let on = when.is_some();
+            c.rrect(rx, mid - 10.0, rw, 20.0, 10.0, if on { [255, 200, 80] } else { WHITE }, a * if on { 0.9 } else { mix(0.06, 0.16, cx.hv(Hit::TodoRemind(i))) });
+            ic(c, '\u{EA8F}', "R", rx + 11.0, mid, 10.0, if on { BLACK } else { WHITE }, a * 0.9);
+            if let Some(s) = &when {
+                c.text(s, rx + 20.0, mid, 10.0, 0.0, 0.5, BLACK, a);
+            }
+            hits.add(rx, mid - 11.0, rw, 22.0, Hit::TodoRemind(i));
+        }
+        if hov || t.pin {
+            c.circle(bx + 10.0, mid, 10.0, if t.pin { [90, 170, 255] } else { WHITE }, a * if t.pin { 0.9 } else { mix(0.06, 0.16, cx.hv(Hit::TodoPin(i))) });
+            ic(c, if t.pin { IC_PINNED } else { IC_PIN }, "P", bx + 10.0, mid, 10.0, WHITE, a * 0.95);
+            hits.add(bx, mid - 11.0, 21.0, 22.0, Hit::TodoPin(i));
+        }
+        let label = c.fit(&t.text, 12.5, rx - x - 32.0);
         let alpha = if t.done { 0.4 } else { 0.9 };
         c.text(&label, x + 24.0, mid, 12.5, 0.0, 0.5, WHITE, a * alpha);
         if t.done {
             let lw = c.text_width(&label, 12.5);
             c.rrect(x + 24.0, mid - 0.5, lw, 1.2, 0.6, WHITE, a * 0.45);
         }
-        hits.add(x - 4.0, ry, w - 24.0, row, Hit::TodoToggle(i));
+        hits.add(x - 4.0, ry, rx - x - 2.0, row, Hit::TodoToggle(i));
         if hov {
             c.circle(right - 10.0, mid, 9.0, [60, 60, 64], a);
             ic(c, IC_X, "x", right - 10.0, mid, 8.0, WHITE, a);
@@ -4025,6 +4046,8 @@ pub struct ConvView {
     pub to_downloads: bool,
     /// video / music, not images
     pub media: bool,
+    /// PDFs: pictures of their pages, or their text
+    pub pdf: bool,
 }
 
 /// The converter over the whole panel: format, size, quality, then Convert / Cancel.
@@ -4037,8 +4060,8 @@ fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): (f32, f32, 
     let (cx0, cy0) = (x + 14.0, y + (h - ch) / 2.0);
     c.rrect(cx0, cy0, cw, ch, 22.0, [28, 28, 32], a);
     let (lx, right) = (cx0 + 18.0, cx0 + cw - 18.0);
-    ic(c, if cv.media { '\u{E8B2}' } else { IC_IMAGE }, "", lx + 9.0, cy0 + 28.0, 16.0, WHITE, a);
-    let title = if cv.media { tr("Convert video / music", "Đổi định dạng video / nhạc") } else { tr("Convert image", "Chuyển đổi ảnh") };
+    ic(c, if cv.pdf { '\u{E8A5}' } else if cv.media { '\u{E8B2}' } else { IC_IMAGE }, "", lx + 9.0, cy0 + 28.0, 16.0, WHITE, a);
+    let title = if cv.pdf { tr("Convert PDF", "Chuyển đổi PDF") } else if cv.media { tr("Convert video / music", "Đổi định dạng video / nhạc") } else { tr("Convert image", "Chuyển đổi ảnh") };
     c.text(title, lx + 26.0, cy0 + 22.0, 15.0, 0.0, 0.5, WHITE, a);
     let label = c.fit(&cv.label, 11.0, cw - 62.0);
     c.text(&label, lx + 26.0, cy0 + 40.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
@@ -4046,18 +4069,48 @@ fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): (f32, f32, 
     let row = |c: &mut Canvas, mid: f32, name: &str, dim: f32| c.text(name, lx, mid, 12.0, 0.0, 0.5, WHITE, a * 0.8 * dim);
     let go_fmt;
     let note;
-    if cv.media {
+    if cv.pdf {
+        use crate::convert::PDF_TO;
+        let mid = cy0 + 76.0;
+        row(c, mid, tr("Into", "Thành"), 1.0);
+        let names = [tr("PNG pages", "Ảnh PNG"), tr("JPG pages", "Ảnh JPG"), tr("Text", "Chữ")];
+        let f: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvPdf(i))).collect();
+        segments(c, cx, right, mid, 72.0, &f, Setting::ConvPdf(o.pdf), a, hits);
+        let txt = o.pdf == 2;
+        let mid = cy0 + 112.0;
+        row(c, mid, tr("Page width", "Độ rộng trang"), if txt { 0.45 } else { 1.0 });
+        if txt {
+            c.text(tr("Read at full size", "Đọc ở kích thước gốc"), right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
+        } else {
+            let names = ["2000px", "1000px", "1920px", "1280px"];
+            let s: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvSize(i))).collect();
+            segments(c, cx, right, mid, 56.0, &s, Setting::ConvSize(o.size), a, hits);
+        }
+        let what = if txt {
+            tr("The text read off each page, in a .txt file", "Đọc chữ trên từng trang, lưu ra file .txt")
+        } else {
+            tr("A picture of each page; several pages go in a folder", "Mỗi trang một ảnh; nhiều trang thì gom vào một thư mục")
+        };
+        let what = c.fit(what, 11.0, cw - 36.0);
+        c.text(&what, lx, cy0 + 148.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
+        note = tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên");
+        go_fmt = PDF_TO[o.pdf.min(PDF_TO.len() - 1)];
+    } else if cv.media {
         let mid = cy0 + 76.0;
         row(c, mid, tr("Format", "Định dạng"), 1.0);
         let f: Vec<(&str, Setting)> = MEDIA.iter().enumerate().map(|(i, n)| (*n, Setting::ConvMedia(i))).collect();
-        segments(c, cx, right, mid, 56.0, &f, Setting::ConvMedia(o.media), a, hits);
+        segments(c, cx, right, mid, 50.0, &f, Setting::ConvMedia(o.media), a, hits);
         let mid = cy0 + 112.0;
         row(c, mid, tr("Quality", "Chất lượng"), 1.0);
         let names = if o.media == 0 { ["1080p", "720p", "480p"] } else { quality_names() };
         let q: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvQuality(i))).collect();
         segments(c, cx, right, mid, 52.0, &q, Setting::ConvQuality(o.quality), a, hits);
         let what = if o.media == 0 {
-            tr("Picture and sound; never made bigger than it is", "Giữ hình và tiếng, không phóng to hơn bản gốc")
+            tr("Picture and sound, never bigger than it is; 480p for a small file", "Giữ hình và tiếng, không phóng to; chọn 480p để file nhỏ")
+        } else if o.media == 3 {
+            tr("Only the sound, uncompressed (a big file)", "Chỉ lấy tiếng, không nén (file lớn)")
+        } else if o.media == 4 {
+            tr("Only the sound, lossless and smaller than WAV", "Chỉ lấy tiếng, không mất chất lượng, nhỏ hơn WAV")
         } else {
             tr("Only the sound, the picture is left out", "Chỉ lấy tiếng, bỏ phần hình")
         };
@@ -4084,10 +4137,11 @@ fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): (f32, f32, 
         }
         // quality: PNG keeps every pixel, TXT has none
         let mid = cy0 + 148.0;
-        let none = o.format == 0 || txt;
+        // (TIFF and BMP keep every pixel too)
+        let none = matches!(o.format, 0 | crate::convert::TIFF | crate::convert::BMP) || txt;
         row(c, mid, tr("Quality", "Chất lượng"), if none { 0.45 } else { 1.0 });
         if none {
-            let t = if txt { tr("Text only", "Chỉ có chữ") } else { tr("PNG keeps every pixel", "PNG giữ nguyên từng điểm ảnh") };
+            let t = if txt { tr("Text only", "Chỉ có chữ") } else { tr("Keeps every pixel", "Giữ nguyên từng điểm ảnh") };
             c.text(t, right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
         } else {
             let names = quality_names();

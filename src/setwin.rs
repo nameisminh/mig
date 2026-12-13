@@ -267,7 +267,11 @@ impl Win {
             let dpi = dx.max(96) as f32 / 96.0;
             // whole on the free area (on a small or highly scaled screen it is drawn smaller)
             let margin = 10.0 * dpi;
-            let fit_h = ((wa.bottom - wa.top) as f32 - 2.0 * margin) / crate::panel::SW_H;
+            // (at the top it starts below the island's pill: that much less room)
+            let low = (self.anchor.top + self.anchor.bottom) / 2 > (mr.top + mr.bottom) / 2;
+            let pill = mr.top + (52.0 * dpi) as i32;
+            let top = if low { wa.top + margin as i32 } else { (wa.top + margin as i32).max(pill) };
+            let fit_h = ((wa.bottom - top) as f32 - margin) / crate::panel::SW_H;
             let fit_w = ((wa.right - wa.left) as f32 - 2.0 * margin) / crate::panel::SW_W;
             let scale = (dpi * size() as f32 / 100.0).min(fit_h).min(fit_w).max(0.5);
             self.sized = size();
@@ -284,8 +288,9 @@ impl Win {
             let a = self.anchor;
             let cx = (a.left + a.right) / 2;
             let x = (cx - w / 2).clamp(wa.left + margin as i32, (wa.right - w - margin as i32).max(wa.left));
-            let low = (a.top + a.bottom) / 2 > (mr.top + mr.bottom) / 2;
-            let y = if low { wa.bottom - h - margin as i32 } else { wa.top + margin as i32 };
+            // at the top: below the island's pill (which stays over every window), so no part of
+            // the settings sits under it where a click would land on the island instead
+            let y = if low { wa.bottom - h - margin as i32 } else { (wa.top + margin as i32).max(pill) };
             self.pos = (x, y.max(wa.top));
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE);
         }

@@ -260,8 +260,15 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
     c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.35 * crate::setwin::dim_k());
     c.rect(0.0, 0.0, SIDEBAR, wh, WHITE, a * 0.04);
     c.rect(SIDEBAR - 1.0, 0.0, 1.0, wh, WHITE, a * 0.07);
-    home::bold(c, "mig", 24.0, 36.0, 17.0, 0.0, 0.5, WHITE, a);
-    c.text(tr("Settings", "Cài đặt"), 24.0 + c.text_width("mig", 17.0) + 10.0, 37.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+    // back to the island's menu (the settings fold into it)
+    let back = Hit::Set(Setting::SettingsBack);
+    let hv = cx.hv(back);
+    c.circle(32.0, 36.0, 14.0, WHITE, a * mix(0.08, 0.18, hv));
+    ic(c, IC_BACK, "<", 32.0, 36.0, 11.0, WHITE, a * mix(0.75, 1.0, hv));
+    hits.add(16.0, 20.0, 32.0, 32.0, back);
+    let lx = 56.0;
+    home::bold(c, "mig", lx, 36.0, 17.0, 0.0, 0.5, WHITE, a);
+    c.text(tr("Settings", "Cài đặt"), lx + c.text_width("mig", 17.0) + 10.0, 37.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
     // under the cursor, then the light of the page shown sliding to it
     let row_y = |row: f32| 60.0 + row * 34.0;
     for (row, &i) in ORDER.iter().enumerate() {

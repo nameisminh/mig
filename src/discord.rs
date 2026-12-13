@@ -1,0 +1,382 @@
+//! Discord "Listening to…" on your profile, like PreMiD but on its own: the song mig sees playing
+//! (any player, the browser too) goes to the Discord app running on this computer through its
+//! local pipe (\\.\pipe\discord-ipc-N, Discord's Rich Presence). Nothing leaves the computer
+//! but a look-up of the cover picture's web address (iTunes search), which Discord shows.
+
+use std::io::{Read, Write};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+/// The Discord application whose name shows over the song ("Listening to <name>").
+const CLIENT_ID: &str = "1581619401818374228";
+/// the maker's website, on the second button
+const SITE: &str = "https://ming-dev.id.vn/";
+
+/// What is playing, as Discord shows it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Song {
+    pub title: String,
+    pub artist: String,
+    /// the player ("Spotify", "YouTube Music · Chrome"…)
+    pub source: String,
+    /// where the song is now and how long it is (s; 0 unknown)
+    pub position: f64,
+    pub duration: f64,
+}
+
+fn tx() -> &'static Mutex<Sender<Option<Song>>> {
+    static TX: OnceLock<Mutex<Sender<Option<Song>>>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || run(rx));
+        Mutex::new(tx)
+    })
+}
+
+/// Settings → on or off (on by default once there is an app to show it under).
+pub fn on() -> bool {
+    // (not from a debug snapshot run: its made-up song would show)
+    if std::env::var_os("ISLAND_SNAP").is_some() {
+        return false;
+    }
+    crate::reg::get_bool("DiscordOn", true)
+}
+pub fn set_on(v: bool) {
+    crate::reg::set_bool("DiscordOn", v);
+    if !v {
+        show(None);
+    }
+}
+
+/// The song now (None: nothing, or paused): sent on only when it changes.
+pub fn show(song: Option<Song>) {
+    thread_local!(static LAST: std::cell::RefCell<Option<(Option<Song>, Instant)>> = const { std::cell::RefCell::new(None) });
+    let song = if on() { song } else { None };
+    let send = LAST.with(|l| {
+        let mut l = l.borrow_mut();
+        let same = match (&*l, &song) {
+            // the same song: a jump in where it is (a seek) counts, its steady run does not
+            (Some((Some(a), at)), Some(b)) => {
+                let drift = (a.position + at.elapsed().as_secs_f64() - b.position).abs();
+                a.title == b.title && a.artist == b.artist && a.source == b.source && drift < 3.0
+            }
+            (Some((None, _)), None) => true,
+            _ => false,
+        };
+        if !same {
+            *l = Some((song.clone(), Instant::now()));
+        }
+        !same
+    });
+    if send {
+        let _ = tx().lock().unwrap().send(song);
+    }
+}
+
+/// One frame of Discord's pipe: its kind, the length, the JSON.
+fn frame(op: u32, body: &Value) -> Vec<u8> {
+    let data = body.to_string().into_bytes();
+    let mut out = Vec::with_capacity(8 + data.len());
+    out.extend_from_slice(&op.to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+fn read_frame(p: &mut std::fs::File) -> std::io::Result<(u32, Value)> {
+    let mut head = [0u8; 8];
+    p.read_exact(&mut head)?;
+    let op = u32::from_le_bytes(head[..4].try_into().unwrap());
+    let len = u32::from_le_bytes(head[4..].try_into().unwrap()) as usize;
+    let mut data = vec![0u8; len.min(1 << 20)];
+    p.read_exact(&mut data)?;
+    Ok((op, serde_json::from_slice(&data).unwrap_or(Value::Null)))
+}
+
+/// Open Discord's pipe and say hello: the pipe once Discord answers READY.
+fn connect() -> Option<std::fs::File> {
+    for i in 0..10 {
+        let Ok(mut p) = std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")) else { continue };
+        if p.write_all(&frame(0, &json!({ "v": 1, "client_id": CLIENT_ID }))).is_err() {
+            continue;
+        }
+        match read_frame(&mut p) {
+            Ok((1, v)) if v["evt"] == "READY" => return Some(p),
+            Ok((_, v)) => crate::events::log(&format!("discord: no hello: {v}")),
+            Err(e) => crate::events::log(&format!("discord: {e}")),
+        }
+    }
+    None
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The activity for a song: "Listening to", the title and artist, the time bar, the cover (when
+/// found) and a button to find the song.
+/// What was found on the web for a song: its cover's address, and its video on YouTube.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub cover: Option<String>,
+    pub video: Option<String>,
+    /// the video's length, seconds (for a player that doesn't tell how long the song is)
+    pub length: Option<f64>,
+}
+
+pub fn activity(s: &Song, f: &Found) -> Value {
+    let cut = |t: &str| -> String {
+        // Discord wants 2..128 characters
+        let t: String = t.chars().take(127).collect();
+        if t.chars().count() < 2 { format!("{t}  ") } else { t }
+    };
+    let mut a = json!({
+        "type": 2,
+        "details": cut(&s.title),
+        "state": cut(&if s.artist.is_empty() { s.source.clone() } else { artist(&s.artist) }),
+        // the member list says the song ("Listening to <title>"), not "mig"
+        "status_display_type": 2,
+        "instance": false,
+    });
+    // the length: the player's, else the video's (some players tell only where they are),
+    // so Discord draws its bar with both times
+    let dur = if s.duration > 0.0 { s.duration } else { f.length.unwrap_or(0.0) };
+    if dur > 0.0 && s.position <= dur + 2.0 {
+        let start = now_ms() - (s.position * 1000.0) as i64;
+        a["timestamps"] = json!({ "start": start, "end": start + (dur * 1000.0) as i64 });
+    } else {
+        a["timestamps"] = json!({ "start": now_ms() - (s.position * 1000.0) as i64 });
+    }
+    let q = crate::net::enc(&format!("{} {}", s.title, s.artist));
+    let search = format!("https://www.youtube.com/results?search_query={q}");
+    // the song's name is a link: a click on it in Discord opens the video (or the search)
+    let link = f.video.clone().unwrap_or_else(|| search.clone());
+    a["details_url"] = json!(link);
+    a["state_url"] = json!(link);
+    let mut assets = json!({});
+    if let Some(url) = &f.cover {
+        assets["large_image"] = json!(url);
+        let on = if s.source.is_empty() { "mig".to_string() } else { format!("{} {}", crate::i18n::tr("Playing on", "Đang phát trên"), s.source) };
+        assets["large_text"] = json!(cut(&on));
+        assets["large_url"] = json!(link);
+    }
+    if !s.source.is_empty() {
+        assets["small_text"] = json!(cut(&s.source));
+    }
+    a["assets"] = assets;
+    a["buttons"] = json!(match &f.video {
+        Some(v) => json!([{ "label": crate::i18n::tr("Watch the video", "Xem video bài này"), "url": v }, site()]),
+        None => json!([{ "label": crate::i18n::tr("Find this song", "Tìm bài này"), "url": search }, site()]),
+    });
+    a
+}
+
+/// The artist without what YouTube adds to a channel's name ("GREY D - Topic", "…VEVO").
+fn artist(a: &str) -> String {
+    let a = a.trim();
+    let a = a.strip_suffix("- Topic").or_else(|| a.strip_suffix("VEVO")).unwrap_or(a);
+    a.trim().to_string()
+}
+
+/// The second button: the maker's website.
+fn site() -> Value {
+    json!({ "label": "ming-dev.id.vn", "url": SITE })
+}
+
+/// The name without what players add to it: "(Official MV)", "[Lyrics]", "| Channel", "ft. …".
+fn clean(t: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for ch in t.chars() {
+        match ch {
+            '(' | '[' | '【' => depth += 1,
+            ')' | ']' | '】' => depth = (depth - 1i32).max(0),
+            '|' if depth == 0 => out.push(' '),
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    // and the words players add around the name
+    const NOISE: [&str; 9] = ["official", "mv", "m/v", "music", "video", "lyrics", "lyric", "audio", "4k"];
+    out.split_whitespace().filter(|w| !NOISE.contains(&w.to_lowercase().as_str())).collect::<Vec<_>>().join(" ")
+}
+
+/// The first video YouTube's search gives for the song: its id, and its length (seconds) as
+/// the results list shows it ("3:35").
+fn youtube(s: &Song) -> Option<(String, Option<f64>)> {
+    let q = crate::net::enc(&format!("{} {}", s.title, s.artist));
+    let (status, body) = crate::net::get(&format!("https://www.youtube.com/results?search_query={q}&hl=en"))?;
+    if status != 200 {
+        return None;
+    }
+    let at = body.find("\"videoId\":\"")? + 11;
+    let id: String = body[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    if id.len() != 11 {
+        return None;
+    }
+    // its length: the first "lengthText" after it, close by (the same result)
+    let near = &body[at..body.len().min(at + 20_000)];
+    let length = near.find("\"lengthText\":").and_then(|i| {
+        let rest = &near[i..];
+        let j = rest.find("\"simpleText\":\"")? + 14;
+        let text: String = rest[j..].chars().take_while(|c| *c != '"').collect();
+        clock_secs(&text)
+    });
+    Some((id, length))
+}
+
+/// "3:35" / "1:02:03" → seconds.
+fn clock_secs(t: &str) -> Option<f64> {
+    let mut secs = 0.0;
+    for part in t.split(':') {
+        secs = secs * 60.0 + part.trim().parse::<f64>().ok()?;
+    }
+    (secs > 0.0).then_some(secs)
+}
+
+
+/// The cover (iTunes' album picture; else the video's own picture) and the video, kept for
+/// the last 50 songs.
+fn lookup(s: &Song) -> Found {
+    static CACHE: Mutex<Vec<(String, Found)>> = Mutex::new(Vec::new());
+    let key = format!("{}\u{1}{}", s.title, s.artist);
+    if let Some((_, f)) = CACHE.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        return f.clone();
+    }
+    let term = crate::net::enc(&format!("{} {}", clean(&s.title), artist(&s.artist)));
+    let itunes = crate::net::get(&format!("https://itunes.apple.com/search?term={term}&entity=song&limit=1"))
+        .filter(|(status, _)| *status == 200)
+        .and_then(|(_, body)| serde_json::from_str::<Value>(&body).ok())
+        .and_then(|v| v["results"][0]["artworkUrl100"].as_str().map(|u| u.replace("100x100bb", "512x512bb")));
+    let id = youtube(s);
+    let found = Found {
+        cover: itunes.or_else(|| id.as_ref().map(|(i, _)| format!("https://i.ytimg.com/vi/{i}/hqdefault.jpg"))),
+        length: id.as_ref().and_then(|(_, l)| *l),
+        video: id.map(|(i, _)| format!("https://www.youtube.com/watch?v={i}")),
+    };
+    let mut c = CACHE.lock().unwrap();
+    if c.len() > 50 {
+        c.remove(0);
+    }
+    c.push((key, found.clone()));
+    found
+}
+
+/// The thread that talks to Discord: keeps the pipe (tries again every 15 s while Discord is
+/// closed) and sends each new song, or clears it.
+fn run(rx: Receiver<Option<Song>>) {
+    let mut pipe: Option<std::fs::File> = None;
+    let mut want: Option<Song> = None;
+    let mut dirty = false;
+    let mut retry_at = Instant::now();
+    let pid = std::process::id();
+    let mut nonce = 0u64;
+    loop {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(s) => {
+                want = s;
+                dirty = true;
+                // a burst of changes (skipping songs): only the last one
+                while let Ok(s) = rx.try_recv() {
+                    want = s;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => return,
+        }
+        if !dirty {
+            continue;
+        }
+        if pipe.is_none() {
+            // nothing to show and nothing shown: no need to find Discord
+            if want.is_none() || Instant::now() < retry_at {
+                if want.is_none() {
+                    dirty = false;
+                }
+                continue;
+            }
+            pipe = connect();
+            if pipe.is_none() {
+                retry_at = Instant::now() + Duration::from_secs(15);
+                continue;
+            }
+        }
+        let found = want.as_ref().map(lookup).unwrap_or_default();
+        let activity = want.as_ref().map_or(Value::Null, |s| activity(s, &found));
+        nonce += 1;
+        let msg = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": pid, "activity": activity }, "nonce": nonce.to_string() });
+        let p = pipe.as_mut().unwrap();
+        let ok = p.write_all(&frame(1, &msg)).is_ok()
+            && match read_frame(p) {
+                Ok((_, v)) if v["evt"] == "ERROR" => {
+                    crate::events::log(&format!("discord: {}", v["data"]));
+                    true
+                }
+                Ok(_) => true,
+                Err(_) => false,
+            };
+        if ok {
+            dirty = false;
+        } else {
+            // Discord closed: find it again later
+            pipe = None;
+            retry_at = Instant::now() + Duration::from_secs(15);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song() -> Song {
+        match std::env::var("DISCORD_SONG") {
+            // (a player that tells no length, like the one in the bug report)
+            Ok(t) => Song { title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube".into(), position: 63.0, duration: 0.0 },
+            Err(_) => Song { title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
+        }
+    }
+
+    /// A frame is its kind and length (little-endian) and then the JSON.
+    #[test]
+    fn frames() {
+        let f = frame(1, &json!({"a": 1}));
+        assert_eq!(&f[..4], &1u32.to_le_bytes());
+        assert_eq!(u32::from_le_bytes(f[4..8].try_into().unwrap()) as usize, f.len() - 8);
+        let a = activity(&song(), &Found { cover: Some("https://x/y.jpg".into()), video: Some("https://v".into()), length: None });
+        assert_eq!(a["details_url"], "https://v");
+        assert_eq!(artist("GREY D - Topic"), "GREY D");
+        assert_eq!(clock_secs("3:35"), Some(215.0));
+        assert_eq!(clock_secs("1:02:03"), Some(3723.0));
+        assert_eq!(a["type"], 2);
+        assert_eq!(a["details"], "Evening over the hills");
+        assert_eq!(a["state"], "The Paper Lanterns");
+        assert_eq!(a["assets"]["large_image"], "https://x/y.jpg");
+        let t = &a["timestamps"];
+        assert_eq!(t["end"].as_i64().unwrap() - t["start"].as_i64().unwrap(), 200_000);
+        // a one-letter title is padded to Discord's least
+        let short = activity(&Song { title: "A".into(), ..song() }, &Found::default());
+        assert_eq!(clean("Lạc Trôi (Official MV) | Sơn Tùng"), "Lạc Trôi Sơn Tùng");
+        assert_eq!(clean("Sơn Tùng M-TP | Chúng Ta Của Hiện Tại | Official MV"), "Sơn Tùng M-TP Chúng Ta Của Hiện Tại");
+        assert_eq!(short["details"].as_str().unwrap().chars().count(), 3);
+    }
+
+    /// On the real Discord running here: the song shows for 20 s, then goes.
+    #[test]
+    #[ignore = "talks to the Discord app"]
+    fn real_discord() {
+        let mut p = connect().expect("Discord running");
+        let s = song();
+        let found = lookup(&s);
+        println!("found: {found:?}");
+        let msg = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": activity(&s, &found) }, "nonce": "1" });
+        p.write_all(&frame(1, &msg)).unwrap();
+        let (_, v) = read_frame(&mut p).unwrap();
+        println!("{v}");
+        assert_ne!(v["evt"], "ERROR", "{v}");
+        std::thread::sleep(Duration::from_secs(std::env::var("DISCORD_HOLD").ok().and_then(|s| s.parse().ok()).unwrap_or(20)));
+    }
+}

@@ -13,6 +13,8 @@ impl App {
         let ping = ai::ping_target();
         panel::WidgetView {
             stats: widgets::stats(),
+            usage_days: usage::range(),
+            usage: (page == widgets::USAGE_PAGE).then(|| usage::summary(usage::range())),
             count: (name, widgets::date_text(date), left),
             cities: std::array::from_fn(|i| (self.w_cities[i], widgets::city_time(self.w_cities[i]))),
             note: self.w_note.clone(),
@@ -21,12 +23,12 @@ impl App {
             page,
             water: widgets::water(today),
             watch: widgets::watch(),
-            drives: if page == 1 { widgets::drives() } else { Vec::new() },
+            drives: if page == widgets::TOOLS_PAGE { widgets::drives() } else { Vec::new() },
             uptime: widgets::uptime(),
             progress: widgets::progress(today, info.clock.get(0..2).and_then(|s| s.parse().ok()).unwrap_or(0), info.clock.get(3..5).and_then(|s| s.parse().ok()).unwrap_or(0)),
-            ip: if page == 1 { widgets::local_ip() } else { None },
-            ai: if page == 2 { ai::usage() } else { None },
-            lunar: if page == 2 { lunar::today(today) } else { None },
+            ip: if page == widgets::TOOLS_PAGE { widgets::local_ip() } else { None },
+            ai: if page == widgets::AI_PAGE { ai::usage() } else { None },
+            lunar: if page == widgets::AI_PAGE { lunar::today(today) } else { None },
             hidden: widgets::hidden(),
             water_goal: widgets::water_goal(),
             ping: (ping.0, ping.1, ai::ping_alert()),
@@ -186,12 +188,16 @@ impl App {
         let tab = (self.open && self.tab == panel::T_WIDGET) || gallery;
         // each page reads only what it shows: the load on page 1, the AI use and the ping on page 3
         let page = widgets::shown_page(self.w_page);
-        let load_page = tab && (page == 0 || gallery);
+        let load_page = tab && (page == widgets::PERF_PAGE || gallery);
         if load || load_page {
             widgets::want(load_page || p[widgets::GPU] != widgets::OFF);
+            // the apps list: only while the Performance page itself shows
+            if tab && page == widgets::PERF_PAGE {
+                widgets::want_apps();
+            }
         }
         // the AI use: page 3, or Claude Code / Codex pinned; the ping alone: pinned, or warning when high
-        let ai_page = tab && page == 2;
+        let ai_page = tab && page == widgets::AI_PAGE;
         let use_pinned = [widgets::CLAUDE, widgets::CODEX].iter().any(|i| p[*i] != widgets::OFF);
         if ai_page || use_pinned || p[widgets::PING] != widgets::OFF || ai::ping_alert() > 0 {
             ai::want(ai_page || use_pinned);
@@ -204,7 +210,9 @@ impl App {
         let (pinned, left) = if p.iter().any(|m| *m != widgets::OFF) {
             let hour = info.clock.get(0..2).and_then(|s| s.parse::<f32>().ok()).unwrap_or(12.0);
             let bat = info.battery.as_ref().map(|b| (b.percent, b.charging));
-            widgets::pins(p, info.ymd, hour, bat, &self.w_cities, &self.w_note)
+            // a pinned to-do takes the note's place
+            let note = self.todos.iter().find(|t| t.pin && !t.done).map_or(self.w_note.clone(), |t| t.text.clone());
+            widgets::pins(p, info.ymd, hour, bat, &self.w_cities, &note)
         } else {
             (Vec::new(), 0)
         };

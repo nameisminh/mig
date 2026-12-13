@@ -10,7 +10,54 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.14 · Mới nhất
+## Phiên bản 0.25.15 · Mới nhất
+
+**13 tháng 12, 2026**
+
+- **Mới · Trang Hiệu năng giống Task Manager**
+  Trang đầu của tab Widget có 5 ô CPU, RAM, GPU, Ổ đĩa và Mạng, mỗi ô có số và đường biểu đồ. Bên dưới là danh sách app đang chạy với cột CPU và Bộ nhớ, sắp xếp được theo từng cột. Nút × tắt app: mig xin app đóng trước để còn lưu, 3 giây sau còn chạy mới buộc tắt.
+
+- **Mới · Thời gian dùng máy**
+  Trang mới trong tab Widget: máy bật bao lâu, bạn dùng bao lâu, mỗi app mở bao lâu. Xem theo hôm nay, 7 ngày hoặc 30 ngày, có biểu đồ từng ngày. Dữ liệu chỉ lưu trên máy bạn. Nút "Xuất file tổng kết" ghi bản tổng kết ra file chữ rồi mở ra.
+
+- **Mới · Ghim và nhắc việc nhanh**
+  Rê chuột lên một việc trong tab Nhắc việc sẽ có nút ghim (việc hiện trên island khi đóng) và nút chuông (nhắc sau 15 phút, 1 giờ hoặc 3 giờ). Đến giờ chỉ hiện một thông báo ngắn, không đổ chuông như báo thức.
+
+- **Mới · Hiện bài đang nghe lên Discord**
+  Hồ sơ Discord hiện bài đang nghe với ảnh bìa, tên ca sĩ và thanh thời gian. Bấm vào tên bài hoặc ảnh bìa là mở đúng video trên YouTube. Bật tắt ở Cài đặt → Nhạc hoặc menu khay.
+
+- **Mới · Chọn chủ đề có xem trước**
+  Cài đặt → Giao diện có 6 thẻ, mỗi thẻ là bản thu nhỏ của island theo màu chủ đề đó.
+
+- **Mới · Nút lùi trong Cài đặt**
+  Nút lùi ở góc trái cửa sổ Cài đặt đưa bạn về bảng của island.
+
+- **Mới · Đổi thêm định dạng**
+  Ảnh sang TIFF và BMP, nhạc sang WAV và FLAC, PDF sang ảnh PNG / JPG từng trang hoặc sang chữ.
+
+- **Cải thiện · Giao diện mới**
+  Thanh tab chỉ còn biểu tượng, nền kính mờ khi mở island (tắt được ở menu khay), thẻ nhạc mới với thanh thời gian dạng sóng, Kệ file xếp thành ô. Widget lên ô thứ 3, Mặt trời gộp vào tab Widget.
+
+- **Cải thiện · Chuyển tab mượt hơn**
+  Mọi tab cao bằng nhau nên khung không co giãn khi chuyển tab. Nền kính mờ không còn làm island khựng hai lần mỗi giây.
+
+- **Cải thiện · Trang Chung gọn hơn**
+  Các công tắc xếp 2 cột, cả trang vừa một màn, không phải lăn chuột.
+
+- **Cải thiện · Kéo file vào island khi mig chạy quyền admin**
+  Kéo file từ Explorer vào island giờ được cả khi mig chạy bằng quyền admin.
+
+- **Sửa lỗi · Quay màn hình dừng ngay và báo lỗi**
+  Bấm Quay rồi bấm lại ngay không còn dừng luôn. Dừng quá sớm vẫn lưu được video thay vì báo "Lỗi".
+
+- **Sửa lỗi · Island không còn mờ và bấm xuyên qua khi giữ Ctrl**
+  Cửa sổ Cài đặt cũng không còn tự mờ khi chuột rời đi.
+
+- **Sửa lỗi · Kéo chỉ thư mục vào island làm mig tắt**
+
+---
+
+## Phiên bản 0.25.14
 
 **12 tháng 12, 2026**
 

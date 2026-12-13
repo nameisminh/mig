@@ -98,8 +98,17 @@ pub fn since() -> Option<Instant> {
     *SINCE.lock().unwrap()
 }
 
-pub fn stop() {
+/// The first moment of a recording, when a click on the island is taken as a second click on
+/// the button rather than "stop" (stopping then saved nothing and showed "Failed").
+pub const GRACE: Duration = Duration::from_millis(1500);
+
+/// Stop the recording. Not in its first GRACE (false then: still recording).
+pub fn stop() -> bool {
+    if since().is_some_and(|t| t.elapsed() < GRACE) {
+        return false;
+    }
     STOP.store(true, Ordering::Relaxed);
+    true
 }
 
 /// Record `monitor` (an HMONITOR), the whole of it or `area` (x, y, w, h in its pixels).
@@ -451,7 +460,17 @@ unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32
         let _ = pool.Close();
         drop(sys.take());
         drop(mic.take());
-        writer.Finalize().map_err(e2s)?;
+        // a recording stopped before the screen sent its first picture: one picture all the
+        // same (a file with no picture can't be saved)
+        if next_frame == 0 {
+            let s = sample(&picture, 0, frame_hns).map_err(e2s)?;
+            writer.WriteSample(vs, &s).map_err(e2s)?;
+        }
+        if let Err(e) = writer.Finalize() {
+            drop(writer);
+            let _ = std::fs::remove_file(&path);
+            return Err(e2s(e));
+        }
         Ok(path)
     }
 }

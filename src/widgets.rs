@@ -93,6 +93,32 @@ pub struct Stats {
     pub up: f64,
     /// CPU, oldest first
     pub cpu_hist: Vec<f32>,
+    /// the disks' reads and writes together, bytes a second
+    pub disk: f64,
+    /// RAM, GPU (0..1), disk and network (bytes a second, down + up): oldest first
+    pub ram_hist: Vec<f32>,
+    pub gpu_hist: Vec<f32>,
+    pub disk_hist: Vec<f32>,
+    pub net_hist: Vec<f32>,
+    /// the apps running, the busiest first (only while the Performance page shows)
+    pub apps: Vec<AppUse>,
+}
+
+/// An app running: its program's name, its CPU share (0..1) and memory (bytes), all of its
+/// processes together.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct AppUse {
+    pub exe: String,
+    pub cpu: f32,
+    pub mem: u64,
+}
+
+static WANT_APPS: AtomicBool = AtomicBool::new(false);
+
+/// The Performance page shows: read the apps too (for the next few seconds).
+pub fn want_apps() {
+    want(true);
+    WANT_APPS.store(true, Ordering::Relaxed);
 }
 
 static STATS: Mutex<Option<Stats>> = Mutex::new(None);
@@ -128,12 +154,18 @@ fn sampler() {
     let mut net = Net::default();
     let mut gpu: Option<Gpu> = None;
     let mut hist: Vec<f32> = Vec::new();
+    let mut hists: [Vec<f32>; 4] = Default::default();
+    let mut disk: Option<Disk> = None;
+    let mut procs = Procs::default();
     loop {
         let idle = now_ms().saturating_sub(WANTED.load(Ordering::Relaxed)) > 3000;
         if idle {
             // nobody looks: forget the GPU query (it costs the most) and wait
             gpu = None;
+            disk = None;
             WANT_GPU.store(false, Ordering::Relaxed);
+            WANT_APPS.store(false, Ordering::Relaxed);
+            procs = Procs::default();
             net = Net::default();
             std::thread::sleep(Duration::from_millis(400));
             continue;
@@ -155,7 +187,25 @@ fn sampler() {
                 hist.remove(0);
             }
         }
+        if disk.is_none() {
+            disk = Disk::open();
+        }
+        let dk = disk.as_mut().and_then(|d| d.read()).unwrap_or(0.0);
+        let ram = if total > 0 { used as f32 / total as f32 } else { 0.0 };
+        for (h, v) in hists.iter_mut().zip([ram, g.unwrap_or(0.0), dk as f32, (down + up) as f32]) {
+            h.push(v);
+            if h.len() > HISTORY {
+                h.remove(0);
+            }
+        }
+        let apps = if WANT_APPS.load(Ordering::Relaxed) { procs.read() } else { Vec::new() };
         let s = Stats {
+            disk: dk,
+            ram_hist: hists[0].clone(),
+            gpu_hist: hists[1].clone(),
+            disk_hist: hists[2].clone(),
+            net_hist: hists[3].clone(),
+            apps,
             cpu: c.unwrap_or(0.0),
             ram: if total > 0 { used as f32 / total as f32 } else { 0.0 },
             gpu: g,
@@ -301,6 +351,202 @@ impl Drop for Gpu {
             let _ = windows::Win32::System::Performance::PdhCloseQuery(self.query);
         }
     }
+}
+
+/// The disks' reads and writes, bytes a second (a performance counter over all of them).
+struct Disk {
+    query: windows::Win32::System::Performance::PDH_HQUERY,
+    counter: windows::Win32::System::Performance::PDH_HCOUNTER,
+}
+
+impl Disk {
+    fn open() -> Option<Disk> {
+        use windows::Win32::System::Performance::*;
+        use windows::core::w;
+        unsafe {
+            let mut q = PDH_HQUERY::default();
+            if PdhOpenQueryW(None, 0, &mut q) != 0 {
+                return None;
+            }
+            let mut c = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(q, w!("\\PhysicalDisk(_Total)\\Disk Bytes/sec"), 0, &mut c) != 0 {
+                let _ = PdhCloseQuery(q);
+                return None;
+            }
+            // a rate needs two readings: this one primes it
+            let _ = PdhCollectQueryData(q);
+            Some(Disk { query: q, counter: c })
+        }
+    }
+
+    fn read(&mut self) -> Option<f64> {
+        use windows::Win32::System::Performance::*;
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return None;
+            }
+            let mut v = PDH_FMT_COUNTERVALUE::default();
+            if PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut v) != 0 || v.CStatus != 0 {
+                return None;
+            }
+            Some(v.Anonymous.doubleValue.max(0.0))
+        }
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::System::Performance::PdhCloseQuery(self.query);
+        }
+    }
+}
+
+/// The programs with a window of their own: their exe names (lower case). What Task Manager
+/// lists under "Apps", without Windows' own shell.
+fn window_apps() -> std::collections::HashSet<u32> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            let set = &mut *(lp.0 as *mut std::collections::HashSet<u32>);
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            if IsWindowVisible(h).as_bool() && GetWindow(h, GW_OWNER).is_err() && ex & WS_EX_TOOLWINDOW.0 == 0 && GetWindowTextLengthW(h) > 0 {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                set.insert(pid);
+            }
+        }
+        true.into()
+    }
+    let mut set = std::collections::HashSet::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut set as *mut _ as isize));
+    }
+    set
+}
+
+/// Programs never listed (Windows itself, and mig).
+const NOT_APPS: [&str; 7] = ["explorer.exe", "mig.exe", "applicationframehost.exe", "textinputhost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchhost.exe"];
+
+/// Every process: (pid, exe name lower case).
+fn processes() -> Vec<(u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase()));
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+    }
+    out
+}
+
+/// A process's CPU time so far (100 ns) and memory in use (bytes).
+fn proc_use(pid: u32) -> Option<(u64, u64)> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let t = GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u).is_ok();
+        let mut m = PROCESS_MEMORY_COUNTERS { cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+        let mem = GetProcessMemoryInfo(h, &mut m, m.cb).is_ok();
+        let _ = CloseHandle(h);
+        let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+        t.then(|| (n(k) + n(u), if mem { m.WorkingSetSize as u64 } else { 0 }))
+    }
+}
+
+/// The apps' use between two readings.
+#[derive(Default)]
+struct Procs {
+    /// CPU time per process at the last reading, and when
+    last: std::collections::HashMap<u32, u64>,
+    at: Option<Instant>,
+}
+
+impl Procs {
+    fn read(&mut self) -> Vec<AppUse> {
+        let now = Instant::now();
+        let wall = self.at.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
+        self.at = Some(now);
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+        let procs = processes();
+        // the apps: the programs that own a window; every process of theirs counts
+        let with_window = window_apps();
+        let names: std::collections::HashSet<&str> =
+            procs.iter().filter(|(pid, name)| with_window.contains(pid) && !NOT_APPS.contains(&name.as_str())).map(|(_, n)| n.as_str()).collect();
+        let mut by: std::collections::HashMap<&str, AppUse> = std::collections::HashMap::new();
+        let mut last = std::collections::HashMap::new();
+        for (pid, name) in &procs {
+            if !names.contains(name.as_str()) {
+                continue;
+            }
+            let Some((t, mem)) = proc_use(*pid) else { continue };
+            let e = by.entry(name.as_str()).or_insert_with(|| AppUse { exe: name.clone(), ..Default::default() });
+            e.mem += mem;
+            if wall > 0.0 {
+                let dt = t.saturating_sub(self.last.get(pid).copied().unwrap_or(t));
+                e.cpu += (dt as f64 / 1e7 / wall / cores) as f32;
+            }
+            last.insert(*pid, t);
+        }
+        self.last = last;
+        let mut v: Vec<AppUse> = by.into_values().collect();
+        v.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.mem.cmp(&a.mem)));
+        v
+    }
+}
+
+/// End an app (the × on the Performance page): its windows are asked to close first (it may
+/// save), and what is still running a few seconds later is ended.
+pub fn end_app(exe: &str) {
+    let exe = exe.to_lowercase();
+    if NOT_APPS.contains(&exe.as_str()) {
+        return;
+    }
+    std::thread::spawn(move || {
+        use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+        use windows::Win32::System::Threading::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let me = std::process::id();
+        let pids: Vec<u32> = processes().into_iter().filter(|(p, n)| *n == exe && *p != me).map(|(p, _)| p).collect();
+        unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+            unsafe {
+                let pids = &*(lp.0 as *const Vec<u32>);
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                if pids.contains(&pid) && IsWindowVisible(h).as_bool() {
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            true.into()
+        }
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&pids as *const _ as isize));
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        for (pid, name) in processes() {
+            if name == exe && pid != me {
+                unsafe {
+                    if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                        let _ = TerminateProcess(h, 1);
+                        let _ = CloseHandle(h);
+                    }
+                }
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------- world clock
@@ -503,8 +749,19 @@ pub fn water_goal() -> u8 {
 /// Page 2's tools, in the order they fill its grid.
 pub const TOOL_CARDS: [usize; 6] = [WATCH, WATER, DRIVES, POWER, PROGRESS, IP];
 /// The pages, in order, and the cards on each.
-pub const PAGE_NAMES: [(&str, &str); 4] = [("Computer & time", "Máy tính & thời gian"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Today", "Hôm nay")];
-pub const PAGES: [&[usize]; 4] = [&[CPU, RAM, GPU, NET, COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR], &[WEEK, MOON, BATTERY]];
+pub const PAGE_NAMES: [(&str, &str); 7] = [("Performance", "Hiệu năng"), ("Time and notes", "Thời gian và ghi chú"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Today", "Hôm nay"), ("Screen time", "Thời gian dùng"), ("Sun", "Mặt trời")];
+pub const PAGES: [&[usize]; 7] = [&[CPU, RAM, GPU, NET], &[COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR], &[WEEK, MOON, BATTERY], &[], &[]];
+/// the sun's path today: a page of its own, always on (it has no cards)
+pub const SUN_PAGE: u8 = 6;
+/// how the computer was used: today, 7 or 30 days (usage.rs)
+pub const USAGE_PAGE: u8 = 5;
+/// the pages by number: the computer'"'"'s load and its apps, the countdown / clocks / note,
+/// the handy tools, AI and network, today
+pub const PERF_PAGE: u8 = 0;
+pub const TIME_PAGE: u8 = 1;
+pub const TOOLS_PAGE: u8 = 2;
+pub const AI_PAGE: u8 = 3;
+pub const TODAY_PAGE: u8 = 4;
 
 /// A card's name, icon and color (the settings window's gallery).
 pub fn card_name(id: usize) -> &'static str {
@@ -584,7 +841,9 @@ pub fn hidden() -> u32 {
         let old = |k: &str| reg::get_string(k).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
         let (pages, tools) = (old("WidgetPagesOff"), old("WidgetToolsOff"));
         let mut h = 0;
-        for (p, cards) in PAGES.iter().enumerate().take(3) {
+        // (the pages as they were then: the computer and time on one, the tools, AI)
+        const OLD: [&[usize]; 3] = [&[CPU, RAM, GPU, NET, COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR]];
+        for (p, cards) in OLD.iter().enumerate() {
             if pages & (1 << p) != 0 {
                 cards.iter().for_each(|c| h |= 1 << c);
             }
@@ -614,7 +873,7 @@ pub fn set_left(item: usize, on_left: bool) {
 }
 /// The pages with a card that shows, in order (the first page when none has).
 pub fn pages_on() -> Vec<u8> {
-    let on: Vec<u8> = (0..PAGES.len() as u8).filter(|p| PAGES[*p as usize].iter().any(|c| shown(*c))).collect();
+    let on: Vec<u8> = (0..PAGES.len() as u8).filter(|p| *p == SUN_PAGE || *p == USAGE_PAGE || PAGES[*p as usize].iter().any(|c| shown(*c))).collect();
     if on.is_empty() { vec![0] } else { on }
 }
 /// The next page that is on, going forward or back from `page` (or `page` itself).
@@ -1135,4 +1394,17 @@ mod tests {
         assert_eq!(days_left((2026, 12, 8), (2027, 1, 1)), 24);
         assert_eq!(speed(1_400_000.0), "1.4M");
     }
+}
+
+/// The Performance page's apps sorted by memory (else by CPU); kept.
+pub fn apps_by_memory() -> bool {
+    reg::get_bool("AppsByMemory", false)
+}
+pub fn set_apps_by_memory(v: bool) {
+    reg::set_bool("AppsByMemory", v);
+}
+
+/// A short key for an app's name (what its × on the Performance page carries).
+pub fn app_key(exe: &str) -> u32 {
+    exe.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
 }

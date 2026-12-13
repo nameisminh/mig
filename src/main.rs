@@ -6,6 +6,7 @@
 mod ask;
 mod audio;
 mod backdrop;
+mod discord;
 mod banner;
 mod bt;
 mod clip;
@@ -57,6 +58,7 @@ mod lunar;
 mod widget_app;
 mod widgets;
 mod vsync;
+mod usage;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -138,7 +140,7 @@ const PILL_LINE_MAX: f32 = 360.0;
 const DOT_W: f32 = 14.0; // extra pill width per mic/camera dot
 const SQUARE: (f32, f32) = (340.0, 358.0);
 /// The Home tab while music is on: wide, two columns (player on the left, lyrics on the right)
-const MUSIC_WIDE: (f32, f32) = (500.0, 200.0);
+const MUSIC_WIDE: (f32, f32) = (500.0, 250.0);
 /// The wide Home page: music (or more) on the left, tools on the right, pinned apps below
 const HOME_WIDE: (f32, f32) = (500.0, 362.0);
 const SQUARE_RADIUS: f32 = 48.0;
@@ -206,6 +208,46 @@ enum Act {
     Progress { kind: u8, name: String, pct: Option<f32>, detail: String, done: bool, path: Option<String> },
     /// a screen recording just saved: its tray card (a frame of it, open, show in folder, drag it out)
     Clip { path: String, name: String, info: String, thumb: Option<Arc<Vec<u8>>> },
+    /// files dragged over the closed island: it opens into drop targets (DROP_*), each with how
+    /// lit it is (0..1, the one under the pointer); `t` runs on (s) for the moving parts
+    Drop { n: usize, first: String, zones: Vec<(u8, f32)>, t: f32 },
+}
+
+/// Drop targets the island offers while files are dragged over it.
+const DROP_SHELF: u8 = 0;
+const DROP_PHONE: u8 = 1;
+const DROP_CONVERT: u8 = 2;
+const DROP_SIZE: (f32, f32) = (440.0, 136.0);
+
+/// A drag of files over the closed island: what it carries, the targets, how lit each is.
+struct DragUi {
+    files: Vec<String>,
+    zones: Vec<u8>,
+    glow: Vec<f32>,
+    hot: Option<usize>,
+    since: Instant,
+    /// the pointer left (a moment's grace: it may only be passing between mig's windows)
+    left_at: Option<Instant>,
+}
+
+/// The drop targets inside the island's rect (logical): a row of tiles under a title line.
+fn drop_tiles((x, y, w, h): (f32, f32, f32, f32), n: usize) -> Vec<(f32, f32, f32, f32)> {
+    let (pad, gap, top) = (12.0, 8.0, 36.0);
+    let n = n.max(1);
+    let tw = (w - 2.0 * pad - gap * (n - 1) as f32) / n as f32;
+    let th = (h - top - pad).max(20.0);
+    (0..n).map(|i| (x + pad + i as f32 * (tw + gap), y + top, tw, th)).collect()
+}
+
+/// The targets for these files: the shelf and the phone always; converting when they are all
+/// pictures, or all video / music.
+fn drop_zones(files: &[String]) -> Vec<u8> {
+    let conv = !files.is_empty() && (files.iter().all(|f| convert::is_image(f)) || files.iter().all(|f| convert::is_media(f)) || files.iter().all(|f| convert::is_pdf(f)));
+    let mut z = vec![DROP_SHELF, DROP_PHONE];
+    if conv {
+        z.push(DROP_CONVERT);
+    }
+    z
 }
 
 /// The video frame on a recording's tray card: logical size, and its pixels (2x for sharp screens).
@@ -227,6 +269,7 @@ impl Act {
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
             Act::Progress { .. } => (340.0, 40.0),
             Act::Clip { .. } => (390.0, 84.0),
+            Act::Drop { .. } => DROP_SIZE,
         }
     }
     fn duration(&self) -> Duration {
@@ -240,6 +283,7 @@ impl Act {
             Act::Progress { done: true, .. } => 4000,
             Act::Progress { .. } => 2500,
             Act::Clip { .. } => 9000,
+            Act::Drop { .. } => 120_000, // as long as the drag lasts (see on_drag)
             _ => 2200,
         })
     }
@@ -257,6 +301,7 @@ impl Act {
             Act::Progress { .. } => 9,
             Act::Clip { .. } => 10,
             Act::Voice { .. } => 11,
+            Act::Drop { .. } => 12,
         }
     }
 }
@@ -374,6 +419,7 @@ struct App {
     user_hidden: bool,
     fs_hidden: bool,
     fs_game: bool, // a game is in front (full screen, or a known game in a window)
+    drag: Option<DragUi>, // files dragged over the closed island: its drop targets
     press_from: Option<((i32, i32), bool)>, // where the held mouse button went down (screen px), and whether the drop catch zone is up for it
     fs_cover: bool, // a full-screen app (or a game) would hide the island now
     fs_popup: bool, // ... but it is up for a moment, to show an activity ("Dynamic over full screen")
@@ -488,6 +534,8 @@ struct App {
     clip_shown: f32,
     clip_glide: bool,
     clip_max: std::cell::Cell<usize>,     // ... how far it can go (the panel measures it)
+    /// the open panel's frosted glass: the screen behind, blurred, and when it was taken
+    glass: Option<(Instant, std::rc::Rc<tiny_skia::Pixmap>)>,
     bd_sprite: (String, Option<(tiny_skia::Pixmap, i32, i32)>), // the background cut to the island's shape (and the shape it was cut for) // the picture picked for the background (the dialog runs on its own thread)
     liquid_dir: f32,              // ... which way it hangs (1 down, -1 up): a flip starts it flat
     liquid_touch: Option<Instant>, // ... when the cursor last pulled a drop
@@ -624,7 +672,7 @@ macro_rules! panel_ctx {
                 tab,
                 hover,
                 lyric,
-                weather: if matches!(tab, panel::T_WEATHER | panel::T_HOME | panel::T_SUN) { $s.weather.lock().unwrap().clone() } else { None },
+                weather: if matches!(tab, panel::T_WEATHER | panel::T_HOME | panel::T_SUN | panel::T_WIDGET) { $s.weather.lock().unwrap().clone() } else { None },
                 audio,
                 volume: $s.vol_drag.unwrap_or(audio.level),
                 bright: controls::brightness(),
@@ -676,6 +724,7 @@ macro_rules! panel_ctx {
                     opts: *opts,
                     to_downloads: matches!(src, ConvSrc::Clip(_)),
                     media: matches!(src, ConvSrc::Files(f) if !f.is_empty() && f.iter().all(|p| convert::is_media(p))),
+                    pdf: matches!(src, ConvSrc::Files(f) if !f.is_empty() && f.iter().all(|p| convert::is_pdf(p))),
                 }),
                 hold: $s.clip_hold(),
                 tab_anim: ($s.tab_from, $s.tab_progress()),
@@ -698,7 +747,14 @@ macro_rules! panel_ctx {
                 hk_edit: $s.hk_edit,
                 hk_fail: $s.hk_fail.filter(|f| f.1.elapsed() < Duration::from_secs(3)).map(|f| f.0),
                 menu: if tab == panel::T_SETTINGS { $s.menu } else { None },
-                shelf: if tab == panel::T_SHELF { shelf::items() } else { Vec::new() },
+                shelf: if tab != panel::T_SHELF {
+                    Vec::new()
+                } else if std::env::var_os("ISLAND_DEMO_SHELF").is_some() {
+                    // Debug: env ISLAND_DEMO_SHELF=1 shows made-up files on the shelf (for screenshots)
+                    shelf::demo_items()
+                } else {
+                    shelf::items()
+                },
                 phone: remote::info(),
                 clients: remote::clients(),
                 scale: $s.canvas.scale,
@@ -1410,7 +1466,11 @@ impl App {
                 }
                 return;
             }
-            // a click on the island while recording stops the recording
+            // a click on the island while recording stops the recording (not in its first
+            // moment: that is the record button's click coming twice; record::GRACE)
+            if self.rec_at.is_some() {
+                return;
+            }
             if matches!(self.act, Some((Act::Rec { .. }, _))) {
                 record::stop();
                 return;
@@ -1533,6 +1593,12 @@ impl App {
                 audio::send(audio::Cmd::ToggleMicMute);
                 return;
             }
+            // the settings are open (where the island's panel would be): a click on the island
+            // brings them forward rather than opening the panel over them
+            if !self.in_sw && self.sw.as_ref().is_some_and(|sw| !sw.closing) {
+                self.open_settings(None);
+                return;
+            }
             self.island_action(keys::action(keys::CLICK));
             return;
         }
@@ -1623,6 +1689,21 @@ impl App {
                 widgets::save_pins(&self.w_pins);
             }
             Hit::WEdit(k) => self.widget_edit(k),
+            Hit::WAppSort(by_mem) => widgets::set_apps_by_memory(by_mem),
+            Hit::WUsageDays(d) => usage::set_range(d),
+            Hit::WUsageReport => {
+                std::thread::spawn(usage::report);
+            }
+            Hit::WEndApp(key) => {
+                // the app whose × it was (found by its name: the rows move as the use changes)
+                if let Some(s) = widgets::stats() {
+                    if let Some(app) = s.apps.iter().find(|a| widgets::app_key(&a.exe) == key) {
+                        widgets::end_app(&app.exe);
+                        let name = app.exe.trim_end_matches(".exe").to_string();
+                        self.show(Act::Info { icon: '\u{E711}', label: name, state: tr("Closing…", "Đang tắt…").into(), on: false });
+                    }
+                }
+            }
             Hit::WPage(next) => {
                 self.ask_blur();
                 self.menu = None;
@@ -1665,6 +1746,24 @@ impl App {
                     if t.done {
                         self.emote(Mood::Love, 2500);
                     }
+                    remind::save_todos(&self.todos);
+                }
+            }
+            Hit::TodoPin(i) => {
+                if let Some(t) = self.todos.get_mut(i) {
+                    t.pin = !t.pin;
+                    // the note's place on the closed island shows it
+                    if t.pin && self.w_pins[widgets::NOTE] == widgets::OFF {
+                        self.w_pins[widgets::NOTE] = widgets::NUMBER;
+                        widgets::save_pins(&self.w_pins);
+                    }
+                    remind::save_todos(&self.todos);
+                    self.w_pinned_at = Instant::now() - Duration::from_secs(1);
+                }
+            }
+            Hit::TodoRemind(i) => {
+                if let Some(t) = self.todos.get_mut(i) {
+                    t.at = remind::next_remind(t.at, remind::unix_now());
                     remind::save_todos(&self.todos);
                 }
             }
@@ -1756,7 +1855,6 @@ impl App {
                 controls::open_url("ms-settings:privacy-webcam");
             }
             Hit::MusicBig(big) => self.music.big = big,
-            Hit::PageStep(next) => self.step_page(if next { 1 } else { -1 }),
             Hit::HomeLeft(n) => {
                 self.music.home_left = n.min(2);
                 reg::set_dword(reg::SETTINGS, "HomeLeft", self.music.home_left as u32);
@@ -1933,6 +2031,16 @@ impl App {
                                 on: true,
                             });
                             convert::spawn_media(paths, opts);
+                        }
+                        ConvSrc::Files(paths) if paths.iter().all(|p| convert::is_pdf(p)) => {
+                            // a long PDF read page by page takes a while too
+                            self.show(Act::Info {
+                                icon: '\u{E8A5}', // a PDF
+                                label: format!("{} {}", tr("Converting to", "Đang đổi sang"), convert::PDF_TO[opts.pdf.min(convert::PDF_TO.len() - 1)]),
+                                state: format!("{} {} · {}", paths.len(), tr("files", "tệp"), tr("it tells you when done", "xong sẽ báo")),
+                                on: true,
+                            });
+                            convert::spawn_pdf(paths, opts);
                         }
                         ConvSrc::Files(paths) => convert::spawn(paths, opts),
                         ConvSrc::Clip(img) => match clip::dib_rgba(&img.dib) {
@@ -2437,16 +2545,135 @@ impl App {
         true
     }
 
-    fn on_shelf(&mut self, dropped: bool) {
-        self.open = true;
-        self.tab = panel::T_SHELF;
-        self.act = None;
+    /// Files dragged over the island (shelf::DRAG_*). Closed, it opens into drop targets (keep on
+    /// the shelf, send to the phone, convert) and the one under the pointer lights up; dropped
+    /// there, that is done and the island folds back, without the panel opening. Open, the shelf
+    /// tab takes them as before.
+    fn on_drag(&mut self, what: usize) {
         self.dirty = true;
-        // only images dropped: offer to convert them (they are on the shelf already, Cancel keeps just that)
-        let files = if dropped { shelf::take_dropped() } else { Vec::new() };
-        if !files.is_empty() && (files.iter().all(|f| convert::is_image(f)) || files.iter().all(|f| convert::is_media(f))) {
-            self.open_converter(files);
+        match what {
+            shelf::DRAG_IN if self.open => {
+                self.tab = panel::T_SHELF;
+            }
+            shelf::DRAG_IN => {
+                // (only folders: nothing to take)
+                let Some((files, _)) = shelf::dragging().filter(|(f, _)| !f.is_empty()) else { return };
+                if let Some(d) = &mut self.drag {
+                    // back in after passing between mig's windows: the same drag
+                    d.left_at = None;
+                } else {
+                    let zones = drop_zones(&files);
+                    self.drag = Some(DragUi { glow: vec![0.0; zones.len()], zones, files, hot: None, since: Instant::now(), left_at: None });
+                }
+                self.user_hidden = false;
+                self.drag_hot();
+            }
+            shelf::DRAG_MOVE => self.drag_hot(),
+            shelf::DRAG_OUT => {
+                if let Some(d) = &mut self.drag {
+                    d.left_at = Some(Instant::now());
+                }
+            }
+            _ => {
+                let (files, at) = shelf::take_drop();
+                let drag = self.drag.take();
+                if files.is_empty() {
+                    return;
+                }
+                if drag.is_none() || self.open {
+                    // the open panel: on the shelf, and pictures / media go to the converter
+                    for f in files.iter().rev() {
+                        shelf::add(f.clone());
+                    }
+                    self.open = true;
+                    self.tab = panel::T_SHELF;
+                    self.act = None;
+                    if drop_zones(&files).contains(&DROP_CONVERT) {
+                        self.open_converter(files);
+                    }
+                    return;
+                }
+                let zones = drag.map(|d| d.zones).unwrap_or_default();
+                let zone = self.drop_zone_at(at, &zones).unwrap_or(DROP_SHELF);
+                self.act = None;
+                let n = files.len();
+                match zone {
+                    DROP_PHONE => self.send_to_phone(files),
+                    DROP_CONVERT => {
+                        for f in files.iter().rev() {
+                            shelf::add(f.clone());
+                        }
+                        self.open_converter(files);
+                    }
+                    _ => {
+                        for f in files.iter().rev() {
+                            shelf::add(f.clone());
+                        }
+                        self.show(Act::Info {
+                            icon: '\u{E8B7}',
+                            label: tr("On the shelf", "Đã cất vào Kệ file").into(),
+                            state: format!("{n} {}", tr(if n == 1 { "file" } else { "files" }, "tệp")),
+                            on: true,
+                        });
+                    }
+                }
+            }
         }
+    }
+
+    /// The island's drop target under a screen point, if any.
+    fn drop_zone_at(&self, (px, py): (i32, i32), zones: &[u8]) -> Option<u8> {
+        let (ox, oy) = self.origin();
+        let s = self.canvas.scale;
+        let (lx, ly) = ((px - ox) as f32 / s, (py - oy) as f32 / s);
+        let rect = if self.lay_to.2 > 0.0 { self.lay_to } else { self.shape() };
+        drop_tiles(rect, zones.len())
+            .iter()
+            .position(|&(x, y, w, h)| lx >= x - 4.0 && lx <= x + w + 4.0 && ly >= y - 4.0 && ly <= y + h + 4.0)
+            .map(|i| zones[i])
+    }
+
+    /// Which target the pointer is over now.
+    fn drag_hot(&mut self) {
+        let Some(at) = shelf::dragging().map(|d| d.1) else { return };
+        let zones = self.drag.as_ref().map(|d| d.zones.clone()).unwrap_or_default();
+        let hot = self.drop_zone_at(at, &zones).and_then(|z| zones.iter().position(|&q| q == z));
+        if let Some(d) = &mut self.drag {
+            d.hot = hot;
+        }
+    }
+
+    /// Each frame of a drag: the lit target eases in, the others out, and the card follows; a
+    /// drag gone for good folds the island back.
+    fn step_drag(&mut self, dt: f32) {
+        let Some(d) = &mut self.drag else { return };
+        if self.open || d.left_at.is_some_and(|t| t.elapsed() > Duration::from_millis(250)) {
+            self.drag = None;
+            if matches!(self.act, Some((Act::Drop { .. }, _))) {
+                self.act = None;
+            }
+            self.dirty = true;
+            return;
+        }
+        // nothing under the pointer: the shelf, where a drop goes then, glows a little
+        let k = 1.0 - (-dt * 14.0).exp();
+        for (i, g) in d.glow.iter_mut().enumerate() {
+            let to = match d.hot {
+                Some(h) if h == i => 1.0,
+                None if i == 0 => 0.35,
+                _ => 0.0,
+            };
+            *g += (to - *g) * k;
+        }
+        let first = d.files.first().and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let act = Act::Drop {
+            n: d.files.len(),
+            first,
+            zones: d.zones.iter().copied().zip(d.glow.iter().copied()).collect(),
+            t: d.since.elapsed().as_secs_f32(),
+        };
+        self.act = Some((act, Instant::now() + Duration::from_secs(120)));
+        self.dirty = true;
     }
 
     /// Open the converter sheet on these files, on the shelf tab; files already waiting join them
@@ -2455,8 +2682,10 @@ impl App {
         // one kind at a time: the images if there are any, else the video / music
         let files: Vec<String> = if files.iter().any(|f| convert::is_image(f)) {
             files.into_iter().filter(|f| convert::is_image(f)).collect()
-        } else {
+        } else if files.iter().any(|f| convert::is_media(f)) {
             files.into_iter().filter(|f| convert::is_media(f)).collect()
+        } else {
+            files.into_iter().filter(|f| convert::is_pdf(f)).collect()
         };
         if files.is_empty() {
             return;
@@ -2480,6 +2709,16 @@ impl App {
 
     /// The daily alarm, the break reminder and the update notice.
     fn step_reminders(&mut self, info: &SysInfo) {
+        // a to-do's own reminder: a short message, once (not the alarm)
+        let now = remind::unix_now();
+        if let Some(t) = self.todos.iter_mut().find(|t| t.at != 0 && t.at <= now) {
+            t.at = 0;
+            let text = t.text.clone();
+            remind::save_todos(&self.todos);
+            if !self.todos.iter().any(|t| t.text == text && t.done) {
+                self.show(Act::Info { icon: '\u{EA8F}', label: text, state: tr("Reminder", "Nhắc việc").into(), on: true });
+            }
+        }
         let (y, m, d, _) = info.ymd;
         let hm = |r: std::ops::Range<usize>| info.clock.get(r).and_then(|s| s.parse::<u32>().ok());
         let now_min = hm(0..2).zip(hm(3..5)).map(|(h, m)| h * 60 + m);
@@ -2603,7 +2842,7 @@ impl App {
     fn todo_submit(&mut self) {
         let t = self.todo_text.trim().to_string();
         if !t.is_empty() && self.todos.len() < remind::MAX_TODOS {
-            self.todos.push(remind::Todo { text: t, done: false });
+            self.todos.push(remind::Todo { text: t, done: false, pin: false, at: 0 });
             remind::save_todos(&self.todos);
         }
         self.todo_text.clear();
@@ -3153,7 +3392,7 @@ impl App {
         let inside = |p: (i32, i32)| p.0 >= zone.0 && p.0 < zone.2 && p.1 >= zone.1 && p.1 < zone.3;
         let moved = cur.is_some_and(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs() > 8);
         // once up it stays for the rest of the drag, also when the island opens for the drop
-        let up = self.shown && !self.click_through && (raised || (!self.open && !inside(from) && moved));
+        let up = self.shown && !self.click_through && (raised || (!inside(from) && moved));
         self.press_from = Some((from, up));
         shelf::catch_zone(up.then_some(zone));
     }
@@ -3618,7 +3857,9 @@ impl App {
     /// Hold Ctrl with the cursor on the closed island: it fades and lets clicks through to
     /// what is behind it (browser tabs, close buttons) until the cursor moves away.
     fn update_peek(&mut self) {
-        let peek = self.shown
+        // (Ctrl on the island no longer fades it and lets clicks through: off for good)
+        let peek = false
+            && self.shown
             && !self.open
             && if self.peek { self.cursor_over(12.0) } else { sys::ctrl_down() && self.cursor_over(0.0) };
         if peek != self.peek {
@@ -3751,6 +3992,7 @@ impl App {
             self.shot_at = None;
             self.take_shot();
         }
+        self.step_drag(adt);
         let appearing = self.step_appear(adt);
         if self.quitting && self.appear <= 0.0 {
             unsafe {
@@ -3949,6 +4191,14 @@ impl App {
         self.step_shutdown();
         self.step_reminders(&info);
         self.step_widgets(&info);
+        // Discord: the song playing (not paused, not hidden by the user) on your profile
+        discord::show(info.media.as_ref().filter(|m| m.playing && !m.title.is_empty()).map(|m| discord::Song {
+            title: m.title.clone(),
+            artist: m.artist.clone(),
+            source: m.source.clone(),
+            position: m.position_now(),
+            duration: m.duration,
+        }));
         // the ringing alarm also runs across the screen, over full-screen games and videos too
         let ring = match &self.act {
             Some((Act::Alarm { label, time }, _)) if self.ringing => Some((time.clone(), label.clone())),
@@ -3964,12 +4214,15 @@ impl App {
             let big = self.music.big || !self.music.home_wide;
             // every tab the same size: wide like Home, or compact like Controls (Home's compact
             // card with music playing keeps its own wide, short shape)
-            (View::Square, if home && info.media.is_some() && big { MUSIC_WIDE } else if self.music.home_wide { HOME_WIDE } else { SQUARE })
+            // (the same height on every tab: switching tabs never resizes the panel up and down)
+            (View::Square, if self.music.home_wide { HOME_WIDE } else if home && info.media.is_some() && big { (MUSIC_WIDE.0, SQUARE.1) } else { SQUARE })
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
             let (w, h) = a.size();
-            (View::Act(a.kind()), if self.taskbar { (w, PILL_H) } else { (w, h) })
+            // (but the drop targets lift off the taskbar like the panel: they need the room)
+            let tall = matches!(a, Act::Drop { .. });
+            (View::Act(a.kind()), if self.taskbar && !tall { (w, PILL_H) } else { (w, h) })
         } else if self.mic_since.is_some() {
             (View::Call, (PILL_CALL_W + DOT_W * info.cam as u8 as f32, PILL_H))
         } else {
@@ -3990,7 +4243,7 @@ impl App {
         };
 
         // taskbar mode: the open panel floats above the taskbar
-        let lift_to = if self.taskbar && target_view == View::Square { self.float_lift() } else { 0.0 };
+        let lift_to = if self.taskbar && matches!(target_view, View::Square | View::Act(12)) { self.float_lift() } else { 0.0 };
         let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
         // taskbar mode: a wide activity or the panel slides along the taskbar into free space
         let nudge_to = match target_view {
@@ -4204,7 +4457,7 @@ impl App {
         // debug: ISLAND_TOUR=1 opens the panel on each tab in turn (2 s each), drawing every frame,
         // and (with ISLAND_PROF) logs what each tab costs
         if std::env::var_os("ISLAND_TOUR").is_some() {
-            const TOUR: [u8; 11] = [panel::T_HOME, panel::T_WEATHER, panel::T_SUN, panel::T_CONTROLS, panel::T_LAUNCH, panel::T_CLIP, panel::T_SHELF, panel::T_PHONE, panel::T_ASK, panel::T_TODO, panel::T_WIDGET];
+            const TOUR: [u8; 10] = [panel::T_HOME, panel::T_WEATHER, panel::T_CONTROLS, panel::T_LAUNCH, panel::T_CLIP, panel::T_SHELF, panel::T_PHONE, panel::T_ASK, panel::T_TODO, panel::T_WIDGET];
             let step = (self.clock.at.duration_since(self.start).as_secs_f32() / 2.0) as usize;
             if step < TOUR.len() {
                 self.open = true;
@@ -4229,7 +4482,7 @@ impl App {
         }
 
         // the ringing alarm (its card and the banner across the screen) moves at the full frame rate too
-        if animating || appearing || peeking || self.ringing || banner::busy() {
+        if animating || appearing || peeking || self.ringing || banner::busy() || self.drag.is_some() {
             Motion::Shape
         } else if lyric_rolling || liquid == 2 {
             Motion::Soft
@@ -4242,6 +4495,28 @@ impl App {
     }
 
     fn render(&mut self, info: &SysInfo) {
+        // Debug: with ISLAND_LYRICS_DEMO a made-up song plays (to see the music card)
+        let demo;
+        let info = if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
+            let mut i = info.clone();
+            i.media = Some(sys::Media {
+                title: "Evening over the hills".into(),
+                artist: "The Paper Lanterns".into(),
+                playing: true,
+                position: 82.0,
+                duration: 213.0,
+                sampled: self.start,
+                cover: None,
+                source: String::new(),
+                players: 1,
+                shuffle: None,
+                repeat: None,
+            });
+            demo = i;
+            &demo
+        } else {
+            info
+        };
         panel::motion_frame(panel::NS_ISLAND);
         // the converter lives in the open panel; folding the panel drops it
         if !self.open {
@@ -4301,6 +4576,16 @@ impl App {
             let album = self.accent_color(info);
             backdrop::get(self.music.backdrop, m.and_then(|m| m.cover.as_deref().map(|v| v.as_slice())), &key, album, &self.music.file)
         }).flatten();
+        // frosted glass behind the open panel (not under a background picture, and not while mig
+        // shows in captures: the picture would hold the island itself)
+        let glass_k = if self.open && glass_on() && !self.capture && bd.is_none() { ((h - 60.0) / 120.0).clamp(0.0, 1.0) } else { 0.0 };
+        let glass = if glass_k > 0.0 {
+            self.frost()
+        } else {
+            self.glass = None;
+            None
+        };
+        let win_size = (self.canvas.pm.width() as f32 / self.canvas.scale, self.canvas.pm.height() as f32 / self.canvas.scale);
         let fx_frame = self.fx_on.then(|| {
             let (edge, dir) = self.liquid_edge((x, y, w, h));
             (edge, dir, self.liquid_rb(h), self.meter.level, self.meter.beat)
@@ -4364,6 +4649,9 @@ impl App {
                     let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
                     let shape = draw::standing_path(x, y, w, jy, jy + seam, r, f, true);
                     c.fill(shape.clone(), col, 1.0);
+                    if let Some(g) = &glass {
+                        paint_glass(c, shape.as_ref(), g, win_size, glass_k);
+                    }
                     if let Some(pm) = &bd {
                         if let Some(sh) = &shape {
                             paint_backdrop(c, &mut self.bd_sprite, sh, pm, (x, y, w, jy - y), 1);
@@ -4374,7 +4662,7 @@ impl App {
                     bd_done = true;
                     // a slightly lighter top, fading out over its first 90 px
                     let lit_h = (jy - y).min(90.0);
-                    if bd.is_none() {
+                    if bd.is_none() && glass.is_none() {
                         c.fill_vgrad(draw::rrect_path(x, y, w, lit_h, r), y, top, 1.0, y + lit_h, col, 1.0);
                     }
                     // the last few px take the color of the taskbar right below, column by column
@@ -4434,6 +4722,9 @@ impl App {
             } else {
                 body = draw::rrect_path(x, y, w, h, pill_r);
                 c.fill(body.clone(), BLACK, 1.0);
+            }
+            if let (Some(g), false) = (&glass, bd_done) {
+                paint_glass(c, body.as_ref(), g, win_size, glass_k);
             }
             // the background picture over the island's own color (the standing panel has it already)
             if let (Some(pm), false) = (&bd, bd_done) {
@@ -4702,6 +4993,12 @@ impl App {
                 reg::set_bool("NotifPrivate", i == 1);
             }
             Setting::SettingsExport => settings_file(true),
+            Setting::SettingsBack => {
+                if self.sw_back.is_none() {
+                    self.sw_back = Some(if self.tab == panel::T_SETTINGS { panel::T_HOME } else { self.tab });
+                }
+                self.close_settings();
+            }
             Setting::SettingsImport => settings_file(false),
             Setting::NotifUnmute => {
                 self.notif_muted.clear();
@@ -4748,6 +5045,7 @@ impl App {
                 reg::set_bool("HomeWide", on);
                 self.menu = None;
             }
+            Setting::Discord => discord::set_on(!discord::on()),
             Setting::MusicOnly => {
                 self.music.only = !self.music.only;
                 sys::MUSIC_ONLY.store(self.music.only, Ordering::Relaxed);
@@ -4881,12 +5179,13 @@ impl App {
             }
             Setting::SetSize(s) => setwin::set_size(s),
             Setting::SetBg(b) => setwin::set_bg(b),
-            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) => {
+            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) | Setting::ConvPdf(i) => {
                 if let Some((_, o)) = self.conv.as_mut() {
                     match s {
                         Setting::ConvFormat(_) => o.format = i,
                         Setting::ConvSize(_) => o.size = i,
                         Setting::ConvMedia(_) => o.media = i,
+                        Setting::ConvPdf(_) => o.pdf = i,
                         _ => o.quality = i,
                     }
                 }
@@ -4949,6 +5248,8 @@ impl App {
             fs_apps: fs_menu_apps(&self.fs_show, &self.fs_seen).iter().map(|e| (exe_label(e), self.fs_show.contains(e))).collect(),
             fs_windowed: fs_windowed(),
             fs_dynamic: fs_dynamic(),
+            glass: glass_on(),
+            discord: discord::on(),
         };
         let fs_apps = fs_menu_apps(&self.fs_show, &self.fs_seen);
         match tray::menu(self.hwnd, &st) {
@@ -4977,6 +5278,12 @@ impl App {
             tray::CMD_CAPTURE => self.apply_setting(Setting::Capture),
             tray::CMD_FS_WINDOWED => self.apply_setting(Setting::FsWindowed),
             tray::CMD_FS_DYNAMIC => self.apply_setting(Setting::FsDynamic),
+            tray::CMD_DISCORD => discord::set_on(!discord::on()),
+            tray::CMD_GLASS => {
+                set_glass(!glass_on());
+                self.glass = None;
+                self.dirty = true;
+            }
             cmd if (tray::CMD_EYE_STYLE..tray::CMD_EYE_STYLE + eyes::STYLES).contains(&cmd) => {
                 self.apply_setting(Setting::EyeStyle(cmd - tray::CMD_EYE_STYLE))
             }
@@ -5291,6 +5598,61 @@ fn offer_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, 
     [(false, (yes_x - 6.0 - no_w, by, no_w, bh)), (true, (yes_x, by, yes_w, bh))]
 }
 
+/// The drop targets: a title line (an arrow bobbing toward the tiles, how many files), then a
+/// tile per target. The tiles pop in one after another; the one under the pointer swells,
+/// fills with its color and lifts its icon; the rest breathe softly at their edges.
+fn draw_drop(c: &mut Canvas, n: usize, first: &str, zones: &[(u8, f32)], t: f32, rect: (f32, f32, f32, f32), a: f32) {
+    let (x, y, w, _) = rect;
+    // ease out with a little overshoot: things land with a bounce
+    let back = |p: f32| {
+        let p = p.clamp(0.0, 1.0) - 1.0;
+        1.0 + p * p * (2.7 * p + 1.7)
+    };
+    // the title
+    let bob = (t * 5.0).sin() * 2.0;
+    c.icon('\u{E896}', x + 26.0, y + 19.0 + bob, 13.0, WHITE, a * 0.9);
+    let what = if n == 1 { first.to_string() } else { format!("{n} {}", tr("files", "tệp")) };
+    let title = tr("Drop to…", "Thả vào…");
+    c.text(title, x + 40.0, y + 19.0, 13.0, 0.0, 0.5, WHITE, a);
+    let tx = x + 40.0 + c.text_width(title, 13.0) + 8.0;
+    let what = c.fit(&what, 12.0, x + w - 18.0 - tx);
+    c.text(&what, x + w - 18.0, y + 19.0, 12.0, 1.0, 0.5, WHITE, a * 0.55);
+    for (i, (&(zone, g), (bx, by, bw, bh))) in zones.iter().zip(drop_tiles(rect, zones.len())).enumerate() {
+        // popping in, one after another
+        let pop = back((t - 0.05 - i as f32 * 0.06) / 0.32);
+        if pop <= 0.0 {
+            continue;
+        }
+        let (icon, label, col): (char, &str, Rgb) = match zone {
+            DROP_PHONE => ('\u{E8EA}', tr("Send to phone", "Gửi điện thoại"), [10, 132, 255]),
+            DROP_CONVERT => ('\u{E8AB}', tr("Convert", "Đổi định dạng"), [175, 82, 222]),
+            _ => ('\u{E8B7}', tr("Keep on shelf", "Cất vào Kệ file"), [255, 159, 10]),
+        };
+        // the tile swells a little when lit, and grows from its middle as it pops in
+        let grow = 3.0 * g;
+        let sk = 0.6 + 0.4 * pop;
+        let (cw, ch) = ((bw + 2.0 * grow) * sk, (bh + 2.0 * grow) * sk);
+        let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
+        let (rx, ry) = (cx - cw / 2.0, cy - ch / 2.0);
+        let ta = a * pop.min(1.0);
+        c.rrect(rx, ry, cw, ch, 16.0, WHITE, ta * (0.06 * (1.0 - g)));
+        c.rrect(rx, ry, cw, ch, 16.0, col, ta * (0.10 + 0.55 * g));
+        // the edge: breathing while waiting, solid in the tile's color when lit
+        let breathe = 0.16 + 0.10 * (t * 3.2 + i as f32 * 0.9).sin();
+        if let Some(p) = draw::rrect_path(rx + 0.75, ry + 0.75, cw - 1.5, ch - 1.5, 15.5) {
+            c.stroke(&p, 1.5, WHITE, ta * breathe * (1.0 - g));
+            c.stroke(&p, 1.5, col, ta * g);
+        }
+        // the icon lifts and grows, then the label
+        let iy = cy - 9.0 - 4.0 * g + (t * 4.0 + i as f32).sin() * 1.2 * g;
+        if !c.icon(icon, cx, iy, 20.0 + 6.0 * g, WHITE, ta) {
+            c.circle(cx, iy, 6.0, WHITE, ta);
+        }
+        let label = c.fit(label, 12.0, cw - 12.0);
+        c.text(&label, cx, cy + 18.0, 12.0, 0.5, 0.5, WHITE, ta * (0.75 + 0.25 * g));
+    }
+}
+
 fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
     let cy = y + h / 2.0;
     let right = x + w - 20.0;
@@ -5453,6 +5815,7 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             let sub = c.fit(&sub, 11.0, room);
             c.text(&sub, x + 50.0, cy + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
         }
+        Act::Drop { n, first, zones, t } => draw_drop(c, *n, first, zones, *t, (x, y, w, h), a),
         Act::Info { icon, label, state, on } => {
             if !c.icon(*icon, x + 28.0, cy, 17.0, WHITE, a) {
                 c.circle(x + 28.0, cy, 5.0, WHITE, a);
@@ -5756,7 +6119,8 @@ fn frame_log(moving: bool) {
 /// The tab-bar order saved as "0,1,2,3,4"; groups added since it was saved go at the end, and
 /// anything else that isn't every group once is the default.
 fn load_tab_order() -> [u8; panel::GROUPS] {
-    let mut order: [u8; panel::GROUPS] = std::array::from_fn(|i| i as u8);
+    // by default Widgets (with the sun) come third, right after Home and Weather
+    let mut order: [u8; panel::GROUPS] = panel::DEFAULT_ORDER;
     if let Some(s) = reg::get_string("TabOrder") {
         let mut v: Vec<u8> = s.split(',').filter_map(|n| n.trim().parse().ok()).filter(|g| (*g as usize) < panel::GROUPS).collect();
         for g in 0..panel::GROUPS as u8 {
@@ -5766,7 +6130,7 @@ fn load_tab_order() -> [u8; panel::GROUPS] {
         }
         let mut seen = v.clone();
         seen.sort();
-        if seen == order {
+        if seen == std::array::from_fn::<u8, { panel::GROUPS }, _>(|i| i as u8) {
             order.copy_from_slice(&v);
         }
     }
@@ -5780,13 +6144,14 @@ fn save_tab_order(order: &[u8; panel::GROUPS]) {
 
 /// Debug: with env ISLAND_SNAP=<file.png>, save what the island shows after every redraw
 /// (so the file always holds the last frame, also the one an animation settles on).
-/// A `{n}` in the name numbers the frames instead of overwriting one file.
+/// A `{n}` in the name numbers the frames instead of overwriting one file; "-" saves none.
 fn snap(c: &Canvas) {
     thread_local! {
         static PATH: Option<String> = std::env::var("ISLAND_SNAP").ok();
     }
     PATH.with(|p| {
-        if let Some(path) = p {
+        // ("-": run beside the installed one without saving any, to measure it)
+        if let Some(path) = p.as_ref().filter(|p| *p != "-") {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = c.pm.save_png(path.replace("{n}", &format!("{n:05}")));
@@ -5900,9 +6265,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             if data.dwData == COPY_CONVERT && !data.lpData.is_null() {
                 let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
                 let files: Vec<String> =
-                    String::from_utf16_lossy(units).split('\n').filter(|f| (convert::is_image(f) || convert::is_media(f)) && std::path::Path::new(f).is_file()).map(String::from).collect();
+                    String::from_utf16_lossy(units).split('\n').filter(|f| (convert::is_image(f) || convert::is_media(f) || convert::is_pdf(f)) && std::path::Path::new(f).is_file()).map(String::from).collect();
                 if !files.is_empty() {
                     with_app(|a| a.open_converter(files));
+                }
+                return LRESULT(1);
+            }
+            // a drag over the drop helper's zone (an elevated island's drags come that way)
+            if data.dwData == shelf::COPY_DRAG && !data.lpData.is_null() {
+                let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
+                if let Some(what) = shelf::from_helper(units) {
+                    with_app(|a| a.on_drag(what));
                 }
                 return LRESULT(1);
             }
@@ -5929,7 +6302,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             a.vol_drag = None;
         }),
         WM_CLIPBOARDUPDATE => with_app(|a| a.on_clipboard()),
-        shelf::WM_SHELF => with_app(|a| a.on_shelf(wp.0 == 2)),
+        shelf::WM_SHELF => with_app(|a| a.on_drag(wp.0)),
         WM_SETCURSOR => {
             unsafe { SetCursor(LoadCursorW(None, IDC_HAND).ok()) };
             return LRESULT(1);
@@ -5953,6 +6326,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             a.place()
         }),
         WM_DESTROY => {
+            usage::flush();
             tray::remove(hwnd);
             unsafe { PostQuitMessage(0) };
         }
@@ -6050,6 +6424,10 @@ fn main() -> windows::core::Result<()> {
         send_to_converter(&args[i + 1..]);
         return Ok(());
     }
+    // `mig.exe --dropzone <island>`: takes drags for an elevated island (see shelf::helper_main)
+    if shelf::helper_main(&args).is_some() {
+        return Ok(());
+    }
     // `mig.exe --vcam-install` / `--vcam-remove` (elevated, from the Mirror's switch): register
     // or remove the virtual camera, then leave
     if let Some(code) = vcam::run_if_asked(&args) {
@@ -6058,7 +6436,7 @@ fn main() -> windows::core::Result<()> {
     // a fresh start after switching "Restart after a crash": let the old mig leave first
     guard::wait_for_previous();
     // "Run as administrator": the elevated start makes its task; a normal start hands over
-    if !args.iter().any(|a| a == "--island") {
+    if !args.iter().any(|a| a == "--island") && std::env::var_os("ISLAND_SNAP").is_none() {
         admin::setup_if_asked();
         if admin::hand_over() {
             return Ok(());
@@ -6077,6 +6455,10 @@ fn main() -> windows::core::Result<()> {
             // an elevated mig's mutex can't even be opened by a normal one: taken all the same
             let taken = matches!(&m, Err(e) if e.code() == windows::Win32::Foundation::E_ACCESSDENIED)
                 || windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
+            // (a debug snapshot run, ISLAND_SNAP, goes beside the running one)
+            if std::env::var_os("ISLAND_SNAP").is_some() {
+                break m.unwrap_or_default();
+            }
             if !taken {
                 break m?;
             }
@@ -6089,6 +6471,8 @@ fn main() -> windows::core::Result<()> {
             }
             std::thread::sleep(Duration::from_millis(200));
         };
+        // how the computer is used today (usage.json)
+        usage::start();
 
         i18n::set_vi(match reg::get_dword(reg::SETTINGS, "Language") {
             Some(v) => v == 1,
@@ -6189,6 +6573,7 @@ fn main() -> windows::core::Result<()> {
             user_hidden: false,
             fs_hidden: false,
             fs_game: false,
+            drag: None,
             press_from: None,
             fs_cover: false,
             fs_popup: false,
@@ -6270,7 +6655,7 @@ fn main() -> windows::core::Result<()> {
                 let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
                 let only = reg::get_bool("MusicOnly", true);
                 sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
-                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: false }
+                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: true }
             },
             meter: fx::Meter::default(),
             fx_on: false,
@@ -6302,6 +6687,7 @@ fn main() -> windows::core::Result<()> {
             clip_shown: 0.0,
             clip_glide: false,
             clip_max: std::cell::Cell::new(0),
+            glass: None,
             bd_sprite: (String::new(), None),
             accent: (String::new(), ACCENT),
             pill_side: None,
@@ -6425,7 +6811,7 @@ fn main() -> windows::core::Result<()> {
                     a.open_settings(Some(p));
                 }
                 if a.tab == panel::T_WIDGET {
-                    a.w_page = a.settings_page.min(3) as _;
+                    a.w_page = a.settings_page.min(widgets::SUN_PAGE) as _;
                 }
                 a.menu = it.next().and_then(|m| m.checked_sub(1));
             }
@@ -6590,6 +6976,94 @@ mod tests {
         assert_eq!(fs_menu_apps(&show, &seen), vec![r"c:\b.exe", r"c:\a.exe", r"c:\c.exe"]);
     }
 
+    /// The drop helper's news reaches the island: what the drag carries, where, and the drop.
+    #[test]
+    fn drop_helper_news() {
+        let me = std::env::current_exe().unwrap().display().to_string();
+        let msg = |s: String| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(shelf::from_helper(&msg(format!("{}\t10\t20\n{me}\nC:\\nope\\gone.txt", shelf::DRAG_IN))), Some(shelf::DRAG_IN));
+        assert_eq!(shelf::dragging(), Some((vec![me.clone()], (10, 20))));
+        assert_eq!(shelf::from_helper(&msg(format!("{}\t30\t40\n", shelf::DRAG_MOVE))), Some(shelf::DRAG_MOVE));
+        assert_eq!(shelf::dragging().map(|d| d.1), Some((30, 40)));
+        assert_eq!(shelf::from_helper(&msg(format!("{}\t50\t60\n{me}", shelf::DRAG_DROP))), Some(shelf::DRAG_DROP));
+        assert_eq!(shelf::dragging(), None);
+        assert_eq!(shelf::take_drop(), (vec![me], (50, 60)));
+        assert_eq!(shelf::from_helper(&msg("junk".into())), None);
+    }
+
+    /// The drop helper starts as a child of Explorer, shows its catch zone where the island puts
+    /// it (the pointer finds it there), and leaves when its island is gone.
+    #[test]
+    #[ignore = "starts target\\debug\\mig.exe and opens windows"]
+    fn drop_helper_runs() {
+        unsafe {
+            let exe = std::env::current_dir().unwrap().join(r"target\debug\mig.exe");
+            assert!(exe.is_file(), "build mig first");
+            // a stand-in island
+            let island = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("island"), WS_POPUP, 0, 0, 1, 1, None, None, None, None).unwrap();
+            shelf::start_helper(&exe, island);
+            let name = HSTRING::from((island.0 as isize).to_string());
+            let mut helper = None;
+            for _ in 0..50 {
+                if let Ok(h) = FindWindowW(w!("mig.dropzone"), &name) {
+                    helper = Some(h);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let helper = helper.expect("the helper's window");
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(helper, Some(&mut pid));
+            assert_ne!(pid, std::process::id());
+            // as the island does: put it somewhere, the pointer meets it there
+            let _ = SetWindowPos(helper, Some(HWND_TOPMOST), 300, 300, 200, 100, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            assert_eq!(WindowFromPoint(POINT { x: 400, y: 350 }), helper);
+            let _ = DestroyWindow(island);
+            for _ in 0..40 {
+                if !IsWindow(Some(helper)).as_bool() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("the helper stayed after its island went");
+        }
+    }
+
+    /// The drop targets: a tile each, side by side under the title, inside the island.
+    #[test]
+    fn drop_targets() {
+        let r = (0.0, 0.0, DROP_SIZE.0, DROP_SIZE.1);
+        let tiles = drop_tiles(r, 3);
+        assert_eq!(tiles.len(), 3);
+        assert!(tiles.iter().all(|t| t.0 >= 0.0 && t.0 + t.2 <= DROP_SIZE.0 && t.1 + t.3 <= DROP_SIZE.1));
+        assert!(tiles[0].0 + tiles[0].2 < tiles[1].0);
+        assert_eq!(drop_zones(&["a.png".into(), "b.jpg".into()]), vec![DROP_SHELF, DROP_PHONE, DROP_CONVERT]);
+        assert_eq!(drop_zones(&["a.png".into(), "b.pdf".into()]), vec![DROP_SHELF, DROP_PHONE]);
+    }
+
+    /// Debug picture of the drop targets (ISLAND_DROP_PNG=<folder>): frames of the pop-in, and
+    /// each tile lit.
+    #[test]
+    #[ignore = "writes pictures"]
+    fn drop_targets_picture() {
+        let dir = std::env::var("ISLAND_DROP_PNG").unwrap_or_else(|_| ".".into());
+        let shots: [(&str, f32, [f32; 3]); 5] = [
+            ("pop-1", 0.12, [0.0; 3]),
+            ("pop-2", 0.24, [0.0; 3]),
+            ("idle", 1.0, [0.35, 0.0, 0.0]),
+            ("phone", 1.3, [0.0, 1.0, 0.0]),
+            ("convert", 1.6, [0.0, 0.0, 1.0]),
+        ];
+        for (name, t, g) in shots {
+            let mut c = Canvas::new(DROP_SIZE.0 + 40.0, DROP_SIZE.1 + 40.0, 2.0);
+            let r = (20.0, 20.0, DROP_SIZE.0, DROP_SIZE.1);
+            c.rrect(r.0, r.1, r.2, r.3, 28.0, [0, 0, 0], 1.0);
+            let zones = vec![(DROP_SHELF, g[0]), (DROP_PHONE, g[1]), (DROP_CONVERT, g[2])];
+            draw_drop(&mut c, 3, "holiday.png", &zones, t, r, 1.0);
+            c.pm.save_png(format!("{dir}/drop-{name}.png")).unwrap();
+        }
+    }
+
     /// The drop catch zone: the island's outline grown on every side, never off its monitor.
     #[test]
     fn drop_catch_zone() {
@@ -6729,6 +7203,136 @@ fn prof(render: Duration, present: Duration, tab: i32) {
 
 /// The background picture in the island's shape. Once the shape holds still for a frame
 /// it is cut out once and stamped after that (~10x cheaper than filling with the picture).
+/// The open panel's frosted glass (Settings → Look, on by default): what is on screen behind
+/// the island's window, small and blurred, with a dark tint drawn over it. mig is left out of
+/// screen captures, so the picture has the desktop and windows behind, not the island itself.
+pub(crate) fn glass_on() -> bool {
+    reg::get_bool("PanelGlass", true)
+}
+pub(crate) fn set_glass(on: bool) {
+    reg::set_bool("PanelGlass", on);
+}
+
+/// The screen inside `r` (px), shrunk by `shrink` and blurred: a frosted-glass picture.
+fn frosted(r: RECT, shrink: i32) -> Option<tiny_skia::Pixmap> {
+    use windows::Win32::Graphics::Gdi::*;
+    let (w, h) = ((r.right - r.left) / shrink, (r.bottom - r.top) / shrink);
+    if w < 4 || h < 4 {
+        return None;
+    }
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok();
+        let ok = if let Some(bmp) = bmp {
+            let old = SelectObject(dc, bmp.into());
+            // halftone: each small pixel the average of the screen's under it (a first blur)
+            SetStretchBltMode(dc, HALFTONE);
+            let done = StretchBlt(dc, 0, 0, w, h, Some(screen), r.left, r.top, r.right - r.left, r.bottom - r.top, SRCCOPY).as_bool();
+            if done {
+                std::ptr::copy_nonoverlapping(bits as *const u8, px.as_mut_ptr(), px.len());
+            }
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp.into());
+            done
+        } else {
+            false
+        };
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        if !ok {
+            return None;
+        }
+    }
+    // three box blurs make a soft, even blur
+    for _ in 0..3 {
+        box_blur(&mut px, w as usize, h as usize, 3);
+    }
+    // BGRA → RGBA, all opaque
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2);
+        p[3] = 255;
+    }
+    tiny_skia::Pixmap::from_vec(px, tiny_skia::IntSize::from_wh(w as u32, h as u32)?)
+}
+
+/// A box blur of radius `r`, across then down (4 bytes a pixel).
+fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
+    let mut tmp = vec![0u8; px.len()];
+    let pass = |src: &[u8], dst: &mut [u8], len: usize, lines: usize, at: &dyn Fn(usize, usize) -> usize| {
+        for l in 0..lines {
+            for ch in 0..3 {
+                let mut sum = 0u32;
+                let get = |i: isize| src[at(l, i.clamp(0, len as isize - 1) as usize) + ch] as u32;
+                for i in -(r as isize)..=(r as isize) {
+                    sum += get(i);
+                }
+                for i in 0..len {
+                    dst[at(l, i) + ch] = (sum / (2 * r as u32 + 1)) as u8;
+                    sum += get(i as isize + r as isize + 1);
+                    sum -= get(i as isize - r as isize);
+                }
+            }
+        }
+    };
+    pass(px, &mut tmp, w, h, &|l, i| (l * w + i) * 4);
+    pass(&tmp, px, h, w, &|l, i| (i * w + l) * 4);
+}
+
+/// The frosted glass inside the island's outline: the blurred screen (stretched over the whole
+/// window, where it was taken from), a dark tint over it so the words stay readable, and a
+/// faint light at the top like the edge of a pane of glass.
+fn paint_glass(c: &mut Canvas, body: Option<&tiny_skia::Path>, glass: &tiny_skia::Pixmap, (ww, wh): (f32, f32), k: f32) {
+    let Some(body) = body else { return };
+    c.fill_pixmap(Some(body.clone()), glass, (0.0, 0.0, ww, wh), k);
+    c.fill(Some(body.clone()), [14, 12, 20], 0.42 * k);
+    let b = body.bounds();
+    c.fill_vgrad(Some(body.clone()), b.top(), WHITE, 0.07 * k, b.top() + 80.0, WHITE, 0.0);
+}
+
+impl App {
+    /// The screen behind the island's window, blurred (taken again twice a second, so a video or
+    /// a window moved behind shows through as it changes).
+    fn frost(&mut self) -> Option<std::rc::Rc<tiny_skia::Pixmap>> {
+        // a new picture is taken on a thread of its own (it takes ~15 ms: a frame's worth, which
+        // made the island stutter twice a second); until it comes the last one shows
+        static FRESH: std::sync::Mutex<Option<tiny_skia::Pixmap>> = std::sync::Mutex::new(None);
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        if let Some(pm) = FRESH.lock().unwrap().take() {
+            self.glass = Some((Instant::now(), std::rc::Rc::new(pm)));
+        }
+        let (pw, ph) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
+        let (x, y) = (self.home.0 + self.nudge_px, self.home.1);
+        let r = RECT { left: x, top: y, right: x + pw, bottom: y + ph };
+        let shrink = (6.0 * self.canvas.scale).round().max(4.0) as i32;
+        match &self.glass {
+            Some((at, pm)) => {
+                if at.elapsed() >= Duration::from_millis(500) && !BUSY.swap(true, Ordering::AcqRel) {
+                    std::thread::spawn(move || {
+                        let pm = frosted(r, shrink);
+                        *FRESH.lock().unwrap() = pm;
+                        BUSY.store(false, Ordering::Release);
+                        events::emit(Event::Redraw);
+                    });
+                }
+                Some(pm.clone())
+            }
+            // the first picture: now, so the panel opens frosted
+            None => {
+                let pm = std::rc::Rc::new(frosted(r, shrink)?);
+                self.glass = Some((Instant::now(), pm.clone()));
+                Some(pm)
+            }
+        }
+    }
+}
+
 fn paint_backdrop(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap, i32, i32)>), shape: &tiny_skia::Path, pm: &std::rc::Rc<tiny_skia::Pixmap>, rect: (f32, f32, f32, f32), kind: usize) {
     let b = shape.bounds();
     let key = format!("{:p}|{kind}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{}", std::rc::Rc::as_ptr(pm), b.left(), b.top(), b.width(), b.height(), rect, c.scale);
@@ -6969,3 +7573,20 @@ fn timer_lengths() -> (usize, usize) {
     (pick("TimerFocus", 25).max(1), pick("TimerBreak", 5))
 }
 
+
+#[cfg(test)]
+mod glass_tests {
+    /// The frosted glass picture: the screen there, smaller and soft (ISLAND_GLASS_PNG=<file>).
+    #[test]
+    #[ignore = "reads the screen"]
+    fn glass_picture() {
+        let r = windows::Win32::Foundation::RECT { left: 400, top: 0, right: 1400, bottom: 540 };
+        let t = std::time::Instant::now();
+        let pm = super::frosted(r, 6).expect("a picture");
+        println!("frosted in {:?}", t.elapsed());
+        assert_eq!((pm.width(), pm.height()), (166, 90));
+        if let Ok(p) = std::env::var("ISLAND_GLASS_PNG") {
+            pm.save_png(p).unwrap();
+        }
+    }
+}

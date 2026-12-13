@@ -222,9 +222,8 @@ impl App {
                 return false;
             }
         }
-        // the cursor off the panel (after it has been on it): it dims so the apps behind show
-        // through, and clears as the cursor comes back
-        let dim_to = if sw.entered && sw.mouse.is_none() && !sw.closing { 1.0 } else { 0.0 };
+        // (the panel no longer dims when the cursor leaves it: it stays as it is)
+        let dim_to = 0.0;
         if sw.dim != dim_to {
             sw.dim = if sys::reduce_motion() { dim_to } else { sw.dim + (dim_to - sw.dim) * (1.0 - (-dt / 0.09).exp()) };
             if (sw.dim - dim_to).abs() < 0.01 {

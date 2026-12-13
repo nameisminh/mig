@@ -20,6 +20,35 @@ pub const IC_UPDATE: char = '\u{E896}';
 pub struct Todo {
     pub text: String,
     pub done: bool,
+    /// shown on the closed island (the note widget's place)
+    pub pin: bool,
+    /// when to remind of it once (seconds since 1970; 0: never): a short message on the
+    /// island, not the alarm
+    pub at: u64,
+}
+
+/// The "remind me" choices on a to-do, minutes from now; a click steps to the next.
+pub const REMIND_IN: [u64; 3] = [15, 60, 180];
+
+/// The next "remind me" from what is set now: off, then 15', 1h, 3h, then off again.
+pub fn next_remind(at: u64, now: u64) -> u64 {
+    let left = at.saturating_sub(now) / 60;
+    // the choice it was set with is the smallest one not under what is left
+    let cur = if at == 0 { None } else { REMIND_IN.iter().position(|m| *m >= left) };
+    match cur.map_or(Some(0), |i| (i + 1 < REMIND_IN.len()).then_some(i + 1)) {
+        Some(i) => now + REMIND_IN[i] * 60,
+        None => 0,
+    }
+}
+
+/// How long until it: "12'" , "1h05".
+pub fn left_text(at: u64, now: u64) -> String {
+    let m = at.saturating_sub(now).div_ceil(60);
+    if m >= 60 { format!("{}h{:02}", m / 60, m % 60) } else { format!("{m}'") }
+}
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The alarm: on, and minutes after midnight. Default: off, 07:00.
@@ -44,14 +73,18 @@ pub fn save_break_every(m: u32) {
     reg::set_dword(reg::SETTINGS, "BreakEvery", m);
 }
 
-/// The to-do list: one item per line, "1\t" (done) or "0\t" before the text.
+/// The to-do list: one item per line, "1\t" (done) or "0\t" before the text, then (newer)
+/// "\t1" when pinned and "\t<when>" to remind of it.
 pub fn todos() -> Vec<Todo> {
     reg::get_string("Todos")
         .unwrap_or_default()
         .lines()
         .filter_map(|l| {
-            let (flag, text) = l.split_once('\t')?;
-            (!text.is_empty()).then(|| Todo { text: text.to_string(), done: flag == "1" })
+            let mut f = l.split('\t');
+            let (flag, text) = (f.next()?, f.next()?);
+            let pin = f.next() == Some("1");
+            let at = f.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            (!text.is_empty()).then(|| Todo { text: text.to_string(), done: flag == "1", pin, at })
         })
         .take(MAX_TODOS)
         .collect()
@@ -60,7 +93,7 @@ pub fn todos() -> Vec<Todo> {
 pub fn save_todos(list: &[Todo]) {
     let s: Vec<String> = list
         .iter()
-        .map(|t| format!("{}\t{}", if t.done { 1 } else { 0 }, t.text.replace(['\t', '\n', '\r'], " ")))
+        .map(|t| format!("{}\t{}\t{}\t{}", t.done as u8, t.text.replace(['\t', '\n', '\r'], " "), t.pin as u8, t.at))
         .collect();
     reg::set_string("Todos", &s.join("\n"));
 }

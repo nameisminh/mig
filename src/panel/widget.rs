@@ -5,6 +5,9 @@ use super::*;
 /// What the Widget tab shows.
 pub struct WidgetView {
     pub stats: Option<crate::widgets::Stats>,
+    /// the Screen time page: the days it adds up (1, 7, 30) and what it found (only on that page)
+    pub usage_days: u32,
+    pub usage: Option<crate::usage::Summary>,
     /// the countdown: name, date, days left
     pub count: (String, String, i64),
     /// the world clock: city, and its time (hour, minute, days ahead)
@@ -95,7 +98,7 @@ pub(super) fn edit_text(c: &mut Canvas, cx: &Ctx, which: u8, text: &str, placeho
     hits.add(x - 5.0, mid - px, w + 8.0, px * 2.0, hit);
 }
 
-pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::widgets::{self as wd, COLORS};
     let Some(v) = cx.widgets.as_ref() else { return };
     let gap = 8.0;
@@ -134,78 +137,37 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32
         let on = *p == v.page;
         c.circle(dots_x + i as f32 * 9.0, mid, if on { 3.0 } else { 2.3 }, WHITE, a * if on { 0.9 } else { 0.3 });
     }
-    if v.page == 1 {
+    if v.page == wd::SUN_PAGE {
+        super::sun::sun_tab(c, cx, (x, y, w, h - 26.0), a);
+        return;
+    }
+    if v.page == wd::USAGE_PAGE {
+        widget_usage(c, cx, v, (x, y, w, h - 26.0), a, hits);
+        return;
+    }
+    if v.page == wd::PERF_PAGE {
+        widget_perf(c, cx, v, (x, y, w), a, hits);
+        return;
+    }
+    if v.page == wd::TOOLS_PAGE {
         widget_tools(c, cx, v, (x, y, w), a, hits);
         return;
     }
-    if v.page == 2 {
+    if v.page == wd::AI_PAGE {
         widget_ai(c, cx, v, (x, y, w), a, hits);
         return;
     }
-    if v.page == 3 {
+    if v.page == wd::TODAY_PAGE {
         widget_today(c, cx, v, (x, y, w), a, hits);
         return;
     }
-    if !page_shows(v, 0) {
+    if !page_shows(v, wd::TIME_PAGE as usize) {
         empty_state(c, '\u{ECA5}', tr("No widgets here", "Chưa có widget nào"), tr("Pick them in Settings → Widgets", "Chọn trong Cài đặt → Widget"), (x + w / 2.0, y + 120.0, w), a);
         return;
     }
     let y0 = y;
     let mut y = y;
 
-    // ---- the computer: a tile for each load card that shows
-    let th = 84.0;
-    let s = v.stats.clone().unwrap_or_default();
-    let all: [(usize, &str, String, String, Option<f32>); 4] = [
-        (wd::CPU, "CPU", format!("{:.0}%", s.cpu * 100.0), String::new(), None),
-        (wd::RAM, "RAM", format!("{:.0}%", s.ram * 100.0), format!("{:.1}/{:.0} GB", s.ram_used as f64 / 1e9, s.ram_total as f64 / 1e9), Some(s.ram)),
-        (wd::GPU, "GPU", s.gpu.map_or("–".into(), |g| format!("{:.0}%", g * 100.0)), String::new(), s.gpu.or(Some(0.0))),
-        (wd::NET, tr("Network", "Mạng"), format!("↓{}", wd::speed(s.down)), format!("↑{}", wd::speed(s.up)), None),
-    ];
-    let tiles: Vec<_> = all.iter().filter(|t| v.shows(t.0)).collect();
-    let tw = (w - (tiles.len().max(1) - 1) as f32 * gap) / tiles.len().max(1) as f32;
-    for (k, (item, label, big, small, bar)) in tiles.iter().enumerate() {
-        let tx = x + k as f32 * (tw + gap);
-        let col = COLORS[*item];
-        plate(c, tx, y, tw, th);
-        c.text(label, tx + 10.0, y + 15.0, 11.0, 0.0, 0.5, col, a);
-        pin_chip(c, cx, *item, v.pins[*item], tx + tw - 7.0, y + 15.0, a, hits);
-        let big_px = if c.text_width(big, 19.0) > tw - 16.0 { 15.0 } else { 19.0 };
-        c.text(big, tx + 10.0, y + 42.0, big_px, 0.0, 0.5, WHITE, a);
-        let by = y + th - 18.0;
-        if *item == wd::CPU {
-            // the last readings as little columns, the newest on the right and brightest
-            let n = 12usize;
-            let hist = &s.cpu_hist;
-            let cw = (tw - 20.0) / n as f32;
-            for i in 0..n {
-                let v = hist.len().checked_sub(n - i).and_then(|j| hist.get(j)).copied();
-                let bx = tx + 10.0 + i as f32 * cw;
-                let bh = v.map_or(2.5, |v| (2.5 + 18.0 * v).min(20.5));
-                let k = 0.35 + 0.65 * i as f32 / (n - 1) as f32;
-                c.rrect(bx + 0.8, by + 9.0 - bh, cw - 1.6, bh, (cw - 1.6) / 2.0, if v.is_some() { col } else { WHITE }, a * if v.is_some() { k } else { 0.1 });
-            }
-        } else if let Some(k) = bar {
-            if !small.is_empty() {
-                c.text(small, tx + 10.0, by - 6.0, 9.5, 0.0, 0.5, WHITE, a * 0.5);
-            }
-            // a segmented meter: the lit part brightens toward its end
-            let n = 8usize;
-            let sw = (tw - 20.0) / n as f32;
-            let lit = (k.clamp(0.0, 1.0) * n as f32).round() as usize;
-            for i in 0..n {
-                let on = i < lit;
-                let al = if on { 0.45 + 0.55 * (i + 1) as f32 / lit.max(1) as f32 } else { 0.12 };
-                c.rrect(tx + 10.0 + i as f32 * sw + 0.8, by + 3.0, sw - 1.6, 6.0, 3.0, if on { col } else { WHITE }, a * al);
-            }
-        } else {
-            c.text(small, tx + 10.0, by + 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
-        }
-    }
-
-    if !tiles.is_empty() {
-        y += th + gap;
-    }
 
     // ---- the countdown and the world clock, side by side (or one of them, the whole row)
     let ry = y;
@@ -780,5 +742,217 @@ pub(super) fn card_preview(c: &mut Canvas, cx: &Ctx, v: &WidgetView, id: usize, 
     if !small.is_empty() {
         let t = c.fit(&small, 9.0, x + w - 8.0 - tx);
         c.text(&t, tx, if big.is_empty() { my } else { my + 11.0 }, 9.0, 0.0, 0.5, WHITE, a * 0.5);
+    }
+}
+
+/// The Performance page, like Task Manager: a tile each for CPU, RAM, GPU, the disks and the
+/// network (the number on the right, the last readings as a line under it), then the apps
+/// running, the busiest first (by CPU or by memory), each with an × that ends it.
+fn widget_perf(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::widgets::{self as wd, COLORS};
+    let s = v.stats.clone().unwrap_or_default();
+    let gap = 8.0;
+    let disk_col: Rgb = [255, 200, 60];
+    let gpu = s.gpu.map_or("–".into(), |g| format!("{:.0}%", g * 100.0));
+    // (what, label, value, history, its top, color, drawn as bars)
+    let all: [(Option<usize>, &str, String, &Vec<f32>, f32, Rgb, bool); 5] = [
+        (Some(wd::CPU), "CPU", format!("{:.0}%", s.cpu * 100.0), &s.cpu_hist, 1.0, COLORS[wd::CPU], false),
+        (Some(wd::RAM), "RAM", format!("{:.0}%", s.ram * 100.0), &s.ram_hist, 1.0, COLORS[wd::RAM], false),
+        (Some(wd::GPU), "GPU", gpu, &s.gpu_hist, 1.0, COLORS[wd::GPU], false),
+        (None, tr("Disk", "Ổ đĩa"), rate(s.disk), &s.disk_hist, 0.0, disk_col, true),
+        (Some(wd::NET), tr("Net", "Mạng"), rate(s.down + s.up), &s.net_hist, 0.0, COLORS[wd::NET], false),
+    ];
+    // the disk follows the CPU card (it has none of its own)
+    let tiles: Vec<_> = all.iter().filter(|t| t.0.map_or(v.shows(wd::CPU), |i| v.shows(i))).collect();
+    let n = tiles.len().max(1) as f32;
+    let tw = (w - (n - 1.0) * gap) / n;
+    let th = 58.0;
+    for (k, (item, label, val, hist, top, col, bars)) in tiles.iter().enumerate() {
+        let tx = x + k as f32 * (tw + gap);
+        c.rrect(tx, y, tw, th, 12.0, WHITE, a * 0.07);
+        c.text(label, tx + 9.0, y + 13.0, 10.0, 0.0, 0.5, WHITE, a * 0.6);
+        let vpx = if c.text_width(val, 12.0) > tw - 40.0 { 10.0 } else { 12.0 };
+        super::home::bold(c, val, tx + tw - 9.0, y + 13.0, vpx, 1.0, 0.5, WHITE, a);
+        if let Some(i) = item {
+            // (the pin chip, small, only under the cursor: the tile is narrow)
+            if matches!(cx.hover, Some(Hit::WPin(p)) if p as usize == *i) || v.pins[*i] != wd::OFF {
+                pin_chip(c, cx, *i, v.pins[*i], tx + tw - 7.0, y + th - 8.0, a, hits);
+            }
+        }
+        // the last readings: a line (or bars) across the tile's bottom, scaled to its top value
+        let (gx, gw, gy, gh) = (tx + 8.0, tw - 16.0, y + 26.0, th - 34.0);
+        // (the readings so far spread over the whole tile, until there are enough to fill it)
+        let n = hist.len().clamp(2, wd::HISTORY);
+        let max = if *top > 0.0 { *top } else { hist.iter().copied().fold(1.0, f32::max) * 1.15 };
+        let at = |i: usize| hist.len().checked_sub(n - i).and_then(|j| hist.get(j)).copied();
+        if *bars {
+            let bw = gw / n as f32;
+            for i in 0..n {
+                if let Some(v) = at(i) {
+                    let bh = (v / max * gh).clamp(1.0, gh);
+                    c.rect(gx + i as f32 * bw, gy + gh - bh, (bw - 0.8).max(0.6), bh, *col, a * 0.85);
+                }
+            }
+        } else {
+            let pts: Vec<(f32, f32)> = (0..n).filter_map(|i| at(i).map(|v| (gx + gw * i as f32 / (n - 1) as f32, gy + gh - (v / max).clamp(0.0, 1.0) * gh))).collect();
+            if pts.len() > 1 {
+                c.polyline(&pts, 1.8, *col, a);
+            }
+        }
+    }
+    let y = y + th + 14.0;
+
+    // ---- the apps: a header with the sort switch, then a row each
+    c.text(tr("Apps", "Ứng dụng"), x + 2.0, y + 8.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
+    let by_mem = wd::apps_by_memory();
+    let mut rx = x + w;
+    for (mem, label) in [(true, tr("Memory", "Bộ nhớ")), (false, "CPU")] {
+        let bw = c.text_width(label, 10.5) + 18.0;
+        rx -= bw;
+        let on = mem == by_mem;
+        let hit = Hit::WAppSort(mem);
+        c.rrect(rx, y - 1.0, bw, 18.0, 9.0, if on { [60, 200, 220] } else { WHITE }, a * if on { 0.85 } else { mix(0.06, 0.14, cx.hv(hit)) });
+        c.text(label, rx + bw / 2.0, y + 8.0, 10.5, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.7 });
+        hits.add(rx, y - 1.0, bw, 18.0, hit);
+        rx -= 6.0;
+    }
+    let mut apps = s.apps.clone();
+    if by_mem {
+        apps.sort_by(|a, b| b.mem.cmp(&a.mem));
+    }
+    let row = 22.0;
+    let ly = y + 24.0;
+    if apps.is_empty() {
+        c.text(tr("Reading…", "Đang đọc…"), x + 2.0, ly + 8.0, 11.0, 0.0, 0.5, WHITE, a * 0.35);
+    }
+    for (i, app) in apps.iter().take(WIDGET_APPS).enumerate() {
+        let ry = ly + i as f32 * row;
+        let hit = Hit::WEndApp(wd::app_key(&app.exe));
+        let hv = cx.hv(hit);
+        let name = app.exe.trim_end_matches(".exe");
+        // a dot in a color from its name, the name, its CPU and memory, the ×
+        let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+        let dot = [[90, 170, 255], [190, 130, 255], [255, 150, 90], [80, 215, 160], [255, 200, 60], [255, 110, 140]][hue as usize % 6];
+        c.rrect(x + 2.0, ry + 3.0, 12.0, 12.0, 3.5, dot, a * 0.9);
+        let mut nm = name.to_string();
+        if let Some(f) = nm.get_mut(0..1) {
+            f.make_ascii_uppercase();
+        }
+        let nm = c.fit(&nm, 11.5, w - 200.0);
+        c.text(&nm, x + 22.0, ry + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.9);
+        c.text(&format!("{:.1}%", app.cpu * 100.0), x + w - 112.0, ry + 9.0, 11.0, 1.0, 0.5, WHITE, a * if by_mem { 0.5 } else { 0.85 });
+        c.text(&super::size_text(app.mem), x + w - 34.0, ry + 9.0, 11.0, 1.0, 0.5, WHITE, a * if by_mem { 0.85 } else { 0.5 });
+        let (qx, qy) = (x + w - 10.0, ry + 9.0);
+        c.circle(qx, qy, 8.0, if hv > 0.0 { RED } else { WHITE }, a * mix(0.08, 0.85, hv));
+        ic(c, IC_X, "x", qx, qy, 7.0, WHITE, a * mix(0.6, 1.0, hv));
+        hits.add(qx - 10.0, qy - 10.0, 20.0, 20.0, hit);
+        if hv > 0.0 {
+            let t = tr("End this app", "Tắt app này");
+            c.text(t, qx - 14.0, qy, 10.0, 1.0, 0.5, [255, 140, 130], a * hv);
+        }
+    }
+}
+
+/// How many apps the Performance page lists.
+pub const WIDGET_APPS: usize = 6;
+
+/// Bytes a second as "3.0 MB/s", "512 KB/s".
+fn rate(b: f64) -> String {
+    if b >= 1e9 {
+        format!("{:.1} GB/s", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.1} MB/s", b / 1e6)
+    } else {
+        format!("{:.0} KB/s", b / 1e3)
+    }
+}
+
+/// The Screen time page: how long the computer was on and in use, and the apps used most,
+/// over today, 7 or 30 days (usage.rs counts them); for more days, a bar a day.
+fn widget_usage(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::usage::hm;
+    let s = v.usage.clone().unwrap_or_default();
+    let days = v.usage_days.max(1);
+    let accent: Rgb = [90, 200, 160];
+    let bottom = y + h;
+    // ---- the range, and the summary file
+    let mut sx = x;
+    for (d, label) in [(1u32, tr("Today", "Hôm nay")), (7, tr("7 days", "7 ngày")), (30, tr("30 days", "30 ngày"))] {
+        let bw = c.text_width(label, 11.0) + 22.0;
+        let on = d == days;
+        let hit = Hit::WUsageDays(d);
+        c.rrect(sx, y, bw, 22.0, 11.0, WHITE, a * if on { 0.92 } else { mix(0.07, 0.15, cx.hv(hit)) });
+        c.text(label, sx + bw / 2.0, y + 11.0, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.75 });
+        hits.add(sx, y - 3.0, bw, 28.0, hit);
+        sx += bw + 6.0;
+    }
+    let label = tr("Summary file", "Xuất file tổng kết");
+    let bw = c.text_width(label, 11.0) + 34.0;
+    let hit = Hit::WUsageReport;
+    c.rrect(x + w - bw, y, bw, 22.0, 11.0, WHITE, a * mix(0.07, 0.16, cx.hv(hit)));
+    ic(c, '\u{E8A5}', "F", x + w - bw + 14.0, y + 11.0, 10.0, WHITE, a * 0.8);
+    c.text(label, x + w - bw + 25.0, y + 11.0, 11.0, 0.0, 0.5, WHITE, a * 0.8);
+    hits.add(x + w - bw, y - 3.0, bw, 28.0, hit);
+    let mut y = y + 32.0;
+
+    // ---- the numbers
+    let avg = if days > 1 { s.active / days as u64 } else { s.apps.len() as u64 };
+    let tiles = [
+        ('\u{E7F4}', tr("Computer on", "Máy bật"), hm(s.on), [120, 170, 255]),
+        ('\u{E916}', tr("In use", "Đang dùng"), hm(s.active), accent),
+        if days > 1 {
+            ('\u{E9D9}', tr("A day", "Mỗi ngày"), hm(avg), [255, 190, 90])
+        } else {
+            ('\u{ECAA}', tr("Apps used", "App đã mở"), avg.to_string(), [255, 190, 90])
+        },
+    ];
+    let gap = 8.0;
+    let tw = (w - 2.0 * gap) / 3.0;
+    for (i, (icon, name, val, col)) in tiles.iter().enumerate() {
+        let tx = x + i as f32 * (tw + gap);
+        c.rrect(tx, y, tw, 54.0, 12.0, WHITE, a * 0.07);
+        ic(c, *icon, "o", tx + 16.0, y + 15.0, 11.0, *col, a);
+        c.text(name, tx + 28.0, y + 15.0, 10.5, 0.0, 0.5, WHITE, a * 0.6);
+        super::home::bold(c, val, tx + 10.0, y + 37.0, 17.0, 0.0, 0.5, WHITE, a);
+    }
+    y += 54.0 + 12.0;
+
+    // ---- a bar a day (7 or 30 days), today's the brightest
+    if days > 1 && !s.per_day.is_empty() {
+        let ch = 62.0;
+        let n = s.per_day.len();
+        let max = s.per_day.iter().map(|d| d.1).max().unwrap_or(0).max(3600) as f32;
+        let bw = w / n as f32;
+        for (i, (date, t)) in s.per_day.iter().enumerate() {
+            let bh = (*t as f32 / max * (ch - 14.0)).max(2.0);
+            let bx = x + i as f32 * bw;
+            let last = i + 1 == n;
+            c.rrect(bx + bw * 0.15, y + ch - 14.0 - bh, bw * 0.7, bh, (bw * 0.35).min(4.0), accent, a * if last { 1.0 } else if *t > 0 { 0.55 } else { 0.15 });
+            // the date under some of them
+            if n <= 7 || i % 5 == 0 || last {
+                let d = date.get(3..).unwrap_or(date).trim_start_matches('0');
+                c.text(d, bx + bw / 2.0, y + ch - 4.0, 9.0, 0.5, 0.5, WHITE, a * if last { 0.8 } else { 0.4 });
+            }
+        }
+        y += ch + 10.0;
+    }
+
+    // ---- the apps used most, a bar each
+    c.text(tr("Apps", "Ứng dụng"), x + 2.0, y + 6.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
+    y += 18.0;
+    let row = 24.0;
+    let fit = ((bottom - y) / row).floor().max(1.0) as usize;
+    if s.apps.is_empty() {
+        c.text(tr("Counting… (an app shows after it is used for a bit)", "Đang đếm… (app hiện ra sau khi dùng một lúc)"), x + 2.0, y + 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
+    }
+    let top = s.apps.first().map_or(1, |p| p.1).max(1) as f32;
+    for (i, (app, t)) in s.apps.iter().take(fit).enumerate() {
+        let ry = y + i as f32 * row;
+        let name = c.fit(app, 11.5, w * 0.36);
+        c.text(&name, x + 2.0, ry + 10.0, 11.5, 0.0, 0.5, WHITE, a * 0.9);
+        let (bx, bw) = (x + w * 0.4, w * 0.6 - 64.0);
+        c.rrect(bx, ry + 7.0, bw, 6.0, 3.0, WHITE, a * 0.07);
+        c.rrect(bx, ry + 7.0, (bw * *t as f32 / top).max(6.0), 6.0, 3.0, accent, a * (0.95 - i as f32 * 0.06).max(0.4));
+        c.text(&hm(*t), x + w, ry + 10.0, 11.0, 1.0, 0.5, WHITE, a * 0.75);
     }
 }
