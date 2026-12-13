@@ -312,9 +312,15 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
 /// The window's backdrop over this part of it: black, then one flat see-through tint (no glows or
 /// gradients: those over the whole window cost ~20 ms a frame and made scrolling stutter).
 fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), _: (f32, f32), a: f32) {
+    let see = crate::setwin::bg_alpha();
+    // a light theme writes in dark letters: its own pale background (milky, if see-through)
+    let p = crate::theme::palette();
+    if p.light {
+        c.rect(x, y, w, h, p.bg, if see >= 1.0 { 1.0 } else { see.max(0.82) });
+        return;
+    }
     // the tint over black, worked out here: one opaque fill, nothing to blend per pixel
     let k = 0.45 * a;
-    let see = crate::setwin::bg_alpha();
     if see >= 1.0 {
         c.rect(x, y, w, h, [(44.0 * k) as u8, (44.0 * k) as u8, (58.0 * k) as u8], 1.0);
     } else {

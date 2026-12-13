@@ -180,6 +180,13 @@ pub fn map(c: Rgb) -> Rgb {
     }
 }
 
+
+/// The tint over the frosted glass for a light theme (its background, so the dark words stay
+/// readable over whatever is behind); `None` for the usual dark tint.
+pub fn glass_tint() -> Option<Rgb> {
+    let p = palette();
+    (p.light && !NEUTRAL.load(Ordering::Relaxed)).then_some(p.bg)
+}
 /// Eye colors: on a light theme the pale eyes would vanish, so they are darkened toward the
 /// text color (white becomes it), keeping the colors apart.
 pub fn eye_color(c: Rgb) -> Rgb {

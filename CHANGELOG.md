@@ -10,7 +10,22 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.15 · Mới nhất
+## Phiên bản 0.25.16 · Mới nhất
+
+**13 tháng 12, 2026**
+
+- **Sửa lỗi · Giao diện Sáng không thấy chữ trong Cài đặt**
+  Cửa sổ Cài đặt giữ nền tối trong khi chữ đã chuyển sang màu đen. Giờ nền theo màu sáng của giao diện, mọi trang đọc rõ.
+
+- **Sửa lỗi · Kéo island sang ngang bị lưu hình**
+  Nhấn giữ rồi kéo island sang trái phải không còn để lại hình cũ chồng lên hình mới.
+
+- **Sửa lỗi · Nền kính mờ ở giao diện Sáng**
+  Kính mờ phía sau bảng của island giờ là lớp trắng đục, chữ đen nằm trên đó vẫn rõ dù màn hình phía sau tối.
+
+---
+
+## Phiên bản 0.25.15
 
 **13 tháng 12, 2026**
 

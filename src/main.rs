@@ -1287,7 +1287,7 @@ impl App {
                 let off = off0 + dx;
                 self.offset_x = if off.abs() < 16.0 { 0.0 } else { off };
                 self.moving = Some((cx0, cy0, off0, true));
-                self.place();
+                self.slide_to_offset();
             }
             return;
         }
@@ -3829,6 +3829,22 @@ impl App {
 
     /// The canvas' top-left corner on the screen (physical px). Not the window's: the window
     /// is trimmed to what is drawn (see crop).
+    /// While the island is dragged sideways: the same picture, put at the new place in one
+    /// UpdateLayeredWindow. (place() would first SetWindowPos the whole window at full size,
+    /// so for a moment Windows showed the cropped picture stretched and shifted: a smeared,
+    /// doubled island.)
+    fn slide_to_offset(&mut self) {
+        let r = self.mon_rect;
+        let s = self.canvas.scale;
+        let pw = self.canvas.pm.width() as i32;
+        let mon_w = (r.right - r.left) as f32 / s;
+        let max_off = ((mon_w - MUSIC_WIDE.0) / 2.0 - 8.0).max(0.0);
+        self.offset_x = self.offset_x.clamp(-max_off, max_off);
+        self.home.0 = r.left + (r.right - r.left - pw) / 2 + (self.offset_x * s).round() as i32;
+        self.fresh.set(true);
+        self.push();
+    }
+
     fn origin(&self) -> (i32, i32) {
         (self.home.0 + self.nudge_px, self.home.1)
     }
@@ -7291,7 +7307,11 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
 fn paint_glass(c: &mut Canvas, body: Option<&tiny_skia::Path>, glass: &tiny_skia::Pixmap, (ww, wh): (f32, f32), k: f32) {
     let Some(body) = body else { return };
     c.fill_pixmap(Some(body.clone()), glass, (0.0, 0.0, ww, wh), k);
-    c.fill(Some(body.clone()), [14, 12, 20], 0.42 * k);
+    // a light theme writes in dark letters, so its glass is milky rather than smoky
+    match theme::glass_tint() {
+        Some(bg) => c.fill(Some(body.clone()), bg, 0.78 * k),
+        None => c.fill(Some(body.clone()), [14, 12, 20], 0.42 * k),
+    }
     let b = body.bounds();
     c.fill_vgrad(Some(body.clone()), b.top(), WHITE, 0.07 * k, b.top() + 80.0, WHITE, 0.0);
 }
