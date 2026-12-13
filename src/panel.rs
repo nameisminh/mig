@@ -3189,6 +3189,12 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
         }
         let ph = tcard - 20.0;
         c.rrect(tx, ty, tw, ph, 11.0, raw(p.bg), a);
+        // its pools of light, as on the open island
+        if let Some(shape) = draw::rrect_path(tx, ty, tw, ph, 11.0) {
+            let r = tw * 0.75;
+            let [(c0, a0), (c1, a1)] = p.pools;
+            c.glow_pools(&shape, &[(tx + tw * 0.9, ty, r, raw(c0), a0 * a), (tx + tw * 0.1, ty + ph, r * 0.9, raw(c1), a1 * a)]);
+        }
         // the island's tab bar: a row of dots, the first in the accent
         for k in 0..5 {
             let dx = tx + tw / 2.0 + (k as f32 - 2.0) * 11.0;

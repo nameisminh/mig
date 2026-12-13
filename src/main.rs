@@ -4742,6 +4742,14 @@ impl App {
             if let (Some(g), false) = (&glass, bd_done) {
                 paint_glass(c, body.as_ref(), g, win_size, glass_k);
             }
+            // the theme's soft pools of colored light over the open panel (not over the glass or
+            // a background picture, which bring their own)
+            if let (None, None, Some(b)) = (&glass, &bd, &body) {
+                let pools = theme::pools(x, y, w, h, ((h - 60.0) / 120.0).clamp(0.0, 1.0));
+                if !pools.is_empty() {
+                    c.glow_pools(b, &pools);
+                }
+            }
             // the background picture over the island's own color (the standing panel has it already)
             if let (Some(pm), false) = (&bd, bd_done) {
                 if let Some(b) = &body {

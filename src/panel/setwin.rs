@@ -319,6 +319,11 @@ fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), _: (f32, f32), a
         c.rect(x, y, w, h, p.bg, if see >= 1.0 { 1.0 } else { see.max(0.82) });
         return;
     }
+    // a colored theme (or background tone): the window wears it too
+    if p.bg != crate::theme::BASE_BG {
+        c.rect(x, y, w, h, p.bg, if see >= 1.0 { 1.0 } else { see });
+        return;
+    }
     // the tint over black, worked out here: one opaque fill, nothing to blend per pixel
     let k = 0.45 * a;
     if see >= 1.0 {
