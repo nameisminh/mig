@@ -114,29 +114,40 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
         tr(en, vi)
     };
     c.text(title, x + 2.0, mid, 11.5, 0.0, 0.5, WHITE, a * 0.55);
-    // the gear: the widget settings, in the settings window
-    let gx = right - 94.0;
-    let hit = Hit::WSettings;
-    c.circle(gx, mid, 11.0, WHITE, a * (0.08 + 0.12 * cx.hv(hit)));
-    ic(c, '\u{E713}', "*", gx, mid, 10.0, WHITE, a * 0.9);
-    hits.add(gx - 14.0, mid - 14.0, 28.0, 28.0, hit);
     let y = y + 26.0;
+    // the page switcher: one pill, < on its left end, > on its right, a dot per page between
+    // (the page shown is a longer bar); as wide as the pages need, so nothing overlaps
     let shown = wd::pages_on();
-    for (next, bx) in [(false, right - 66.0), (true, right - 11.0)] {
+    let (dot, bar, gap_d, end) = (5.0, 14.0, 4.0, 24.0);
+    let dots_w = shown.len().saturating_sub(1) as f32 * (dot + gap_d) + bar;
+    let pill_w = end + dots_w + end;
+    let px0 = right - pill_w;
+    c.rrect(px0, mid - 11.0, pill_w, 22.0, 11.0, WHITE, a * 0.07);
+    for (next, bx) in [(false, px0 + 12.0), (true, right - 12.0)] {
         let hit = Hit::WPage(next);
         let can = wd::next_page(v.page, next) != v.page;
-        c.circle(bx, mid, 11.0, WHITE, a * if can { 0.08 + 0.12 * cx.hv(hit) } else { 0.03 });
-        ic(c, if next { '\u{E76C}' } else { '\u{E76B}' }, if next { ">" } else { "<" }, bx, mid, 9.5, WHITE, a * if can { 0.9 } else { 0.25 });
+        let hv = if can { cx.hv(hit) } else { 0.0 };
+        if hv > 0.0 {
+            c.circle(bx, mid, 9.0, WHITE, a * 0.14 * hv);
+        }
+        ic(c, if next { '\u{E76C}' } else { '\u{E76B}' }, if next { ">" } else { "<" }, bx, mid, 8.5, WHITE, a * if can { 0.85 } else { 0.22 });
         if can {
-            hits.add(bx - 14.0, mid - 14.0, 28.0, 28.0, hit);
+            hits.add(bx - 13.0, mid - 13.0, 26.0, 26.0, hit);
         }
     }
-    // a dot per page that is on, between the arrows
-    let dots_x = right - 38.5 - (shown.len() as f32 - 1.0) * 4.5;
-    for (i, p) in shown.iter().enumerate() {
+    let mut dx = px0 + end;
+    for p in shown.iter() {
         let on = *p == v.page;
-        c.circle(dots_x + i as f32 * 9.0, mid, if on { 3.0 } else { 2.3 }, WHITE, a * if on { 0.9 } else { 0.3 });
+        let dw = if on { bar } else { dot };
+        c.rrect(dx, mid - dot / 2.0, dw, dot, dot / 2.0, if on { GREEN } else { WHITE }, a * if on { 1.0 } else { 0.3 });
+        dx += dw + gap_d;
     }
+    // the gear: the widget settings, in the settings window, left of the switcher
+    let gx = px0 - 8.0 - 11.0;
+    let hit = Hit::WSettings;
+    c.circle(gx, mid, 11.0, WHITE, a * (0.07 + 0.12 * cx.hv(hit)));
+    ic(c, '\u{E713}', "*", gx, mid, 9.5, WHITE, a * 0.85);
+    hits.add(gx - 13.0, mid - 13.0, 26.0, 26.0, hit);
     if v.page == wd::SUN_PAGE {
         super::sun::sun_tab(c, cx, (x, y, w, h - 26.0), a);
         return;

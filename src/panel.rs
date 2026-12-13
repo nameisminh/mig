@@ -2281,6 +2281,7 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
         c.rrect(bx + inset, py, bw - 2.0 * inset, ph, ph / 2.0, WHITE, a * mix(0.08, 0.2, hv));
         ic(c, icon, fb, bx + bw / 2.0, mid, 9.0 * bump(cx, hit), WHITE, a * mix(0.7, 1.0, hv));
         hits.add(bx, ry, bw, ROW_H, hit);
+        STEPS.with(|st| st.borrow_mut().push((set, chosen)));
     }
     let value = cur.map_or(other, |i| items[i].0);
     let v = c.fit(value, 12.0, vw - 8.0);
@@ -2290,6 +2291,10 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
 /// Choices as buttons (the settings window) or drop-down lists (elsewhere).
 pub(crate) fn set_buttons(on: bool) {
     BUTTONS.with(|b| b.set(on));
+    // a fresh page: its stepped rows are recorded again as it is drawn
+    if on {
+        STEPS.with(|st| st.borrow_mut().clear());
+    }
 }
 
 fn draw_menu(c: &mut Canvas, cx: &Ctx, m: &Menu, (ceil, bottom): (f32, f32), a: f32, hits: &mut Hits) {
@@ -2349,10 +2354,19 @@ const PREVIEW_W: f32 = 120.0;
 
 // ---------------------------------------------------------------- settings preview
 
+thread_local! {
+    /// The ‹ › of stepped choice rows drawn this frame, each with the choice it is on now: the
+    /// preview shows that choice (the one named between the arrows), not the one a click goes to.
+    static STEPS: std::cell::RefCell<Vec<(Setting, Setting)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The setting a hovered control stands for: a choice in a list or a switch is itself, a row
 /// with a list shows what it is set to now.
 fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
     let Hit::Set(s) = hit else { return None };
+    if let Some(now) = STEPS.with(|st| st.borrow().iter().find(|(arrow, _)| *arrow == s).map(|(_, now)| *now)) {
+        return Some(now);
+    }
     Some(match s {
         Setting::Menu(id) => match id {
             0 => Setting::Lang(i18n::is_vi()),
