@@ -127,8 +127,14 @@ impl App {
         setwin::set_dim_now(sw.dim);
         let t0 = Instant::now();
         {
+            // the window always wears the theme: the island may have left its colors switched
+            // off (white letters over a background picture or the taskbar), which on a light
+            // theme put white words on the pale window
+            let was = crate::theme::neutral();
+            crate::theme::set_neutral(false);
             let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
             sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
+            crate::theme::set_neutral(was);
         }
         // a search result was picked: once its page is drawn (and its height known), glide to it
         if let Some(y) = self.set_jump.take() {

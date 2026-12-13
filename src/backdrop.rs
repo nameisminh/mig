@@ -1,4 +1,4 @@
-//! Island backgrounds (Settings → Music → Background): soft color pictures drawn here in code
+//! Island backgrounds (Settings → Look → Background): soft color pictures drawn here in code
 //! (sunset, ocean, emerald, nebula, aurora), the album art (its color, or the art
 //! itself blurred), or a picture of the user's own. Each is a small picture (W x H), stretched
 //! over the island; small and soft is what a background behind text wants anyway, and it

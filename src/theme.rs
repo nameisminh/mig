@@ -120,6 +120,11 @@ pub fn set_neutral(on: bool) {
     NEUTRAL.store(on, Ordering::Relaxed);
 }
 
+/// Whether the island is blending in (white letters whatever the theme) right now.
+pub fn neutral() -> bool {
+    NEUTRAL.load(Ordering::Relaxed)
+}
+
 /// Custom accent colors (Settings → Look), on top of the theme; 0 is the theme's own.
 pub const ACCENTS: [Rgb; 9] = [
     BASE_ACCENT, // (unused: the theme's own)

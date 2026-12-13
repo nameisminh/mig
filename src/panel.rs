@@ -3300,6 +3300,9 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     let cw = 40.0 * chips.len() as f32 + 2.0 * IN;
     chip_row(c, cx, (x + w - cw, ry, cw), &chips, dragging.map(Hit::TabChip), a, hits);
     // (no room left for a "tap to hide, drag to move" line: the label names the hovered tab)
+    ry += 40.0 + GAP;
+    // ---- the island with music: wave, effect, color, background pictures
+    menu = music_look(c, cx, (x, ry, w), a, hits).or(menu);
     menu
 }
 
@@ -3351,10 +3354,95 @@ fn eyes_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     switch(c, cx, right, ry + ROW_H / 2.0, cx.ui.1, Setting::Minimal, a, hits);
     menu
 }
-/// Settings → Music: the wave, an effect and their color, which players count, the background.
-fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+
+/// Look → the island with music: its wave, effect and their color, then the background as a
+/// grid of small pictures (a click puts one on; the last tile is the user's own picture).
+fn music_look(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     let right = x + w - IN;
     let mut menu = None;
+    let m = &cx.music;
+    card(c, x, ry, w, &[ROW_H; 3], a);
+    let waves = [
+        (tr("Off", "Tắt"), Setting::Liquid(0)),
+        (tr("A little", "Ít"), Setting::Liquid(1)),
+        (tr("Normal", "Vừa"), Setting::Liquid(2)),
+        (tr("A lot", "Nhiều"), Setting::Liquid(3)),
+    ];
+    menu = pick_row(c, cx, 14, tr("Music wave", "Sóng nhạc"), (x, ry, w), &waves, Setting::Liquid(cx.liquid), "", a, hits).or(menu);
+    ry += ROW_H;
+    let names = crate::fx::names();
+    let effects: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::MusicFx(i))).collect();
+    menu = pick_row(c, cx, 15, tr("Effect", "Hiệu ứng"), (x, ry, w), &effects, Setting::MusicFx(m.fx), "", a, hits).or(menu);
+    ry += ROW_H;
+    let colors = [(tr("Album art", "Ảnh bìa"), Setting::FxColor(0)), (tr("Theme", "Chủ đề"), Setting::FxColor(1))];
+    menu = pick_row(c, cx, 16, tr("Color", "Màu"), (x, ry, w), &colors, Setting::FxColor(m.color), "", a, hits).or(menu);
+    ry += ROW_H + GAP;
+
+    // the background: every picture side by side, the chosen one ringed in the accent
+    let names = crate::backdrop::names();
+    let n = names.len();
+    let cols = 5usize;
+    let rows = n.div_ceil(cols);
+    let tg = 10.0;
+    let tw = (w - 2.0 * IN + 6.0 - (cols as f32 - 1.0) * tg) / cols as f32;
+    let th = (tw * 0.6).round();
+    let cell = th + 24.0;
+    let gh = 30.0 + rows as f32 * (cell + 4.0) + ROW_H;
+    c.rrect(x, ry, w, gh, 14.0, WHITE, a * 0.06);
+    c.text(tr("Background", "Nền"), x + IN, ry + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let media = cx.info.media.as_ref();
+    let key = media.map(|m| format!("{}|{}", m.title, m.artist)).unwrap_or_default();
+    let cover = media.and_then(|m| m.cover.as_deref().map(|v| v.as_slice()));
+    for (i, name) in names.iter().enumerate() {
+        let (col, row) = (i % cols, i / cols);
+        let (tx, ty) = (x + IN - 3.0 + col as f32 * (tw + tg), ry + 30.0 + row as f32 * (cell + 4.0));
+        let set = Setting::Backdrop(i);
+        let on = m.backdrop == i;
+        let hov = cx.hv(Hit::Set(set));
+        if on {
+            c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 12.0, cx.accent, a);
+        } else if hov > 0.0 {
+            c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 12.0, WHITE, a * 0.25 * hov);
+        }
+        let Some(shape) = draw::rrect_path(tx, ty, tw, th, 9.0) else { continue };
+        c.fill(Some(shape.clone()), BLACK, a);
+        let pm = crate::backdrop::get(i, cover, &key, cx.accent, &m.file);
+        match &pm {
+            Some(pm) => c.fill_pixmap(Some(shape), pm, (tx, ty, tw, th), a),
+            None if i == crate::backdrop::OWN => {
+                // no picture of the user's yet: a plus that opens the picker
+                c.rrect(tx, ty, tw, th, 9.0, WHITE, a * 0.08);
+                ic(c, '\u{E710}', "+", tx + tw / 2.0, ty + th / 2.0, 14.0, WHITE, a * 0.7);
+            }
+            None => {}
+        }
+        // a hint of the island on it: a cover and two lines
+        if pm.is_some() || i == crate::backdrop::NONE {
+            let s = th / 60.0;
+            c.rrect(tx + 8.0 * s, ty + 9.0 * s, 14.0 * s, 14.0 * s, 3.0 * s, cx.accent, a * 0.9);
+            c.rrect(tx + 27.0 * s, ty + 11.0 * s, (tw - 40.0 * s).max(8.0) * 0.8, 3.0 * s, 1.5 * s, WHITE, a * 0.85);
+            c.rrect(tx + 27.0 * s, ty + 18.0 * s, (tw - 40.0 * s).max(8.0) * 0.5, 2.5 * s, 1.2 * s, WHITE, a * 0.5);
+        }
+        let label = c.fit(name, 11.0, tw + 4.0);
+        c.text(&label, tx + tw / 2.0, ty + th + 12.0, 11.0, 0.5, 0.5, WHITE, a * if on { 0.95 } else { 0.6 });
+        hits.add(tx - 3.0, ty - 3.0, tw + 6.0, cell, Hit::Set(set));
+    }
+    // the user's picture: its file, and a button to choose another
+    let fy = ry + 30.0 + rows as f32 * (cell + 4.0);
+    let file = std::path::Path::new(&m.file).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let label = if file.is_empty() { tr("No picture of yours yet", "Chưa chọn ảnh của bạn").to_string() } else { file };
+    let t = tr("Choose…", "Chọn ảnh…");
+    let bw = c.text_width(t, 11.0) + 26.0;
+    let shown = c.fit(&label, 12.0, w - 2.0 * IN - bw - 10.0);
+    c.text(&shown, x + IN, fy + ROW_H / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
+    button_small(c, cx, t, right - bw, fy + ROW_H / 2.0 - 10.0, bw, Hit::Set(Setting::BackdropPick), a, hits);
+    menu
+}
+
+/// Settings → Music: what rides beside the lyric, which players count, Discord, the wide panel.
+fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    let right = x + w - IN;
+    let menu = None;
     let m = &cx.music;
 
     // while a song plays: what rides beside the lyric, and which players count
@@ -3391,40 +3479,7 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::HomeWide));
     row_label(c, tr("Wide panel (Home: tools, pinned apps)", "Bảng rộng (trang Chính có công cụ, app ghim)"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, m.home_wide, Setting::HomeWide, a, hits);
-    ry += ROW_H + GAP;
 
-    // how the island moves with the song
-    card(c, x, ry, w, &[ROW_H; 3], a);
-    let waves = [
-        (tr("Off", "Tắt"), Setting::Liquid(0)),
-        (tr("A little", "Ít"), Setting::Liquid(1)),
-        (tr("Normal", "Vừa"), Setting::Liquid(2)),
-        (tr("A lot", "Nhiều"), Setting::Liquid(3)),
-    ];
-    menu = pick_row(c, cx, 14, tr("Music wave", "Sóng nhạc"), (x, ry, w), &waves, Setting::Liquid(cx.liquid), "", a, hits).or(menu);
-    ry += ROW_H;
-    let names = crate::fx::names();
-    let effects: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::MusicFx(i))).collect();
-    menu = pick_row(c, cx, 15, tr("Effect", "Hiệu ứng"), (x, ry, w), &effects, Setting::MusicFx(m.fx), "", a, hits).or(menu);
-    ry += ROW_H;
-    let colors = [(tr("Album art", "Ảnh bìa"), Setting::FxColor(0)), (tr("Theme", "Chủ đề"), Setting::FxColor(1))];
-    menu = pick_row(c, cx, 16, tr("Color", "Màu"), (x, ry, w), &colors, Setting::FxColor(m.color), "", a, hits).or(menu);
-    ry += ROW_H + GAP;
-
-    // the background, and the user's own picture
-    card(c, x, ry, w, &[ROW_H; 2], a);
-    let names = crate::backdrop::names();
-    let bgs: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::Backdrop(i))).collect();
-    menu = pick_row(c, cx, 17, tr("Background", "Nền"), (x, ry, w), &bgs, Setting::Backdrop(m.backdrop), "", a, hits).or(menu);
-    ry += ROW_H;
-    let file = std::path::Path::new(&m.file).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    let label = if file.is_empty() { tr("No picture yet", "Chưa chọn ảnh").to_string() } else { file };
-    let t = tr("Choose…", "Chọn ảnh…");
-    let bw = c.text_width(t, 11.0) + 26.0;
-    let room = w - 2.0 * IN - bw - 10.0;
-    let shown = c.fit(&label, 12.0, room);
-    c.text(&shown, x + IN, ry + ROW_H / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
-    button_small(c, cx, t, right - bw, ry + ROW_H / 2.0 - 10.0, bw, Hit::Set(Setting::BackdropPick), a, hits);
     menu
 }
 
@@ -4215,9 +4270,9 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Only the eyes when idle", "Chỉ hiện mắt khi nghỉ", 2, "compact minimal gon nghi"),
     ("Beside the lyric", "Hiện cạnh lời hát", 3, "lyrics loi bai hat gio thoi tiet"),
     ("Music apps only", "Chỉ app nghe nhạc", 3, "music browser video nhac"),
-    ("Music wave", "Sóng nhạc", 3, "wave song"),
-    ("Music effect", "Hiệu ứng nhạc", 3, "effect hieu ung aurora eq"),
-    ("Island background", "Nền island", 3, "backdrop nen anh hinh"),
+    ("Music wave", "Sóng nhạc", 1, "wave song"),
+    ("Music effect", "Hiệu ứng nhạc", 1, "effect hieu ung aurora eq"),
+    ("Island background", "Nền island", 1, "backdrop nen anh hinh"),
     ("Hotkeys", "Phím tắt", 4, "hotkey phim tat keyboard"),
     ("Click actions", "Bấm vào island làm gì", 4, "click chuot giua phai gesture"),
     ("Controls buttons", "Nút ở tab Điều khiển", 4, "controls nut"),
