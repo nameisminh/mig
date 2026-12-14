@@ -10,7 +10,25 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.17 · Mới nhất
+## Phiên bản 0.25.18 · Mới nhất
+
+**14 tháng 12, 2026**
+
+- **Mới · Điện thoại qua internet không cần cài gì**
+  Remote điện thoại giờ dùng được cả khi điện thoại ở mạng khác (4G, Wi-Fi khác) ngay khi bật, không phải tự dựng relay Cloudflare hay copy địa chỉ nữa. mig nối sẵn tới một relay chung; mỗi máy có phòng và mã khoá riêng, máy tính vẫn kiểm tra mã như cũ. Dòng "Qua internet" ở tab Điện thoại chỉ còn là công tắc bật/tắt. Vẫn dùng được relay riêng bằng dòng `RelayUrl=` trong settings.ini.
+
+- **Cải thiện · Sóng nhạc, Hiệu ứng, Màu và Nền ở trang Giao diện**
+  Bốn mục này chuyển từ trang Nhạc sang Cài đặt → Giao diện. Nền giờ là lưới ảnh thu nhỏ, bấm thẳng vào ảnh để chọn, ảnh đang dùng có viền màu nhấn; ô cuối là ảnh của bạn.
+
+- **Sửa lỗi · Mất chữ trong Cài đặt ở chủ đề sáng**
+  Ở chủ đề Sáng và Anh đào, khi island đang dùng ảnh nền, chữ trong cửa sổ Cài đặt bị trắng trên nền trắng. Giờ chữ luôn tối và dễ đọc.
+
+- **Sửa lỗi · Hộp chọn file bị cửa sổ Cài đặt che**
+  Chọn ảnh nền, ảnh gương, nhập/xuất cài đặt, ghim app, chọn file cho Kệ, gửi file sang điện thoại hay chuyển đổi file: hộp chọn file giờ luôn hiện trên cửa sổ Cài đặt và island, không còn bị che phía sau.
+
+---
+
+## Phiên bản 0.25.17
 
 **13 tháng 12, 2026**
 

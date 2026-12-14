@@ -36,9 +36,15 @@ static ONLINE: AtomicBool = AtomicBool::new(false);
 /// The stop flag of the running relay thread.
 static RUN: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
-/// The relay's address (https://….workers.dev), when one is set up.
+/// The shared relay every mig uses, so "Over the internet" works with nothing to set up.
+/// Rooms are random and owned by the first computer that opens them, so computers never meet.
+pub const SHARED: &str = "https://mig-relay.mingprofiles.workers.dev";
+
+/// The relay's address: your own (RelayUrl in settings.ini, see relay/ in the repo), else the
+/// shared one.
 pub fn url() -> Option<String> {
-    crate::reg::get_string("RelayUrl").map(|u| u.trim().trim_end_matches('/').to_string()).filter(|u| valid(u))
+    let own = crate::reg::get_string("RelayUrl").map(|u| u.trim().trim_end_matches('/').to_string()).filter(|u| valid(u));
+    Some(own.unwrap_or_else(|| SHARED.to_string()))
 }
 
 /// An address that can be a relay: http(s)://host[:port], nothing after it.
@@ -48,10 +54,6 @@ pub fn valid(u: &str) -> bool {
         let r = r.trim_end_matches('/');
         !r.is_empty() && r.len() < 200 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-.:".contains(c))
     })
-}
-
-pub fn set_url(u: Option<&str>) {
-    crate::reg::set_string("RelayUrl", u.map(|u| u.trim().trim_end_matches('/')).unwrap_or(""));
 }
 
 /// Set up and switched on.
@@ -513,7 +515,7 @@ mod tests {
         let base = std::env::var("RELAY").unwrap_or("http://127.0.0.1:8787".into());
         let ini = std::env::temp_dir().join(format!("mig-relay-{}.ini", crate::remote::token()));
         unsafe { std::env::set_var("ISLAND_SETTINGS", &ini) };
-        set_url(Some(&base));
+        crate::reg::set_string("RelayUrl", &base);
         set_on(true);
         crate::remote::set_ask_first(false);
         assert!(crate::remote::start());

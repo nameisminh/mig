@@ -1919,13 +1919,12 @@ fn phone_on(c: &mut Canvas, cx: &Ctx, info: &remote::Info, (x, y, w, h): (f32, f
 fn phone_prefs(c: &mut Canvas, cx: &Ctx, (x, top, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     let rh = 44.0;
     card_rows(c, x, top, w, &[rh, rh], a);
-    // over the internet (the user's relay): the first switch-on takes its address from the clipboard
-    let (url, on, online) = (crate::relay::url().is_some(), crate::relay::enabled(), crate::relay::online());
-    let (state, scol) = match (url, on, online) {
-        (false, ..) => (tr("copy the relay address, then switch on", "copy địa chỉ relay rồi bật"), None),
-        (true, false, _) => (tr("off · same Wi-Fi only", "tắt · chỉ chung Wi-Fi"), None),
-        (true, true, true) => (tr("on · any network", "đang bật · mọi mạng"), Some(GREEN)),
-        (true, true, false) => (tr("connecting…", "đang nối…"), Some(MIC_ORANGE)),
+    // over the internet, through the shared relay (or your own)
+    let (on, online) = (crate::relay::enabled(), crate::relay::online());
+    let (state, scol) = match (on, online) {
+        (false, _) => (tr("off · same Wi-Fi only", "tắt · chỉ chung Wi-Fi"), None),
+        (true, true) => (tr("on · any network", "đang bật · mọi mạng"), Some(GREEN)),
+        (true, false) => (tr("connecting…", "đang nối…"), Some(MIC_ORANGE)),
     };
     let mid = top + rh / 2.0;
     row_hover(c, x, top, w, rh, cx.hv(Hit::PhoneRelay), a);

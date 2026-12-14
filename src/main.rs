@@ -1817,7 +1817,7 @@ impl App {
                     // the converter: the newest copied picture, else pick a file
                     self.conv = Some((ConvSrc::Clip(img), convert::Opts::load()));
                 } else {
-                    self.conv_rx = Some(pick_file(
+                    self.conv_rx = Some(pick_file(self.cap_hwnd().0 as isize,
                         tr("File to convert", "Chọn tệp để chuyển đổi"),
                         tr("Images, video, music", "Ảnh, video, nhạc"),
                         "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff;*.mp4;*.m4v;*.mov;*.mkv;*.avi;*.wmv;*.3gp;*.webm;*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac",
@@ -1872,7 +1872,7 @@ impl App {
                 }
             }
             Hit::AppPinDel(i) => pins::remove(i),
-            Hit::AppPinAdd => self.pin_rx = Some(pick_file(tr("App to pin", "Chọn app để ghim"), tr("Apps", "Ứng dụng"), "*.exe;*.lnk;*.url;*.bat;*.cmd")),
+            Hit::AppPinAdd => self.pin_rx = Some(pick_file(self.cap_hwnd().0 as isize, tr("App to pin", "Chọn app để ghim"), tr("Apps", "Ứng dụng"), "*.exe;*.lnk;*.url;*.bat;*.cmd")),
             Hit::MusicHide(hide) => {
                 self.music_hidden = hide;
                 reg::set_bool("HideMusic", hide);
@@ -2005,8 +2005,8 @@ impl App {
                     }
                 }
             }
-            Hit::ShelfPick => self.shelf_pick_rx = Some(pick_files(tr("Files to keep on the shelf", "Chọn file đưa vào Kệ file"))),
-            Hit::ShelfToPhone => self.send_rx = Some(pick_files(tr("Files to send to the phone", "Chọn file gửi sang điện thoại"))),
+            Hit::ShelfPick => self.shelf_pick_rx = Some(pick_files(self.cap_hwnd().0 as isize, tr("Files to keep on the shelf", "Chọn file đưa vào Kệ file"))),
+            Hit::ShelfToPhone => self.send_rx = Some(pick_files(self.cap_hwnd().0 as isize, tr("Files to send to the phone", "Chọn file gửi sang điện thoại"))),
             Hit::ShelfConvert(id) => {
                 shelf::mark_used(id);
                 if let Some(it) = shelf::get(id) {
@@ -2103,22 +2103,10 @@ impl App {
         self.dirty = true;
     }
 
-    /// The phone remote over the internet: the first press takes the relay's address from the
-    /// clipboard (copied after deploying relay/), later presses switch it off and on.
+    /// The phone remote over the internet (the shared relay, or your own): switch it off and on.
     fn toggle_relay(&mut self) {
         let info = |s: &str, on: bool| Act::Info { icon: '\u{E774}', label: tr("Over the internet", "Qua internet").into(), state: s.into(), on };
-        if relay::url().is_none() {
-            let copied = clip::read_text(self.hwnd).unwrap_or_default();
-            let copied = copied.trim();
-            if relay::valid(copied) {
-                relay::set_url(Some(copied));
-                relay::set_on(true);
-                remote::refresh();
-                self.show(info(tr("Connecting to the relay…", "Đang nối relay…"), true));
-            } else {
-                self.show(info(tr("Copy the Worker address first (https://….workers.dev)", "Copy địa chỉ Worker trước (https://….workers.dev)"), false));
-            }
-        } else if relay::enabled() {
+        if relay::enabled() {
             relay::set_on(false);
             relay::stop();
             remote::refresh();
@@ -5016,14 +5004,14 @@ impl App {
                 self.notif_private = i == 1;
                 reg::set_bool("NotifPrivate", i == 1);
             }
-            Setting::SettingsExport => settings_file(true),
+            Setting::SettingsExport => settings_file(self.cap_hwnd().0 as isize, true),
             Setting::SettingsBack => {
                 if self.sw_back.is_none() {
                     self.sw_back = Some(if self.tab == panel::T_SETTINGS { panel::T_HOME } else { self.tab });
                 }
                 self.close_settings();
             }
-            Setting::SettingsImport => settings_file(false),
+            Setting::SettingsImport => settings_file(self.cap_hwnd().0 as isize, false),
             Setting::NotifUnmute => {
                 self.notif_muted.clear();
                 reg::set_string("NotifMuted", "");
@@ -5087,22 +5075,22 @@ impl App {
                 let i = i.min(backdrop::COUNT - 1);
                 if i == backdrop::OWN && self.music.file.is_empty() {
                     // no picture yet: pick one first (it is chosen once a file comes back)
-                    self.pick_rx = Some(pick_picture(tr("Background picture", "Ảnh nền cho island")));
+                    self.pick_rx = Some(pick_picture(self.cap_hwnd().0 as isize, tr("Background picture", "Ảnh nền cho island")));
                 } else {
                     self.music.backdrop = i;
                     reg::set_dword(reg::SETTINGS, "Backdrop", i as u32);
                 }
             }
-            Setting::BackdropPick => self.pick_rx = Some(pick_picture(tr("Background picture", "Ảnh nền cho island"))),
+            Setting::BackdropPick => self.pick_rx = Some(pick_picture(self.cap_hwnd().0 as isize, tr("Background picture", "Ảnh nền cho island"))),
             Setting::MirrorBg(i) => {
                 if i == camera_bg::PICTURE && camera_bg::file().is_empty() {
                     // no picture yet: pick one first (the mode is set once a file comes back)
-                    self.mirror_pick_rx = Some(pick_picture(tr("Mirror background", "Ảnh nền cho gương")));
+                    self.mirror_pick_rx = Some(pick_picture(self.cap_hwnd().0 as isize, tr("Mirror background", "Ảnh nền cho gương")));
                 } else {
                     camera_bg::set_mode(i);
                 }
             }
-            Setting::MirrorPick => self.mirror_pick_rx = Some(pick_picture(tr("Mirror background", "Ảnh nền cho gương"))),
+            Setting::MirrorPick => self.mirror_pick_rx = Some(pick_picture(self.cap_hwnd().0 as isize, tr("Mirror background", "Ảnh nền cho gương"))),
             Setting::DragLock => {
                 self.drag_lock = !self.drag_lock;
                 reg::set_bool("DragLock", self.drag_lock);
@@ -5293,7 +5281,7 @@ impl App {
             tray::CMD_SETTINGS => {
                 self.open_settings(None);
             }
-            tray::CMD_SEND => self.send_rx = Some(pick_files(tr("Files to send to the phone", "Chọn file gửi sang điện thoại"))),
+            tray::CMD_SEND => self.send_rx = Some(pick_files(self.cap_hwnd().0 as isize, tr("Files to send to the phone", "Chọn file gửi sang điện thoại"))),
             tray::CMD_NOTIF => self.apply_setting(Setting::Notif),
             tray::CMD_LANG_EN => self.apply_setting(Setting::Lang(false)),
             tray::CMD_LANG_VI => self.apply_setting(Setting::Lang(true)),
@@ -7438,12 +7426,12 @@ enum PeekSrc {
 
 /// Ask for a picture (Settings → Music → background). The dialog runs on its own thread so
 /// the island keeps drawing; the path comes back on the channel (nothing if cancelled).
-fn pick_picture(title: &'static str) -> Receiver<String> {
-    pick_file(title, tr("Pictures", "Ảnh"), "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff")
+fn pick_picture(owner: isize, title: &'static str) -> Receiver<String> {
+    pick_file(owner, title, tr("Pictures", "Ảnh"), "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff")
 }
 
 /// Ask for any files, several at once (the dialog on its own thread, like pick_picture).
-fn pick_files(title: &'static str) -> Receiver<Vec<String>> {
+fn pick_files(owner: isize, title: &'static str) -> Receiver<Vec<String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
@@ -7453,7 +7441,7 @@ fn pick_files(title: &'static str) -> Receiver<Vec<String>> {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             d.SetOptions(d.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST)?;
             d.SetTitle(&HSTRING::from(title))?;
-            d.Show(None)?;
+            d.Show(Some(HWND(owner as _)))?;
             let items = d.GetResults()?;
             let mut out = Vec::new();
             for i in 0..items.GetCount()? {
@@ -7475,7 +7463,7 @@ fn pick_files(title: &'static str) -> Receiver<Vec<String>> {
 }
 
 /// Ask for a file of the kinds in `spec` ("*.exe;*.lnk"); same as pick_picture otherwise.
-fn pick_file(title: &'static str, kind: &'static str, spec: &'static str) -> Receiver<String> {
+fn pick_file(owner: isize, title: &'static str, kind: &'static str, spec: &'static str) -> Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
@@ -7488,7 +7476,7 @@ fn pick_file(title: &'static str, kind: &'static str, spec: &'static str) -> Rec
             let spec = [COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(kind.as_ptr()), pszSpec: windows::core::PCWSTR(spec.as_ptr()) }];
             d.SetFileTypes(&spec)?;
             d.SetTitle(&HSTRING::from(title))?;
-            d.Show(None)?;
+            d.Show(Some(HWND(owner as _)))?;
             let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let s = p.to_string().unwrap_or_default();
             CoTaskMemFree(Some(p.0 as _));
@@ -7563,7 +7551,7 @@ fn load_shifts() -> std::collections::HashMap<String, f64> {
 
 /// Settings → General → Export / Import: a save or open dialog, then the file is written or read
 /// on that thread; the result comes back as Event::SettingsFile.
-fn settings_file(save: bool) {
+fn settings_file(owner: isize, save: bool) {
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
         use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -7582,7 +7570,7 @@ fn settings_file(save: bool) {
             let spec = [COMDLG_FILTERSPEC { pszName: w!("mig settings"), pszSpec: w!("*.ini") }];
             d.SetFileTypes(&spec)?;
             d.SetTitle(&HSTRING::from(if save { tr("Export settings", "Xuất cài đặt") } else { tr("Import settings", "Nhập cài đặt") }))?;
-            d.Show(None)?;
+            d.Show(Some(HWND(owner as _)))?;
             let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let s = p.to_string().unwrap_or_default();
             CoTaskMemFree(Some(p.0 as _));
