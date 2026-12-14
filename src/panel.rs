@@ -3172,7 +3172,7 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
         let t = match crate::ocr::getting() {
             Some(p) => format!("{} {p}%", tr("Downloading", "Đang tải")),
             None if crate::ocr::get_failed() => tr("Retry download", "Tải lại").to_string(),
-            None => tr("Get Vietnamese (15 MB)", "Tải tiếng Việt (15 MB)").to_string(),
+            None => tr("Get Vietnamese (21 MB)", "Tải tiếng Việt (21 MB)").to_string(),
         };
         let bw = c.text_width(&t, 11.0) + 22.0;
         button_small(c, cx, &t, right - kw - bw, mid - 10.0, bw, Hit::Set(Setting::OcrGet), a, hits);
