@@ -10,7 +10,9 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Chưa phát hành
+## Phiên bản 0.27.2 · Mới nhất
+
+**14 tháng 12, 2026**
 
 - **Mới · Vạch nhỏ cả khi chơi game**
   Game toàn màn hình cũng thu island thành vạch nhỏ thay vì ẩn hẳn. Tắt ở Cài đặt → Chung → "Vạch nhỏ cả khi chơi game".
@@ -27,7 +29,7 @@ Mỗi thay đổi có một nhãn:
 - **Cải thiện · Tự cập nhật chắc hơn**
   Vẫn kiểm tra mỗi 6 giờ, nay tính theo đồng hồ thật (cả lúc máy ngủ); lỗi mạng thì 30 phút sau thử lại. Không tự cập nhật khi đang xem video hay chơi game toàn màn hình.
 
-## Phiên bản 0.27.1 · Mới nhất
+## Phiên bản 0.27.1
 
 **14 tháng 12, 2026**
 
