@@ -109,7 +109,7 @@ fn load_icons() {
 }
 
 /// The shell's icon for a file (an app, a shortcut, a folder…) as premultiplied RGBA.
-fn read_icon(path: &str) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn read_icon(path: &str) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC,

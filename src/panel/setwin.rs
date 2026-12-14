@@ -6,12 +6,38 @@ use super::widget::{card_preview, edit_text};
 use super::*;
 
 /// The window's size (logical px).
-pub const WIN_W: f32 = 720.0;
-pub const WIN_H: f32 = 520.0;
-const SIDEBAR: f32 = 184.0;
-/// where a page's rows start (its title above)
-pub const TOP: f32 = 76.0;
-const CONTENT_W: f32 = 500.0;
+pub const WIN_W: f32 = 880.0;
+pub const WIN_H: f32 = 600.0;
+const SIDEBAR: f32 = 220.0;
+/// where a page's rows start (its title and the line under it above)
+pub const TOP: f32 = 104.0;
+/// the page's left edge and width
+const CONTENT_X: f32 = SIDEBAR + 36.0;
+const CONTENT_W: f32 = WIN_W - CONTENT_X - 36.0;
+/// the sidebar's page rows: where the first one starts, how tall each is
+const NAV_Y: f32 = 88.0;
+const NAV_H: f32 = 38.0;
+
+/// A point of the window (logical px) that drags it: the title strip and the top of the
+/// sidebar (where nothing else is clicked).
+pub fn drag_zone(x: f32, y: f32) -> bool {
+    y >= 0.0 && ((y < TOP - 18.0) || (x < SIDEBAR && y < NAV_Y - 4.0))
+}
+
+/// What each page holds, in a line under its title.
+fn page_about(page: u8) -> &'static str {
+    match page {
+        1 => tr("Themes, colors, size and the background picture", "Chủ đề, màu sắc, kích thước và ảnh nền"),
+        2 => tr("The eyes on the island and how they look", "Đôi mắt trên island và kiểu dáng của chúng"),
+        3 => tr("The player, lyrics and how music looks", "Trình phát, lời bài hát và giao diện nhạc"),
+        4 => tr("Buttons on the island and keyboard shortcuts", "Nút trên island và phím tắt"),
+        5 => tr("Area, frame rate, sound and where videos go", "Vùng quay, khung hình, âm thanh và nơi lưu video"),
+        SP_WIDGETS => tr("The Widget tab, pinned widgets and their options", "Tab Widget, widget ghim và tuỳ chọn"),
+        SP_PHONE => tr("Music, volume and files from your phone", "Nhạc, âm lượng và file từ điện thoại"),
+        SP_ALARM => tr("A daily alarm and reminders to rest your eyes", "Báo thức hằng ngày và nhắc nghỉ mắt"),
+        _ => tr("Language, startup, updates and where the island shows", "Ngôn ngữ, khởi động, cập nhật và vị trí island"),
+    }
+}
 
 /// The pages: name, icon, its square's color.
 fn page_list() -> [(&'static str, char, Rgb); SETTINGS_PAGES as usize] {
@@ -45,7 +71,7 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
     let keep = (!solid).then(|| c.save_outside((SIDEBAR, TOP - 18.0, ww, wh), (0.0, 0.0, ww, wh)));
     let page = cx.settings_page.min(SETTINGS_PAGES - 1);
     let pages = page_list();
-    let (x, w) = (SIDEBAR + 18.0, CONTENT_W);
+    let (x, w) = (CONTENT_X, CONTENT_W);
     let (query, typing) = cx.set_find;
     let searching = !query.trim().is_empty();
     // a new page (or the search results) slides in from the side of the sidebar it is on
@@ -74,11 +100,14 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
         None => backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a),
     }
     let title = if searching { tr("Search", "Tìm kiếm") } else { pages[page as usize].0 };
-    home::bold(c, title, x + 2.0, 36.0, 22.0, 0.0, 0.5, WHITE, a);
+    home::bold(c, title, x, 44.0, 28.0, 0.0, 0.5, WHITE, a);
+    let about = if searching { tr("Every page's settings", "Cài đặt của mọi trang") } else { page_about(page) };
+    let about = c.fit(about, 13.0, w - 240.0);
+    c.text(&about, x + 1.0, 75.0, 13.0, 0.0, 0.5, WHITE, a * 0.55);
     if scroll > 1.0 {
         c.rect(SIDEBAR, TOP - 18.0, ww - SIDEBAR, 1.0, WHITE, a * 0.08);
     }
-    search_box(c, cx, query, typing, (x + w - 230.0, 22.0, 230.0, 28.0), a, hits);
+    search_box(c, cx, query, typing, (x + w - 220.0, 48.0, 220.0, 30.0), a, hits);
     settings_rest(c, cx, page, searching, (ww, wh), menu, a, hits);
     height
 }
@@ -145,7 +174,7 @@ fn index(cx: &Ctx) -> std::rc::Rc<Vec<(u8, String, f32)>> {
     for &p in &ORDER {
         rc.record = Some(Vec::new());
         let mut hits = Hits(Vec::new());
-        let _ = draw_page(&mut rc, cx, p, (SIDEBAR + 18.0, TOP, CONTENT_W), 1.0, &mut hits);
+        let _ = draw_page(&mut rc, cx, p, (CONTENT_X, TOP, CONTENT_W), 1.0, &mut hits);
         // the page itself, then each thing it says once (a few letters at least: no bare values)
         out.push((p, pages[p as usize].0.to_string(), TOP));
         let mut seen = std::collections::HashSet::new();
@@ -252,48 +281,61 @@ fn search_box(c: &mut Canvas, cx: &Ctx, query: &str, typing: bool, (bx, by, bw, 
 /// The sidebar, an open drop-down list and the preview card.
 fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): (f32, f32), menu: Option<Menu>, a: f32, hits: &mut Hits) {
     let pages = page_list();
-    // the sidebar
-    // the sidebar: a pane of frosted glass over the same light
+    // the sidebar: the same backdrop, a shade darker, no line between
     if crate::setwin::bg_alpha() >= 1.0 {
         backdrop(c, (0.0, 0.0, SIDEBAR, wh), (ww, wh), a);
     }
-    c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.35 * crate::setwin::dim_k());
-    c.rect(0.0, 0.0, SIDEBAR, wh, WHITE, a * 0.04);
-    c.rect(SIDEBAR - 1.0, 0.0, 1.0, wh, WHITE, a * 0.07);
-    // back to the island's menu (the settings fold into it)
-    let back = Hit::Set(Setting::SettingsBack);
-    let hv = cx.hv(back);
-    c.circle(32.0, 36.0, 14.0, WHITE, a * mix(0.08, 0.18, hv));
-    ic(c, IC_BACK, "<", 32.0, 36.0, 11.0, WHITE, a * mix(0.75, 1.0, hv));
-    hits.add(16.0, 20.0, 32.0, 32.0, back);
-    let lx = 56.0;
-    home::bold(c, "mig", lx, 36.0, 17.0, 0.0, 0.5, WHITE, a);
-    c.text(tr("Settings", "Cài đặt"), lx + c.text_width("mig", 17.0) + 10.0, 37.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+    c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.18 * crate::setwin::dim_k());
+    // the app: a tiny island, its name and "Settings" under it
+    let accent = crate::theme::BASE_ACCENT;
+    c.rrect(22.0, 35.0, 26.0, 12.0, 6.0, BLACK, a);
+    c.rrect(22.0, 35.0, 26.0, 12.0, 6.0, WHITE, a * 0.12);
+    c.circle(41.0, 41.0, 2.6, accent, a);
+    home::bold(c, "mig", 60.0, 33.0, 16.0, 0.0, 0.5, WHITE, a);
+    c.text(tr("Settings", "Cài đặt"), 60.0, 51.0, 12.0, 0.0, 0.5, WHITE, a * 0.5);
+    // minimize and close, in the window's top right corner like a title bar's (close folds the
+    // window back into the island)
+    for (i, (set, icon, fb, red)) in [(Setting::SettingsMin, '\u{E921}', "-", false), (Setting::SettingsBack, '\u{E8BB}', "x", true)].into_iter().enumerate() {
+        let hit = Hit::Set(set);
+        let hv = cx.hv(hit);
+        let (bw, bh) = (46.0, 32.0);
+        let bx = ww - bw * (2 - i) as f32 - if red { 8.0 } else { 8.0 };
+        let by = 8.0;
+        if hv > 0.0 {
+            let col = if red { [232, 17, 35] } else { WHITE };
+            c.rrect(bx, by, bw, bh, 6.0, col, a * hv * if red { 0.9 } else { 0.08 });
+        }
+        ic(c, icon, fb, bx + bw / 2.0, by + bh / 2.0, 10.0, WHITE, a * mix(0.7, 1.0, hv));
+        hits.add(bx, by, bw, bh, hit);
+    }
     // under the cursor, then the light of the page shown sliding to it
-    let row_y = |row: f32| 60.0 + row * 34.0;
+    let row_y = |row: f32| NAV_Y + row * NAV_H;
+    let (ix, iw, ih) = (8.0, SIDEBAR - 16.0, NAV_H - 4.0);
     for (row, &i) in ORDER.iter().enumerate() {
         let hv = cx.hv(Hit::Set(Setting::Page(i)));
         if (i != page || searching) && hv > 0.0 {
-            c.rrect(8.0, row_y(row as f32), SIDEBAR - 16.0, 31.0, 9.0, WHITE, a * 0.05 * hv);
+            c.rrect(ix, row_y(row as f32), iw, ih, 6.0, WHITE, a * 0.05 * hv);
         }
     }
     let at = ORDER.iter().position(|&o| o == page).filter(|_| !searching);
     let (pos, shown) = pill(mkey("sidebar", 0), at);
     if shown > 0.0 {
-        c.rrect(8.0, row_y(pos), SIDEBAR - 16.0, 31.0, 9.0, WHITE, a * 0.10 * shown);
+        let py = row_y(pos);
+        c.rrect(ix, py, iw, ih, 6.0, WHITE, a * 0.09 * shown);
+        // the accent mark on its left edge
+        c.rrect(ix + 1.0, py + ih / 2.0 - 8.0, 3.0, 16.0, 1.5, accent, a * shown);
     }
     for (row, &i) in ORDER.iter().enumerate() {
         let (name, icon, col) = &pages[i as usize];
-        let (ix, iy, iw, ih) = (8.0, row_y(row as f32), SIDEBAR - 16.0, 31.0);
+        let iy = row_y(row as f32);
         let hit = Hit::Set(Setting::Page(i));
         let k = chosen_k(pos, row, shown);
         let mid = iy + ih / 2.0;
-        // a colored square with the icon, like a phone's settings
-        c.rrect(ix + 9.0, mid - 11.0, 22.0, 22.0, 6.0, *col, a);
-        if !c.icon(*icon, ix + 20.0, mid, 12.0, [255, 255, 254], a) {
-            c.circle(ix + 20.0, mid, 3.0, [255, 255, 254], a);
+        // the page's icon in its own color, then its name
+        if !c.icon(*icon, ix + 22.0, mid, 15.0, *col, a) {
+            c.circle(ix + 22.0, mid, 4.0, *col, a);
         }
-        c.text(name, ix + 42.0, mid, 13.0, 0.0, 0.5, WHITE, a * mix(0.8, 1.0, k));
+        c.text(name, ix + 44.0, mid, 13.5, 0.0, 0.5, WHITE, a * mix(0.82, 1.0, k));
         hits.add(ix, iy, iw, ih, hit);
     }
 
@@ -302,7 +344,7 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
     if let Some(m) = menu {
         draw_menu(c, cx, &m, (TOP - 10.0, wh - 10.0), a, hits);
     }
-    let low = 60.0 + pages.len() as f32 * 34.0 + 12.0;
+    let low = NAV_Y + pages.len() as f32 * NAV_H + 8.0;
     preview_card(c, cx, (SIDEBAR - 120.0) / 2.0, (low + 40.0, wh - 52.0 - low), a, hits);
 }
 
@@ -583,9 +625,9 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let mid = ry + rh / 2.0;
     let shown = cx.tabs.1 & (1 << group_of(T_WIDGET)) == 0;
     row_hover(c, x, ry, w, rh, cx.hv(Hit::Set(Setting::WTab)), a);
-    c.text(tr("Show the Widget tab", "Hiện tab Widget"), x + IN, mid - 8.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    c.text(tr("Show the Widget tab", "Hiện tab Widget"), x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let sub = c.fit(tr("The widgets you pick, a page each, when the island opens", "Các widget bạn chọn, mở island là thấy"), 11.0, w - 90.0);
-    c.text(&sub, x + IN, mid + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    c.text(&sub, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
     switch(c, cx, x + w - IN, mid, shown, Setting::WTab, a, hits);
     hits.add(x, ry, w - 60.0, rh, Hit::Set(Setting::WTab));
     ry += rh + 22.0;
@@ -760,14 +802,14 @@ fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let mid = ry + rh / 2.0;
     let on = cx.phone.is_some();
     row_hover(c, x, ry, w, rh, cx.hv(Hit::Phone), a);
-    c.text(tr("Phone remote", "Điều khiển bằng điện thoại"), x + IN, mid - 8.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    c.text(tr("Phone remote", "Điều khiển bằng điện thoại"), x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let sub = match &cx.phone {
         Some(info) if info.lan.starts_with("127.") => tr("On · no Wi-Fi address, use Over the internet", "Đang bật · không thấy Wi-Fi, dùng Qua internet").to_string(),
         Some(info) => format!("{} · {}", tr("On", "Đang bật"), info.lan),
         None => tr("Music, volume, files and the clipboard from your phone", "Nhạc, âm lượng, file và clipboard từ điện thoại").to_string(),
     };
     let sub = c.fit(&sub, 11.0, w - 90.0);
-    c.text(&sub, x + IN, mid + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    c.text(&sub, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
     toggle(c, cx, x + w - IN, mid, on, Hit::Phone, a, hits);
     hits.add(x, ry, w - 60.0, rh, Hit::Phone);
     ry += rh + 22.0;

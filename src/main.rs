@@ -130,6 +130,11 @@ const SET_FLASH: f32 = 1.4;
 /// "Update automatically" waits for the user to be away this long (s).
 const AUTO_UPDATE_IDLE: u32 = 180;
 const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
+/// "Thin line" over a full-screen video or a browser: its size, and how long it stays up after
+/// the cursor leaves it.
+const LINE_W: f32 = 64.0;
+const LINE_H: f32 = 6.0;
+const LINE_STAY_MS: u64 = 700;
 // a lyric line in the pill: as wide as the line, within these
 /// The liquid edge's glow when the album art has no color to give.
 const ACCENT: Rgb = [150, 120, 255];
@@ -423,6 +428,9 @@ struct App {
     press_from: Option<((i32, i32), bool)>, // where the held mouse button went down (screen px), and whether the drop catch zone is up for it
     fs_cover: bool, // a full-screen app (or a game) would hide the island now
     fs_popup: bool, // ... but it is up for a moment, to show an activity ("Dynamic over full screen")
+    fs_line: bool,  // a full-screen video or a maximised browser: the island is a thin line ("Thin line")
+    line_seen: Option<Instant>, // ... the cursor was on it last then (it stays up a moment after)
+    line_thin: bool, // ... and it is a line now (not up for the cursor, an activity or the panel)
     fs_show: Vec<String>, // full-screen apps (lowercased exe paths) the island stays up over
     fs_seen: Vec<String>, // full-screen apps the island hid for lately, newest first (for the tray)
     games: Vec<String>, // exe paths Windows lists as games, refreshed every minute
@@ -550,7 +558,6 @@ struct App {
     ctrl_on: bool, // media buttons on the closed island: off (hovering shows nothing, clicking opens)
     rec_prefs: record::Prefs, // screen recording settings
     pick_mon: RECT,           // the monitor a region is being picked on
-    ocr_vi: bool,             // copy text: Windows reads Vietnamese (no OCR pack for it today)
     rec_at: Option<(Instant, Option<(i32, i32, i32, i32)>)>, // a recording about to start, and its area
     hover_mode: bool, // settings: open the island and switch tabs by hovering (off: by clicking)
     hover_since: Option<Instant>, // hover mode: cursor resting on the closed island since
@@ -734,7 +741,6 @@ macro_rules! panel_ctx {
                 hover_mode: $s.hover_mode,
                 rec: (record::since().map(|t| t.elapsed().as_secs()), $s.rec_prefs),
                 voice: voice::since().map(|t| t.elapsed().as_secs()),
-                ocr_vi: $s.ocr_vi,
                 tabs: ($s.tab_order, $s.tab_hidden, $s.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
                     Hit::TabChip(g) => Some(g),
                     _ => None,
@@ -783,7 +789,8 @@ impl App {
 
     /// Current island rect (logical): x, y, w, h.
     fn shape(&self) -> (f32, f32, f32, f32) {
-        let (w, h) = (self.w.pos.max(20.0), self.h.pos.max(20.0));
+        // (the thin line is lower than any pill)
+        let (w, h) = (self.w.pos.max(20.0), self.h.pos.max(if self.line_thin || self.h.pos < 19.0 { LINE_H - 1.0 } else { 20.0 }));
         if self.taskbar {
             // the pill sits centered in the taskbar; activities and the panel lift off it
             // and float above the taskbar
@@ -1708,6 +1715,15 @@ impl App {
                         let name = app.exe.trim_end_matches(".exe").to_string();
                         self.show(Act::Info { icon: '\u{E711}', label: name, state: tr("Closing…", "Đang tắt…").into(), on: false });
                     }
+                }
+            }
+            Hit::StatsDays(d) => panel::set_stats_days(d as u32),
+            Hit::StatsClear => panel::stats_clear_click(),
+            Hit::Ai(i) => {
+                if let Some(site) = panel::AI_SITES.get(i as usize) {
+                    controls::open_url(site.1);
+                    // the page opens in the browser: the panel folds out of its way
+                    self.open = false;
                 }
             }
             Hit::WPage(next) => {
@@ -3439,9 +3455,35 @@ impl App {
                 (self.fs_hidden, self.fs_game) = (false, false);
             }
         }
+        // "Thin line": a full-screen video (not a game) or a browser filling the screen (with the
+        // island at the top, where it would sit over the tabs) shrinks it to a line instead
+        let browsing = !self.taskbar && is_browser(&exe) && unsafe { foreground_maximized(self.hwnd) && foreground_on_screen() };
+        let line = fs_line_on()
+            && !exe.is_empty()
+            && ((self.fs_hidden && !self.fs_game) || browsing)
+            && !fs_line_off().contains(&exe)
+            && std::env::var_os("ISLAND_NO_FS").is_none();
+        if line {
+            self.fs_hidden = false;
+            // a browser is listed in Settings to turn the line off for, like a full-screen app
+            if self.fs_seen.first() != Some(&exe) {
+                self.fs_seen.retain(|e| *e != exe);
+                self.fs_seen.insert(0, exe.clone());
+                self.fs_seen.truncate(FS_SEEN_MAX);
+                reg::set_string("FsSeenApps", &self.fs_seen.join("\n"));
+            }
+        }
+        if line != self.fs_line {
+            self.fs_line = line;
+            self.dirty = true;
+        }
         // debug: ISLAND_NO_FS=1 stays up over full-screen apps (for screenshots)
         if std::env::var_os("ISLAND_NO_FS").is_some() {
             (self.fs_hidden, self.fs_game) = (false, false);
+        }
+        // debug: ISLAND_LINE=1 acts as if a browser filled the screen
+        if std::env::var_os("ISLAND_LINE").is_some() {
+            self.fs_line = true;
         }
         self.fs_cover = self.fs_hidden;
         // while the island shows in captures the open panel would read itself: wait until it closes
@@ -4202,6 +4244,8 @@ impl App {
         self.step_shutdown();
         self.step_reminders(&info);
         self.step_widgets(&info);
+        // screen time: what plays behind counts as that app's time in the background
+        usage::set_playing(info.media.as_ref().filter(|m| m.playing).map(|m| m.source.as_str()));
         // Discord: the song playing (not paused, not hidden by the user) on your profile
         discord::show(info.media.as_ref().filter(|m| m.playing && !m.title.is_empty()).map(|m| discord::Song {
             title: m.title.clone(),
@@ -4217,7 +4261,24 @@ impl App {
         };
         banner::sync(ring.as_ref().map(|(t, l)| (t.as_str(), l.as_str())));
         let dots = info.mic as u8 + info.cam as u8;
-        let (target_view, target) = if self.switch.is_some() {
+        // the thin line: up while the cursor is on it (and a moment after), an activity shows or
+        // the panel is open; else a line at the edge
+        if self.fs_line {
+            if self.mouse.is_some_and(|m| self.contains(m, 6.0)) {
+                self.line_seen = Some(Instant::now());
+            }
+            let awake = self.line_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(LINE_STAY_MS));
+            if awake {
+                // keep the frames coming, to fold back once it is left
+                self.dirty = true;
+            }
+            self.line_thin = !awake && !self.open && self.act.is_none() && self.switch.is_none() && self.sw.is_none();
+        } else {
+            self.line_thin = false;
+        }
+        let (target_view, target) = if self.line_thin {
+            (View::Pill, (LINE_W, LINE_H))
+        } else if self.switch.is_some() {
             // switching edges: shrink to a dot on the way out
             (View::Pill, (PILL_H, PILL_H))
         } else if self.open {
@@ -4421,7 +4482,7 @@ impl App {
         // only while they show: beside a lyric (unless Settings → Music asks for them) or under the
         // media buttons they are not drawn, so they need no frames
         let lyric_calm = self.tb_line.is_some() && self.music.extras & 4 == 0;
-        let hidden = self.view == View::Pill && (lyric_calm || self.ctrl_on);
+        let hidden = self.view == View::Pill && (lyric_calm || self.ctrl_on || self.line_thin);
         let eyes_on = matches!(self.view, View::Pill | View::Call) && !eyes::off() && !hidden;
         let eyes_moving = eyes_on && self.step_eyes(dt, &info);
         let liquid = self.step_liquid(dt, &info);
@@ -4816,7 +4877,13 @@ impl App {
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
                     let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
                     let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, shutdown: self.shutdown_left(), minimal: self.minimal, pins: &self.w_pinned, pins_left: self.w_left };
-                    if self.pull > 16.0 {
+                    if h < 16.0 {
+                        // the thin line: a bright bar in it, so it shows over a dark page too
+                        let k = ((16.0 - h) / 8.0).clamp(0.0, 1.0);
+                        let bw = (w - 10.0).max(10.0);
+                        let by = if self.taskbar { y + 1.5 } else { y + h - 4.0 };
+                        self.canvas.rrect(x + (w - bw) / 2.0, by, bw, 2.5, 1.25, WHITE, a * 0.85 * k);
+                    } else if self.pull > 16.0 {
                         draw_pull_hint(&mut self.canvas, (x, y, w, h), a, self.pull, self.taskbar);
                     } else {
                         draw_pill(&mut self.canvas, info, (x, y, w, h), a, t, &opts, &mut hits)
@@ -5027,6 +5094,14 @@ impl App {
                 self.close_settings();
             }
             Setting::SettingsImport => settings_file(self.cap_hwnd().0 as isize, false),
+            Setting::SettingsMin => {
+                if let Some(h) = self.sw_hwnd {
+                    // after this click is done with (the button is let go of first)
+                    unsafe {
+                        let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+                    }
+                }
+            }
             Setting::NotifUnmute => {
                 self.notif_muted.clear();
                 reg::set_string("NotifMuted", "");
@@ -5257,6 +5332,17 @@ impl App {
                 let on = if windowed { !fs_windowed() } else { !fs_dynamic() };
                 if windowed { set_fs_windowed(on) } else { set_fs_dynamic(on) }
                 // checked again at once: shown or hidden the new way
+                self.fs_checked = Instant::now() - Duration::from_secs(1);
+            }
+            Setting::OcrGet => ocr::get_vietnamese(),
+            Setting::FsLine => {
+                reg::set_bool("FsLine", !fs_line_on());
+                self.fs_checked = Instant::now() - Duration::from_secs(1);
+            }
+            Setting::FsLineApp(i) => {
+                if let Some((_, exe, _)) = fs_line_apps().get(i) {
+                    fs_line_toggle(exe);
+                }
                 self.fs_checked = Instant::now() - Duration::from_secs(1);
             }
             Setting::VCam => vcam::toggle(),
@@ -6064,6 +6150,72 @@ fn fs_menu_apps(show: &[String], seen: &[String]) -> Vec<String> {
     all
 }
 
+/// "Thin line" (on by default): over a full-screen video or a browser filling the screen, the
+/// island shrinks to a thin line at its edge, and comes back while the cursor is on it. Off, a
+/// full-screen app hides it as before (a maximised browser leaves it as it is).
+pub(crate) fn fs_line_on() -> bool {
+    reg::get_bool("FsLine", true)
+}
+
+/// Apps the thin line is turned off for (the island acts as without it there).
+fn fs_line_off() -> Vec<String> {
+    reg_lines("FsLineOff")
+}
+
+/// The apps the thin line can be turned off for, as Settings lists them: (name, exe, line on),
+/// the browsers and players seen lately.
+pub(crate) fn fs_line_apps() -> Vec<(String, String, bool)> {
+    let off = fs_line_off();
+    let mut all: Vec<String> = reg_lines("FsSeenApps").into_iter().filter(|e| is_video_app(e)).collect();
+    // ones turned off stay listed (to turn them on again) even once out of the recent list
+    all.extend(off.iter().filter(|e| !all.contains(e)).cloned().collect::<Vec<_>>());
+    all.truncate(8);
+    all.into_iter().map(|e| (exe_label(&e), e.clone(), !off.contains(&e))).collect()
+}
+
+/// Turn the thin line off (or back on) for `exe`.
+pub(crate) fn fs_line_toggle(exe: &str) {
+    let mut off = fs_line_off();
+    if off.iter().any(|e| e == exe) {
+        off.retain(|e| e != exe);
+    } else {
+        off.push(exe.to_string());
+    }
+    reg::set_string("FsLineOff", &off.join("\n"));
+}
+
+/// A web browser (where "browsing" means the thin line over a maximised window).
+fn is_browser(path: &str) -> bool {
+    let exe = path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    matches!(exe.as_str(), "msedge.exe" | "chrome.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe" | "zen.exe" | "coccoc.exe" | "browser.exe")
+}
+
+/// Is the foreground window maximised (or filling the work area) on the island's monitor?
+unsafe fn foreground_maximized(own: HWND) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg == own || IsIconic(fg).as_bool() {
+            return false;
+        }
+        let mon = monitors::current();
+        if MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != mon {
+            return false;
+        }
+        if IsZoomed(fg).as_bool() {
+            return true;
+        }
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut mi);
+        let mut r = RECT::default();
+        if GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let wa = mi.rcWork;
+        // (a snapped-to-top, edge-to-edge window counts too; its frame may reach a few px past)
+        r.left <= wa.left + 8 && r.top <= wa.top + 8 && r.right >= wa.right - 8
+    }
+}
+
 /// "C:\games\foo\Foo.exe" → "foo": how an app is named in the tray.
 fn exe_label(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
@@ -6628,6 +6780,9 @@ fn main() -> windows::core::Result<()> {
             press_from: None,
             fs_cover: false,
             fs_popup: false,
+            fs_line: false,
+            line_seen: None,
+            line_thin: false,
             fs_show: reg_lines("FsShowApps"),
             fs_seen: reg_lines("FsSeenApps"),
             games: Vec::new(),
@@ -6749,7 +6904,6 @@ fn main() -> windows::core::Result<()> {
             ctrl_on: false,
             rec_prefs: record::prefs(),
             pick_mon: RECT::default(),
-            ocr_vi: ocr::has_vietnamese(),
             rec_at: None,
             hover_mode: reg::get_bool("HoverMode", false),
             hover_since: None,

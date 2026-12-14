@@ -420,6 +420,42 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
         }),
         WM_ERASEBKGND => return LRESULT(1),
+        // the title strip (where no control is) drags the window, like a title bar
+        WM_NCHITTEST => {
+            let mut drag = false;
+            with_app(|a| {
+                let Some(sw) = a.sw.as_ref() else { return };
+                let mut r = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(hwnd, &mut r);
+                }
+                let s = sw.canvas.scale;
+                let (sx, sy) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
+                let p = ((sx - r.left) as f32 / s, (sy - r.top) as f32 / s);
+                drag = sw.open_k >= 0.999 && !sw.closing && panel::sw_drag_zone(p.0, p.1) && sw.hits.at(p).is_none();
+            });
+            if drag {
+                return LRESULT(HTCAPTION as isize);
+            }
+            return LRESULT(HTCLIENT as isize);
+        }
+        // dragged: it stays where it was put (and opens there next time)
+        WM_WINDOWPOSCHANGED => {
+            let wp_ = unsafe { &*(lp.0 as *const WINDOWPOS) };
+            if wp_.flags.0 & SWP_NOMOVE.0 == 0 {
+                let (x, y) = (wp_.x, wp_.y);
+                with_app(|a| {
+                    if let Some(sw) = a.sw.as_mut() {
+                        // (a minimized window is parked far away: not a place to keep)
+                        if x > -10000 && y > -10000 && !unsafe { IsIconic(hwnd).as_bool() } {
+                            sw.moved_to(x, y);
+                        }
+                        sw.dirty = true;
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
         WM_DPICHANGED | WM_DISPLAYCHANGE => {
             with_app(|a| {
                 if let Some(sw) = a.sw.as_mut() {

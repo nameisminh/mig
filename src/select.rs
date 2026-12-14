@@ -197,7 +197,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         } else if !text_pick {
                             tr("Drag to pick the area to record · Esc to cancel", "Kéo để chọn vùng cần quay · Esc để huỷ").to_string()
                         } else if crate::i18n::is_vi() && !crate::ocr::has_vietnamese() {
-                            "Kéo quanh chữ cần copy · Esc để huỷ   (OCR của Windows chưa có tiếng Việt nên chữ sẽ mất dấu)".to_string()
+                            "Kéo quanh chữ cần copy · Esc để huỷ   (đang tải gói tiếng Việt: từ lần sau chữ có dấu)".to_string()
                         } else {
                             tr("Drag around the text to copy · Esc to cancel", "Kéo quanh chữ cần copy · Esc để huỷ").to_string()
                         };

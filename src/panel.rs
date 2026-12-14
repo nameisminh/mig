@@ -9,16 +9,18 @@ use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
 mod home;
+mod hub;
+pub use hub::{AI_SITES, set_stats_days, stats_clear_click};
 mod sun;
 mod setwin;
 mod widget;
-pub use setwin::{TOP as SW_TOP, WIN_H as SW_H, WIN_W as SW_W, settings_window};
+pub use setwin::{TOP as SW_TOP, WIN_H as SW_H, WIN_W as SW_W, drag_zone as sw_drag_zone, settings_window};
 pub use home::weather_icon;
 use home::{bold, home_tab};
 pub use widget::WidgetView;
 use widget::widget_tab;
 
-pub const TABS: u8 = 13;
+pub const TABS: u8 = 15;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -43,6 +45,10 @@ pub const T_LAUNCH: u8 = 10;
 pub const T_SUN: u8 = 11;
 /// the camera as a mirror (beside Controls and Shortcuts)
 pub const T_MIRROR: u8 = 12;
+/// screen time: the apps used today or this week (beside the widgets)
+pub const T_STATS: u8 = 13;
+/// AI chat sites, a tile each (beside Ask)
+pub const T_AI: u8 = 14;
 /// size setting choices, percent
 /// The island's size range and step (Settings → Look), percent.
 pub const SIZE_MIN: u32 = 80;
@@ -52,7 +58,7 @@ pub const SIZE_STEP: u32 = 5;
 /// Tab-bar buttons. A group holds one page or two (switched at the top of the page); the gear
 /// (settings) always comes last and is not one of these. Users can hide and reorder groups.
 pub const GROUPS: usize = 6;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TODO], &[T_WIDGET]];
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
 const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_WIDGETS, "W")];
 const IC_WIDGETS: char = '\u{ECA5}';
 /// The tab bar's order before the user changes it: Widgets third.
@@ -238,6 +244,11 @@ pub enum Hit {
     /// Screen time page: add up 1, 7 or 30 days; write the summary file and open it
     WUsageDays(u32),
     WUsageReport,
+    /// Screen time tab: today (1) or the week (7); the bin (twice: forget what is counted)
+    StatsDays(u8),
+    StatsClear,
+    /// AI tab: open a site (index into AI_SITES)
+    Ai(u8),
     /// Widget tab: the stopwatch's start / pause (false) or reset (true)
     WWatch(bool),
     /// Widget tab: one glass of water more (true) or less
@@ -406,6 +417,12 @@ pub enum Setting {
     ShelfRemind,
     /// general: a game in a window (not full screen) leaves the island up
     FsWindowed,
+    /// "Thin line" over full-screen videos and browsers, on or off
+    FsLine,
+    /// ... turned off (or on) for one app of the list
+    FsLineApp(usize),
+    /// fetch the Vietnamese pack for Copy text
+    OcrGet,
     /// general: over a full-screen app the island comes up just while something happens
     FsDynamic,
     /// general: notifications 0 shown, 1 without their text, 2 off
@@ -416,6 +433,8 @@ pub enum Setting {
     SettingsExport,
     /// the settings window's back button: close it, the island opens on its menu again
     SettingsBack,
+    /// the settings window down to the taskbar
+    SettingsMin,
     SettingsImport,
     /// music: show this beside the lyric in the pill (bit: 1 time, 2 weather, 4 eyes), on / off
     LyricExtra(u8),
@@ -563,8 +582,6 @@ pub struct Ctx<'a> {
     pub rec: (Option<u64>, crate::record::Prefs),
     /// a voice note running: seconds so far
     pub voice: Option<u64>,
-    /// copy text: whether Windows reads Vietnamese (it has no such OCR pack today)
-    pub ocr_vi: bool,
     /// tab bar: group order, hidden groups (bit per group), the chip being dragged in settings
     pub tabs: ([u8; GROUPS], u8, Option<u8>),
     /// Controls tab: button order, hidden buttons (bit per button), the chip being dragged
@@ -626,6 +643,8 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
         T_ASK => (IC_SEARCH, "?"),
         T_TODO => ('\u{E823}', "R"),
         T_WIDGET => (IC_WIDGETS, "W"),
+        T_STATS => ('\u{E9D9}', "S"),
+        T_AI => ('\u{E99A}', "A"),
         _ => (IC_GEAR, "*"),
     }
 }
@@ -684,6 +703,8 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_ASK => ask_tab(c, cx, area, a, hits),
         T_TODO => todo_tab(c, cx, area, a, hits),
         T_WIDGET => widget_tab(c, cx, area, a, hits),
+        T_STATS => hub::stats_tab(c, cx, area, a, hits),
+        T_AI => hub::ai_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
     if let Some(cv) = &cx.conv {
@@ -762,6 +783,19 @@ fn days_in_month(y: u16, m: u16) -> u16 {
 
 fn slider(c: &mut Canvas, cx: &Ctx, x: f32, y: f32, w: f32, v: f32, hit: Hit, a: f32, hits: &mut Hits) {
     let hov = cx.hv(hit);
+    if BUTTONS.with(|b| b.get()) {
+        // the settings window: a thin track, the part up to the knob in the accent, a round knob
+        let accent = crate::theme::BASE_ACCENT;
+        let v = v.clamp(0.0, 1.0);
+        c.rrect(x, y - 2.0, w, 4.0, 2.0, WHITE, a * 0.22);
+        c.rrect(x, y - 2.0, (w * v).max(4.0), 4.0, 2.0, accent, a);
+        let kx = x + w * v;
+        c.circle(kx, y, 10.0, [40, 40, 46], a);
+        c.circle(kx, y, 10.0, WHITE, a * 0.10);
+        c.circle(kx, y, mix(5.0, 6.5, hov), accent, a);
+        hits.add(x - 6.0, y - 14.0, w + 12.0, 28.0, hit);
+        return;
+    }
     let th = mix(6.0, 8.0, hov);
     c.rrect(x, y - th / 2.0, w, th, th / 2.0, WHITE, a * 0.2);
     if v > 0.0 {
@@ -2129,7 +2163,7 @@ fn wrap(c: &Canvas, s: &str, px: f32, w: f32, max: usize) -> Vec<String> {
 // ---------------------------------------------------------------- settings
 
 /// Settings rows sit in rounded cards: one height, the label on the left, its control on the right.
-const ROW_H: f32 = 24.0;
+const ROW_H: f32 = 46.0;
 /// how far labels and controls sit in from a card's sides
 const IN: f32 = 12.0;
 /// space between two cards
@@ -2138,30 +2172,92 @@ const IC_CHECK: char = '\u{E73E}';
 const IC_DOWN: char = '\u{E70D}';
 const IC_UP: char = '\u{E70E}';
 
-/// A card of rows `heights` tall, with hairlines between the rows.
+/// Rows `heights` tall from `y`: each its own rounded tile, a few px apart.
 fn card(c: &mut Canvas, x: f32, y: f32, w: f32, heights: &[f32], a: f32) {
-    let h: f32 = heights.iter().sum();
-    c.rrect(x, y, w, h, 12.0, WHITE, a * 0.06);
     let mut ry = y;
-    for rh in &heights[..heights.len().saturating_sub(1)] {
+    for rh in heights {
+        c.rrect(x, ry + 2.0, w, rh - 4.0, 7.0, WHITE, a * 0.055);
         ry += rh;
-        c.rect(x + IN, ry - 0.5, w - 2.0 * IN, 1.0, WHITE, a * 0.07);
     }
 }
 
+/// The line of help under a row's name, if it has one.
+fn row_hint(label: &str) -> Option<&'static str> {
+    const HINTS: &[(&str, &str, &str, &str)] = &[
+        ("Language", "Ngôn ngữ", "The words in mig's menus", "Chữ trong các bảng của mig"),
+        ("Open by", "Mở bằng", "How the island opens and tabs switch", "Cách mở island và đổi tab"),
+        ("Position", "Vị trí", "At the top of the screen or on the taskbar", "Ở mép trên màn hình hay trên taskbar"),
+        ("Placed at", "Đặt ở", "Where along that edge", "Chỗ nằm dọc theo cạnh đó"),
+        ("Notifications", "Thông báo", "What the island shows when an app notifies", "Island hiện gì khi app gửi thông báo"),
+        ("Settings background", "Nền bảng Cài đặt", "Solid, or frosted glass over the desktop", "Màu đặc, hay kính mờ nhìn xuyên màn hình"),
+        ("Settings size", "Cỡ bảng Cài đặt", "How big this window is", "Cỡ của cửa sổ này"),
+        ("Update automatically", "Tự cập nhật", "Installs new versions when you step away", "Tự cài bản mới lúc bạn không dùng máy"),
+        ("Start with Windows", "Mở cùng Windows", "Open mig when you sign in", "Mở mig khi bạn đăng nhập"),
+        ("Over windowed games", "Hiện trên game cửa sổ", "Stay on top of games in a window", "Vẫn hiện trên game chạy dạng cửa sổ"),
+        ("Dynamic in full screen", "Dynamic khi toàn màn hình", "Still pop up for music and calls in full screen", "Vẫn hiện nhạc, cuộc gọi khi toàn màn hình"),
+        ("Thin line in full screen & browsers", "Vạch nhỏ khi toàn màn hình, lướt web", "A tiny line at the edge; the cursor on it opens it", "Thu thành vạch nhỏ, rê chuột lên là mở xuống"),
+        ("Thin line for", "Vạch nhỏ cho app", "Click an app to turn the line off for it", "Bấm vào app để tắt vạch nhỏ cho app đó"),
+        ("Visible in captures", "Hiện trong ảnh chụp", "Screenshots and recordings show the island", "Ảnh chụp và video quay có island"),
+        ("Lock position", "Khoá vị trí", "The island can't be dragged", "Không kéo island đi được"),
+        ("Reopen after a crash", "Tự mở lại khi lỗi", "Starts again by itself if it stops", "Tự chạy lại nếu bị tắt đột ngột"),
+        ("Run as administrator", "Chạy quyền admin", "Works over apps that run as admin", "Dùng được trên app chạy quyền admin"),
+        ("Suggest features", "Gợi ý tính năng", "Now and then, a tip about what mig can do", "Thỉnh thoảng gợi ý tính năng của mig"),
+        ("Shelf reminders", "Nhắc file trong Kệ", "Reminds you of files left on the shelf", "Nhắc file còn để trong Kệ"),
+        ("Theme", "Chủ đề", "The colors of the island and this window", "Màu của island và cửa sổ này"),
+        ("Accent", "Màu nhấn", "Switches, bars and highlights", "Công tắc, thanh và điểm nhấn"),
+        ("Size", "Kích thước", "How big the island is", "Island to hay nhỏ"),
+        ("Shape", "Kiểu dáng", "The island's corners and outline", "Góc và viền của island"),
+        ("Effect", "Hiệu ứng", "How the island moves as it opens", "Cách island chuyển động khi mở"),
+        ("Tab bar", "Thanh tab", "The row of tabs at the top of the panel", "Hàng tab ở đầu bảng"),
+        ("Style", "Kiểu mắt", "How the eyes are drawn", "Kiểu vẽ đôi mắt"),
+        ("Personality", "Tính cách", "How lively the eyes are", "Mắt lanh lợi hay điềm tĩnh"),
+        ("Area", "Vùng quay", "The whole screen or a part of it", "Cả màn hình hay một vùng"),
+        ("Frame rate", "Khung hình", "Smoother video, bigger files", "Mượt hơn thì file nặng hơn"),
+        ("Computer sound", "Tiếng máy", "Record what the computer plays", "Thu âm thanh máy đang phát"),
+        ("Microphone", "Mic", "Record your voice too", "Thu cả giọng bạn"),
+        ("Show the song on Discord", "Hiện bài đang nghe lên Discord", "Your Discord status shows what plays", "Trạng thái Discord hiện bài đang phát"),
+        ("Music apps only", "Chỉ app nghe nhạc", "Ignore videos in the browser", "Bỏ qua video trong trình duyệt"),
+        ("Album art", "Ảnh bìa", "The cover of what plays", "Ảnh bìa của bài đang phát"),
+        ("Music wave", "Sóng nhạc", "Bars that move with the sound", "Các vạch nhảy theo nhạc"),
+        ("Background", "Nền", "Behind the player", "Phía sau trình phát"),
+        ("Phone remote", "Điều khiển bằng điện thoại", "Music, volume, files and the clipboard", "Nhạc, âm lượng, file và clipboard"),
+        ("Warn on high ping", "Báo khi ping cao", "The island tells you when the network lags", "Island báo khi mạng bị lag"),
+        ("Ping to", "Ping tới", "Where the ping widget measures", "Nơi widget ping đo tới"),
+        ("Water a day", "Uống nước mỗi ngày", "Your goal, in glasses", "Mục tiêu, tính bằng cốc"),
+    ];
+    HINTS.iter().find(|h| label == h.0 || label == h.1).map(|h| if i18n::is_vi() { h.3 } else { h.2 })
+}
+
+/// How wide a row's name and its help line are (to keep the controls clear of them).
+fn label_w(c: &Canvas, label: &str) -> f32 {
+    let hint = row_hint(label).map_or(0.0, |h| c.text_width(h, 11.5).min(HINT_W));
+    c.text_width(label, 13.5).max(hint)
+}
+
+/// The widest a help line under a row's name gets.
+const HINT_W: f32 = 270.0;
+
 fn row_label(c: &mut Canvas, text: &str, x: f32, ry: f32, a: f32) {
-    c.text(text, x + IN, ry + ROW_H / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let mid = ry + ROW_H / 2.0;
+    match row_hint(text) {
+        Some(h) => {
+            c.text(text, x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
+            let h = c.fit(h, 11.5, HINT_W);
+            c.text(&h, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
+        }
+        None => c.text(text, x + IN + 4.0, mid, 13.5, 0.0, 0.5, WHITE, a * 0.95),
+    }
 }
 
 /// A small title above a card.
 fn caption(c: &mut Canvas, text: &str, x: f32, y: f32, a: f32) {
-    c.text(text, x + 4.0, y + 6.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    home::bold(c, text, x + 2.0, y + 5.0, 12.5, 0.0, 0.5, WHITE, a * 0.75);
 }
 
 /// The soft highlight of a row under the cursor.
 fn row_hover(c: &mut Canvas, x: f32, ry: f32, w: f32, h: f32, k: f32, a: f32) {
     if k > 0.0 {
-        c.rrect(x + 3.0, ry + 2.0, w - 6.0, h - 4.0, 9.0, WHITE, a * 0.05 * k);
+        c.rrect(x, ry + 2.0, w, h - 4.0, 7.0, WHITE, a * 0.04 * k);
     }
 }
 
@@ -2201,7 +2297,7 @@ fn pick_row(
     let value = items.iter().find(|i| i.1 == chosen).map_or(other, |i| i.0);
     let (right, mid) = (x + w - IN + 6.0, ry + ROW_H / 2.0);
     // the chosen value on a button, a chevron pointing where the list goes
-    let room = w - 2.0 * IN - c.text_width(label, 12.5) - 44.0;
+    let room = w - 2.0 * IN - label_w(c, label) - 44.0;
     let v = c.fit(value, 12.0, room.max(40.0));
     let bw = (c.text_width(&v, 12.0) + 40.0).max(76.0);
     let (bx, bh) = (right - bw, 22.0);
@@ -2233,30 +2329,35 @@ const IC_NEXT: char = '\u{E76C}';
 fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), items: &[(&str, Setting)], chosen: Setting, other: &str, a: f32, hits: &mut Hits) {
     row_label(c, label, x, ry, a);
     let (right, mid) = (x + w - IN + 6.0, ry + ROW_H / 2.0);
-    let room = right - (x + IN + c.text_width(label, 12.5) + 16.0);
-    let (px, pad, h, inset) = (11.5, 10.0, 22.0, 2.0);
+    let room = right - (x + IN + label_w(c, label) + 24.0);
+    let (px, pad, h, inset) = (12.5, 13.0, 32.0, 3.0);
     let widths: Vec<f32> = items.iter().map(|i| c.text_width(i.0, px) + 2.0 * pad).collect();
     let total = widths.iter().sum::<f32>() + 2.0 * inset;
     let (py, ph) = (mid - h / 2.0 + inset, h - 2.0 * inset);
+    let accent = crate::theme::BASE_ACCENT;
     if total <= room {
         let x0 = right - total;
-        c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.07);
+        // a tray with a faint edge
+        c.rrect(x0 - 1.0, mid - h / 2.0 - 1.0, total + 2.0, h + 2.0, 7.0, WHITE, a * 0.07);
+        c.rrect(x0, mid - h / 2.0, total, h, 6.0, BLACK, a * 0.35);
         let starts: Vec<f32> = widths.iter().scan(x0 + inset, |at, w| {
             let s = *at;
             *at += w;
             Some(s)
         }).collect();
-        // under the cursor, then the pill sliding to the chosen one, then the names
+        // under the cursor, then the lit tile sliding to the chosen one (an accent line under
+        // its name), then the names
         for (i, (_, set)) in items.iter().enumerate() {
             let hv = cx.hv(Hit::Set(*set));
             if *set != chosen && hv > 0.0 {
-                c.rrect(starts[i], py, widths[i], ph, ph / 2.0, WHITE, a * 0.12 * hv);
+                c.rrect(starts[i], py, widths[i], ph, 4.5, WHITE, a * 0.06 * hv);
             }
         }
         let (pos, shown) = pill(mkey("pick", items.first().map(|i| i.1)), items.iter().position(|i| i.1 == chosen));
         if shown > 0.0 {
             let (px0, pw) = along(pos, &starts, &widths);
-            c.rrect(px0, py, pw, ph, ph / 2.0, WHITE, a * 0.92 * shown);
+            c.rrect(px0, py, pw, ph, 4.5, WHITE, a * 0.12 * shown);
+            c.rrect(px0 + pw / 2.0 - 8.0, py + ph - 4.5, 16.0, 3.0, 1.5, accent, a * shown);
         }
         for (i, (t, set)) in items.iter().enumerate() {
             let (on, sw, hit) = (*set == chosen, widths[i], Hit::Set(*set));
@@ -2264,7 +2365,12 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
             if !on {
                 hits.add(starts[i], ry, sw, ROW_H, hit);
             }
-            c.text(t, starts[i] + sw / 2.0, mid, px, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(mix(0.65, 0.95, cx.hv(hit)), 1.0, k));
+            let ty = mid - 1.5 * k;
+            if k > 0.5 {
+                home::bold(c, t, starts[i] + sw / 2.0, ty, px, 0.5, 0.5, WHITE, a);
+            } else {
+                c.text(t, starts[i] + sw / 2.0, ty, px, 0.5, 0.5, WHITE, a * mix(0.7, 0.95, cx.hv(hit)));
+            }
         }
         return;
     }
@@ -2277,15 +2383,16 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
     let prev = items[cur.map_or(n - 1, |i| (i + n - 1) % n)].1;
     let next = items[cur.map_or(0, |i| (i + 1) % n)].1;
     let widest = items.iter().map(|i| c.text_width(i.0, 12.0)).fold(c.text_width(other, 12.0), f32::max);
-    let bw = 26.0;
+    let bw = 32.0;
     let vw = widest.min(room - 2.0 * bw - 12.0).max(50.0) + 12.0;
     let total = vw + 2.0 * bw;
     let x0 = right - total;
-    c.rrect(x0, mid - h / 2.0, total, h, h / 2.0, WHITE, a * 0.07);
+    c.rrect(x0 - 1.0, mid - h / 2.0 - 1.0, total + 2.0, h + 2.0, 7.0, WHITE, a * 0.07);
+    c.rrect(x0, mid - h / 2.0, total, h, 6.0, BLACK, a * 0.35);
     for (bx, set, icon, fb) in [(x0, prev, IC_PREV, "<"), (right - bw, next, IC_NEXT, ">")] {
         let hit = Hit::Set(set);
         let hv = cx.hv(hit);
-        c.rrect(bx + inset, py, bw - 2.0 * inset, ph, ph / 2.0, WHITE, a * mix(0.08, 0.2, hv));
+        c.rrect(bx + inset, py, bw - 2.0 * inset, ph, 4.5, WHITE, a * mix(0.06, 0.16, hv));
         ic(c, icon, fb, bx + bw / 2.0, mid, 9.0 * bump(cx, hit), WHITE, a * mix(0.7, 1.0, hv));
         hits.add(bx, ry, bw, ROW_H, hit);
         STEPS.with(|st| st.borrow_mut().push((set, chosen)));
@@ -2401,7 +2508,7 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             _ => return None,
         },
         Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
-        Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack => return None,
+        Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
         // the widget page shows its own pictures
@@ -2434,6 +2541,10 @@ fn preview_text(s: Setting) -> String {
         Setting::AutoUpdate => t("When a new version is out, mig installs it by itself while you are away from the computer, then opens again", "Có bản mới thì mig tự cài lúc bạn không dùng máy, rồi tự mở lại"),
         Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
         Setting::ShelfRemind => t("Files on the shelf you haven't opened after a day, or haven't used for a month: the island says so, once a day at most", "File trong Kệ file để một ngày chưa mở, hoặc một tháng không dùng: island nhắc, nhiều nhất mỗi ngày một lần"),
+        Setting::FsLine => t(
+            "Over a full-screen video, or a browser filling the screen, the island shrinks to a thin line; put the cursor on it and it comes back",
+            "Khi xem video toàn màn hình hoặc lướt web phóng to, island thu lại thành một vạch nhỏ; rê chuột lên là mở xuống",
+        ),
         Setting::FsWindowed => t(
             "On: a game played in a window (not full screen) leaves the island up. Off: the island hides over a game even in a window",
             "Bật: chơi game ở dạng cửa sổ (không toàn màn hình) thì island vẫn hiện. Tắt: cứ mở game là island ẩn, kể cả khi game ở dạng cửa sổ",
@@ -2633,6 +2744,14 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::ShelfRemind => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E8B7}', "F", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::FsLine => {
+            // a browser filling the screen, its tabs along the top, the island a line over them
+            c.rrect(mx - 40.0, y + 4.0, 80.0, 50.0, 4.0, WHITE, a * 0.2);
+            for i in 0..3 {
+                c.rrect(mx - 36.0 + i as f32 * 24.0, y + 7.0, 20.0, 6.0, 2.0, WHITE, a * 0.35);
+            }
+            c.rrect(mx - 9.0, y, 18.0, 3.0, 1.5, WHITE, a * 0.95);
         }
         Setting::FsWindowed => {
             // a game window on the screen, the island above it
@@ -2904,6 +3023,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
         (tr("Over windowed games", "Hiện trên game cửa sổ"), crate::fs_windowed(), Setting::FsWindowed),
         (tr("Dynamic in full screen", "Dynamic khi toàn màn hình"), crate::fs_dynamic(), Setting::FsDynamic),
+        (tr("Thin line in full screen & browsers", "Vạch nhỏ khi toàn màn hình, lướt web"), crate::fs_line_on(), Setting::FsLine),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),
         (tr("Reopen after a crash", "Tự mở lại khi lỗi"), crate::guard::enabled(), Setting::AutoRestart),
@@ -2911,24 +3031,52 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         (tr("Suggest features", "Gợi ý tính năng"), crate::tips::enabled(), Setting::Tips),
         (tr("Shelf reminders", "Nhắc file trong Kệ"), crate::shelf::remind_on(), Setting::ShelfRemind),
     ];
-    let rows = toggles.len().div_ceil(2);
-    let mut heights = vec![ROW_H; rows];
-    heights.push(ROW_H); // the version
+    // one switch a row, its help under its name
+    let rows = toggles.len();
+    let heights = vec![ROW_H; rows];
     card(c, x, ry, w, &heights, a);
-    let half = (w / 2.0).floor();
-    c.rect(x + half, ry + 5.0, 1.0, rows as f32 * ROW_H - 10.0, WHITE, a * 0.07);
     for (i, (text, on, set)) in toggles.iter().enumerate() {
-        let (cx0, cy0) = (x + (i % 2) as f32 * half, ry + (i / 2) as f32 * ROW_H);
-        // the whole half-row flips the switch
-        row_hover(c, cx0, cy0, half, ROW_H, cx.hv(Hit::Set(*set)), a);
-        hits.add(cx0, cy0, half, ROW_H, Hit::Set(*set));
-        let label = c.fit(text, 12.5, half - IN - 58.0);
-        row_label(c, &label, cx0, cy0, a);
-        switch(c, cx, cx0 + half - IN, cy0 + ROW_H / 2.0, *on, *set, a, hits);
+        let cy0 = ry + i as f32 * ROW_H;
+        // the whole row flips the switch
+        row_hover(c, x, cy0, w, ROW_H, cx.hv(Hit::Set(*set)), a);
+        hits.add(x, cy0, w, ROW_H, Hit::Set(*set));
+        row_label(c, text, x, cy0, a);
+        switch(c, cx, right, cy0 + ROW_H / 2.0, *on, *set, a, hits);
     }
     ry += rows as f32 * ROW_H;
 
+    // the thin line, app by app (the browsers and players seen lately): lit = line on
+    let apps = crate::fs_line_apps();
+    if crate::fs_line_on() && !apps.is_empty() {
+        let label = tr("Thin line for", "Vạch nhỏ cho app");
+        card(c, x, ry, w, &[ROW_H], a);
+        row_label(c, label, x, ry, a);
+        let mid = ry + ROW_H / 2.0;
+        let mut bx = right + 6.0;
+        let left_end = x + IN + label_w(c, label) + 20.0;
+        for (i, (name, _, on)) in apps.iter().enumerate().rev() {
+            let bw = c.text_width(name, 12.0) + 22.0;
+            if bx - bw < left_end {
+                break;
+            }
+            bx -= bw;
+            let hit = Hit::Set(Setting::FsLineApp(i));
+            let hv = cx.hv(hit);
+            let accent = crate::theme::BASE_ACCENT;
+            if *on {
+                c.rrect(bx, mid - 13.0, bw, 26.0, 13.0, accent, a * mix(0.22, 0.32, hv));
+            } else {
+                c.rrect(bx, mid - 13.0, bw, 26.0, 13.0, WHITE, a * mix(0.06, 0.12, hv));
+            }
+            c.text(name, bx + bw / 2.0, mid, 12.0, 0.5, 0.5, WHITE, a * if *on { 1.0 } else { 0.45 });
+            hits.add(bx, mid - 15.0, bw, 30.0, hit);
+            bx -= 6.0;
+        }
+        ry += ROW_H;
+    }
+
     // the version (or the update), and the settings to / from a file on the right
+    card(c, x, ry, w, &[ROW_H], a);
     let mid_v = ry + ROW_H / 2.0;
     let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
     c.text(&ver, x + IN, mid_v, 12.0, 0.0, 0.5, WHITE, a * 0.5);
@@ -2970,9 +3118,11 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
         row_label(c, name, x, ry, a);
         let al = if on { 1.0 } else { 0.4 };
         let mid = ry + ROW_H / 2.0;
-        let (sx, sw) = (x + 104.0, w - 104.0 - IN - 36.0 - 52.0);
+        // the volume between the name (and its help) and the switch with its "On"
+        let sx = x + IN + 4.0 + label_w(c, name) + 28.0;
+        let sw = (right - 84.0 - 48.0 - sx).max(60.0);
         slider(c, cx, sx, mid, sw, vol, Hit::RecVol(mic), a * al, hits);
-        num_field(c, cx, if mic { N_MIC } else { N_SYS }, &pct(vol), (right - 36.0 - 10.0, mid), 1.0, 11.5, 0.6 * al, a, hits);
+        num_field(c, cx, if mic { N_MIC } else { N_SYS }, &pct(vol), (right - 84.0, mid), 1.0, 11.5, 0.6 * al, a, hits);
         switch(c, cx, right, mid, on, set, a, hits);
         ry += ROW_H;
     }
@@ -3005,16 +3155,33 @@ fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, h
     button_small(c, cx, t, right - bw, ry + ROW_H / 2.0 - 10.0, bw, Hit::RecFolder, a, hits);
     ry += ROW_H;
     // copy text (OCR), on this PC: the bundled Tesseract keeps Vietnamese accents, Windows' own OCR does not
-    row_label(c, tr("Copy text", "Copy chữ"), x, ry, a);
-    let keys = crate::keys::name(cx.hotkeys[crate::keys::HK_TEXT]);
-    c.text(&keys, right, ry + ROW_H / 2.0, 12.0, 1.0, 0.5, WHITE, a * 0.6);
-    ry += ROW_H;
-    let note = if cx.ocr_vi {
+    // (Vietnamese with its accents needs Tesseract, fetched once on demand: not in the installer)
+    let vi = crate::ocr::has_vietnamese();
+    let mid = ry + ROW_H / 2.0;
+    c.text(tr("Copy text", "Copy chữ"), x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
+    let note = if vi {
         tr("Reads the text on screen, on this PC", "Đọc chữ trên màn hình, ngay trên máy")
     } else {
-        tr("Windows' OCR has no Vietnamese: accents are dropped", "OCR của Windows chưa có tiếng Việt: chữ sẽ mất dấu")
+        tr("Without the Vietnamese pack, accents are dropped", "Chưa có gói tiếng Việt thì chữ sẽ mất dấu")
     };
-    caption(c, note, x, ry + 4.0, a);
+    c.text(note, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
+    let keys = crate::keys::name(cx.hotkeys[crate::keys::HK_TEXT]);
+    c.text(&keys, right, mid, 12.0, 1.0, 0.5, WHITE, a * 0.6);
+    if !vi {
+        let kw = c.text_width(&keys, 12.0) + 14.0;
+        let t = match crate::ocr::getting() {
+            Some(p) => format!("{} {p}%", tr("Downloading", "Đang tải")),
+            None if crate::ocr::get_failed() => tr("Retry download", "Tải lại").to_string(),
+            None => tr("Get Vietnamese (15 MB)", "Tải tiếng Việt (15 MB)").to_string(),
+        };
+        let bw = c.text_width(&t, 11.0) + 22.0;
+        button_small(c, cx, &t, right - kw - bw, mid - 10.0, bw, Hit::Set(Setting::OcrGet), a, hits);
+        if crate::ocr::getting().is_some() {
+            motion_keep();
+        }
+    }
+    ry += ROW_H;
+    let _ = ry;
     menu
 }
 
@@ -3196,7 +3363,7 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     let tcard = 92.0;
     let gh = 30.0 + rows as f32 * (tcard + tg);
     c.rrect(x, ry, w, gh, 14.0, WHITE, a * 0.06);
-    c.text(tr("Theme", "Chủ đề"), x + IN, ry + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    c.text(tr("Theme", "Chủ đề"), x + IN + 4.0, ry + 16.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     for i in 0..theme::THEME_COUNT {
         let p = &theme::theme_palette(i);
         let (col, row) = (i % cols, i / cols);
@@ -3331,7 +3498,7 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
         Some(Hit::TabChip(g)) => group_name(g),
         _ => tr("Tab bar", "Thanh tab"),
     };
-    c.text(label, x + IN, ry + 20.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    c.text(label, x + IN + 4.0, ry + 20.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let chips: Vec<(char, &str, u16, Hit)> = order
         .iter()
         .map(|g| {
@@ -3368,7 +3535,7 @@ fn eyes_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
     menu = pick_row(c, cx, 12, tr("Style", "Kiểu mắt"), (x, ry, w), &styles, Setting::EyeStyle(eyes::style()), "", a, hits).or(menu);
     ry += ROW_H;
-    c.text(tr("Color", "Màu mắt"), x + IN, ry + eh / 2.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    c.text(tr("Color", "Màu mắt"), x + IN + 4.0, ry + eh / 2.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let mid = ry + eh / 2.0;
     let n = eyes::COLORS.len();
     for (i, col) in eyes::COLORS.iter().enumerate() {
@@ -3444,7 +3611,7 @@ fn music_look(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let cell = th + 24.0;
     let gh = 30.0 + rows as f32 * (cell + 4.0) + 6.0;
     c.rrect(x, ry, w, gh, 14.0, WHITE, a * 0.06);
-    c.text(tr("Background", "Nền"), x + IN, ry + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    c.text(tr("Background", "Nền"), x + IN + 4.0, ry + 16.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let kept = format!("{}/{OWN_MAX}", m.files.len());
     c.text(&format!("{} {kept}", tr("Your pictures", "Ảnh của bạn")), right, ry + 16.0, 11.0, 1.0, 0.5, WHITE, a * 0.45);
     let media = cx.info.media.as_ref();
@@ -3582,6 +3749,30 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
     }
 }
 
+/// The settings window's switch: "On" / "Off" beside it, an outlined track that fills with the
+/// accent as the knob slides over (and grows a little).
+fn wide_switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32) {
+    let (w, h) = (40.0, 20.0);
+    let x0 = right - w;
+    let hov = cx.hv(hit);
+    let t = glide(mkey("switch", hit), on as u8 as f32);
+    let k = t.clamp(0.0, 1.0);
+    let accent = crate::theme::BASE_ACCENT;
+    if k < 1.0 {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, WHITE, a * mix(0.55, 0.75, hov) * (1.0 - k));
+        c.rrect(x0 + 1.0, mid - h / 2.0 + 1.0, w - 2.0, h - 2.0, h / 2.0 - 1.0, BLACK, a * 0.85 * (1.0 - k));
+        c.rrect(x0 + 1.0, mid - h / 2.0 + 1.0, w - 2.0, h - 2.0, h / 2.0 - 1.0, WHITE, a * 0.04 * hov * (1.0 - k));
+    }
+    if k > 0.0 {
+        c.rrect(x0, mid - h / 2.0, w, h, h / 2.0, accent, a * k * mix(1.0, 0.9, hov));
+    }
+    let r = mix(5.0, 6.5, k) + hov;
+    let kx = x0 + h / 2.0 + (w - h) * t;
+    c.circle(kx, mid, r, mix_rgb(WHITE, [18, 18, 22], k), a * mix(0.8, 1.0, k));
+    let word = if on { tr("On", "Bật") } else { tr("Off", "Tắt") };
+    c.text(word, x0 - 10.0, mid, 13.0, 1.0, 0.5, WHITE, a * 0.85);
+}
+
 /// An on / off switch ending at `right`.
 fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting, a: f32, hits: &mut Hits) {
     knob_switch(c, cx, right, mid, on, Hit::Set(set), a);
@@ -3590,6 +3781,9 @@ fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting
 
 /// An on / off switch: the knob slides over (a little past, then back) as the green fills in.
 fn knob_switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32) {
+    if BUTTONS.with(|b| b.get()) {
+        return wide_switch(c, cx, right, mid, on, hit, a);
+    }
     let (w, h) = (36.0, 21.0);
     let x0 = right - w;
     let hov = cx.hv(hit);

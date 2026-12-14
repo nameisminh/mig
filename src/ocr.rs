@@ -20,6 +20,10 @@ use crate::events::{self, Event};
 
 /// Read the text inside `area` (screen pixels) on a background thread.
 pub fn start(area: RECT) {
+    // in Vietnamese without the pack: fetch it now, for the next time
+    if crate::i18n::is_vi() && !has_vietnamese() {
+        get_vietnamese();
+    }
     std::thread::spawn(move || {
         // let the picker's overlay leave the screen first
         std::thread::sleep(std::time::Duration::from_millis(150));
@@ -141,13 +145,103 @@ fn recognize(mut px: Vec<u8>, w: i32, h: i32) -> windows::core::Result<String> {
     Ok(text)
 }
 
-/// The bundled Tesseract (`tesseract\` beside mig.exe, or `third_party\tesseract` up from a
-/// cargo build), when it is there with its Vietnamese model.
+/// Where the Vietnamese pack (Tesseract and its model) goes when it is fetched: beside the
+/// settings. It is not in the installer (it is most of its size): fetched once, when asked for.
+fn own_dir() -> std::path::PathBuf {
+    crate::reg::settings_path().with_file_name("tesseract")
+}
+
+/// The pack, zipped, kept with a release of its own (not a version of mig: the updater never
+/// sees it).
+const PACK_URL: &str = "https://github.com/nameisminh/mig/releases/download/ocr-vi/tesseract.zip";
+
+use std::sync::atomic::{AtomicU8, Ordering};
+/// 0 nothing, 1..=101 fetching (percent + 1), 200 failed
+static GET: AtomicU8 = AtomicU8::new(0);
+
+/// The pack being fetched: how far, percent.
+pub fn getting() -> Option<u8> {
+    match GET.load(Ordering::Relaxed) {
+        p @ 1..=101 => Some(p - 1),
+        _ => None,
+    }
+}
+
+pub fn get_failed() -> bool {
+    GET.load(Ordering::Relaxed) == 200
+}
+
+/// Fetch the Vietnamese pack (once; again after a failure), on a thread of its own.
+pub fn get_vietnamese() {
+    if getting().is_some() || has_vietnamese() {
+        return;
+    }
+    GET.store(1, Ordering::Relaxed);
+    std::thread::spawn(|| {
+        let ok = fetch_pack();
+        GET.store(if ok { 0 } else { 200 }, Ordering::Relaxed);
+        if !ok {
+            events::log("ocr: the Vietnamese pack could not be fetched");
+        }
+        events::emit(Event::Redraw);
+    });
+}
+
+fn fetch_pack() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let dir = own_dir();
+    let zip = dir.with_extension("zip.part");
+    let part = dir.with_extension("part");
+    let mut last = 0u8;
+    let got = crate::net::download(PACK_URL, &zip, &mut |n, total| {
+        if total > 0 {
+            let p = (n * 100 / total).min(99) as u8;
+            if p != last {
+                last = p;
+                GET.store(p + 1, Ordering::Relaxed);
+                events::emit(Event::Redraw);
+            }
+        }
+    });
+    if !got {
+        let _ = std::fs::remove_file(&zip);
+        return false;
+    }
+    // unpacked beside, then moved into place whole (Windows' own tar reads zip files)
+    let _ = std::fs::remove_dir_all(&part);
+    if std::fs::create_dir_all(&part).is_err() {
+        return false;
+    }
+    let tar = std::env::var("SystemRoot").map_or_else(|_| "tar.exe".into(), |r| std::path::Path::new(&r).join("System32").join("tar.exe"));
+    let ok = std::process::Command::new(tar)
+        .arg("-xf")
+        .arg(&zip)
+        .arg("-C")
+        .arg(&part)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let _ = std::fs::remove_file(&zip);
+    if !ok || !part.join("tesseract.exe").is_file() {
+        let _ = std::fs::remove_dir_all(&part);
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&part, &dir).is_ok() && has_vietnamese()
+}
+
+/// The Tesseract to read with (`tesseract\` beside mig.exe as older installers put it, the one
+/// fetched beside the settings, or `third_party\tesseract` up from a cargo build), when it is
+/// there with its Vietnamese model.
 fn tesseract_dir() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let here = exe.parent()?;
     let dev = here.ancestors().nth(2).map(|r| r.join("third_party").join("tesseract"));
-    [Some(here.join("tesseract")), dev]
+    [Some(here.join("tesseract")), Some(own_dir()), dev]
         .into_iter()
         .flatten()
         .find(|d| d.join("tesseract.exe").is_file() && d.join("tessdata").join("vie.traineddata").is_file())

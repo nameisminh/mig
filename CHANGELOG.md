@@ -10,7 +10,32 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.19 · Mới nhất
+## Phiên bản 0.26.0 · Mới nhất
+
+**14 tháng 12, 2026**
+
+- **Mới · Cửa sổ Cài đặt mới**
+  Kiểu Windows 11: thanh bên trái với icon từng trang, tiêu đề lớn kèm một dòng mô tả, mỗi cài đặt một thẻ có dòng giải thích bên dưới. Công tắc ghi rõ Bật / Tắt, nút chọn có gạch màu nhấn dưới lựa chọn đang dùng.
+
+- **Mới · Cài đặt là một cửa sổ riêng**
+  Mở ở giữa màn hình thay vì sát island. Kéo ở dải tiêu đề để đưa đi đâu cũng được, lần sau mở lại đúng chỗ đó. Có nút thu nhỏ xuống taskbar và nút đóng ở góc phải. Cửa sổ không còn đè lên mọi cửa sổ khác.
+
+- **Mới · Vạch nhỏ khi toàn màn hình hoặc lướt web**
+  Xem video toàn màn hình, hoặc trình duyệt đang phóng to, thì island thu thành một vạch mảnh ở mép. Rê chuột lên vạch là island mở xuống. Bật tắt ở Cài đặt → Chung; bấm vào tên app ở hàng "Vạch nhỏ cho app" để tắt riêng cho app đó. Game toàn màn hình vẫn ẩn hẳn như trước.
+
+- **Mới · Tab Thống kê**
+  Nút mới cạnh Widget. Xem hôm nay hoặc 7 ngày: tổng thời gian, cột theo từng ngày, các app dùng nhiều nhất kèm icon và thời gian chạy nền (nhạc, video phát phía sau). Bấm thùng rác hai lần để xoá số liệu đang xem.
+
+- **Mới · Tab AI**
+  Nút mới cạnh Hỏi nhanh: ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek, Meta AI, Mistral, Qwen, Kimi, NotebookLM, Poe, HuggingChat. Bấm ô nào là mở trang đó trong trình duyệt.
+
+- **Cải thiện · File cài nhỏ hơn nhiều**
+  Từ 22,5 MB xuống khoảng 4 MB. Gói đọc chữ tiếng Việt cho Copy chữ không còn nằm trong file cài: lần đầu copy chữ mig tự tải về, hoặc bấm "Tải tiếng Việt" ở Cài đặt → Quay màn hình. Máy đã có gói từ bản cũ thì dùng tiếp như trước.
+
+- **Cải thiện · Gỡ cài đặt dễ tìm**
+  Thư mục cài mig có sẵn lối tắt "Uninstall mig".
+
+## Phiên bản 0.25.19
 
 **14 tháng 12, 2026**
 

@@ -478,7 +478,7 @@ fn target(w: u32, h: u32, size: usize) -> (u32, u32) {
 }
 
 /// Windows decodes: upright (EXIF), sRGB, straight RGBA, already scaled.
-fn decode(bytes: &[u8], size: usize) -> Result<(u32, u32, Vec<u8>), String> {
+pub(crate) fn decode(bytes: &[u8], size: usize) -> Result<(u32, u32, Vec<u8>), String> {
     let r = (|| -> windows::core::Result<(u32, u32, Vec<u8>)> {
         let stream = InMemoryRandomAccessStream::new()?;
         let wr = DataWriter::CreateDataWriter(&stream)?;

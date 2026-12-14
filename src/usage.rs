@@ -20,6 +20,46 @@ pub struct Day {
     pub on: u64,
     pub active: u64,
     pub apps: BTreeMap<String, u64>,
+    /// seconds an app played music or a video while another was in front
+    pub behind: BTreeMap<String, u64>,
+}
+
+/// app name → its program (for its icon), as seen; kept in the file too
+static EXES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// the media app playing now (its name as the system gives it: "Spotify.exe", "MSEdge"…)
+static PLAYING: Mutex<Option<String>> = Mutex::new(None);
+
+/// What plays now (music or a video), by the app playing it; None when nothing plays.
+pub fn set_playing(source: Option<&str>) {
+    let mut p = PLAYING.lock().unwrap();
+    if p.as_deref() != source {
+        *p = source.map(String::from);
+    }
+}
+
+/// The program an app (by its name as counted) runs from, if it was seen.
+pub fn exe_of(name: &str) -> Option<String> {
+    EXES.lock().unwrap().get(name).cloned()
+}
+
+/// The counted name of the media app called `source` ("Spotify.exe", "MSEdge", "Chrome"): the
+/// app seen in front whose program matches, else the source itself, tidied.
+fn media_name(source: &str) -> String {
+    let s = source.rsplit(['\\', '/', '!']).next().unwrap_or(source).to_ascii_lowercase();
+    let s = s.strip_suffix(".exe").unwrap_or(&s).to_string();
+    let exes = EXES.lock().unwrap();
+    for (name, exe) in exes.iter() {
+        let f = exe.rsplit('\\').next().unwrap_or(exe).to_ascii_lowercase();
+        let stem = f.strip_suffix(".exe").unwrap_or(&f);
+        if stem == s || (s.len() >= 4 && stem.contains(&s)) || (stem.len() >= 4 && s.contains(stem)) {
+            return name.clone();
+        }
+    }
+    let mut out = s;
+    if let Some(f) = out.get_mut(0..1) {
+        f.make_ascii_uppercase();
+    }
+    out
 }
 
 /// date "2026-12-13" → that day
@@ -35,8 +75,16 @@ fn load() -> BTreeMap<String, Day> {
     let mut out = BTreeMap::new();
     if let Some(days) = v["days"].as_object() {
         for (date, d) in days {
-            let apps = d["apps"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
-            out.insert(date.clone(), Day { on: d["on"].as_u64().unwrap_or(0), active: d["active"].as_u64().unwrap_or(0), apps });
+            let map = |k: &str| d[k].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
+            out.insert(date.clone(), Day { on: d["on"].as_u64().unwrap_or(0), active: d["active"].as_u64().unwrap_or(0), apps: map("apps"), behind: map("behind") });
+        }
+    }
+    if let Some(m) = v["exes"].as_object() {
+        let mut exes = EXES.lock().unwrap();
+        for (k, e) in m {
+            if let Some(e) = e.as_str() {
+                exes.entry(k.clone()).or_insert_with(|| e.to_string());
+            }
         }
     }
     out
@@ -44,14 +92,19 @@ fn load() -> BTreeMap<String, Day> {
 
 fn save(data: &BTreeMap<String, Day>) {
     let days: serde_json::Map<String, Value> =
-        data.iter().map(|(k, d)| (k.clone(), json!({ "on": d.on, "active": d.active, "apps": d.apps }))).collect();
+        data.iter().map(|(k, d)| (k.clone(), json!({ "on": d.on, "active": d.active, "apps": d.apps, "behind": d.behind }))).collect();
+    // the programs of the apps still in the file
+    let exes: serde_json::Map<String, Value> = {
+        let e = EXES.lock().unwrap();
+        e.iter().filter(|(n, _)| data.values().any(|d| d.apps.contains_key(*n) || d.behind.contains_key(*n))).map(|(n, p)| (n.clone(), json!(p))).collect()
+    };
     let p = path();
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     // written beside and then moved over, so a crash never leaves half a file
     let tmp = p.with_extension("json.tmp");
-    if std::fs::write(&tmp, serde_json::to_string(&json!({ "days": days })).unwrap_or_default()).is_ok() {
+    if std::fs::write(&tmp, serde_json::to_string(&json!({ "days": days, "exes": exes })).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, &p);
     }
 }
@@ -162,6 +215,7 @@ fn app_name(exe: &str) -> String {
         c.clear();
     }
     c.push((exe.to_string(), name.clone()));
+    EXES.lock().unwrap().insert(name.clone(), exe.to_string());
     name
 }
 
@@ -216,6 +270,11 @@ pub fn start() {
             if here {
                 day.active += gone;
             }
+            // music or a video playing from an app behind the one in front: its time behind
+            let playing = PLAYING.lock().unwrap().clone();
+            if let Some(m) = playing.map(|s| media_name(&s)).filter(|m| app.as_ref() != Some(m)) {
+                *day.behind.entry(m).or_default() += gone;
+            }
             if let Some(app) = app {
                 *day.apps.entry(app).or_default() += gone;
             }
@@ -229,6 +288,17 @@ pub fn start() {
             }
         }
     });
+}
+
+/// Forget what was counted over the last `days` days (1: today).
+pub fn forget(days: u32) {
+    let mut g = DATA.lock().unwrap();
+    let data = g.get_or_insert_with(load);
+    let t = today();
+    for k in 0..days {
+        data.remove(&days_before(&t, k));
+    }
+    save(data);
 }
 
 /// Write what is counted so far (when mig is closing).
@@ -247,6 +317,8 @@ pub struct Summary {
     pub apps: Vec<(String, u64)>,
     /// (date "12-13", seconds in use)
     pub per_day: Vec<(String, u64)>,
+    /// app → seconds it played behind another
+    pub behind: BTreeMap<String, u64>,
 }
 
 pub fn summary(days: u32) -> Summary {
@@ -267,6 +339,11 @@ fn sum(data: &BTreeMap<String, Day>, today: &str, days: u32) -> Summary {
             s.active += d.active;
             for (a, t) in &d.apps {
                 *apps.entry(a).or_default() += t;
+            }
+            for (a, t) in &d.behind {
+                *s.behind.entry(a.clone()).or_default() += t;
+                // played only behind: still listed among the apps
+                apps.entry(a.as_str()).or_default();
             }
         }
     }
@@ -321,7 +398,7 @@ mod tests {
     #[test]
     fn sums() {
         let mut data = BTreeMap::new();
-        let day = |on, active, apps: &[(&str, u64)]| Day { on, active, apps: apps.iter().map(|(a, t)| (a.to_string(), *t)).collect() };
+        let day = |on, active, apps: &[(&str, u64)]| Day { on, active, apps: apps.iter().map(|(a, t)| (a.to_string(), *t)).collect(), ..Default::default() };
         data.insert("2026-12-13".to_string(), day(3600, 3000, &[("Chrome", 2000), ("Code", 1000)]));
         data.insert("2026-12-12".to_string(), day(7200, 6000, &[("Code", 5000)]));
         data.insert("2026-11-01".to_string(), day(100, 100, &[("Old", 100)]));

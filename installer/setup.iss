@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.25.19"
+#define AppVersion "0.26.0"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -18,7 +18,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=Output
 OutputBaseFilename=mig-Setup
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
@@ -38,15 +38,16 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 ; the virtual camera's media source ("mig Camera"); mig copies it to Program Files when the Mirror's
 ; "Virtual camera" switch is turned on (Windows asks for admin rights then, not here)
 Source: "..\target\release\mig_vcam.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-; Tesseract + its Vietnamese model, so Copy text keeps Vietnamese accents (not in git:
-; third_party\ is filled by hand, see OVERVIEW.md)
-Source: "..\third_party\tesseract\*"; DestDir: "{app}\tesseract"; Flags: ignoreversion recursesubdirs
+; Tesseract (Copy text in Vietnamese, with its accents) is not bundled: it is most of the size.
+; mig fetches it once when asked (the "ocr-vi" release: see OVERVIEW.md)
 ; the Android app (android\, built with gradlew assembleRelease): the phone remote page offers it
 Source: "..\android\app\build\outputs\apk\release\app-release.apk"; DestDir: "{app}"; DestName: "mig.apk"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
+; and in mig's own folder, beside mig.exe (the uninstaller itself is the unclear unins000.exe)
+Name: "{app}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; Comment: "Remove {#AppName} from this PC"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 ; "Start with Windows" uses the Run key, which the tray menu can toggle.

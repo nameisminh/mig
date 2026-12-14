@@ -193,8 +193,11 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             };
             RegisterClassW(&wc);
         }
-        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        let hwnd = CreateWindowExW(ex, class, &HSTRING::from(title), WS_POPUP, 0, 0, 1, 1, None, None, Some(hinst.into()), None).ok()?;
+        // a window of its own: on the taskbar (it can be minimized there and brought back), not
+        // above every other window
+        let ex = WS_EX_LAYERED | WS_EX_APPWINDOW;
+        let style = WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU;
+        let hwnd = CreateWindowExW(ex, class, &HSTRING::from(title), style, 0, 0, 1, 1, None, None, Some(hinst.into()), None).ok()?;
         let canvas = Canvas::new(crate::panel::SW_W, crate::panel::SW_H, 1.0);
         let dc = CreateCompatibleDC(None);
         let (bmp, bits) = dib(dc, &canvas)?;
@@ -254,11 +257,17 @@ unsafe fn dib(dc: HDC, canvas: &Canvas) -> Option<(HBITMAP, *mut u8)> {
 }
 
 impl Win {
-    /// Size the panel for the screen the island is on and put it next to the island: above it
-    /// when the island is low (on the taskbar), hanging below it when it is at the top.
+    /// Size the panel for its screen and put it where it was dragged to last, or in the middle of
+    /// the screen the island is on.
     pub fn place(&mut self) {
         unsafe {
-            let mon = MonitorFromRect(&self.anchor, MONITOR_DEFAULTTONEAREST);
+            // where it was dragged to: that screen (if it is still there)
+            let kept = crate::reg::get_string("SettingsPos").and_then(|v| {
+                let (x, y) = v.split_once(',')?;
+                Some((x.trim().parse::<i32>().ok()?, y.trim().parse::<i32>().ok()?))
+            });
+            let at = kept.map_or(self.anchor, |(x, y)| RECT { left: x, top: y, right: x + 200, bottom: y + 100 });
+            let mon = MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(mon, &mut mi);
             let (wa, mr) = (mi.rcWork, mi.rcMonitor);
@@ -267,11 +276,8 @@ impl Win {
             let dpi = dx.max(96) as f32 / 96.0;
             // whole on the free area (on a small or highly scaled screen it is drawn smaller)
             let margin = 10.0 * dpi;
-            // (at the top it starts below the island's pill: that much less room)
-            let low = (self.anchor.top + self.anchor.bottom) / 2 > (mr.top + mr.bottom) / 2;
-            let pill = mr.top + (52.0 * dpi) as i32;
-            let top = if low { wa.top + margin as i32 } else { (wa.top + margin as i32).max(pill) };
-            let fit_h = ((wa.bottom - top) as f32 - margin) / crate::panel::SW_H;
+            let _ = mr;
+            let fit_h = ((wa.bottom - wa.top) as f32 - 2.0 * margin) / crate::panel::SW_H;
             let fit_w = ((wa.right - wa.left) as f32 - 2.0 * margin) / crate::panel::SW_W;
             let scale = (dpi * size() as f32 / 100.0).min(fit_h).min(fit_w).max(0.5);
             self.sized = size();
@@ -285,16 +291,22 @@ impl Win {
                 self.corners = None;
             }
             let (w, h) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
-            let a = self.anchor;
-            let cx = (a.left + a.right) / 2;
-            let x = (cx - w / 2).clamp(wa.left + margin as i32, (wa.right - w - margin as i32).max(wa.left));
-            // at the top: below the island's pill (which stays over every window), so no part of
-            // the settings sits under it where a click would land on the island instead
-            let y = if low { wa.bottom - h - margin as i32 } else { (wa.top + margin as i32).max(pill) };
-            self.pos = (x, y.max(wa.top));
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE);
+            // in the middle of the screen, or where it was left (kept whole on its screen)
+            let (x, y) = kept.unwrap_or(((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2));
+            let x = x.clamp(wa.left, (wa.right - w).max(wa.left));
+            let y = y.clamp(wa.top, (wa.bottom - h).max(wa.top));
+            self.pos = (x, y);
+            let _ = SetWindowPos(self.hwnd, None, self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
         self.dirty = true;
+    }
+
+    /// The window was dragged to `(x, y)` (screen px): it stays there, and opens there next time.
+    pub fn moved_to(&mut self, x: i32, y: i32) {
+        if (x, y) != self.pos {
+            self.pos = (x, y);
+            crate::reg::set_string("SettingsPos", &format!("{x},{y}"));
+        }
     }
 
     /// The island it grows out of, in the panel's logical px.
