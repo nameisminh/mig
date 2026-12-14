@@ -99,19 +99,35 @@ fn site_icon(domain: &str) -> Option<(u32, u32, Vec<u8>)> {
     let dir = crate::reg::settings_path().with_file_name("ai-icons");
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join(format!("{}.png", domain.replace(['/', ':', '\\'], "_")));
-    if !file.is_file() || std::fs::metadata(&file).is_ok_and(|m| m.len() == 0) {
-        let url = format!("https://www.google.com/s2/favicons?domain={domain}&sz=64");
-        if !crate::net::download(&url, &file, &mut |_, _| {}) {
+    // (Google's stand-in for a site without an icon is a 16 px globe: not worth showing)
+    let read = || {
+        let bytes = std::fs::read(&file).ok()?;
+        crate::convert::decode(&bytes, 64).ok().filter(|p| p.0 >= 24)
+    };
+    let mut got = read();
+    if got.is_none() {
+        // Google's service now and then fails for a site (it hands over to a server that
+        // cannot reach it): then the site's own icon, then DuckDuckGo's copy
+        let host = domain.split('/').next().unwrap_or(domain);
+        let urls = [
+            format!("https://www.google.com/s2/favicons?domain={domain}&sz=64"),
+            format!("https://{host}/apple-touch-icon.png"),
+            format!("https://icons.duckduckgo.com/ip3/{host}.ico"),
+        ];
+        for url in &urls {
+            if crate::net::download(url, &file, &mut |_, _| {}) {
+                got = read();
+                if got.is_some() {
+                    break;
+                }
+            }
+        }
+        if got.is_none() {
             let _ = std::fs::remove_file(&file);
             return None;
         }
     }
-    let bytes = std::fs::read(&file).ok()?;
-    let (w, h, mut px) = crate::convert::decode(&bytes, 64).ok()?;
-    // (Google's stand-in for a site without an icon is a 16 px globe: not worth showing)
-    if w < 24 {
-        return None;
-    }
+    let (w, h, mut px) = got?;
     for p in px.chunks_exact_mut(4) {
         let al = p[3] as u32;
         for v in &mut p[..3] {
@@ -123,13 +139,16 @@ fn site_icon(domain: &str) -> Option<(u32, u32, Vec<u8>)> {
 
 // ---------------------------------------------------------------- screen time
 
-/// The days the tab adds up: 1 (today) or 7.
+/// The days the tab adds up: 1 (today), 7 or 30.
 pub fn stats_days() -> u32 {
-    if crate::reg::get_dword(crate::reg::SETTINGS, "StatsDays") == Some(7) { 7 } else { 1 }
+    match crate::reg::get_dword(crate::reg::SETTINGS, "StatsDays") {
+        Some(d @ (7 | 30)) => d,
+        _ => 1,
+    }
 }
 
 pub fn set_stats_days(d: u32) {
-    crate::reg::set_dword(crate::reg::SETTINGS, "StatsDays", if d == 7 { 7 } else { 1 });
+    crate::reg::set_dword(crate::reg::SETTINGS, "StatsDays", if matches!(d, 7 | 30) { d } else { 1 });
 }
 
 /// The bin was clicked once, then: a second click within a few seconds forgets the range shown.
@@ -189,15 +208,17 @@ fn weekday(back: usize) -> &'static str {
 pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let days = stats_days();
     let s = crate::usage::summary(days);
-    let week = crate::usage::summary(7);
+    // the chart: the last 7 days, or the last 30 when that is the range shown
+    let week = crate::usage::summary(if days == 30 { 30 } else { 7 });
     let accent = crate::theme::BASE_ACCENT;
     let wide = w >= 420.0;
     let lw = if wide { (w * 0.4).floor() } else { w };
 
-    // ---- Today / 7 days, and the bin
+    // ---- Today / 7 days / 30 days, and the bin
     let mut sx = x;
-    for (d, label) in [(1u32, tr("Today", "Hôm nay")), (7, tr("7 days", "7 ngày"))] {
-        let bw = c.text_width(label, 12.0) + 26.0;
+    for (d, label) in [(1u32, tr("Today", "Hôm nay")), (7, tr("7 days", "7 ngày")), (30, tr("30 days", "30 ngày"))] {
+        // (three pills and the bin share the left column: kept snug)
+        let bw = c.text_width(label, 12.0) + 18.0;
         let on = d == days;
         let hit = Hit::StatsDays(d as u8);
         c.rrect(sx, y, bw, 26.0, 13.0, WHITE, a * if on { 0.14 } else { mix(0.0, 0.08, cx.hv(hit)) });
@@ -207,7 +228,7 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
             c.text(label, sx + bw / 2.0, y + 13.0, 12.0, 0.5, 0.5, WHITE, a * 0.6);
         }
         hits.add(sx, y - 3.0, bw, 32.0, hit);
-        sx += bw + 4.0;
+        sx += bw + 2.0;
     }
     let bin = Hit::StatsClear;
     let bx = x + lw - 14.0;
@@ -229,10 +250,12 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
     // ---- the total
     let total = s.active;
     home::bold(c, &span(total), x, y + 58.0, 26.0, 0.0, 0.5, WHITE, a);
-    let sub = if days == 1 { today_line() } else { format!("{} {}", tr("A day:", "Mỗi ngày:"), span(total / 7)) };
+    // the average a day: over the days since counting began (a new install has not 30 behind it)
+    let counted = s.per_day.iter().position(|d| d.1 > 0).map_or(1, |i| s.per_day.len() - i).max(1);
+    let sub = if days == 1 { today_line() } else { format!("{} {}", tr("A day:", "Mỗi ngày:"), span(total / counted as u64)) };
     c.text(&sub, x, y + 82.0, 11.5, 0.0, 0.5, WHITE, a * 0.55);
 
-    // ---- a bar a day, the last 7 (today's the brightest)
+    // ---- a bar a day, the last 7 or 30 (today's the brightest)
     let (cy, ch) = if wide { (y + 100.0, h - 100.0) } else { (y + 98.0, 70.0) };
     let n = week.per_day.len().max(1);
     let max = week.per_day.iter().map(|d| d.1).max().unwrap_or(0).max(1800) as f32;
@@ -242,10 +265,22 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
         let bxi = x + i as f32 * slot;
         let room = ch - 18.0;
         let bh = (*t as f32 / max * room).max(3.0);
-        let bw = (slot * 0.62).min(26.0);
-        let lit = last || days == 7;
+        let bw = (slot * 0.62).min(26.0).max(2.0);
+        let lit = last || days > 1;
         c.rrect(bxi + (slot - bw) / 2.0, cy + room - bh, bw, bh, (bw / 2.0).min(6.0), if *t > 0 { accent } else { WHITE }, a * if *t == 0 { 0.10 } else if lit { 1.0 } else { 0.35 });
-        let lab = weekday(n - 1 - i);
+        // 30 bars: a date ("14/12") under every 7th, counting back from today
+        let back = n - 1 - i;
+        if n > 7 && back % 7 != 0 {
+            continue;
+        }
+        let date;
+        let lab = if n > 7 {
+            let (m, d) = week.per_day[i].0.split_once('-').unwrap_or(("", ""));
+            date = format!("{}/{}", d.trim_start_matches('0'), m.trim_start_matches('0'));
+            date.as_str()
+        } else {
+            weekday(back)
+        };
         if last {
             home::bold(c, lab, bxi + slot / 2.0, cy + ch - 6.0, 10.5, 0.5, 0.5, WHITE, a);
         } else {

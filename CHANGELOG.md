@@ -10,7 +10,17 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.0 · Mới nhất
+## Phiên bản 0.27.1 · Mới nhất
+
+**14 tháng 12, 2026**
+
+- **Mới · Thống kê 30 ngày**
+  Tab Thống kê có thêm nút "30 ngày": cộng thời gian dùng từng app trong 30 ngày qua, biểu đồ 30 cột có mốc ngày. Dòng "Mỗi ngày" chia cho số ngày đã đếm thật, nên máy mới cài không bị kéo trung bình xuống.
+
+- **Sửa lỗi · Icon trang web lúc có lúc không (như Claude)**
+  Khi dịch vụ icon của Google lỗi với một trang, mig lấy icon của chính trang đó rồi tới bản của DuckDuckGo. File icon tải về chỉ được giữ khi đọc được thành ảnh.
+
+## Phiên bản 0.27.0
 
 **14 tháng 12, 2026**
 

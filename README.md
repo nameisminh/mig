@@ -62,7 +62,7 @@
 - 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
 - ⏰ **Nhắc việc:** báo thức, nhắc nghỉ mắt, danh sách việc.
 - 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, app đang chạy kèm icon, đếm ngược, giờ thế giới, uống nước…
-- 📊 **Thống kê:** hôm nay hoặc 7 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền.
+- 📊 **Thống kê:** hôm nay, 7 ngày hoặc 30 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền.
 
 **Giao diện**
 - Cửa sổ Cài đặt kiểu Windows 11, **nền kính mờ** mặc định (đổi sang nền đặc trong Cài đặt → Chung).
