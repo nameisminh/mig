@@ -10,7 +10,22 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.25.18 · Mới nhất
+## Phiên bản 0.25.19 · Mới nhất
+
+**14 tháng 12, 2026**
+
+- **Mới · Chủ đề Tự chỉnh**
+  Chủ đề thứ 10 ở Cài đặt → Giao diện. Kéo chọn màu bên trái, màu bên phải và độ sáng; nền chuyển dần từ màu này sang màu kia. Kéo độ sáng quá nửa thì thành chủ đề sáng, chữ tối.
+
+- **Mới · Lưu tới 6 ảnh nền của bạn**
+  Lưới Nền giữ các ảnh bạn đã chọn, mỗi ảnh một ô, bấm để đổi qua lại; ô "+" để thêm ảnh. mig giữ bản sao trong %APPDATA%\mig\backgrounds nên xoá hay chuyển ảnh gốc vẫn không mất. Rê chuột vào ảnh rồi bấm × để bỏ.
+
+- **Cải thiện · Màu chủ đề mới**
+  9 chủ đề được pha lại màu, nền bảng chuyển màu từ hai bên thay cho vầng sáng ở góc. Cửa sổ Cài đặt và bảng mọc lên từ taskbar cũng theo màu chủ đề (Cổ điển vẫn hoà vào taskbar như cũ).
+
+---
+
+## Phiên bản 0.25.18
 
 **14 tháng 12, 2026**
 

@@ -17,9 +17,9 @@ pub struct Palette {
     pub accent: Rgb,
     /// light background: eyes that would vanish on it are drawn in the text color
     pub light: bool,
-    /// Two soft pools of colored light over the open panel (color, strength): one from the top
-    /// right, one from the bottom left. Strength 0: none.
-    pub pools: [(Rgb, f32); 2],
+    /// The open panel's background runs from `sides[0]` on the left to `sides[1]` on the right
+    /// (`bg` is their middle, for everything drawn in one flat color).
+    pub sides: [Rgb; 2],
 }
 
 /// The colors the UI is written in; the canvas maps these to the palette.
@@ -28,31 +28,33 @@ pub const BASE_CARD: Rgb = [22, 22, 26];
 pub const BASE_FG: Rgb = [255, 255, 255];
 pub const BASE_ACCENT: Rgb = [120, 220, 140];
 
+/// The built-in themes; one more, CUSTOM, is made from the user's own colors.
 pub const THEMES: [Palette; 9] = [
     // classic: pure black like the camera notch, white letters, green accent
-    Palette { bg: BASE_BG, card: BASE_CARD, fg: BASE_FG, accent: BASE_ACCENT, light: false, pools: NO_POOLS },
-    // midnight: deep navy, an electric-blue glow from the top right and a cyan one from the bottom left
-    Palette { bg: [10, 14, 32], card: [24, 32, 62], fg: [230, 237, 255], accent: [106, 156, 255], light: false, pools: [([64, 110, 255], 0.30), ([0, 190, 230], 0.16)] },
-    // grape: violet night, lit by purple and a touch of pink
-    Palette { bg: [20, 10, 34], card: [42, 26, 66], fg: [248, 236, 255], accent: [196, 128, 255], light: false, pools: [([168, 76, 255], 0.30), ([255, 84, 170], 0.16)] },
-    // forest: pine green, with emerald and lime light
-    Palette { bg: [7, 22, 18], card: [18, 44, 36], fg: [228, 248, 238], accent: [84, 222, 158], light: false, pools: [([24, 196, 132], 0.24), ([150, 220, 70], 0.12)] },
-    // sunset: warm dusk, orange and rose light
-    Palette { bg: [30, 12, 14], card: [60, 28, 30], fg: [255, 240, 230], accent: [255, 146, 84], light: false, pools: [([255, 112, 60], 0.28), ([240, 60, 120], 0.16)] },
-    // light: soft paper white, white cards, a blue accent and a faint pastel sky
-    Palette { bg: [242, 243, 248], card: [255, 255, 255], fg: [20, 22, 30], accent: [10, 122, 255], light: true, pools: [([140, 176, 255], 0.22), ([255, 184, 214], 0.16)] },
-    // ocean: deep sea teal, aqua and blue light
-    Palette { bg: [4, 22, 30], card: [14, 44, 56], fg: [226, 248, 252], accent: [56, 214, 226], light: false, pools: [([0, 170, 210], 0.28), ([60, 100, 255], 0.14)] },
-    // graphite: neutral dark grey, a quiet silver-blue light, no strong color
-    Palette { bg: [24, 25, 28], card: [44, 46, 52], fg: [240, 242, 246], accent: [150, 178, 216], light: false, pools: [([160, 176, 210], 0.12), ([110, 116, 130], 0.10)] },
-    // sakura: a second light theme, blush white with pink and lilac light
-    Palette { bg: [251, 243, 246], card: [255, 255, 255], fg: [44, 22, 34], accent: [232, 72, 136], light: true, pools: [([255, 150, 190], 0.26), ([186, 160, 255], 0.16)] },
+    Palette { bg: BASE_BG, card: BASE_CARD, fg: BASE_FG, accent: BASE_ACCENT, light: false, sides: [BASE_BG, BASE_BG] },
+    // midnight: ink blue into deep indigo, a periwinkle accent
+    Palette { bg: [14, 18, 40], card: [30, 36, 70], fg: [232, 236, 255], accent: [128, 150, 255], light: false, sides: [[10, 20, 44], [22, 16, 52]] },
+    // grape: plum into wine, a lilac accent
+    Palette { bg: [28, 14, 38], card: [50, 30, 66], fg: [246, 236, 255], accent: [206, 150, 255], light: false, sides: [[34, 14, 50], [40, 12, 34]] },
+    // forest: pine into moss, a mint accent
+    Palette { bg: [12, 28, 22], card: [26, 50, 40], fg: [230, 246, 236], accent: [110, 226, 168], light: false, sides: [[8, 30, 26], [22, 32, 16]] },
+    // sunset: plum dusk into ember, a warm apricot accent
+    Palette { bg: [38, 16, 22], card: [66, 32, 36], fg: [255, 238, 228], accent: [255, 160, 100], light: false, sides: [[36, 14, 36], [52, 22, 14]] },
+    // light: cool paper white into a soft sky, white cards, a blue accent
+    Palette { bg: [238, 241, 249], card: [255, 255, 255], fg: [22, 24, 34], accent: [40, 110, 240], light: true, sides: [[246, 246, 251], [228, 236, 252]] },
+    // ocean: deep teal into navy, an aqua accent
+    Palette { bg: [8, 26, 38], card: [20, 48, 62], fg: [226, 246, 252], accent: [70, 212, 230], light: false, sides: [[4, 32, 38], [10, 20, 44]] },
+    // graphite: charcoal, barely cooler on the right, a quiet silver-blue accent
+    Palette { bg: [26, 27, 31], card: [46, 48, 54], fg: [238, 240, 244], accent: [156, 184, 222], light: false, sides: [[24, 24, 27], [28, 31, 38]] },
+    // sakura: blush white into lilac mist, a rose accent
+    Palette { bg: [250, 240, 245], card: [255, 255, 255], fg: [48, 24, 38], accent: [222, 70, 132], light: true, sides: [[253, 242, 244], [244, 238, 252]] },
 ];
 
-/// No pools of light: the plain classic black.
-const NO_POOLS: [(Rgb, f32); 2] = [([0, 0, 0], 0.0), ([0, 0, 0], 0.0)];
+/// The theme made from the user's colors (Settings → Look → Custom).
+pub const CUSTOM: usize = 9;
+pub const THEME_COUNT: usize = 10;
 
-pub fn theme_names() -> [&'static str; 9] {
+pub fn theme_names() -> [&'static str; THEME_COUNT] {
     [
         tr("Classic", "Cổ điển"),
         tr("Midnight", "Đêm xanh"),
@@ -63,9 +65,73 @@ pub fn theme_names() -> [&'static str; 9] {
         tr("Ocean", "Đại dương"),
         tr("Graphite", "Than chì"),
         tr("Sakura", "Anh đào"),
+        tr("Custom", "Tự chỉnh"),
     ]
 }
 
+/// Theme `i`'s own colors (before the custom accent and tone).
+pub fn theme_palette(i: usize) -> Palette {
+    if i == CUSTOM { custom() } else { THEMES[i.min(THEMES.len() - 1)] }
+}
+
+/// The custom theme's settings: the left and right hue (0..1 around the color wheel) and how
+/// light it is (0 deep dark .. 1 pale; past the middle it turns into a light theme).
+pub fn custom_tune() -> [f32; 3] {
+    let g = |k: &str, d: u32| crate::reg::get_dword(crate::reg::SETTINGS, k).unwrap_or(d).min(1000) as f32 / 1000.0;
+    [g("CustomHueL", 620), g("CustomHueR", 880), g("CustomShade", 250)]
+}
+
+pub fn save_custom_tune(i: usize, v: f32) {
+    let k = ["CustomHueL", "CustomHueR", "CustomShade"][i.min(2)];
+    crate::reg::set_dword(crate::reg::SETTINGS, k, (v.clamp(0.0, 1.0) * 1000.0).round() as u32);
+    CUSTOM_CACHE.with(|c| c.set(None));
+}
+
+thread_local! {
+    static CUSTOM_CACHE: std::cell::Cell<Option<Palette>> = const { std::cell::Cell::new(None) };
+}
+
+/// A color from hue (0..1), saturation and value.
+pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
+    let h = (h.rem_euclid(1.0)) * 6.0;
+    let i = h.floor();
+    let f = h - i;
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
+    let (r, g, b) = match i as i32 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    [(r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8]
+}
+
+fn custom() -> Palette {
+    if let Some(p) = CUSTOM_CACHE.with(|c| c.get()) {
+        return p;
+    }
+    let [hl, hr, shade] = custom_tune();
+    let light = shade > 0.55;
+    let mid = |a: Rgb, b: Rgb| [((a[0] as u16 + b[0] as u16) / 2) as u8, ((a[1] as u16 + b[1] as u16) / 2) as u8, ((a[2] as u16 + b[2] as u16) / 2) as u8];
+    let p = if light {
+        // pale: a whisper of each color on white, dark letters
+        let t = (shade - 0.55) / 0.45;
+        let (s, v) = (0.16 - 0.08 * t, 0.94 + 0.05 * t);
+        let sides = [hsv(hl, s, v), hsv(hr, s, v)];
+        Palette { bg: mid(sides[0], sides[1]), card: [255, 255, 255], fg: hsv(hl, 0.35, 0.16), accent: hsv(hr, 0.75, 0.78), light: true, sides }
+    } else {
+        // dark: deep, rich colors, lighter as the slider goes up
+        let v = 0.07 + shade / 0.55 * 0.28;
+        let sides = [hsv(hl, 0.72, v), hsv(hr, 0.72, v)];
+        let bg = mid(sides[0], sides[1]);
+        let card = hsv((hl + hr) / 2.0 + if (hl - hr).abs() > 0.5 { 0.5 } else { 0.0 }, 0.45, (v + 0.12).min(1.0));
+        Palette { bg, card, fg: hsv(hl, 0.06, 0.98), accent: hsv(hr, 0.55, 1.0), light: false, sides }
+    };
+    CUSTOM_CACHE.with(|c| c.set(Some(p)));
+    p
+}
 /// Skins for the top edge (the taskbar mode keeps its own look).
 pub const SKIN_NOTCH: usize = 0; // hangs from the edge, sides curve into it
 pub const SKIN_FLOAT: usize = 1; // a floating pill a few px below the edge, like the iPhone
@@ -87,7 +153,7 @@ pub fn theme() -> usize {
 }
 
 pub fn set_theme(i: usize) {
-    THEME.store(i.min(THEMES.len() - 1), Ordering::Relaxed);
+    THEME.store(i.min(THEME_COUNT - 1), Ordering::Relaxed);
 }
 
 pub fn skin() -> usize {
@@ -171,7 +237,7 @@ pub fn save_tone(i: usize) {
 
 /// The palette in use: the theme, with the custom accent and background tone on top.
 pub fn palette() -> Palette {
-    let mut p = THEMES[theme()];
+    let mut p = theme_palette(theme());
     let a = accent();
     if a > 0 && a < ACCENTS.len() {
         p.accent = ACCENTS[a];
@@ -179,6 +245,7 @@ pub fn palette() -> Palette {
     let t = tone();
     if t > 0 && t < TONES.len() && !p.light {
         (p.bg, p.card) = TONES[t];
+        p.sides = [p.bg, p.bg];
     }
     p
 }
@@ -208,18 +275,13 @@ pub fn glass_tint() -> Option<Rgb> {
     (p.light && !NEUTRAL.load(Ordering::Relaxed)).then_some(p.bg)
 }
 
-/// The theme's pools of light for the open panel `(x, y, w, h)`: (center x, center y, radius,
-/// color, strength), ready for `Canvas::glow_pools`; `k` fades them in as the panel opens.
-/// None while the island blends into the taskbar or shows a background picture.
-pub fn pools(x: f32, y: f32, w: f32, h: f32, k: f32) -> Vec<(f32, f32, f32, Rgb, f32)> {
+/// The open panel's two side colors (left, right) when they differ; None while the island
+/// blends into the taskbar or shows a background picture, or for a flat theme.
+pub fn sides() -> Option<[Rgb; 2]> {
     let p = palette();
-    if NEUTRAL.load(Ordering::Relaxed) || k <= 0.0 {
-        return Vec::new();
-    }
-    let r = (w * 0.55).max(h * 0.9);
-    let [(c0, a0), (c1, a1)] = p.pools;
-    [(x + w * 0.88, y + h * 0.05, r, c0, a0 * k), (x + w * 0.08, y + h * 1.0, r * 0.9, c1, a1 * k)].into_iter().filter(|q| q.4 > 0.0).collect()
+    (!NEUTRAL.load(Ordering::Relaxed) && p.sides[0] != p.sides[1]).then_some(p.sides)
 }
+
 /// Eye colors: on a light theme the pale eyes would vanish, so they are darkened toward the
 /// text color (white becomes it), keeping the colors apart.
 pub fn eye_color(c: Rgb) -> Rgb {

@@ -246,6 +246,48 @@ impl Canvas {
         self.pm.fill_path(&path, &paint, FillRule::Winding, t, None);
     }
 
+    /// Fill `path` with a left-to-right gradient, `c0` at `x0` to `c1` at `x1` (colors as given,
+    /// not remapped by the theme).
+    pub fn fill_hgrad(&mut self, path: Option<Path>, x0: f32, c0: Rgb, x1: f32, c1: Rgb, a: f32) {
+        let col = |c: Rgb| Color::from_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
+        let Some(path) = path else { return };
+        let Some(shader) = LinearGradient::new(
+            Point::from_xy(x0, 0.0),
+            Point::from_xy(x1.max(x0 + 0.5), 0.0),
+            vec![GradientStop::new(0.0, col(c0)), GradientStop::new(1.0, col(c1))],
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) else {
+            return;
+        };
+        let mut paint = Paint::default();
+        paint.shader = shader;
+        paint.anti_alias = true;
+        self.pm.fill_path(&path, &paint, FillRule::Winding, Transform::from_scale(self.scale, self.scale), None);
+    }
+
+    /// The part `(x, y, w, h)` of a left-to-right gradient that runs from `c0` at `x0` to `c1`
+    /// at `x1`, as solid columns one color step apart (no banding to see, and far cheaper than a
+    /// gradient over a whole window).
+    pub fn hgrad_columns(&mut self, (x, y, w, h): (f32, f32, f32, f32), x0: f32, c0: Rgb, x1: f32, c1: Rgb, a: f32) {
+        let steps = (0..3).map(|i| (c0[i] as i32 - c1[i] as i32).unsigned_abs()).max().unwrap_or(0).clamp(1, 96) as usize;
+        let span = (x1 - x0).max(1.0);
+        let lerp = |t: f32| -> Rgb { std::array::from_fn(|i| (c0[i] as f32 + (c1[i] as f32 - c0[i] as f32) * t).round() as u8) };
+        for k in 0..steps {
+            let (a0, a1) = (x0 + span * k as f32 / steps as f32, x0 + span * (k + 1) as f32 / steps as f32);
+            let (l, r) = (a0.max(x), a1.min(x + w));
+            // the first and last columns reach past the gradient's ends
+            let (l, r) = (if k == 0 { x } else { l }, if k + 1 == steps { x + w } else { r });
+            // whole device pixels, so neighbours meet without a seam
+            let s = self.scale;
+            let (l, r) = ((l * s).round() / s, (r * s).round() / s);
+            if r > l {
+                let t = (k as f32 + 0.5) / steps as f32;
+                self.rect(l, y, r - l, h, lerp(t), a);
+            }
+        }
+    }
+
     /// Taskbar mode: the panel's last px fade column by column into the taskbar color right
     /// below them, then cover the taskbar's top edge (its light hairline) down to `jy + seam`.
     /// `cols`: (x, fade height above `jy`, color), each `cw` wide. Plain pixel writes: one

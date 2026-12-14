@@ -357,3 +357,76 @@ mod tests {
         assert_eq!(t.width(), super::W);
     }
 }
+
+// ---------------------------------------------------------------- the user's pictures
+
+/// How many pictures of the user's are kept for the background.
+pub const OWN_MAX: usize = 6;
+
+/// The user's kept pictures, newest first (copies in %APPDATA%\mig\backgrounds, so moving or
+/// deleting the original keeps them). An older mig kept one path in BackdropFile: it is the first.
+pub fn own_files() -> Vec<String> {
+    let saved = crate::reg::get_string("BackdropFiles");
+    let migrate = saved.is_none();
+    let saved = saved.unwrap_or_default();
+    let mut v: Vec<String> = saved.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    if migrate {
+        if let Some(f) = crate::reg::get_string("BackdropFile").filter(|f| !f.trim().is_empty()) {
+            v.push(f);
+        }
+    }
+    v.retain(|f| std::path::Path::new(f).is_file());
+    v.truncate(OWN_MAX);
+    v
+}
+
+fn save_own_files(v: &[String]) {
+    crate::reg::set_string("BackdropFiles", &v.join("\n"));
+}
+
+/// The folder the user's pictures are copied into.
+fn own_dir() -> std::path::PathBuf {
+    crate::reg::settings_path().parent().map(|p| p.join("backgrounds")).unwrap_or_else(|| "backgrounds".into())
+}
+
+/// Keep a picture the user picked: copied into the backgrounds folder and put first. The oldest
+/// falls off past OWN_MAX (its copy deleted). Returns the kept path.
+pub fn keep_own(src: &str) -> String {
+    let dir = own_dir();
+    let ext = std::path::Path::new(src).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "jpg".into());
+    let kept = if std::path::Path::new(src).starts_with(&dir) {
+        src.to_string()
+    } else {
+        let to = dir.join(format!("{}.{ext}", crate::remote::token()));
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(src, &to)) {
+            Ok(_) => to.to_string_lossy().to_string(),
+            Err(_) => src.to_string(),
+        }
+    };
+    let mut v = own_files();
+    v.retain(|f| f != &kept);
+    v.insert(0, kept.clone());
+    for gone in v.drain(OWN_MAX.min(v.len())..) {
+        forget_copy(&gone);
+    }
+    save_own_files(&v);
+    kept
+}
+
+/// Take picture `i` off the list (and delete mig's copy of it). Returns the list left.
+pub fn drop_own(i: usize) -> Vec<String> {
+    let mut v = own_files();
+    if i < v.len() {
+        let gone = v.remove(i);
+        forget_copy(&gone);
+        save_own_files(&v);
+    }
+    v
+}
+
+/// Delete a picture only if it is mig's own copy (never the user's original).
+fn forget_copy(path: &str) {
+    if std::path::Path::new(path).starts_with(own_dir()) {
+        let _ = std::fs::remove_file(path);
+    }
+}

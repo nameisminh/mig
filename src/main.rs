@@ -878,6 +878,12 @@ impl App {
             Hit::Bright => controls::set_brightness(v),
             Hit::Seek => self.seek_drag = Some(v),
             Hit::MirrorFrost => camera_bg::set_frost(v, false),
+            Hit::ThemeTune(i) => {
+                theme::save_custom_tune(i as usize, v);
+                if let Some(sw) = self.sw.as_mut() {
+                    sw.dirty = true;
+                }
+            }
             Hit::RecVol(mic) => {
                 if mic {
                     self.rec_prefs.mic_vol = v;
@@ -1878,7 +1884,7 @@ impl App {
                 reg::set_bool("HideMusic", hide);
                 self.dirty = true;
             }
-            Hit::RecVol(_) => {}
+            Hit::RecVol(_) | Hit::ThemeTune(_) => {}
             Hit::ClipPin(i) => self.toggle_pin(i),
             Hit::Clip(i) => {
                 if self.copy_clip(i) {
@@ -4109,10 +4115,11 @@ impl App {
             camera_bg::set_mode(camera_bg::PICTURE);
             self.dirty = true;
         }
-        // the background picture picked in the file dialog
+        // the background picture picked in the file dialog: kept among the user's pictures
         if let Some(path) = self.pick_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pick_rx = None;
-            self.music.file = path;
+            self.music.file = backdrop::keep_own(&path);
+            self.music.files = backdrop::own_files();
             self.music.backdrop = backdrop::OWN;
             reg::set_string("BackdropFile", &self.music.file);
             reg::set_dword(reg::SETTINGS, "Backdrop", backdrop::OWN as u32);
@@ -4615,9 +4622,13 @@ impl App {
             let pill_r = (h / 2.0).min(SQUARE_RADIUS);
             // a light or see-through taskbar blends only the closed island; its panel stays a dark floating card
             let blend = if self.taskbar && !(self.tb_light && !self.tb_clear && k > 0.0) { self.tb_color } else { None };
+            // a theme other than Classic colors the panel that grows out of the taskbar too
+            // (the closed island still blends in)
+            let themed = blend.is_some() && k > 0.0 && theme::theme() != 0;
+            let blend = if themed { Some(theme::palette().bg) } else { blend };
             // blending into the taskbar: keep its colors, only the accent follows the theme
             // a background picture: white text on it whatever the theme
-            theme::set_neutral(blend.is_some() || bd.is_some());
+            theme::set_neutral((blend.is_some() && !themed) || bd.is_some());
             // the island's outline, for the background picture and the effects' rims
             let mut body: Option<tiny_skia::Path> = None;
             let mut bd_done = false;
@@ -4653,6 +4664,10 @@ impl App {
                     let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
                     let shape = draw::standing_path(x, y, w, jy, jy + seam, r, f, true);
                     c.fill(shape.clone(), col, 1.0);
+                    // a theme: its colors run in from both sides (under the seam into the taskbar)
+                    if let (true, None, None, Some([l, r])) = (themed, &glass, &bd, theme::sides()) {
+                        c.fill_hgrad(shape.clone(), x, l, x + w, r, k);
+                    }
                     if let Some(g) = &glass {
                         paint_glass(c, shape.as_ref(), g, win_size, glass_k);
                     }
@@ -4666,7 +4681,7 @@ impl App {
                     bd_done = true;
                     // a slightly lighter top, fading out over its first 90 px
                     let lit_h = (jy - y).min(90.0);
-                    if bd.is_none() && glass.is_none() {
+                    if bd.is_none() && glass.is_none() && !themed {
                         c.fill_vgrad(draw::rrect_path(x, y, w, lit_h, r), y, top, 1.0, y + lit_h, col, 1.0);
                     }
                     // the last few px take the color of the taskbar right below, column by column
@@ -4730,12 +4745,12 @@ impl App {
             if let (Some(g), false) = (&glass, bd_done) {
                 paint_glass(c, body.as_ref(), g, win_size, glass_k);
             }
-            // the theme's soft pools of colored light over the open panel (not over the glass or
-            // a background picture, which bring their own)
-            if let (None, None, Some(b)) = (&glass, &bd, &body) {
-                let pools = theme::pools(x, y, w, h, ((h - 60.0) / 120.0).clamp(0.0, 1.0));
-                if !pools.is_empty() {
-                    c.glow_pools(b, &pools);
+            // the theme's colors running in from both sides over the open panel (not over the
+            // glass or a background picture, which bring their own); the pill stays one color
+            if let (None, None, Some(b), Some([l, r]), None) = (&glass, &bd, &body, theme::sides(), blend) {
+                let kk = ((h - 60.0) / 120.0).clamp(0.0, 1.0);
+                if kk > 0.0 {
+                    c.fill_hgrad(Some(b.clone()), x, l, x + w, r, kk);
                 }
             }
             // the background picture over the island's own color (the standing panel has it already)
@@ -5082,6 +5097,30 @@ impl App {
                 }
             }
             Setting::BackdropPick => self.pick_rx = Some(pick_picture(self.cap_hwnd().0 as isize, tr("Background picture", "Ảnh nền cho island"))),
+            Setting::BackdropOwn(j) => {
+                if let Some(file) = self.music.files.get(j).cloned() {
+                    self.music.file = file;
+                    self.music.backdrop = backdrop::OWN;
+                    reg::set_string("BackdropFile", &self.music.file);
+                    reg::set_dword(reg::SETTINGS, "Backdrop", backdrop::OWN as u32);
+                }
+            }
+            Setting::BackdropDel(j) => {
+                let gone = self.music.files.get(j).cloned();
+                self.music.files = backdrop::drop_own(j);
+                // the one on the island now: the next kept picture, else the plain background
+                if self.music.backdrop == backdrop::OWN && gone.as_deref() == Some(self.music.file.as_str()) {
+                    match self.music.files.first().cloned() {
+                        Some(f) => self.music.file = f,
+                        None => {
+                            self.music.file.clear();
+                            self.music.backdrop = backdrop::NONE;
+                            reg::set_dword(reg::SETTINGS, "Backdrop", backdrop::NONE as u32);
+                        }
+                    }
+                    reg::set_string("BackdropFile", &self.music.file);
+                }
+            }
             Setting::MirrorBg(i) => {
                 if i == camera_bg::PICTURE && camera_bg::file().is_empty() {
                     // no picture yet: pick one first (the mode is set once a file comes back)
@@ -6667,7 +6706,7 @@ fn main() -> windows::core::Result<()> {
                 let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
                 let only = reg::get_bool("MusicOnly", true);
                 sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
-                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: true }
+                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), files: backdrop::own_files(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: true }
             },
             meter: fx::Meter::default(),
             fx_on: false,

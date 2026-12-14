@@ -185,6 +185,8 @@ pub enum Hit {
     LyricJump(i8),
     /// recording settings: the computer-sound (false) or mic (true) volume slider
     RecVol(bool),
+    /// Settings → Look → Custom theme: the left hue (0), right hue (1), lightness (2) slider
+    ThemeTune(u8),
     /// recording settings: open the folder videos are saved in
     RecFolder,
     Clip(usize),
@@ -326,6 +328,10 @@ pub enum Setting {
     Backdrop(usize),
     /// pick a picture of your own for the background
     BackdropPick,
+    /// the background: the user's kept picture i (backdrop::own_files)
+    BackdropOwn(usize),
+    /// ... take kept picture i off the list
+    BackdropDel(usize),
     /// the camera mirror's background: camera_bg::NONE, BLUR or PICTURE
     MirrorBg(usize),
     /// ... pick its picture
@@ -435,7 +441,7 @@ pub enum Setting {
 
 impl Hit {
     pub fn is_slider(self) -> bool {
-        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_) | Hit::MirrorFrost)
+        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_) | Hit::MirrorFrost | Hit::ThemeTune(_))
     }
 }
 
@@ -1358,6 +1364,8 @@ pub struct MusicPrefs {
     /// the background (backdrop::names) and the user's own picture
     pub backdrop: usize,
     pub file: String,
+    /// the user's kept pictures (backdrop::own_files), newest first
+    pub files: Vec<String>,
     /// beside the lyric in the pill: 1 the time, 2 the weather, 4 the eyes (Settings → Music)
     pub extras: u8,
     /// the Home page opens wide (player or more on the left, tools, pinned apps)
@@ -2441,7 +2449,7 @@ fn preview_text(s: Setting) -> String {
         Setting::SettingsExport => t("Save every setting to a file, to bring to another PC", "Lưu mọi cài đặt ra file để mang sang máy khác"),
         Setting::SettingsImport => t("Take the settings from a saved file (mig starts over)", "Lấy cài đặt từ file đã lưu (mig sẽ mở lại)"),
         Setting::NotifUnmute => t("Apps turned off with the bell button show again", "Các app đã tắt bằng nút chuông sẽ hiện lại"),
-        Setting::Theme(i) => format!("{} · {}", tr("Colors", "Màu"), crate::theme::theme_names()[i.min(crate::theme::THEMES.len() - 1)]),
+        Setting::Theme(i) => format!("{} · {}", tr("Colors", "Màu"), crate::theme::theme_names()[i.min(crate::theme::THEME_COUNT - 1)]),
         Setting::Accent(0) => t("The theme's own accent", "Màu nhấn của chủ đề"),
         Setting::Accent(_) => t("Buttons, sliders and the wave in this color", "Nút, thanh trượt và sóng theo màu này"),
         Setting::Tone(0) => t("The theme's own background", "Nền của chủ đề"),
@@ -2646,10 +2654,10 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
             ic(c, '\u{E7EF}', "A", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::Theme(i) => {
-            let p = &theme::THEMES[i.min(theme::THEMES.len() - 1)];
+            let p = &theme::theme_palette(i);
             // dodge the base colors the canvas remaps, like the swatches do
             let raw = |col: Rgb| if [theme::BASE_BG, theme::BASE_FG, theme::BASE_CARD, theme::BASE_ACCENT].contains(&col) { [col[0], col[1], col[2] ^ 1] } else { col };
-            c.fill(draw::hanging_path(mx - 40.0, y, 80.0, y + 46.0, 12.0, 3.0), raw(p.bg), a);
+            c.fill_hgrad(draw::hanging_path(mx - 40.0, y, 80.0, y + 46.0, 12.0, 3.0), mx - 40.0, raw(p.sides[0]), mx + 40.0, raw(p.sides[1]), a);
             c.rrect(mx - 30.0, y + 8.0, 60.0, 16.0, 6.0, raw(p.card), a);
             c.rrect(mx - 24.0, y + 14.5, 26.0, 3.0, 1.5, raw(p.fg), a * 0.9);
             c.circle(mx + 20.0, y + 16.0, 4.0, raw(p.accent), a);
@@ -3183,13 +3191,14 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     // a card per theme, each a small picture of the open island in its colors (the chosen one
     // ringed); a click puts it on at once, so the whole window shows it too
     let cols = 3usize;
-    let rows = theme::THEMES.len().div_ceil(cols);
+    let rows = theme::THEME_COUNT.div_ceil(cols);
     let (tg, tw) = (10.0, (w - 2.0 * IN + 6.0 - 2.0 * 10.0) / 3.0);
     let tcard = 92.0;
     let gh = 30.0 + rows as f32 * (tcard + tg);
     c.rrect(x, ry, w, gh, 14.0, WHITE, a * 0.06);
     c.text(tr("Theme", "Chủ đề"), x + IN, ry + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
-    for (i, p) in theme::THEMES.iter().enumerate() {
+    for i in 0..theme::THEME_COUNT {
+        let p = &theme::theme_palette(i);
         let (col, row) = (i % cols, i / cols);
         let (tx, ty) = (x + IN - 3.0 + col as f32 * (tw + tg), ry + 30.0 + row as f32 * (tcard + tg));
         let set = Setting::Theme(i);
@@ -3201,13 +3210,8 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
             c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, tcard - 14.0, 14.0, WHITE, a * 0.25 * hov);
         }
         let ph = tcard - 20.0;
-        c.rrect(tx, ty, tw, ph, 11.0, raw(p.bg), a);
-        // its pools of light, as on the open island
-        if let Some(shape) = draw::rrect_path(tx, ty, tw, ph, 11.0) {
-            let r = tw * 0.75;
-            let [(c0, a0), (c1, a1)] = p.pools;
-            c.glow_pools(&shape, &[(tx + tw * 0.9, ty, r, raw(c0), a0 * a), (tx + tw * 0.1, ty + ph, r * 0.9, raw(c1), a1 * a)]);
-        }
+        // its colors running in from both sides, as on the open island
+        c.fill_hgrad(draw::rrect_path(tx, ty, tw, ph, 11.0), tx, raw(p.sides[0]), tx + tw, raw(p.sides[1]), a);
         // the island's tab bar: a row of dots, the first in the accent
         for k in 0..5 {
             let dx = tx + tw / 2.0 + (k as f32 - 2.0) * 11.0;
@@ -3224,12 +3228,51 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
         hits.add(tx - 3.0, ty - 3.0, tw + 6.0, tcard, Hit::Set(set));
     }
     ry += gh + GAP;
+    // the custom theme: the color on each side and how light, on sliders (shown when it is on)
+    if theme::theme() == theme::CUSTOM {
+        let rh = 40.0;
+        card(c, x, ry, w, &[rh, rh, rh], a);
+        let tune = theme::custom_tune();
+        let labels = [tr("Left color", "Màu bên trái"), tr("Right color", "Màu bên phải"), tr("Lightness", "Độ sáng")];
+        let (bx, bw) = (x + 130.0, w - 130.0 - IN - 6.0);
+        for (i, label) in labels.iter().enumerate() {
+            let mid = ry + rh / 2.0;
+            row_label(c, label, x, mid - ROW_H / 2.0, a);
+            let hit = Hit::ThemeTune(i as u8);
+            let hov = cx.hv(hit);
+            let th = mix(8.0, 10.0, hov);
+            let bar = draw::rrect_path(bx, mid - th / 2.0, bw, th, th / 2.0);
+            if i < 2 {
+                // the color wheel, laid out flat
+                for k in 0..6 {
+                    let (h0, h1) = (k as f32 / 6.0, (k + 1) as f32 / 6.0);
+                    let seg = draw::rrect_path(bx + bw * h0 - 0.5, mid - th / 2.0, bw / 6.0 + 1.0, th, 0.0);
+                    if seg.is_some() {
+                        c.fill_hgrad(seg, bx + bw * h0, raw(theme::hsv(h0, 0.75, 0.95)), bx + bw * h1, raw(theme::hsv(h1, 0.75, 0.95)), a);
+                    }
+                }
+                // round ends over the flat strip
+                c.circle(bx, mid, th / 2.0, raw(theme::hsv(0.0, 0.75, 0.95)), a);
+                c.circle(bx + bw, mid, th / 2.0, raw(theme::hsv(1.0, 0.75, 0.95)), a);
+            } else {
+                // dark to pale, in the left hue
+                c.fill_hgrad(bar, bx, raw(theme::hsv(tune[0], 0.6, 0.12)), bx + bw, raw(theme::hsv(tune[0], 0.08, 0.98)), a);
+            }
+            let kx = bx + bw * tune[i];
+            let knob = if i < 2 { theme::hsv(tune[i], 0.75, 0.95) } else { theme::theme_palette(theme::CUSTOM).bg };
+            c.circle(kx, mid, 9.0, raw([255, 255, 254]), a);
+            c.circle(kx, mid, 7.0, raw(knob), a);
+            hits.add(bx - 6.0, mid - 14.0, bw + 12.0, 28.0, hit);
+            ry += rh;
+        }
+        ry += GAP;
+    }
     card(c, x, ry, w, &[sw, sw], a);
     // the accent: the theme's own first (a ring with its color inside), then fixed colors
     row_label(c, tr("Accent", "Màu nhấn"), x, ry + 3.0, a);
     let mid = ry + sw / 2.0;
     let n = theme::ACCENTS.len();
-    let own = theme::THEMES[theme::theme()].accent;
+    let own = theme::theme_palette(theme::theme()).accent;
     for i in 0..n {
         let dx = right - 8.0 - (n - 1 - i) as f32 * 23.0;
         let set = Setting::Accent(i);
@@ -3245,11 +3288,11 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     }
     ry += sw;
     // the background tone (dark themes): the theme's own first, then fixed tones
-    let light = theme::THEMES[theme::theme()].light;
+    let light = theme::theme_palette(theme::theme()).light;
     row_label(c, tr("Background", "Tông nền"), x, ry + 3.0, a * if light { 0.5 } else { 1.0 });
     let mid = ry + sw / 2.0;
     let n = theme::TONES.len();
-    let own = theme::THEMES[theme::theme()];
+    let own = theme::theme_palette(theme::theme());
     for i in 0..n {
         let dx = right - 8.0 - (n - 1 - i) as f32 * 23.0;
         let set = Setting::Tone(i);
@@ -3377,64 +3420,93 @@ fn music_look(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     menu = pick_row(c, cx, 16, tr("Color", "Màu"), (x, ry, w), &colors, Setting::FxColor(m.color), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
-    // the background: every picture side by side, the chosen one ringed in the accent
+    // the background: every picture side by side, the user's own after the built-in ones and a
+    // "+" to add one more; the chosen one ringed in the accent
+    use crate::backdrop::{OWN, OWN_MAX};
+    #[derive(Clone, Copy)]
+    enum Tile {
+        Built(usize),
+        Own(usize),
+        Add,
+    }
     let names = crate::backdrop::names();
-    let n = names.len();
+    let mut tiles: Vec<Tile> = (0..OWN).map(Tile::Built).collect();
+    tiles.extend((0..m.files.len()).map(Tile::Own));
+    if m.files.len() < OWN_MAX {
+        tiles.push(Tile::Add);
+    }
+    let n = tiles.len();
     let cols = 5usize;
     let rows = n.div_ceil(cols);
     let tg = 10.0;
     let tw = (w - 2.0 * IN + 6.0 - (cols as f32 - 1.0) * tg) / cols as f32;
     let th = (tw * 0.6).round();
     let cell = th + 24.0;
-    let gh = 30.0 + rows as f32 * (cell + 4.0) + ROW_H;
+    let gh = 30.0 + rows as f32 * (cell + 4.0) + 6.0;
     c.rrect(x, ry, w, gh, 14.0, WHITE, a * 0.06);
     c.text(tr("Background", "Nền"), x + IN, ry + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let kept = format!("{}/{OWN_MAX}", m.files.len());
+    c.text(&format!("{} {kept}", tr("Your pictures", "Ảnh của bạn")), right, ry + 16.0, 11.0, 1.0, 0.5, WHITE, a * 0.45);
     let media = cx.info.media.as_ref();
     let key = media.map(|m| format!("{}|{}", m.title, m.artist)).unwrap_or_default();
     let cover = media.and_then(|m| m.cover.as_deref().map(|v| v.as_slice()));
-    for (i, name) in names.iter().enumerate() {
-        let (col, row) = (i % cols, i / cols);
+    for (k, tile) in tiles.iter().enumerate() {
+        let (col, row) = (k % cols, k / cols);
         let (tx, ty) = (x + IN - 3.0 + col as f32 * (tw + tg), ry + 30.0 + row as f32 * (cell + 4.0));
-        let set = Setting::Backdrop(i);
-        let on = m.backdrop == i;
-        let hov = cx.hv(Hit::Set(set));
+        let (set, on, name) = match *tile {
+            Tile::Built(i) => (Setting::Backdrop(i), m.backdrop == i, names[i].to_string()),
+            Tile::Own(j) => (Setting::BackdropOwn(j), m.backdrop == OWN && m.file == m.files[j], format!("{} {}", tr("Picture", "Ảnh"), j + 1)),
+            Tile::Add => (Setting::BackdropPick, false, tr("Add picture", "Thêm ảnh").to_string()),
+        };
+        let hov = cx.hv(Hit::Set(set)).max(match *tile {
+            Tile::Own(j) => cx.hv(Hit::Set(Setting::BackdropDel(j))),
+            _ => 0.0,
+        });
         if on {
             c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 12.0, cx.accent, a);
         } else if hov > 0.0 {
             c.rrect(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 12.0, WHITE, a * 0.25 * hov);
         }
         let Some(shape) = draw::rrect_path(tx, ty, tw, th, 9.0) else { continue };
-        c.fill(Some(shape.clone()), BLACK, a);
-        let pm = crate::backdrop::get(i, cover, &key, cx.accent, &m.file);
-        match &pm {
-            Some(pm) => c.fill_pixmap(Some(shape), pm, (tx, ty, tw, th), a),
-            None if i == crate::backdrop::OWN => {
-                // no picture of the user's yet: a plus that opens the picker
-                c.rrect(tx, ty, tw, th, 9.0, WHITE, a * 0.08);
+        let pm = match *tile {
+            Tile::Built(i) => crate::backdrop::get(i, cover, &key, cx.accent, &m.file),
+            Tile::Own(j) => crate::backdrop::get(OWN, None, "", cx.accent, &m.files[j]),
+            Tile::Add => None,
+        };
+        match (&pm, *tile) {
+            (Some(pm), _) => {
+                c.fill(Some(shape.clone()), BLACK, a);
+                c.fill_pixmap(Some(shape), pm, (tx, ty, tw, th), a);
+            }
+            (None, Tile::Add) => {
+                // a plus that opens the picker; the picture picked is kept here
+                c.rrect(tx, ty, tw, th, 9.0, WHITE, a * mix(0.08, 0.14, hov));
                 ic(c, '\u{E710}', "+", tx + tw / 2.0, ty + th / 2.0, 14.0, WHITE, a * 0.7);
             }
-            None => {}
+            _ => c.fill(Some(shape), BLACK, a),
         }
         // a hint of the island on it: a cover and two lines
-        if pm.is_some() || i == crate::backdrop::NONE {
+        if pm.is_some() || matches!(tile, Tile::Built(0)) {
             let s = th / 60.0;
             c.rrect(tx + 8.0 * s, ty + 9.0 * s, 14.0 * s, 14.0 * s, 3.0 * s, cx.accent, a * 0.9);
             c.rrect(tx + 27.0 * s, ty + 11.0 * s, (tw - 40.0 * s).max(8.0) * 0.8, 3.0 * s, 1.5 * s, WHITE, a * 0.85);
             c.rrect(tx + 27.0 * s, ty + 18.0 * s, (tw - 40.0 * s).max(8.0) * 0.5, 2.5 * s, 1.2 * s, WHITE, a * 0.5);
         }
-        let label = c.fit(name, 11.0, tw + 4.0);
+        let label = c.fit(&name, 11.0, tw + 4.0);
         c.text(&label, tx + tw / 2.0, ty + th + 12.0, 11.0, 0.5, 0.5, WHITE, a * if on { 0.95 } else { 0.6 });
         hits.add(tx - 3.0, ty - 3.0, tw + 6.0, cell, Hit::Set(set));
+        // the user's pictures: a small × in the corner, on hover, takes one off
+        if let Tile::Own(j) = *tile {
+            let del = Setting::BackdropDel(j);
+            if hov > 0.0 {
+                let (dx, dy, dr) = (tx + tw - 9.0, ty + 9.0, 8.0);
+                c.circle(dx, dy, dr + 1.0, BLACK, a * 0.55 * hov);
+                c.circle(dx, dy, dr, WHITE, a * mix(0.18, 0.32, cx.hv(Hit::Set(del))) * hov);
+                ic(c, '\u{E711}', "×", dx, dy, 8.0, WHITE, a * hov);
+            }
+            hits.add(tx + tw - 19.0, ty - 1.0, 20.0, 20.0, Hit::Set(del));
+        }
     }
-    // the user's picture: its file, and a button to choose another
-    let fy = ry + 30.0 + rows as f32 * (cell + 4.0);
-    let file = std::path::Path::new(&m.file).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    let label = if file.is_empty() { tr("No picture of yours yet", "Chưa chọn ảnh của bạn").to_string() } else { file };
-    let t = tr("Choose…", "Chọn ảnh…");
-    let bw = c.text_width(t, 11.0) + 26.0;
-    let shown = c.fit(&label, 12.0, w - 2.0 * IN - bw - 10.0);
-    c.text(&shown, x + IN, fy + ROW_H / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
-    button_small(c, cx, t, right - bw, fy + ROW_H / 2.0 - 10.0, bw, Hit::Set(Setting::BackdropPick), a, hits);
     menu
 }
 
