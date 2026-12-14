@@ -10,7 +10,7 @@ use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
 mod home;
 mod hub;
-pub use hub::{AI_SITES, set_stats_days, stats_clear_click};
+pub use hub::{set_stats_days, site, stats_clear_click};
 mod sun;
 mod setwin;
 mod widget;
@@ -247,7 +247,7 @@ pub enum Hit {
     /// Screen time tab: today (1) or the week (7); the bin (twice: forget what is counted)
     StatsDays(u8),
     StatsClear,
-    /// AI tab: open a site (index into AI_SITES)
+    /// AI tab: open a site (hub::site: the AI ones, then the social ones)
     Ai(u8),
     /// Widget tab: the stopwatch's start / pause (false) or reset (true)
     WWatch(bool),
@@ -419,6 +419,8 @@ pub enum Setting {
     FsWindowed,
     /// "Thin line" over full-screen videos and browsers, on or off
     FsLine,
+    /// the island shrinks to a small pair of eyes when not in use
+    Nap,
     /// ... turned off (or on) for one app of the list
     FsLineApp(usize),
     /// fetch the Vietnamese pack for Copy text
@@ -2195,6 +2197,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Start with Windows", "Mở cùng Windows", "Open mig when you sign in", "Mở mig khi bạn đăng nhập"),
         ("Over windowed games", "Hiện trên game cửa sổ", "Stay on top of games in a window", "Vẫn hiện trên game chạy dạng cửa sổ"),
         ("Dynamic in full screen", "Dynamic khi toàn màn hình", "Still pop up for music and calls in full screen", "Vẫn hiện nhạc, cuộc gọi khi toàn màn hình"),
+        ("Shrink when not in use", "Tự thu nhỏ khi không dùng", "Just two little eyes; point at it to bring it back", "Chỉ còn đôi mắt nhỏ, chỉ chuột vào là hiện lại"),
         ("Thin line in full screen & browsers", "Vạch nhỏ khi toàn màn hình, lướt web", "A tiny line at the edge; the cursor on it opens it", "Thu thành vạch nhỏ, rê chuột lên là mở xuống"),
         ("Thin line for", "Vạch nhỏ cho app", "Click an app to turn the line off for it", "Bấm vào app để tắt vạch nhỏ cho app đó"),
         ("Visible in captures", "Hiện trong ảnh chụp", "Screenshots and recordings show the island", "Ảnh chụp và video quay có island"),
@@ -2541,6 +2544,10 @@ fn preview_text(s: Setting) -> String {
         Setting::AutoUpdate => t("When a new version is out, mig installs it by itself while you are away from the computer, then opens again", "Có bản mới thì mig tự cài lúc bạn không dùng máy, rồi tự mở lại"),
         Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
         Setting::ShelfRemind => t("Files on the shelf you haven't opened after a day, or haven't used for a month: the island says so, once a day at most", "File trong Kệ file để một ngày chưa mở, hoặc một tháng không dùng: island nhắc, nhiều nhất mỗi ngày một lần"),
+        Setting::Nap => t(
+            "Left alone for a while, the island shrinks to a little pair of eyes peeking over the edge; point at it or click it and it comes back, click again to open it",
+            "Không dùng một lúc thì island thu lại thành đôi mắt nhỏ bé ló ra ở mép trên; chỉ chuột hoặc bấm vào là hiện ra, bấm thêm lần nữa mới mở",
+        ),
         Setting::FsLine => t(
             "Over a full-screen video, or a browser filling the screen, the island shrinks to a thin line; put the cursor on it and it comes back",
             "Khi xem video toàn màn hình hoặc lướt web phóng to, island thu lại thành một vạch nhỏ; rê chuột lên là mở xuống",
@@ -2744,6 +2751,14 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
         Setting::ShelfRemind => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E8B7}', "F", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::Nap => {
+            // the small island: two eyes and two paws over the edge
+            c.rrect(mx - 16.0, y, 32.0, 12.0, 6.0, BLACK, a);
+            c.circle(mx - 5.0, y + 5.0, 1.8, WHITE, a);
+            c.circle(mx + 5.0, y + 5.0, 1.8, WHITE, a);
+            c.circle(mx - 9.0, y + 12.0, 2.2, WHITE, a * 0.85);
+            c.circle(mx + 9.0, y + 12.0, 2.2, WHITE, a * 0.85);
         }
         Setting::FsLine => {
             // a browser filling the screen, its tabs along the top, the island a line over them
@@ -3023,6 +3038,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         (tr("Start with Windows", "Mở cùng Windows"), autostart, Setting::Autostart),
         (tr("Over windowed games", "Hiện trên game cửa sổ"), crate::fs_windowed(), Setting::FsWindowed),
         (tr("Dynamic in full screen", "Dynamic khi toàn màn hình"), crate::fs_dynamic(), Setting::FsDynamic),
+        (tr("Shrink when not in use", "Tự thu nhỏ khi không dùng"), crate::nap_on(), Setting::Nap),
         (tr("Thin line in full screen & browsers", "Vạch nhỏ khi toàn màn hình, lướt web"), crate::fs_line_on(), Setting::FsLine),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),

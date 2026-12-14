@@ -42,6 +42,103 @@ pub fn exe_of(name: &str) -> Option<String> {
     EXES.lock().unwrap().get(name).cloned()
 }
 
+/// The program an app runs from, looked for when it wasn't seen in front yet (counted by an
+/// older mig, or only heard playing): among the programs running now, then the Start menu's
+/// shortcuts. Slow (it reads many programs' descriptions): off the drawing thread only.
+pub fn find_exe(name: &str) -> Option<String> {
+    if let Some(e) = exe_of(name) {
+        return Some(e);
+    }
+    let want = name.to_lowercase();
+    let fits = |exe: &str| {
+        let f = exe.rsplit('\\').next().unwrap_or(exe).to_lowercase();
+        let stem = f.strip_suffix(".exe").unwrap_or(&f).to_string();
+        stem == want || app_name(exe).to_lowercase() == want
+    };
+    // running now
+    for exe in running_exes() {
+        let f = exe.rsplit('\\').next().unwrap_or(&exe).to_lowercase();
+        if NOT_APPS.contains(&f.as_str()) || exe.to_lowercase().contains("\\windows\\system32\\") {
+            continue;
+        }
+        if fits(&exe) {
+            EXES.lock().unwrap().insert(name.to_string(), exe.clone());
+            return Some(exe);
+        }
+    }
+    // a Start menu shortcut by that name ("Discord.lnk"): the program it starts
+    let roots = [std::env::var("APPDATA").ok().map(|a| format!("{a}\\Microsoft\\Windows\\Start Menu\\Programs")), std::env::var("ProgramData").ok().map(|a| format!("{a}\\Microsoft\\Windows\\Start Menu\\Programs"))];
+    for root in roots.into_iter().flatten() {
+        if let Some(exe) = shortcut_named(std::path::Path::new(&root), &want, 0) {
+            EXES.lock().unwrap().insert(name.to_string(), exe.clone());
+            return Some(exe);
+        }
+    }
+    None
+}
+
+/// A program running now by its file name ("pathofexile.exe"): its full path, and its name as
+/// shown ("Path of Exile", from its description). Slow: off the drawing thread only.
+pub fn running_app(file: &str) -> Option<(String, String)> {
+    let file = file.to_lowercase();
+    let path = running_exes().into_iter().find(|e| e.rsplit('\\').next().unwrap_or(e).to_lowercase() == file)?;
+    let name = app_name(&path);
+    Some((path, name))
+}
+
+/// A shortcut called `want` (lower case, without ".lnk") under `dir`: the .exe it points at.
+fn shortcut_named(dir: &std::path::Path, want: &str, depth: u8) -> Option<String> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if depth < 3 {
+                if let Some(x) = shortcut_named(&p, want, depth + 1) {
+                    return Some(x);
+                }
+            }
+        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+            && p.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == want)
+        {
+            if let Some(t) = lnk_target(&p).filter(|t| t.to_lowercase().ends_with(".exe") && std::path::Path::new(t).is_file()) {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
+/// The programs running now (full paths, each once).
+fn running_exes() -> Vec<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::Threading::*;
+    let mut out: Vec<String> = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
+                    let mut buf = [0u16; 520];
+                    let mut n = buf.len() as u32;
+                    if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
+                        let s = String::from_utf16_lossy(&buf[..n as usize]);
+                        if !out.contains(&s) {
+                            out.push(s);
+                        }
+                    }
+                    let _ = CloseHandle(p);
+                }
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
 /// The counted name of the media app called `source` ("Spotify.exe", "MSEdge", "Chrome"): the
 /// app seen in front whose program matches, else the source itself, tidied.
 fn media_name(source: &str) -> String {
@@ -432,5 +529,21 @@ mod name_tests {
     fn names() {
         assert_eq!(super::app_name("C:\\Windows\\System32\\notepad.exe"), "Notepad");
         assert_eq!(super::app_name("C:\\nowhere\\some-tool.exe"), "Some-tool");
+    }
+}
+
+/// Where a shortcut (.lnk) points (COM must be set up on this thread).
+fn lnk_target(p: &std::path::Path) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{HSTRING, Interface};
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&HSTRING::from(p.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 520];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
     }
 }

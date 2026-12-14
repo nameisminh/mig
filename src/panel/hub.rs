@@ -13,11 +13,28 @@ type Pic = Arc<(u32, u32, Vec<u8>)>;
 /// key → its picture (None: tried, there is none), filled on a thread of its own.
 static PICS: Mutex<Option<HashMap<String, Option<Pic>>>> = Mutex::new(None);
 static LOADING: Mutex<Vec<(String, Source)>> = Mutex::new(Vec::new());
+/// sites whose icon could not be fetched, and when: asked for again a while later
+static RETRY: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
+/// a running program's file name → its name as shown ("Path of Exile")
+static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// A running program (by its file name, "msedge.exe"): its icon and its name as shown, once
+/// read in the background (None meanwhile, or when it has none).
+pub(super) fn running_app(file: &str) -> (Option<Pic>, Option<String>) {
+    let key = file.to_lowercase();
+    let pic = pic(&format!("proc:{key}"), || Some(Source::Proc(key.clone())));
+    let name = NAMES.lock().unwrap().as_ref().and_then(|m| m.get(&key).cloned());
+    (pic, name)
+}
 
 #[derive(Clone)]
 enum Source {
     /// a program's own icon
     Exe(String),
+    /// an app counted by name: its program found first (usage::find_exe), then its icon
+    App(String),
+    /// a program running now, by its file name ("msedge.exe"): its icon, and its name as shown
+    Proc(String),
     /// a site's icon (fetched once, then kept beside the settings)
     Site(String),
 }
@@ -27,7 +44,13 @@ fn pic(key: &str, src: impl FnOnce() -> Option<Source>) -> Option<Pic> {
     let mut g = PICS.lock().unwrap();
     let map = g.get_or_insert_with(HashMap::new);
     if let Some(p) = map.get(key) {
-        return p.clone();
+        // a site that failed (no network then): tried again half a minute later
+        let mut r = RETRY.lock().unwrap();
+        let due = p.is_none() && r.iter().any(|(k, at)| k == key && at.elapsed().as_secs() >= 30);
+        if !due {
+            return p.clone();
+        }
+        r.retain(|(k, _)| k != key);
     }
     map.insert(key.to_string(), None);
     drop(g);
@@ -52,9 +75,17 @@ fn load_pics() {
         let Some((key, src)) = next else { break };
         let got = match &src {
             Source::Exe(path) => crate::pins::read_icon(path),
+            Source::App(name) => crate::usage::find_exe(name).and_then(|e| crate::pins::read_icon(&e)),
+            Source::Proc(file) => crate::usage::running_app(file).and_then(|(path, name)| {
+                NAMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(file.clone(), name);
+                crate::pins::read_icon(&path)
+            }),
             Source::Site(domain) => site_icon(domain),
         };
         if let Some(m) = PICS.lock().unwrap().as_mut() {
+            if got.is_none() && matches!(src, Source::Site(_)) {
+                RETRY.lock().unwrap().push((key.clone(), std::time::Instant::now()));
+            }
             m.insert(key.clone(), got.map(Arc::new));
         }
         LOADING.lock().unwrap().retain(|(k, _)| *k != key);
@@ -235,7 +266,10 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
         let ry = ay + i as f32 * row;
         let mid = ry + 13.0;
         // its icon (the program's own), else its first letter
-        let icon = crate::usage::exe_of(app).and_then(|exe| pic(&format!("exe:{exe}"), || Some(Source::Exe(exe.clone()))));
+        let icon = match crate::usage::exe_of(app) {
+            Some(exe) => pic(&format!("exe:{exe}"), || Some(Source::Exe(exe.clone()))),
+            None => pic(&format!("app:{app}"), || Some(Source::App(app.clone()))),
+        };
         match icon {
             Some(p) => c.image_wh(&p.2, p.0, p.1, ax, mid - 11.0, 22.0, 22.0, 0.0, a),
             None => {
@@ -282,32 +316,65 @@ pub const AI_SITES: [(&str, &str, &str, Rgb); 14] = [
     ("HuggingChat", "https://huggingface.co/chat", "huggingface.co", [255, 157, 0]),
 ];
 
-/// The AI tab: a tile per site, its icon over its name; a click opens it.
+/// The social sites under them: (name, address, domain for its icon, its color).
+pub const SOCIAL_SITES: [(&str, &str, &str, Rgb); 14] = [
+    ("Facebook", "https://www.facebook.com", "facebook.com", [24, 119, 242]),
+    ("Messenger", "https://www.messenger.com", "messenger.com", [0, 132, 255]),
+    ("Instagram", "https://www.instagram.com", "instagram.com", [225, 48, 108]),
+    ("TikTok", "https://www.tiktok.com", "tiktok.com", [37, 37, 45]),
+    ("YouTube", "https://www.youtube.com", "youtube.com", [255, 0, 0]),
+    ("X", "https://x.com", "x.com", [30, 30, 34]),
+    ("Threads", "https://www.threads.com", "threads.com", [30, 30, 34]),
+    ("Zalo", "https://chat.zalo.me", "zalo.me", [0, 104, 255]),
+    ("Discord", "https://discord.com/app", "discord.com", [88, 101, 242]),
+    ("Telegram", "https://web.telegram.org", "telegram.org", [38, 165, 228]),
+    ("Reddit", "https://www.reddit.com", "reddit.com", [255, 69, 0]),
+    ("LinkedIn", "https://www.linkedin.com", "linkedin.com", [10, 102, 194]),
+    ("Pinterest", "https://www.pinterest.com", "pinterest.com", [230, 0, 35]),
+    ("Twitch", "https://www.twitch.tv", "twitch.tv", [145, 70, 255]),
+];
+
+/// The site behind the tab's tile `i`: the AI ones first, then the social ones.
+pub fn site(i: usize) -> Option<&'static (&'static str, &'static str, &'static str, Rgb)> {
+    AI_SITES.get(i).or_else(|| SOCIAL_SITES.get(i.checked_sub(AI_SITES.len())?))
+}
+
+/// The AI tab: two groups of tiles (AI chats, then social sites), each an icon over its name;
+/// a click opens it.
 pub(super) fn ai_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    let n = AI_SITES.len();
-    let cols = ((w + 8.0) / 72.0).floor().clamp(3.0, 7.0) as usize;
-    let rows = n.div_ceil(cols);
-    let gap = 8.0;
+    let cols = ((w + 8.0) / 64.0).floor().clamp(4.0, 8.0) as usize;
+    let gap = 6.0;
+    let head = 18.0;
+    let rows_of = |n: usize| n.div_ceil(cols);
+    let rows = rows_of(AI_SITES.len()) + rows_of(SOCIAL_SITES.len());
     let tw = (w - gap * (cols - 1) as f32) / cols as f32;
-    let th = ((h - gap * (rows - 1) as f32) / rows as f32).min(tw * 1.05).max(54.0);
-    for (i, (name, _, domain, col)) in AI_SITES.iter().enumerate() {
-        let (cx0, cy0) = (x + (i % cols) as f32 * (tw + gap), y + (i / cols) as f32 * (th + gap));
-        let hit = Hit::Ai(i as u8);
-        let hv = cx.hv(hit);
-        let lift = 2.0 * hv;
-        c.rrect(cx0, cy0 - lift, tw, th, 14.0, WHITE, a * mix(0.07, 0.14, hv));
-        let s = (th * 0.42).min(30.0);
-        let (mx, my) = (cx0 + tw / 2.0, cy0 - lift + th * 0.42);
-        match pic(&format!("site:{domain}"), || Some(Source::Site(domain.to_string()))) {
-            Some(p) => c.image_wh(&p.2, p.0, p.1, mx - s / 2.0, my - s / 2.0, s, s, s * 0.22, a),
-            None => {
-                c.rrect(mx - s / 2.0, my - s / 2.0, s, s, s * 0.28, *col, a);
-                let first: String = name.chars().take(1).collect();
-                home::bold(c, &first, mx, my, s * 0.5, 0.5, 0.5, [255, 255, 254], a);
+    let th = ((h - 2.0 * head - 8.0 - gap * (rows - 2) as f32) / rows as f32).min(tw).max(44.0);
+    let mut gy = y;
+    for (group, (title, sites)) in [(tr("AI", "AI"), &AI_SITES[..]), (tr("Social", "Mạng xã hội"), &SOCIAL_SITES[..])].into_iter().enumerate() {
+        c.text(title, x + 2.0, gy + 7.0, 11.5, 0.0, 0.5, WHITE, a * 0.55);
+        gy += head;
+        let base = if group == 0 { 0 } else { AI_SITES.len() };
+        for (j, (name, _, domain, col)) in sites.iter().enumerate() {
+            let i = base + j;
+            let (cx0, cy0) = (x + (j % cols) as f32 * (tw + gap), gy + (j / cols) as f32 * (th + gap));
+            let hit = Hit::Ai(i as u8);
+            let hv = cx.hv(hit);
+            let lift = 2.0 * hv;
+            c.rrect(cx0, cy0 - lift, tw, th, 12.0, WHITE, a * mix(0.07, 0.14, hv));
+            let s = (th * 0.40).min(26.0);
+            let (mx, my) = (cx0 + tw / 2.0, cy0 - lift + th * 0.40);
+            match pic(&format!("site:{domain}"), || Some(Source::Site(domain.to_string()))) {
+                Some(p) => c.image_wh(&p.2, p.0, p.1, mx - s / 2.0, my - s / 2.0, s, s, s * 0.22, a),
+                None => {
+                    c.rrect(mx - s / 2.0, my - s / 2.0, s, s, s * 0.28, *col, a);
+                    let first: String = name.chars().take(1).collect();
+                    home::bold(c, &first, mx, my, s * 0.5, 0.5, 0.5, [255, 255, 254], a);
+                }
             }
+            let label = c.fit(name, 10.5, tw - 6.0);
+            c.text(&label, mx, cy0 - lift + th - 11.0, 10.5, 0.5, 0.5, WHITE, a * mix(0.85, 1.0, hv));
+            hits.add(cx0, cy0, tw, th, hit);
         }
-        let label = c.fit(name, 11.0, tw - 6.0);
-        c.text(&label, mx, cy0 - lift + th - 13.0, 11.0, 0.5, 0.5, WHITE, a * mix(0.85, 1.0, hv));
-        hits.add(cx0, cy0, tw, th, hit);
+        gy += rows_of(sites.len()) as f32 * (th + gap) + 8.0 - gap;
     }
 }

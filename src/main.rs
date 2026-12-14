@@ -135,6 +135,12 @@ const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 const LINE_W: f32 = 64.0;
 const LINE_H: f32 = 6.0;
 const LINE_STAY_MS: u64 = 700;
+/// "Shrink when not in use": the little island (two eyes and two paws over the edge), how long
+/// unused before it shrinks, and how long it stays up after the cursor left it
+const NAP_W: f32 = 58.0;
+const NAP_H: f32 = 22.0;
+const NAP_IDLE: Duration = Duration::from_secs(8);
+const NAP_STAY: Duration = Duration::from_millis(2500);
 // a lyric line in the pill: as wide as the line, within these
 /// The liquid edge's glow when the album art has no color to give.
 const ACCENT: Rgb = [150, 120, 255];
@@ -431,6 +437,11 @@ struct App {
     fs_line: bool,  // a full-screen video or a maximised browser: the island is a thin line ("Thin line")
     line_seen: Option<Instant>, // ... the cursor was on it last then (it stays up a moment after)
     line_thin: bool, // ... and it is a line now (not up for the cursor, an activity or the panel)
+    nap: bool,                  // "Shrink when not in use": the island is a little pair of eyes now
+    nap_used: Instant,          // ... last time it was in use (pointed at, open, showing something)
+    nap_seen: Option<Instant>,  // ... last time the cursor was on it (it stays up a while after)
+    nap_swallow: bool,          // ... the press that woke it: its release opens nothing
+    nap_woke: Option<Instant>,  // ... when it last came back from the little eyes
     fs_show: Vec<String>, // full-screen apps (lowercased exe paths) the island stays up over
     fs_seen: Vec<String>, // full-screen apps the island hid for lately, newest first (for the tray)
     games: Vec<String>, // exe paths Windows lists as games, refreshed every minute
@@ -600,6 +611,7 @@ struct App {
     sw: Option<setwin::Win>,               // the settings window, while open
     sw_hwnd: Option<HWND>,                 // its handle (kept here while `sw` is taken out to work on it)
     sw_back: Option<u8>,                   // the island tab it was opened from: open again when it folds away
+    sw_fold: bool,                         // asked to fold while its input was handled (the window was lent out then)
     in_sw: bool,                           // handling the settings window's mouse (hits and mouse swapped in)
     sw_typing: bool,                       // typing in the settings window
     /// the settings window's search: what is typed, typing in it, its first result (for Enter),
@@ -830,6 +842,19 @@ impl App {
             }
         }
         let Some(m) = self.mouse else { return };
+        // the little eyes ("Shrink when not in use"): a press brings the island back, and opens
+        // nothing yet (a second click does)
+        // (still small: it is only growing back for the cursor just now)
+        let small = self.nap || self.nap_woke.is_some_and(|t| t.elapsed() < Duration::from_millis(600));
+        if small && !self.in_sw && !self.open && self.act.is_none() {
+            self.nap_seen = Some(Instant::now());
+            self.nap_used = Instant::now();
+            self.nap = false;
+            self.nap_swallow = true;
+            self.nap_woke = None;
+            self.dirty = true;
+            return;
+        }
         // a pinned widget is only there to be pointed at: pressing it acts on the island itself
         let Some(r) = self.hits.at(m).filter(|r| !matches!(r.hit, Hit::Pin(_))) else {
             self.press = None;
@@ -1375,6 +1400,9 @@ impl App {
     }
 
     fn on_up(&mut self) {
+        if std::mem::take(&mut self.nap_swallow) {
+            return; // the release of the press that woke the little eyes
+        }
         if std::mem::take(&mut self.pulled) {
             return; // the release ending a pull-to-open: keep it open
         }
@@ -1720,7 +1748,7 @@ impl App {
             Hit::StatsDays(d) => panel::set_stats_days(d as u32),
             Hit::StatsClear => panel::stats_clear_click(),
             Hit::Ai(i) => {
-                if let Some(site) = panel::AI_SITES.get(i as usize) {
+                if let Some(site) = panel::site(i as usize) {
                     controls::open_url(site.1);
                     // the page opens in the browser: the panel folds out of its way
                     self.open = false;
@@ -3630,7 +3658,7 @@ impl App {
         let playing = (demo && !self.music_hidden) || info.media.as_ref().is_some_and(|m| m.playing);
         // the open panel keeps it on the music page only: the other pages are for work, and a
         // colored, moving edge under a list or a form only gets in the way
-        let calm = self.view == View::Square && self.tab != panel::T_HOME;
+        let calm = (self.view == View::Square && self.tab != panel::T_HOME) || self.line_thin || self.nap;
         let showing = playing && matches!(self.view, View::Pill | View::Square) && self.shown && !calm;
         self.liquid_on = self.liquid_pref > 0 && showing;
         spectrum::want(self.liquid_on);
@@ -4276,8 +4304,38 @@ impl App {
         } else {
             self.line_thin = false;
         }
+        // "Shrink when not in use": at the top edge, left alone a while, a little pair of eyes;
+        // the cursor on it (or a click) brings the island back, for a while after it leaves
+        let over = self.mouse.is_some_and(|m| self.contains(m, 6.0));
+        if over {
+            self.nap_seen = Some(Instant::now());
+        }
+        let in_use = over
+            || self.open
+            || self.act.is_some()
+            || self.switch.is_some()
+            || self.sw.is_some()
+            || self.moving.is_some()
+            || self.dragging.is_some()
+            || self.pull > 0.0
+            || self.mic_since.is_some()
+            || self.timer_left().is_some()
+            || self.nap_seen.is_some_and(|t| t.elapsed() < NAP_STAY);
+        if in_use || !nap_on() || self.taskbar || self.line_thin {
+            self.nap_used = Instant::now();
+        }
+        let nap = self.nap_used.elapsed() >= NAP_IDLE;
+        if self.nap && !nap {
+            self.nap_woke = Some(Instant::now());
+        }
+        if nap != self.nap {
+            self.nap = nap;
+            self.dirty = true;
+        }
         let (target_view, target) = if self.line_thin {
             (View::Pill, (LINE_W, LINE_H))
+        } else if self.nap {
+            (View::Pill, (NAP_W, NAP_H))
         } else if self.switch.is_some() {
             // switching edges: shrink to a dot on the way out
             (View::Pill, (PILL_H, PILL_H))
@@ -4877,7 +4935,22 @@ impl App {
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
                     let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
                     let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, shutdown: self.shutdown_left(), minimal: self.minimal, pins: &self.w_pinned, pins_left: self.w_left };
-                    if h < 16.0 {
+                    if self.nap && !self.line_thin && h < NAP_H + 8.0 {
+                        // the little island: its eyes, and two paws holding on over its lower edge
+                        let k = ((NAP_H + 8.0 - h) / 8.0).clamp(0.0, 1.0);
+                        let (mx, my) = (x + w / 2.0, y + h / 2.0 - 1.0);
+                        if !eyes::off() {
+                            let e = self.eyes();
+                            eyes::draw(&mut self.canvas, e, mx, my, a * k);
+                        }
+                        let paw = crate::theme::eye_color([235, 235, 240]);
+                        for side in [-1.0f32, 1.0] {
+                            let px = mx + side * 16.0;
+                            self.canvas.rrect(px - 4.0, y + h - 6.0, 8.0, 5.0, 2.5, paw, a * 0.9 * k);
+                            // the little toes
+                            self.canvas.rrect(px - 0.5, y + h - 4.0, 1.0, 3.0, 0.5, BLACK, a * 0.35 * k);
+                        }
+                    } else if h < 16.0 {
                         // the thin line: a bright bar in it, so it shows over a dark page too
                         let k = ((16.0 - h) / 8.0).clamp(0.0, 1.0);
                         let bw = (w - 10.0).max(10.0);
@@ -5335,6 +5408,7 @@ impl App {
                 self.fs_checked = Instant::now() - Duration::from_secs(1);
             }
             Setting::OcrGet => ocr::get_vietnamese(),
+            Setting::Nap => reg::set_bool("Nap", !nap_on()),
             Setting::FsLine => {
                 reg::set_bool("FsLine", !fs_line_on());
                 self.fs_checked = Instant::now() - Duration::from_secs(1);
@@ -6098,13 +6172,13 @@ fn foreground_exe() -> Option<String> {
 }
 
 fn is_video_app(path: &str) -> bool {
-    let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
-    matches!(
-        exe,
-        "msedge.exe" | "chrome.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe"
-            | "vlc.exe" | "mpc-hc64.exe" | "mpc-be64.exe" | "potplayermini64.exe" | "mpv.exe" | "wmplayer.exe"
-            | "microsoft.media.player.exe" | "video.ui.exe" | "applicationframehost.exe" | "netflix.exe"
-    )
+    let exe = path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    is_browser(path)
+        || matches!(
+            exe.as_str(),
+            "vlc.exe" | "mpc-hc64.exe" | "mpc-be64.exe" | "potplayermini64.exe" | "potplayermini.exe" | "mpv.exe" | "wmplayer.exe"
+                | "microsoft.media.player.exe" | "video.ui.exe" | "applicationframehost.exe" | "netflix.exe"
+        )
 }
 
 /// "Show over windowed games" (on by default): a game in a window (not full screen) leaves the
@@ -6153,6 +6227,11 @@ fn fs_menu_apps(show: &[String], seen: &[String]) -> Vec<String> {
 /// "Thin line" (on by default): over a full-screen video or a browser filling the screen, the
 /// island shrinks to a thin line at its edge, and comes back while the cursor is on it. Off, a
 /// full-screen app hides it as before (a maximised browser leaves it as it is).
+/// "Shrink when not in use" (on unless turned off).
+pub(crate) fn nap_on() -> bool {
+    reg::get_bool("Nap", true)
+}
+
 pub(crate) fn fs_line_on() -> bool {
     reg::get_bool("FsLine", true)
 }
@@ -6783,6 +6862,11 @@ fn main() -> windows::core::Result<()> {
             fs_line: false,
             line_seen: None,
             line_thin: false,
+            nap: false,
+            nap_used: Instant::now(),
+            nap_seen: None,
+            nap_swallow: false,
+            nap_woke: None,
             fs_show: reg_lines("FsShowApps"),
             fs_seen: reg_lines("FsSeenApps"),
             games: Vec::new(),
@@ -6944,6 +7028,7 @@ fn main() -> windows::core::Result<()> {
             sw: None,
             sw_hwnd: None,
             sw_back: None,
+            sw_fold: false,
             in_sw: false,
             sw_typing: false,
             set_query: String::new(),

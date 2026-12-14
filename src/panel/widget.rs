@@ -841,11 +841,18 @@ fn widget_perf(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f
         let hit = Hit::WEndApp(wd::app_key(&app.exe));
         let hv = cx.hv(hit);
         let name = app.exe.trim_end_matches(".exe");
-        // a dot in a color from its name, the name, its CPU and memory, the ×
-        let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
-        let dot = [[90, 170, 255], [190, 130, 255], [255, 150, 90], [80, 215, 160], [255, 200, 60], [255, 110, 140]][hue as usize % 6];
-        c.rrect(x + 2.0, ry + 3.0, 12.0, 12.0, 3.5, dot, a * 0.9);
-        let mut nm = name.to_string();
+        // its own icon and name ("Path of Exile"), read in the background; meanwhile (or for a
+        // program with none) a dot in a color from its name; then its CPU and memory, the ×
+        let (pic, shown) = super::hub::running_app(&app.exe);
+        match pic {
+            Some(p) => c.image_wh(&p.2, p.0, p.1, x, ry + 1.0, 16.0, 16.0, 0.0, a),
+            None => {
+                let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+                let dot = [[90, 170, 255], [190, 130, 255], [255, 150, 90], [80, 215, 160], [255, 200, 60], [255, 110, 140]][hue as usize % 6];
+                c.rrect(x + 2.0, ry + 3.0, 12.0, 12.0, 3.5, dot, a * 0.9);
+            }
+        }
+        let mut nm = shown.unwrap_or_else(|| name.to_string());
         if let Some(f) = nm.get_mut(0..1) {
             f.make_ascii_uppercase();
         }

@@ -52,7 +52,7 @@ pub fn bg() -> u8 {
     if b != u8::MAX {
         return b;
     }
-    let b = crate::reg::get_string("SettingsBg").and_then(|v| v.parse::<u8>().ok()).filter(|&b| b <= BG_GLASS).unwrap_or(BG_SOLID);
+    let b = crate::reg::get_string("SettingsBg").and_then(|v| v.parse::<u8>().ok()).filter(|&b| b <= BG_GLASS).unwrap_or(BG_GLASS);
     BG.store(b, Ordering::Relaxed);
     b
 }

@@ -3,30 +3,50 @@
 **Một "Dynamic Island" kiểu iPhone cho Windows 11.** Viết bằng Rust, vẽ bằng CPU, file cài chỉ khoảng **4 MB**, khoảng 50 MB RAM và gần như không tốn CPU lúc nghỉ. Giao diện **tiếng Việt và tiếng Anh**.
 
 <p align="center">
-  <img src="docs/screenshots/island-music.png" width="600" alt="mig đang phát nhạc: ảnh bìa, lời bài hát, thanh tua dạng sóng">
+  <img src="docs/screenshots/island-music.png" width="820" alt="mig đang phát nhạc: ảnh bìa, lời bài hát, thanh tua dạng sóng">
 </p>
 
-[**Tải mig-Setup.exe**](../../releases/latest) · [Những gì mới](CHANGELOG.md) · [Tổng quan đầy đủ](OVERVIEW.md)
+<p align="center">
+  <a href="../../releases/latest"><b>⬇ Tải mig-Setup.exe</b></a> ·
+  <a href="CHANGELOG.md">Những gì mới</a> ·
+  <a href="OVERVIEW.md">Tổng quan đầy đủ</a>
+</p>
 
 ---
 
 ## Ảnh chụp
 
-| Nhạc và lời bài hát | Thống kê thời gian dùng |
-|---|---|
-| ![Nhạc](docs/screenshots/island-music.png) | ![Thống kê](docs/screenshots/island-stats.png) |
-| **Mở nhanh các trang AI** | **Điều khiển nhanh** |
-| ![AI](docs/screenshots/island-ai.png) | ![Điều khiển](docs/screenshots/island-controls.png) |
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/island-stats.png" alt="Thống kê thời gian dùng"><p align="center"><b>Thống kê</b> · thời gian dùng từng app, có icon thật</p></td>
+    <td width="50%"><img src="docs/screenshots/island-ai.png" alt="AI và mạng xã hội"><p align="center"><b>AI và mạng xã hội</b> · bấm một ô là mở trang</p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/island-widgets.png" alt="Widget Hiệu năng"><p align="center"><b>Widget</b> · CPU, RAM, GPU, ổ đĩa, mạng và app đang chạy</p></td>
+    <td><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm lượng, độ sáng, quay màn hình, copy chữ</p></td>
+  </tr>
+</table>
 
 <p align="center">
-  <img src="docs/screenshots/settings-general.png" width="760" alt="Cửa sổ Cài đặt">
-  <br><sub>Cửa sổ Cài đặt: mở giữa màn hình, kéo đi đâu cũng được, thu nhỏ xuống taskbar</sub>
+  <img src="docs/screenshots/island-nap.png" width="420" alt="Island thu nhỏ thành đôi mắt">
+  <br><sub>Không dùng một lúc, island thu lại thành đôi mắt nhỏ ló ra ở mép trên. Chỉ chuột hoặc bấm là hiện lại.</sub>
 </p>
+
+<p align="center">
+  <img src="docs/screenshots/settings-general.png" width="820" alt="Cửa sổ Cài đặt">
+  <br><sub>Cửa sổ Cài đặt kiểu Windows 11, nền kính mờ: mở giữa màn hình, kéo đi đâu cũng được, thu nhỏ xuống taskbar</sub>
+</p>
+
+<details>
+<summary>Thêm ảnh: trang Giao diện với 10 chủ đề</summary>
+<p align="center"><img src="docs/screenshots/settings-look.png" width="820" alt="Trang Giao diện"></p>
+</details>
 
 ## Có gì trong mig
 
 **Trên island thu gọn**
 - Đôi mắt phát sáng chớp, liếc theo chuột, ngủ khi bạn rời máy; đang phát nhạc thì hiện bìa, **lời bài hát chạy theo nhạc**, giờ và thời tiết.
+- **Tự thu nhỏ khi không dùng:** island co lại thành đôi mắt nhỏ và hai bàn tay bám ở mép trên. Chỉ chuột hoặc bấm vào là hiện ra, bấm thêm lần nữa mới mở bảng.
 - Chấm cam khi có app dùng micro, chấm xanh khi dùng camera.
 - Thông báo, âm lượng, báo thức, file tải xong… hiện lên một lát rồi thu lại.
 - **Vạch nhỏ khi toàn màn hình hoặc lướt web:** island thu thành một vạch mảnh ở mép, rê chuột lên mới mở xuống. Bật/tắt riêng cho từng app.
@@ -39,12 +59,13 @@
 - 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF.
 - 📱 **Điện thoại làm remote:** quét QR là dùng; chuột, bàn phím, nhạc, gửi file hai chiều. Chạy được cả khi khác mạng.
 - 🔎 **Hỏi nhanh:** phép tính, đổi tiền, dịch, tìm kiếm.
-- 🤖 **AI:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… mỗi trang một ô, bấm là mở.
+- 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
 - ⏰ **Nhắc việc:** báo thức, nhắc nghỉ mắt, danh sách việc.
-- 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, đếm ngược, giờ thế giới, uống nước…
-- 📊 **Thống kê:** hôm nay hoặc 7 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm thời gian chạy nền.
+- 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, app đang chạy kèm icon, đếm ngược, giờ thế giới, uống nước…
+- 📊 **Thống kê:** hôm nay hoặc 7 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền.
 
 **Giao diện**
+- Cửa sổ Cài đặt kiểu Windows 11, **nền kính mờ** mặc định (đổi sang nền đặc trong Cài đặt → Chung).
 - 10 chủ đề, trong đó có **Tự chỉnh**: chọn màu hai bên và độ sáng, nền chuyển màu từ trái sang phải.
 - Nền island lấy màu ảnh bìa, ảnh bìa mờ, dải màu vẽ sẵn hoặc **tới 6 ảnh của bạn**.
 - Hiệu ứng nhạc theo nhịp: ánh nền, cực quang, cột EQ, lấp lánh.
@@ -88,7 +109,7 @@ mig không có tài khoản, không theo dõi. Dữ liệu chỉ ra ngoài cho c
 | Thời tiết | Toạ độ (từ định vị Windows, nếu bạn bật) tới [open-meteo.com](https://open-meteo.com) và [Nominatim](https://nominatim.openstreetmap.org). Tắt định vị thì đoán thành phố theo IP qua [ip-api.com](https://ip-api.com) |
 | Đổi tiền (tab Hỏi) | Mã tiền tệ gốc tới [open.er-api.com](https://open.er-api.com); số tiền không gửi đi |
 | Dịch, tìm kiếm (tab Hỏi) | Chữ cần dịch tới Google Dịch, câu tìm kiếm mở bằng Google, chỉ khi bạn bấm Enter |
-| Tab AI | Tên miền các trang AI tới dịch vụ favicon của Google, một lần, để lấy icon |
+| Tab AI | Tên miền các trang AI và mạng xã hội tới dịch vụ favicon của Google, một lần, để lấy icon |
 | Copy chữ tiếng Việt | Tải gói Tesseract từ GitHub, một lần |
 | Remote qua internet | Lưu lượng remote đi qua relay (xem trên) |
 | Kiểm tra bản mới | Hỏi [api.github.com](https://api.github.com) bản mới nhất, lúc mở app và mỗi 12 giờ |

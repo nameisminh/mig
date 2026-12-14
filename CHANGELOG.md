@@ -10,7 +10,35 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.26.0 · Mới nhất
+## Phiên bản 0.27.0 · Mới nhất
+
+**14 tháng 12, 2026**
+
+- **Mới · Tự thu nhỏ khi không dùng**
+  Để yên island một lúc, nó co lại thành đôi mắt nhỏ và hai bàn tay bám ở mép trên. Chỉ chuột vào hoặc bấm là island hiện ra, bấm thêm lần nữa mới mở bảng. Tắt ở Cài đặt → Chung → "Tự thu nhỏ khi không dùng".
+
+- **Mới · Mạng xã hội trong tab AI**
+  Thêm Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit, LinkedIn, Pinterest, Twitch, mỗi trang một ô có icon.
+
+- **Cải thiện · Icon thật cho từng app**
+  Tab Thống kê và widget Hiệu năng hiện icon và tên thật của app ("Path of Exile", "Microsoft Edge") thay cho chữ cái và ô màu, kể cả với app đã đếm từ bản cũ.
+
+- **Cải thiện · Cài đặt nền kính mờ mặc định**
+  Cửa sổ Cài đặt dùng nền kính mờ nếu bạn chưa chọn nền nào. Đổi sang nền đặc ở Cài đặt → Chung.
+
+- **Sửa lỗi · Nút đóng cửa sổ Cài đặt không chạy**
+  Bấm nút × giờ đóng được cửa sổ (phím Esc vẫn đóng như trước).
+
+- **Sửa lỗi · Tìm kiếm trong Cài đặt mở thêm cửa sổ thứ hai**
+  Bấm một kết quả tìm kiếm giờ chuyển ngay sang trang đó trong cùng cửa sổ.
+
+- **Sửa lỗi · Vạch nhỏ lem nhem khi đang phát nhạc**
+  Lúc thu thành vạch, island không còn vẽ viền sóng nhạc và hiệu ứng lấp lánh quanh vạch. Video toàn màn hình trong Cốc Cốc, Zen và các trình duyệt khác cũng được thu thành vạch thay vì ẩn hẳn.
+
+- **Sửa lỗi · Icon trang web không hiện sau một lần mất mạng**
+  Icon tải lỗi sẽ được thử tải lại sau nửa phút, không phải chờ mở lại mig.
+
+## Phiên bản 0.26.0
 
 **14 tháng 12, 2026**
 

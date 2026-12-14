@@ -16,6 +16,11 @@ impl App {
             self.settings_page = p.min(panel::SETTINGS_PAGES - 1);
         }
         self.menu = None;
+        // from inside the window itself (a search result): it is lent to the click's handler
+        // just now, not gone; the page is all there is to change (with_sw starts it at its top)
+        if self.in_sw && self.sw.is_none() {
+            return;
+        }
         // the panel grows out of the island: the island's own panel folds away meanwhile, and
         // comes back on the same tab when the settings close
         if self.sw.as_ref().is_none_or(|sw| sw.closing) {
@@ -65,6 +70,10 @@ impl App {
         if let Some(sw) = self.sw.as_mut() {
             sw.closing = true;
             sw.dirty = true;
+        } else if self.in_sw {
+            // its own close button: the window is lent to the click's handler just now, it
+            // folds once given back (with_sw)
+            self.sw_fold = true;
         }
         // opened from a tab of the island: the island opens back on it while the settings fold
         // into it, one motion rather than one after the other
@@ -113,6 +122,9 @@ impl App {
             self.dirty = dirty;
         }
         sw.dirty = true;
+        if std::mem::take(&mut self.sw_fold) {
+            sw.closing = true;
+        }
         if self.sw.is_none() {
             self.sw = Some(sw);
         }
