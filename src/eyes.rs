@@ -234,10 +234,19 @@ fn hand(c: &mut Canvas, x: f32, y: f32, t: f32, col: Rgb, a: f32) {
     if a <= 0.01 {
         return;
     }
-    let s = 0.85 + 0.15 * grow;
+    open_hand(c, x, y, swing, 0.85 + 0.15 * grow, 1.0, col, a);
+}
+
+/// The open hand itself, its wrist at (x, y), turned by `swing` (radians), `s` its size and
+/// `flip` -1 for a left hand (the thumb on the other side).
+#[allow(clippy::too_many_arguments)]
+fn open_hand(c: &mut Canvas, x: f32, y: f32, swing: f32, s: f32, flip: f32, col: Rgb, a: f32) {
     let (sn, cs) = swing.sin_cos();
     // a point given relative to the wrist (y up is negative), turned by the swing
-    let p = |dx: f32, dy: f32| (x + (dx * cs - dy * sn) * s, y + (dx * sn + dy * cs) * s);
+    let p = |dx: f32, dy: f32| {
+        let dx = dx * flip;
+        (x + (dx * cs - dy * sn) * s, y + (dx * sn + dy * cs) * s)
+    };
     let palm = p(0.0, -3.4);
     c.circle(palm.0, palm.1, 2.9 * s, col, a);
     // four fingers fanning up, the middle ones longest, and a thumb out to the side
@@ -322,5 +331,46 @@ mod tests {
         assert!(blink_gap(1) >= Duration::from_millis(320));
         assert_eq!(blink_gap(5), Duration::from_millis(320));
         assert!(follow_rate() > 0.0);
+    }
+}
+
+/// The napping island's size.
+pub fn nap_size() -> (f32, f32) {
+    (40.0, 20.0)
+}
+
+/// The napping island (a small pill at the top edge, `x`..`x + w`, `y`..`y + h`): its two eyes.
+pub fn draw_nap(c: &mut Canvas, e: Eyes, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
+    let col = crate::theme::eye_color(COLORS[color().min(COLORS.len() - 1)]);
+    let mx = x + w / 2.0;
+    let my = y + h / 2.0 - 1.0;
+    if !off() {
+        match e.mood {
+            Mood::Normal | Mood::Tired => {
+                for side in [-1.0f32, 1.0] {
+                    let ex = mx + side * 5.5 + e.look.0 * 1.5;
+                    let ey = my + e.look.1 * 1.0;
+                    let full = if e.mood == Mood::Tired { 4.6 } else { 8.0 };
+                    let ew = 4.4;
+                    let eh = (full * (1.0 - e.blink)).max(1.4);
+                    let top = ey - full / 2.0 + (full - eh) * 0.6;
+                    c.rrect(ex - ew / 2.0, top, ew, eh, (ew / 2.0).min(eh / 2.0), col, a);
+                }
+            }
+            Mood::Sleep => {
+                for side in [-1.0f32, 1.0] {
+                    let ex = mx + side * 5.5;
+                    let pts: Vec<(f32, f32)> = (0..=8)
+                        .map(|i| {
+                            let t = i as f32 / 8.0;
+                            (ex - 2.4 + 4.8 * t, my + 0.5 + (t * std::f32::consts::PI).sin() * 1.2)
+                        })
+                        .collect();
+                    c.polyline(&pts, 1.3, col, a * 0.85);
+                }
+            }
+            // a wave or a wink: as on the island, its own hand comes with it
+            _ => draw(c, e, mx, my, a),
+        }
     }
 }

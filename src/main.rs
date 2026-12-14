@@ -135,10 +135,8 @@ const PILL_MIN_W: f32 = 72.0; // minimal notch: just the eyes while idle
 const LINE_W: f32 = 64.0;
 const LINE_H: f32 = 6.0;
 const LINE_STAY_MS: u64 = 700;
-/// "Shrink when not in use": the little island (two eyes and two paws over the edge), how long
+/// "Shrink when not in use": the little island (just its two eyes), how long
 /// unused before it shrinks, and how long it stays up after the cursor left it
-const NAP_W: f32 = 58.0;
-const NAP_H: f32 = 22.0;
 const NAP_IDLE: Duration = Duration::from_secs(8);
 const NAP_STAY: Duration = Duration::from_millis(2500);
 // a lyric line in the pill: as wide as the line, within these
@@ -832,6 +830,12 @@ impl App {
         // (onto the tab they came from), and does nothing else
         if !self.in_sw && self.sw.as_ref().is_some_and(|sw| !sw.closing) {
             self.close_settings();
+            return;
+        }
+        // a game has the mouse (the cursor hidden or held): a press on the thin line or the
+        // little eyes is the game's, never an opening of the island
+        if (self.line_thin || self.nap) && !cursor_free() {
+            self.nap_swallow = true;
             return;
         }
         // a press can arrive without a move first (touch, pen, a jump of the pointer): take the
@@ -2244,7 +2248,7 @@ impl App {
         // (not while the settings are open: they stand where the island is, and pointing at them
         // would open the island over them)
         let calm = !self.open && self.sw.is_none() && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
-        if calm && !down && self.cursor_over(0.0) {
+        if calm && !down && self.cursor_over(0.0) && cursor_free() {
             if self.hover_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(350) {
                 self.open = true;
                 self.hover_opened = true;
@@ -2308,6 +2312,7 @@ impl App {
             && self.sw.is_none()
             && self.act.is_none()
             && !self.fs_hidden
+            && !self.fs_line
             && !self.ringing
             && self.mic_since.is_none()
             && self.timer.is_none()
@@ -3488,7 +3493,7 @@ impl App {
         let browsing = !self.taskbar && is_browser(&exe) && unsafe { foreground_maximized(self.hwnd) && foreground_on_screen() };
         let line = fs_line_on()
             && !exe.is_empty()
-            && ((self.fs_hidden && !self.fs_game) || browsing)
+            && ((self.fs_hidden && (!self.fs_game || fs_line_game())) || browsing)
             && !fs_line_off().contains(&exe)
             && std::env::var_os("ISLAND_NO_FS").is_none();
         if line {
@@ -4292,7 +4297,7 @@ impl App {
         // the thin line: up while the cursor is on it (and a moment after), an activity shows or
         // the panel is open; else a line at the edge
         if self.fs_line {
-            if self.mouse.is_some_and(|m| self.contains(m, 6.0)) {
+            if self.mouse.is_some_and(|m| self.contains(m, 6.0)) && cursor_free() {
                 self.line_seen = Some(Instant::now());
             }
             let awake = self.line_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(LINE_STAY_MS));
@@ -4306,12 +4311,14 @@ impl App {
         }
         // "Shrink when not in use": at the top edge, left alone a while, a little pair of eyes;
         // the cursor on it (or a click) brings the island back, for a while after it leaves
-        let over = self.mouse.is_some_and(|m| self.contains(m, 6.0));
+        let over = self.mouse.is_some_and(|m| self.contains(m, 6.0)) && cursor_free();
         if over {
             self.nap_seen = Some(Instant::now());
         }
         let in_use = over
             || self.open
+            // music playing: the island shows it, it does not shrink away
+            || (info.media.as_ref().is_some_and(|m| m.playing) && std::env::var_os("ISLAND_NAP_SNAP").is_none())
             || self.act.is_some()
             || self.switch.is_some()
             || self.sw.is_some()
@@ -4335,7 +4342,7 @@ impl App {
         let (target_view, target) = if self.line_thin {
             (View::Pill, (LINE_W, LINE_H))
         } else if self.nap {
-            (View::Pill, (NAP_W, NAP_H))
+            (View::Pill, eyes::nap_size())
         } else if self.switch.is_some() {
             // switching edges: shrink to a dot on the way out
             (View::Pill, (PILL_H, PILL_H))
@@ -4935,21 +4942,11 @@ impl App {
                     let side = self.pill_side.as_ref().map(|(s, ic)| (s.as_str(), *ic));
                     let kara = if self.tb_line.as_deref() == Some(self.lyr_at.1.as_str()) { self.lyr_k } else { 1.0 };
                     let opts = PillOpts { eyes, ctrl: self.ctrl_on, hover, line: self.tb_line.as_deref(), roll, kara, side, accent: liquid.map(|l| l.0), timer, shutdown: self.shutdown_left(), minimal: self.minimal, pins: &self.w_pinned, pins_left: self.w_left };
-                    if self.nap && !self.line_thin && h < NAP_H + 8.0 {
+                    if self.nap && !self.line_thin && h < eyes::nap_size().1 + 8.0 {
                         // the little island: its eyes, and two paws holding on over its lower edge
-                        let k = ((NAP_H + 8.0 - h) / 8.0).clamp(0.0, 1.0);
-                        let (mx, my) = (x + w / 2.0, y + h / 2.0 - 1.0);
-                        if !eyes::off() {
-                            let e = self.eyes();
-                            eyes::draw(&mut self.canvas, e, mx, my, a * k);
-                        }
-                        let paw = crate::theme::eye_color([235, 235, 240]);
-                        for side in [-1.0f32, 1.0] {
-                            let px = mx + side * 16.0;
-                            self.canvas.rrect(px - 4.0, y + h - 6.0, 8.0, 5.0, 2.5, paw, a * 0.9 * k);
-                            // the little toes
-                            self.canvas.rrect(px - 0.5, y + h - 4.0, 1.0, 3.0, 0.5, BLACK, a * 0.35 * k);
-                        }
+                        let k = ((eyes::nap_size().1 + 8.0 - h) / 8.0).clamp(0.0, 1.0);
+                        let e = self.eyes();
+                        eyes::draw_nap(&mut self.canvas, e, (x, y, w, h), a * k);
                     } else if h < 16.0 {
                         // the thin line: a bright bar in it, so it shows over a dark page too
                         let k = ((16.0 - h) / 8.0).clamp(0.0, 1.0);
@@ -5378,6 +5375,7 @@ impl App {
             }
             Setting::SetSize(s) => setwin::set_size(s),
             Setting::SetBg(b) => setwin::set_bg(b),
+            Setting::SetGlass(g) => setwin::set_glass(g),
             Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) | Setting::ConvPdf(i) => {
                 if let Some((_, o)) = self.conv.as_mut() {
                     match s {
@@ -5405,19 +5403,19 @@ impl App {
                 let on = if windowed { !fs_windowed() } else { !fs_dynamic() };
                 if windowed { set_fs_windowed(on) } else { set_fs_dynamic(on) }
                 // checked again at once: shown or hidden the new way
-                self.fs_checked = Instant::now() - Duration::from_secs(1);
             }
             Setting::OcrGet => ocr::get_vietnamese(),
             Setting::Nap => reg::set_bool("Nap", !nap_on()),
+            Setting::FsLineGame => {
+                reg::set_bool("FsLineGame", !fs_line_game());
+            }
             Setting::FsLine => {
                 reg::set_bool("FsLine", !fs_line_on());
-                self.fs_checked = Instant::now() - Duration::from_secs(1);
             }
             Setting::FsLineApp(i) => {
                 if let Some((_, exe, _)) = fs_line_apps().get(i) {
                     fs_line_toggle(exe);
                 }
-                self.fs_checked = Instant::now() - Duration::from_secs(1);
             }
             Setting::VCam => vcam::toggle(),
             Setting::RunAsAdmin => {
@@ -5473,7 +5471,6 @@ impl App {
                 }
                 reg::set_string("FsShowApps", &self.fs_show.join("\n"));
                 // seen again at the next check: hidden or shown at once
-                self.fs_checked = Instant::now() - Duration::from_secs(1);
             }
             tray::CMD_TOGGLE => self.user_hidden = !self.user_hidden,
             // always a way in, even when no click on the island opens it any more
@@ -6245,7 +6242,7 @@ fn fs_line_off() -> Vec<String> {
 /// the browsers and players seen lately.
 pub(crate) fn fs_line_apps() -> Vec<(String, String, bool)> {
     let off = fs_line_off();
-    let mut all: Vec<String> = reg_lines("FsSeenApps").into_iter().filter(|e| is_video_app(e)).collect();
+    let mut all: Vec<String> = reg_lines("FsSeenApps").into_iter().filter(|e| is_video_app(e) || fs_line_game()).collect();
     // ones turned off stay listed (to turn them on again) even once out of the recent list
     all.extend(off.iter().filter(|e| !all.contains(e)).cloned().collect::<Vec<_>>());
     all.truncate(8);
@@ -7882,5 +7879,34 @@ mod glass_tests {
         if let Ok(p) = std::env::var("ISLAND_GLASS_PNG") {
             pm.save_png(p).unwrap();
         }
+    }
+}
+
+/// "Thin line over games too" (on unless turned off): a full-screen game leaves the thin line
+/// too instead of hiding the island.
+pub(crate) fn fs_line_game() -> bool {
+    reg::get_bool("FsLineGame", true)
+}
+
+/// The cursor is there for the user: shown, and not held inside a window (a game aiming with
+/// the mouse hides it, or keeps it in its own window). Only then does pointing at the thin line
+/// or the little eyes bring the island back.
+fn cursor_free() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetClipCursor, GetCursorInfo, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN};
+    unsafe {
+        let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+        if GetCursorInfo(&mut ci).is_ok() && ci.flags.0 & CURSOR_SHOWING.0 == 0 {
+            return false;
+        }
+        let mut clip = windows::Win32::Foundation::RECT::default();
+        if GetClipCursor(&mut clip).is_ok() {
+
+            let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            // held in a smaller box than the screens: a game has the mouse
+            if clip.right - clip.left < vw - 2 || clip.bottom - clip.top < vh - 2 {
+                return false;
+            }
+        }
+        true
     }
 }

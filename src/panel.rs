@@ -373,6 +373,8 @@ pub enum Setting {
     SetSize(u8),
     /// the settings panel's background (setwin::BG_*)
     SetBg(u8),
+    /// the frosted glass's strength, %
+    SetGlass(u8),
     /// recording: pick a region first (false: whole screen)
     RecRegion(bool),
     /// the timer: minutes of a focus round, of the break after it (0: none)
@@ -419,6 +421,8 @@ pub enum Setting {
     FsWindowed,
     /// "Thin line" over full-screen videos and browsers, on or off
     FsLine,
+    /// ... over full-screen games too (else a game hides the island)
+    FsLineGame,
     /// the island shrinks to a small pair of eyes when not in use
     Nap,
     /// ... turned off (or on) for one app of the list
@@ -831,6 +835,8 @@ pub const N_ALARM: u8 = 110;
 pub const N_SHUTDOWN: u8 = 111;
 /// the settings panel's size, %
 pub const N_SETSIZE: u8 = 112;
+/// the frosted glass's strength, %
+pub const N_GLASS: u8 = 113;
 /// The − / + steps of the shutdown timer, minutes (0: off).
 pub const SHUTDOWN_MIN: [u32; 8] = [0, 15, 30, 45, 60, 90, 120, 180];
 
@@ -2192,6 +2198,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Placed at", "Đặt ở", "Where along that edge", "Chỗ nằm dọc theo cạnh đó"),
         ("Notifications", "Thông báo", "What the island shows when an app notifies", "Island hiện gì khi app gửi thông báo"),
         ("Settings background", "Nền bảng Cài đặt", "Solid, or frosted glass over the desktop", "Màu đặc, hay kính mờ nhìn xuyên màn hình"),
+        ("Glass strength", "Độ đậm kính mờ", "Low: the desktop glows through. High: the panel's color covers it", "Thấp: màn hình sau lộ ra rực rỡ. Cao: màu bảng phủ kín hơn"),
         ("Settings size", "Cỡ bảng Cài đặt", "How big this window is", "Cỡ của cửa sổ này"),
         ("Update automatically", "Tự cập nhật", "Installs new versions when you step away", "Tự cài bản mới lúc bạn không dùng máy"),
         ("Start with Windows", "Mở cùng Windows", "Open mig when you sign in", "Mở mig khi bạn đăng nhập"),
@@ -2199,6 +2206,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Dynamic in full screen", "Dynamic khi toàn màn hình", "Still pop up for music and calls in full screen", "Vẫn hiện nhạc, cuộc gọi khi toàn màn hình"),
         ("Shrink when not in use", "Tự thu nhỏ khi không dùng", "Just two little eyes; point at it to bring it back", "Chỉ còn đôi mắt nhỏ, chỉ chuột vào là hiện lại"),
         ("Thin line in full screen & browsers", "Vạch nhỏ khi toàn màn hình, lướt web", "A tiny line at the edge; the cursor on it opens it", "Thu thành vạch nhỏ, rê chuột lên là mở xuống"),
+        ("Thin line over games too", "Vạch nhỏ cả khi chơi game", "A full-screen game leaves a line too; it opens only while the cursor shows", "Game toàn màn hình cũng thu thành vạch; chỉ mở khi đang thấy chuột"),
         ("Thin line for", "Vạch nhỏ cho app", "Click an app to turn the line off for it", "Bấm vào app để tắt vạch nhỏ cho app đó"),
         ("Visible in captures", "Hiện trong ảnh chụp", "Screenshots and recordings show the island", "Ảnh chụp và video quay có island"),
         ("Lock position", "Khoá vị trí", "The island can't be dragged", "Không kéo island đi được"),
@@ -2552,6 +2560,10 @@ fn preview_text(s: Setting) -> String {
             "Over a full-screen video, or a browser filling the screen, the island shrinks to a thin line; put the cursor on it and it comes back",
             "Khi xem video toàn màn hình hoặc lướt web phóng to, island thu lại thành một vạch nhỏ; rê chuột lên là mở xuống",
         ),
+        Setting::FsLineGame => t(
+            "A full-screen game shrinks the island to a thin line too, instead of hiding it. It opens only while the cursor shows: in a game that hides the cursor (aiming), the line stays a line",
+            "Game toàn màn hình cũng thu island thành vạch nhỏ thay vì ẩn hẳn. Chỉ mở khi đang thấy con trỏ chuột: game giấu chuột (lúc ngắm bắn) thì kéo chuột lên cũng không mở",
+        ),
         Setting::FsWindowed => t(
             "On: a game played in a window (not full screen) leaves the island up. Off: the island hides over a game even in a window",
             "Bật: chơi game ở dạng cửa sổ (không toàn màn hình) thì island vẫn hiện. Tắt: cứ mở game là island ẩn, kể cả khi game ở dạng cửa sổ",
@@ -2753,12 +2765,10 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
             ic(c, '\u{E8B7}', "F", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::Nap => {
-            // the small island: two eyes and two paws over the edge
+            // the small island: just its two eyes
             c.rrect(mx - 16.0, y, 32.0, 12.0, 6.0, BLACK, a);
             c.circle(mx - 5.0, y + 5.0, 1.8, WHITE, a);
             c.circle(mx + 5.0, y + 5.0, 1.8, WHITE, a);
-            c.circle(mx - 9.0, y + 12.0, 2.2, WHITE, a * 0.85);
-            c.circle(mx + 9.0, y + 12.0, 2.2, WHITE, a * 0.85);
         }
         Setting::FsLine => {
             // a browser filling the screen, its tabs along the top, the island a line over them
@@ -2766,6 +2776,13 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
             for i in 0..3 {
                 c.rrect(mx - 36.0 + i as f32 * 24.0, y + 7.0, 20.0, 6.0, 2.0, WHITE, a * 0.35);
             }
+            c.rrect(mx - 9.0, y, 18.0, 3.0, 1.5, WHITE, a * 0.95);
+        }
+        Setting::FsLineGame => {
+            // a game filling the screen (a crosshair in it), the island a line at its top
+            c.rrect(mx - 40.0, y + 4.0, 80.0, 50.0, 4.0, WHITE, a * 0.2);
+            c.rrect(mx - 6.0, y + 28.5, 12.0, 1.5, 0.75, WHITE, a * 0.6);
+            c.rrect(mx - 0.75, y + 23.0, 1.5, 12.0, 0.75, WHITE, a * 0.6);
             c.rrect(mx - 9.0, y, 18.0, 3.0, 1.5, WHITE, a * 0.95);
         }
         Setting::FsWindowed => {
@@ -3022,10 +3039,19 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     ry += ROW_H + GAP;
     // how big the settings panel is, %: − / + by tens, a click on it to type any (Ctrl + wheel
     // over the panel too)
-    card(c, x, ry, w, &[ROW_H; 2], a);
+    let glass = crate::setwin::bg() == crate::setwin::BG_GLASS;
+    card(c, x, ry, w, &vec![ROW_H; if glass { 3 } else { 2 }], a);
     let bgs = [(tr("Solid", "Đặc"), Setting::SetBg(0)), (tr("Frosted glass", "Kính mờ"), Setting::SetBg(1))];
     menu = pick_row(c, cx, 71, tr("Settings background", "Nền bảng Cài đặt"), (x, ry, w), &bgs, Setting::SetBg(crate::setwin::bg()), "", a, hits).or(menu);
     ry += ROW_H;
+    if glass {
+        // how much of the panel's color lies over the blur: low, the desktop glows through
+        let now = crate::setwin::glass() as u32;
+        let tens: Vec<u32> = (crate::setwin::GLASS_MIN as u32..=crate::setwin::GLASS_MAX as u32).step_by(10).collect();
+        let (dec, inc) = steps(now, &tens);
+        num_row(c, cx, tr("Glass strength", "Độ đậm kính mờ"), (x, ry, w), N_GLASS, &format!("{now} %"), dec.map(|n| Setting::SetGlass(n as u8)), inc.map(|n| Setting::SetGlass(n as u8)), a, hits);
+        ry += ROW_H;
+    }
     let now = crate::setwin::size() as u32;
     let tens: Vec<u32> = (crate::setwin::SIZE_MIN as u32..=crate::setwin::SIZE_MAX as u32).step_by(10).collect();
     let (dec, inc) = steps(now, &tens);
@@ -3040,6 +3066,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         (tr("Dynamic in full screen", "Dynamic khi toàn màn hình"), crate::fs_dynamic(), Setting::FsDynamic),
         (tr("Shrink when not in use", "Tự thu nhỏ khi không dùng"), crate::nap_on(), Setting::Nap),
         (tr("Thin line in full screen & browsers", "Vạch nhỏ khi toàn màn hình, lướt web"), crate::fs_line_on(), Setting::FsLine),
+        (tr("Thin line over games too", "Vạch nhỏ cả khi chơi game"), crate::fs_line_game(), Setting::FsLineGame),
         (tr("Visible in captures", "Hiện trong ảnh chụp"), capture, Setting::Capture),
         (tr("Lock position", "Khoá vị trí"), cx.place.1, Setting::DragLock),
         (tr("Reopen after a crash", "Tự mở lại khi lỗi"), crate::guard::enabled(), Setting::AutoRestart),

@@ -46,7 +46,7 @@
 
 **Trên island thu gọn**
 - Đôi mắt phát sáng chớp, liếc theo chuột, ngủ khi bạn rời máy; đang phát nhạc thì hiện bìa, **lời bài hát chạy theo nhạc**, giờ và thời tiết.
-- **Tự thu nhỏ khi không dùng:** island co lại thành đôi mắt nhỏ và hai bàn tay bám ở mép trên. Chỉ chuột hoặc bấm vào là hiện ra, bấm thêm lần nữa mới mở bảng.
+- **Tự thu nhỏ khi không dùng:** island co lại thành một viên nhỏ chỉ có đôi mắt ở mép trên. Chỉ chuột hoặc bấm vào là hiện ra, bấm thêm lần nữa mới mở bảng.
 - Chấm cam khi có app dùng micro, chấm xanh khi dùng camera.
 - Thông báo, âm lượng, báo thức, file tải xong… hiện lên một lát rồi thu lại.
 - **Vạch nhỏ khi toàn màn hình hoặc lướt web:** island thu thành một vạch mảnh ở mép, rê chuột lên mới mở xuống. Bật/tắt riêng cho từng app.

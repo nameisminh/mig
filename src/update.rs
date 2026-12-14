@@ -1,4 +1,4 @@
-//! Update check: asks GitHub for the latest release of mig at start and twice a day, and
+//! Update check: asks GitHub for the latest release of mig at start and every 6 hours, and
 //! remembers it when it is newer than this build. `install` downloads its installer and runs
 //! it silently: the installer closes mig, puts the new one in and starts it again.
 //! With "Update automatically" on (the default) the island does that by itself once the user
@@ -14,6 +14,9 @@ const LATEST: &str = "https://api.github.com/repos/nameisminh/mig/releases/lates
 pub const RELEASES: &str = "https://github.com/nameisminh/mig/releases/latest";
 /// The installer's name among the release's files.
 const SETUP: &str = "mig-Setup.exe";
+/// How often GitHub is asked for a newer release, and how soon again when it could not be reached.
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
 
 /// A newer release: (version without the "v", page to download it from).
 static NEWER: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -54,17 +57,32 @@ pub fn spawn() {
         }
         // let the island settle first
         std::thread::sleep(Duration::from_secs(if std::env::var_os("ISLAND_FAKE_VERSION").is_some() { 3 } else { 20 }));
+        // every 6 hours by the clock on the wall (a sleeping PC's hours count too: a sleep()
+        // alone would not see them); a check that could not reach GitHub is tried again sooner
+        let mut last: Option<std::time::SystemTime> = None;
+        let mut failed = false;
         loop {
-            check();
-            std::thread::sleep(Duration::from_secs(6 * 3600));
+            let due = match last {
+                None => true,
+                Some(t) => {
+                    let gone = t.elapsed().unwrap_or(Duration::MAX);
+                    gone >= CHECK_EVERY || (failed && gone >= RETRY_AFTER)
+                }
+            };
+            if due {
+                failed = !check();
+                last = Some(std::time::SystemTime::now());
+            }
+            std::thread::sleep(Duration::from_secs(10 * 60));
         }
     });
 }
 
-fn check() {
-    let Some((200, body)) = crate::net::get(LATEST) else { return };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else { return };
-    let Some(tag) = json["tag_name"].as_str() else { return };
+/// Ask GitHub once; false when it could not be reached (or answered something unreadable).
+fn check() -> bool {
+    let Some((200, body)) = crate::net::get(LATEST) else { return false };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else { return false };
+    let Some(tag) = json["tag_name"].as_str() else { return false };
     let tag = tag.trim_start_matches(['v', 'V']).to_string();
     // debug: ISLAND_FAKE_VERSION=0.1.0 makes this build count as that version (to try updating)
     let me = std::env::var("ISLAND_FAKE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
@@ -74,9 +92,11 @@ fn check() {
             a.iter().find(|f| f["name"].as_str() == Some(SETUP)).and_then(|f| f["browser_download_url"].as_str()).map(str::to_string)
         });
         *SETUP_URL.lock().unwrap() = setup;
-        *NEWER.lock().unwrap() = Some((tag, url));
+        *NEWER.lock().unwrap() = Some((tag.clone(), url));
         emit(Event::Redraw);
     }
+    crate::events::log(&format!("update: checked, latest v{tag}, this v{me}"));
+    true
 }
 
 /// Download the newer release's installer and run it silently; mig then closes (the island

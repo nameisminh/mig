@@ -63,6 +63,28 @@ pub fn set_bg(b: u8) {
     crate::reg::set_string("SettingsBg", &b.to_string());
 }
 
+/// How strong the glass's tint is, % (the panel's own color over the blur): low, the desktop
+/// shows through bright and colorful; high, the panel's color covers it.
+pub const GLASS_MIN: u8 = 20;
+pub const GLASS_MAX: u8 = 90;
+static GLASS: AtomicU8 = AtomicU8::new(u8::MAX);
+
+pub fn glass() -> u8 {
+    let g = GLASS.load(Ordering::Relaxed);
+    if g != u8::MAX {
+        return g;
+    }
+    let g = crate::reg::get_string("SettingsGlass").and_then(|v| v.parse::<u8>().ok()).unwrap_or(55).clamp(GLASS_MIN, GLASS_MAX);
+    GLASS.store(g, Ordering::Relaxed);
+    g
+}
+
+pub fn set_glass(g: u8) {
+    let g = g.clamp(GLASS_MIN, GLASS_MAX);
+    GLASS.store(g, Ordering::Relaxed);
+    crate::reg::set_string("SettingsGlass", &g.to_string());
+}
+
 /// How dimmed the open panel is now (0 .. 1), for its drawing.
 static DIM_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -75,7 +97,7 @@ pub fn set_dim_now(d: f32) {
 pub fn bg_alpha() -> f32 {
     match bg() {
         // on glass the blur stays when dimmed: the tint thins less, so the words keep a ground
-        BG_GLASS => 0.55 * (1.0 - (1.0 - GLASS_DIM) * f32::from_bits(DIM_NOW.load(Ordering::Relaxed))),
+        BG_GLASS => glass() as f32 / 100.0 * (1.0 - (1.0 - GLASS_DIM) * f32::from_bits(DIM_NOW.load(Ordering::Relaxed))),
         _ => dim_k(),
     }
 }
