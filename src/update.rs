@@ -59,23 +59,56 @@ pub fn spawn() {
         std::thread::sleep(Duration::from_secs(if std::env::var_os("ISLAND_FAKE_VERSION").is_some() { 3 } else { 20 }));
         // every 6 hours by the clock on the wall (a sleeping PC's hours count too: a sleep()
         // alone would not see them); a check that could not reach GitHub is tried again sooner
-        let mut last: Option<std::time::SystemTime> = None;
-        let mut failed = false;
         loop {
-            let due = match last {
+            let due = match *LAST.lock().unwrap() {
                 None => true,
-                Some(t) => {
+                Some((t, ok, _)) => {
                     let gone = t.elapsed().unwrap_or(Duration::MAX);
-                    gone >= CHECK_EVERY || (failed && gone >= RETRY_AFTER)
+                    gone >= CHECK_EVERY || (!ok && gone >= RETRY_AFTER)
                 }
             };
             if due {
-                failed = !check();
-                last = Some(std::time::SystemTime::now());
+                check_counted();
             }
             std::thread::sleep(Duration::from_secs(10 * 60));
         }
     });
+}
+
+/// The last check: when, whether GitHub answered, and the local time it was ("20:51").
+static LAST: Mutex<Option<(std::time::SystemTime, bool, String)>> = Mutex::new(None);
+/// A check is on its way now.
+static CHECKING: AtomicBool = AtomicBool::new(false);
+
+/// Check once (not while another check runs), and note when.
+fn check_counted() {
+    if CHECKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    emit(Event::Redraw);
+    let ok = check();
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    *LAST.lock().unwrap() = Some((std::time::SystemTime::now(), ok, format!("{:02}:{:02}", t.wHour, t.wMinute)));
+    CHECKING.store(false, Ordering::SeqCst);
+    emit(Event::Redraw);
+}
+
+/// Ask GitHub now, in the background ("Check for updates").
+pub fn check_now() {
+    std::thread::spawn(check_counted);
+}
+
+/// Ask GitHub now unless it was asked a few minutes ago (Settings opening).
+pub fn check_soon() {
+    let recent = LAST.lock().unwrap().as_ref().is_some_and(|(t, ok, _)| *ok && t.elapsed().is_ok_and(|g| g < Duration::from_secs(5 * 60)));
+    if !recent && !CHECKING.load(Ordering::SeqCst) {
+        check_now();
+    }
+}
+
+/// For Settings: a check is running, and the last one (the time it was, whether it got through).
+pub fn status() -> (bool, Option<(String, bool)>) {
+    (CHECKING.load(Ordering::SeqCst), LAST.lock().unwrap().as_ref().map(|(_, ok, at)| (at.clone(), *ok)))
 }
 
 /// Ask GitHub once; false when it could not be reached (or answered something unreadable).

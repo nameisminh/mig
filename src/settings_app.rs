@@ -16,6 +16,8 @@ impl App {
             self.settings_page = p.min(panel::SETTINGS_PAGES - 1);
         }
         self.menu = None;
+        // a newer mig may be out since the last look (it is asked every 6 hours otherwise)
+        crate::update::check_soon();
         // from inside the window itself (a search result): it is lent to the click's handler
         // just now, not gone; the page is all there is to change (with_sw starts it at its top)
         if self.in_sw && self.sw.is_none() {

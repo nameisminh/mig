@@ -308,6 +308,8 @@ pub enum Hit {
     TodoRemind(usize),
     /// settings: download the newer release
     Update,
+    /// settings: ask GitHub for a newer release now
+    UpdateCheck,
 }
 
 /// What a control on the settings page changes.
@@ -3008,6 +3010,29 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         home::bold(c, t, bx + bw / 2.0, mid, 12.5 * k, 0.5, 0.5, BLACK, a);
         hits.add(bx - 4.0, mid - 20.0, bw + 8.0, 40.0, hit);
         ry += h + GAP;
+    } else {
+        // no newer one known: this version, when GitHub was last asked, and a button to ask now
+        let (checking, last) = crate::update::status();
+        card(c, x, ry, w, &[ROW_H], a);
+        let mid = ry + ROW_H / 2.0;
+        c.text(&format!("mig v{}", env!("CARGO_PKG_VERSION")), x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
+        let state = match (checking, &last) {
+            (true, _) => tr("Checking for a newer version…", "Đang kiểm tra bản mới…").to_string(),
+            (false, Some((at, true))) => format!("{} · {} {at}", tr("Up to date", "Đang là bản mới nhất"), tr("checked at", "kiểm tra lúc")),
+            (false, Some((at, false))) => format!("{} {at}", tr("Could not reach GitHub at", "Không kết nối được GitHub lúc")),
+            (false, None) => tr("Not checked yet", "Chưa kiểm tra").to_string(),
+        };
+        c.text(&state, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
+        let hit = Hit::UpdateCheck;
+        let t = if checking { tr("Checking…", "Đang kiểm tra…") } else { tr("Check for updates", "Kiểm tra cập nhật") };
+        let (bw, bh) = (c.text_width(t, 12.5) + 28.0, 30.0);
+        let bx = right - bw;
+        c.rrect(bx, mid - bh / 2.0, bw, bh, bh / 2.0, WHITE, a * mix(0.10, 0.18, cx.hv(hit)));
+        c.text(t, bx + bw / 2.0, mid, 12.5, 0.5, 0.5, WHITE, a * if checking { 0.55 } else { 0.95 });
+        if !checking {
+            hits.add(bx - 4.0, mid - 18.0, bw + 8.0, 36.0, hit);
+        }
+        ry += ROW_H + GAP;
     }
 
     card(c, x, ry, w, &[ROW_H; 5], a);

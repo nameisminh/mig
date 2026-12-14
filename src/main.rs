@@ -1842,6 +1842,7 @@ impl App {
                 self.break_since = Instant::now();
                 remind::save_break_every(m);
             }
+            Hit::UpdateCheck => update::check_now(),
             Hit::Update => {
                 self.open = false; // the island shows how the download goes
                 update::install(false);
@@ -3057,7 +3058,12 @@ impl App {
                 state: format!("{} · {percent}%", tr("Low battery", "Pin yếu")),
                 on: false,
             }),
-            Event::Redraw => {}
+            Event::Redraw => {
+                // (the settings window too: an update check, say, came back)
+                if let Some(sw) = self.sw.as_mut() {
+                    sw.dirty = true;
+                }
+            }
             Event::ColorPicked(col) => {
                 let (label, state, ok) = match col {
                     Some([r, g, b]) => {

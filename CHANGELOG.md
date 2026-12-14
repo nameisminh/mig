@@ -10,7 +10,14 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.2 · Mới nhất
+## Phiên bản 0.27.3 · Mới nhất
+
+**14 tháng 12, 2026**
+
+- **Mới · Nút Kiểm tra cập nhật**
+  Đầu Cài đặt → Chung có dòng ghi bản đang dùng, lần kiểm tra gần nhất và nút "Kiểm tra cập nhật". Mở Cài đặt là mig tự hỏi GitHub ngay (nếu lần trước đã quá 5 phút), nên bản mới hiện ra mà không phải đợi tới lần kiểm tra 6 giờ.
+
+## Phiên bản 0.27.2
 
 **14 tháng 12, 2026**
 
