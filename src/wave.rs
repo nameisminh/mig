@@ -119,14 +119,11 @@ impl Liquid {
         self.level = 0.0;
     }
 
-    /// The outline of the drops along the edge from (x, edge) to (x + w, edge): bulging out by
-    /// `dir` (1 down, -1 up). The first and last points sit a little inside the island, so the
-    /// fill joins it without a seam.
     /// The drops along the island's edge *and round its two corners* (rounded with radius `r`,
     /// as `draw::hanging_path` / `standing_path` draw them): the edge at `edge` from x to x + w,
     /// bulging out by `dir` (1 down, -1 up). Gives the outer line and the island's own outline
     /// under it (1 px inside), the same length, to fill between.
-    pub fn around(&self, x: f32, edge: f32, w: f32, r: f32, dir: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    pub fn around(&self, x: f32, edge: f32, w: f32, r: f32, dir: f32, clockwise: bool, amount: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
         let r = r.clamp(0.0, w / 2.0);
         let len = perimeter(w, r);
         let arc = QUAD_LEN * r;
@@ -151,9 +148,15 @@ impl Liquid {
             let k = (d.0 * d.0 + d.1 * d.1).sqrt().max(1e-4);
             // outward: the tangent turned a quarter, away from the island
             let n = (-d.1 / k * dir, d.0 / k * dir);
-            let out = h.max(0.0);
+            let out = h.max(0.0) * amount;
             outer.push((p.0 + n.0 * out, p.1 + n.1 * out));
             base.push((p.0 - n.0, p.1 - n.1));
+        }
+        // A clockwise outline goes left to right on top, right to left on the bottom.
+        // Keep the heights at their original x positions, including the cursor's drop.
+        if clockwise != (dir < 0.0) {
+            outer.reverse();
+            base.reverse();
         }
         (outer, base)
     }

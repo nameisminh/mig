@@ -25,6 +25,7 @@ struct Growing {
     size: u64,
     at: Instant,
     speed: f64,
+    total: Option<f64>,
 }
 
 pub fn spawn() {
@@ -40,7 +41,7 @@ pub fn spawn() {
         };
         loop {
             if let Some(dir) = &dir {
-                watch_downloads(dir, &mut growing);
+                watch_downloads(dir, &mut growing, ua.as_ref());
             }
             op = watch_copy(op, ua.as_ref());
             std::thread::sleep(Duration::from_secs(1));
@@ -63,7 +64,50 @@ fn temp_end(name: &str) -> Option<&'static str> {
     TEMP.iter().find(|e| low.ends_with(*e)).copied()
 }
 
-fn watch_downloads(dir: &Path, growing: &mut HashMap<PathBuf, Growing>) {
+// Only accept a progress bar whose accessible name or download row identifies this file.
+fn download_fraction(ua:&windows::Win32::UI::Accessibility::IUIAutomation, name:&str)->Option<f32>{
+    use windows::Win32::{System::Variant::VARIANT, UI::{Accessibility::*,WindowsAndMessaging::GetForegroundWindow}};
+    if !crate::foreground_exe().is_some_and(|p|crate::is_browser(&p)) {return None}
+    unsafe {
+        let root=ua.ElementFromHandle(GetForegroundWindow()).ok()?;
+        let cond=ua.CreatePropertyCondition(UIA_ControlTypePropertyId,&VARIANT::from(UIA_ProgressBarControlTypeId.0)).ok()?;
+        let all=root.FindAll(TreeScope_Descendants,&cond).ok()?;
+        let walker=ua.ControlViewWalker().ok()?;
+        for i in 0..all.Length().ok()?.min(32){
+            let bar=all.GetElement(i).ok()?;
+            if bar.CurrentIsOffscreen().unwrap_or_default().as_bool(){continue}
+            let mut row=bar.clone();
+            for _ in 0..3{
+                let label=String::from_utf16_lossy(&row.CurrentName().unwrap_or_default());
+                if label.split([' ', '\n', ',', '·']).any(|s|s==name) || label==name || label.starts_with(&format!("{name} ")) {
+                    if let Ok(p)=bar.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId){
+                        let low=p.CurrentMinimum().ok()?;
+                        let v=(p.CurrentValue().ok()?-low)/(p.CurrentMaximum().ok()?-low);
+                        if v>0. && v<1. {return Some(v as f32)}
+                    }
+                    if let Some(p)=percent(&label){return Some(p/100.)}
+                }
+                let Ok(parent)=walker.GetParentElement(&row) else{break};
+                row=parent;
+            }
+        }
+    }
+    None
+}
+
+fn eta(size:u64,speed:f64,fraction:f32)->Option<u64>{
+    if speed<=1. || !(fraction>0. && fraction<1.) {return None}
+    Some((size as f64*(1./fraction as f64-1.)/speed).ceil() as u64)
+}
+
+#[test]
+fn download_time(){
+    assert_eq!(eta(1000,100.,0.25),Some(30));
+    assert_eq!(eta(1000,0.,0.5),None);
+    assert_eq!(eta(1000,100.,0.),None);
+}
+
+fn watch_downloads(dir: &Path, growing: &mut HashMap<PathBuf, Growing>,ua:Option<&windows::Win32::UI::Accessibility::IUIAutomation>) {
     let mut now: HashMap<PathBuf, u64> = HashMap::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -75,7 +119,7 @@ fn watch_downloads(dir: &Path, growing: &mut HashMap<PathBuf, Growing>) {
     }
     // growing ones: how big, how fast
     for (path, size) in &now {
-        let g = growing.entry(path.clone()).or_insert(Growing { size: *size, at: Instant::now(), speed: 0.0 });
+        let g = growing.entry(path.clone()).or_insert(Growing { size: *size, at: Instant::now(), speed: 0.0, total: None });
         let dt = g.at.elapsed().as_secs_f64().max(0.2);
         if *size != g.size || dt > 2.5 {
             let v = size.saturating_sub(g.size) as f64 / dt;
@@ -85,8 +129,15 @@ fn watch_downloads(dir: &Path, growing: &mut HashMap<PathBuf, Growing>) {
         }
         // a file only just created (an empty placeholder) is not worth a line yet
         if *size > 0 {
-            let detail = if g.speed > 1.0 { format!("{} · {}/s", bytes(*size), bytes(g.speed as u64)) } else { bytes(*size) };
-            emit(Event::Progress { kind: DOWNLOAD, name: shown_name(path), pct: None, detail, done: false, path: None });
+            let name=shown_name(path);
+            if let Some(p)=ua.and_then(|u|download_fraction(u,&name)).filter(|p|*p>0. && *p<1.) {
+                g.total=Some(*size as f64/p as f64);
+            }
+            let pct=g.total.filter(|t|*t>*size as f64).map(|t|(*size as f64/t) as f32);
+            let detail = if let Some(seconds)=pct.and_then(|p|eta(*size,g.speed,p)){
+                format!("{}/s · {} {}:{:02}",bytes(g.speed as u64),tr("left","còn"),seconds/60,seconds%60)
+            } else if g.speed > 1.0 { format!("{} · {}/s", bytes(*size), bytes(g.speed as u64)) } else { bytes(*size) };
+            emit(Event::Progress { kind: DOWNLOAD, name, pct, detail, done: false, path: None });
         }
     }
     // gone: done (the real file is there now), or cancelled

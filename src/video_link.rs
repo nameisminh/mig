@@ -1,0 +1,309 @@
+//! Resolve an opt-in video presence from an exact public permalink.
+//! Never use a feed URL, search results or another window's title.
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::{
+    Accessibility::*,
+    WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW},
+};
+
+pub fn canonical(text: &str) -> Option<String> {
+    let text = text.trim();
+    let url = text.strip_prefix("https://").unwrap_or(text);
+    let path = url
+        .strip_prefix("www.tiktok.com/")
+        .or_else(|| url.strip_prefix("tiktok.com/"))?;
+    let mut parts = path
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches('/')
+        .split('/');
+    let user = parts.next()?.strip_prefix('@')?;
+    if user.is_empty()
+        || user.len() > 32
+        || !user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+    {
+        return None;
+    }
+    if parts.next()? != "video" {
+        return None;
+    }
+    let id = parts.next()?;
+    if parts.next().is_some()
+        || !(15..=20).contains(&id.len())
+        || !id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("https://www.tiktok.com/@{user}/video/{id}"))
+}
+
+pub fn youtube(text: &str) -> Option<String> {
+    let raw = text.trim();
+    let url = raw.strip_prefix("https://").unwrap_or(raw);
+    let (host, path) = url.split_once('/')?;
+    let path = path.split('#').next()?;
+    let id = match host {
+        "youtu.be" => path.split('?').next()?,
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" => {
+            if let Some(q) = path.strip_prefix("watch?") {
+                let mut ids = q.split('&').filter_map(|kv| kv.strip_prefix("v="));
+                let id = ids.next()?;
+                if ids.next().is_some() {
+                    return None;
+                }
+                id
+            } else {
+                path.strip_prefix("shorts/")
+                    .or_else(|| path.strip_prefix("live/"))?
+                    .split('?')
+                    .next()?
+            }
+        }
+        _ => return None,
+    };
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(format!("https://www.youtube.com/watch?v={id}"))
+}
+
+pub fn youtube_page(window: &str, title: &str, browser: &str) -> bool {
+    let window = window.to_lowercase();
+    let title = title.trim().to_lowercase();
+    let title = title.strip_suffix(" - youtube").unwrap_or(&title);
+    if title.is_empty() {
+        return false;
+    }
+    let Some((page, end)) = window.rsplit_once(" - youtube") else {
+        return false;
+    };
+    let page = page
+        .strip_prefix('(')
+        .and_then(|s| s.split_once(") "))
+        .filter(|(n, _)| n.parse::<u32>().is_ok())
+        .map_or(page, |(_, p)| p);
+    page == title
+        && (end.is_empty() && browser.is_empty()
+            || (end.starts_with(" - ") || end.starts_with(" — "))
+                && end.contains(&browser.to_lowercase()))
+}
+
+fn matches_page(window: &str, title: &str, browser: &str) -> bool {
+    let window = window.to_lowercase();
+    let Some((page, suffix)) = window
+        .rsplit_once(" - ")
+        .or_else(|| window.rsplit_once(" — "))
+    else {
+        return false;
+    };
+    if !suffix.contains(&browser.to_ascii_lowercase()) || !page.contains("tiktok") {
+        return false;
+    }
+    let clean = |s: &str| {
+        let s = s.trim();
+        let s = s
+            .strip_prefix("tiktok - ")
+            .or_else(|| s.strip_prefix("tiktok · "))
+            .unwrap_or(s);
+        [
+            " | tiktok",
+            " - tiktok",
+            " on tiktok",
+            " trên tiktok",
+            " • tiktok",
+        ]
+        .iter()
+        .find_map(|p| s.strip_suffix(p))
+        .unwrap_or(s)
+        .trim()
+        .to_string()
+    };
+    let title = clean(&title.to_lowercase());
+    title != "tiktok" && title.chars().count() >= 4 && clean(page) == title
+}
+
+pub fn current(title: &str, source: &str) -> Option<String> {
+    let (platform, browser) = source.split_once(" · ")?;
+    let yt = platform == "YouTube";
+    if !yt && platform != "TikTok" {
+        return None;
+    }
+    let hwnd = unsafe { GetForegroundWindow() };
+    let exe = crate::foreground_exe()?;
+    if !crate::is_browser(&exe)
+        || !exe
+            .rsplit('\\')
+            .next()?
+            .contains(&browser.to_ascii_lowercase())
+    {
+        return None;
+    }
+    let caption = || {
+        let mut buf = [0u16; 1024];
+        let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+        String::from_utf16_lossy(&buf[..n])
+    };
+    let before = caption();
+    let matches = if yt {
+        youtube_page(&before, title, browser)
+    } else {
+        matches_page(&before, title, browser)
+    };
+    if !matches {
+        return None;
+    }
+    // Only visible browser chrome. Ignore a focused address bar while the user types.
+    unsafe {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        let ua: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let root = ua.ElementFromHandle(hwnd).ok()?;
+        let toolbar = ua
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ToolBarControlTypeId.0),
+            )
+            .ok()?;
+        let edit = ua
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_EditControlTypeId.0),
+            )
+            .ok()?;
+        let bars = root.FindAll(TreeScope_Descendants, &toolbar).ok()?;
+        let walker = ua.ControlViewWalker().ok()?;
+        let mut found = None;
+        for i in 0..bars.Length().ok()?.min(12) {
+            let bar = bars.GetElement(i).ok()?;
+            if bar.CurrentIsOffscreen().ok()?.as_bool() {
+                continue;
+            }
+            // Ignore toolbars belonging to web documents.
+            let mut node = bar.clone();
+            let mut chrome = false;
+            for _ in 0..20 {
+                let Ok(parent) = walker.GetParentElement(&node) else {
+                    break;
+                };
+                if parent.CurrentControlType().ok()? == UIA_DocumentControlTypeId {
+                    break;
+                }
+                if ua.CompareElements(&parent, &root).ok()?.as_bool() {
+                    chrome = true;
+                    break;
+                }
+                node = parent;
+            }
+            if !chrome {
+                continue;
+            }
+            let Ok(field) = bar.FindFirst(TreeScope_Descendants, &edit) else {
+                continue;
+            };
+            if field.CurrentHasKeyboardFocus().ok()?.as_bool()
+                || field.CurrentIsOffscreen().ok()?.as_bool()
+                || field.CurrentIsPassword().ok()?.as_bool()
+            {
+                continue;
+            }
+            let name = String::from_utf16_lossy(&field.CurrentName().ok()?).to_lowercase();
+            let id = String::from_utf16_lossy(&field.CurrentAutomationId().ok()?).to_lowercase();
+            if !name.contains("address")
+                && !name.contains("địa chỉ")
+                && !matches!(id.as_str(), "addresseditbox" | "urlbar-input" | "omnibox")
+            {
+                continue;
+            }
+            let Ok(pattern) =
+                field.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            else {
+                continue;
+            };
+            let value = String::from_utf16_lossy(&pattern.CurrentValue().ok()?);
+            let link = if yt {
+                youtube(&value)
+            } else {
+                canonical(&value)
+            };
+            if let Some(url) = link {
+                if found.as_ref().is_some_and(|s| s != &url) {
+                    return None;
+                }
+                found = Some(url);
+            }
+        }
+        if GetForegroundWindow() != hwnd || caption() != before {
+            return None;
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn youtube_videos_and_shorts() {
+        let link = "https://www.youtube.com/watch?v=ab_cd-12345";
+        for url in [
+            "youtu.be/ab_cd-12345?si=1",
+            "www.youtube.com/shorts/ab_cd-12345?feature=share",
+            "https://youtube.com/watch?list=demo&v=ab_cd-12345&t=55",
+        ] {
+            assert_eq!(youtube(url).as_deref(), Some(link));
+        }
+        for url in [
+            "https://www.youtube.com.evil/watch?v=ab_cd-12345",
+            "youtube.com/watch?v=invalid",
+            "music.youtube.com/watch?v=ab_cd-12345",
+        ] {
+            assert_eq!(youtube(url), None);
+        }
+        assert!(youtube_page(
+            "(3) Nhạc Việt - YouTube - Google Chrome",
+            "Nhạc Việt",
+            "Chrome"
+        ));
+        assert!(!youtube_page(
+            "Song - YouTube Music - Google Chrome",
+            "Song",
+            "Chrome"
+        ));
+        assert!(!youtube_page(
+            "Other - YouTube - Google Chrome",
+            "Song",
+            "Chrome"
+        ));
+    }
+    #[test]
+    fn public_video_only() {
+        let link = "https://www.tiktok.com/@abc.123/video/7420123456789012345";
+        assert_eq!(
+            canonical(&format!("{link}?share_token=123#fragment")).as_deref(),
+            Some(link)
+        );
+        for bad in [
+            "https://www.tiktok.com/foryou",
+            "https://tiktok.com.evil/@abc/video/7420123456789012345",
+            "https://www.tiktok.com/@a/video/123",
+            "https://www.tiktok.com/@a/video/7420123456789012345/private",
+            "https://www.tiktok.com/@a/video/742012345678901234x",
+        ] {
+            assert_eq!(canonical(bad), None);
+        }
+    }
+    #[test]
+    fn title_matches_only_the_active_clip() {
+        let w = "Mèo con | TikTok - Google Chrome";
+        assert!(matches_page(w, "Mèo con", "Chrome"));
+        assert!(!matches_page(w, "Mèo con", "Edge"));
+        assert!(!matches_page(w, "TikTok", "Chrome"));
+        assert!(!matches_page(w, "Mèo con khác", "Chrome"));
+    }
+}

@@ -14,6 +14,10 @@ use crate::i18n::tr;
 #[path = "shell_peek.rs"]
 mod shell;
 
+pub(crate) fn start_apps() -> std::collections::HashMap<String, String> {
+    shell::start_apps()
+}
+
 /// Most text shown (characters); a log file of megabytes stops here.
 const MAX_TEXT: usize = 30_000;
 /// Most archive entries listed.

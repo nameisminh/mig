@@ -16,8 +16,8 @@ android {
         minSdk = 24
         targetSdk = 34
         // from versionName: 0.15.0 -> 1500 (must grow with every release for the update to install)
-        versionCode = 1900
-        versionName = "0.19.0"
+        versionCode = 2704
+        versionName = "0.27.4"
     }
 
     signingConfigs {
@@ -32,11 +32,17 @@ android {
     }
 
     buildTypes {
+        create("preview") {
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

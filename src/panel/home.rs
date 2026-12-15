@@ -83,7 +83,7 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
     let (x, w) = (x + 8.0, w - 16.0);
     // album art beside the title, when the player provides it
     let tx = if let Some(px) = &m.cover {
-        c.image(px, crate::sys::COVER_PX, x, top + 12.0, 44.0, 44.0, 10.0, a);
+        c.cover(px, crate::sys::COVER_PX, x, top + 12.0, 44.0, 44.0, 10.0, a);
         x + 56.0
     } else {
         x
@@ -179,6 +179,8 @@ fn player_row(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, right: f32, cy: f
         [30, 215, 96]
     } else if low.starts_with("youtube") {
         [255, 68, 68]
+    } else if m.is_tiktok() {
+        [37, 230, 218]
     } else {
         [160, 160, 170]
     };
@@ -224,7 +226,7 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
     let y = y - 4.0;
     // the cover, rounded, and the badge on its corner
     if let Some(px) = &m.cover {
-        c.image(px, crate::sys::COVER_PX, x, y, cs, cs, 14.0, a);
+        c.cover(px, crate::sys::COVER_PX, x, y, cs, cs, 14.0, a);
     } else {
         c.rrect(x, y, cs, cs, 14.0, acc, a * 0.25);
         ic(c, '\u{EC4F}', "", x + cs / 2.0, y + cs / 2.0, 28.0, acc, a);
@@ -572,7 +574,7 @@ fn left_player(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f
     let (x0, w0) = (x + 12.0, w - 24.0);
     let cs = 44.0;
     match &m.cover {
-        Some(px) => c.image(px, crate::sys::COVER_PX, x0, y + 12.0, cs, cs, 9.0, a),
+        Some(px) => c.cover(px, crate::sys::COVER_PX, x0, y + 12.0, cs, cs, 9.0, a),
         None => {
             c.rrect(x0, y + 12.0, cs, cs, 9.0, acc, a * 0.25);
             ic(c, '\u{EC4F}', "", x0 + cs / 2.0, y + 12.0 + cs / 2.0, 18.0, acc, a);

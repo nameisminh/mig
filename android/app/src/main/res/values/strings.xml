@@ -51,4 +51,7 @@
     <string name="update_installing">Installing the new version… mig will close</string>
     <string name="update_failed">Couldn\'t update. %1$s</string>
     <string name="later">Later</string>
+    <string name="relay_wait">Connecting over the internet. Retrying for up to 65 seconds…</string>
+    <string name="need_relay">This QR is Wi-Fi only. Enable Over the internet on the PC and scan the new QR.</string>
+    <string name="relay_failed">Check that the PC is online and the phone remote says connected. If this network restricts WebSockets, contact its administrator.</string>
 </resources>

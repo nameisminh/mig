@@ -395,6 +395,13 @@ fn store_get(name: &str) -> Option<String> {
     with_store(|m| m.get(name).cloned())
 }
 
+pub fn set_numbers(pairs: &[(&str,u32)]) {
+    with_store(|m| {
+        for &(key,value) in pairs { m.insert(key.to_string(), value.to_string()); }
+        write_file(m);
+    });
+}
+
 fn store_set(name: &str, v: String) {
     with_store(|m| {
         if m.get(name) != Some(&v) {

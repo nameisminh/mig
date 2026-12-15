@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.3 · Mới nhất
+## Phiên bản 0.27.4 · Mới nhất
+
+**15 tháng 12, 2026**
+
+- **Điện thoại** — Ưu tiên kết nối qua Internet khi dùng 4G. PC phát hiện đường truyền bị treo và tự kết nối lại. Android thử lại lâu hơn khi mạng yếu.
+- **Discord** — Bật hoặc tắt riêng việc chia sẻ YouTube và TikTok, kèm tiêu đề và liên kết video.
+- **Giao diện** — Thêm kiểu mắt, màu tùy chỉnh, tốc độ chớp mắt và tùy chọn tắt chớp. Thêm gợi ý khi rê chuột và tùy chọn đĩa nhạc.
+- **Hiển thị** — Sửa viền sóng nhạc và biểu tượng ứng dụng trong tab Thời gian sử dụng.
+
+---
+
+## Phiên bản 0.27.3
 
 **14 tháng 12, 2026**
 

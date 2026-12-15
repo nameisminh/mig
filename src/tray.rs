@@ -126,8 +126,9 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
             }
         }
         if let Ok(eyes) = CreatePopupMenu() {
-            for (i, name) in crate::eyes::style_names().iter().enumerate() {
-                item(eyes, MF_STRING | check(s.eye_style == i), CMD_EYE_STYLE + i, name);
+            let names = crate::eyes::style_names();
+            for i in crate::eyes::ORDER {
+                item(eyes, MF_STRING | check(s.eye_style == i), CMD_EYE_STYLE + i, names[i]);
             }
             let _ = AppendMenuW(eyes, MF_SEPARATOR, 0, None);
             for (i, name) in crate::eyes::color_names().iter().enumerate() {

@@ -46,7 +46,7 @@ pub fn exe_of(name: &str) -> Option<String> {
 /// older mig, or only heard playing): among the programs running now, then the Start menu's
 /// shortcuts. Slow (it reads many programs' descriptions): off the drawing thread only.
 pub fn find_exe(name: &str) -> Option<String> {
-    if let Some(e) = exe_of(name) {
+    if let Some(e) = exe_of(name).filter(|path| std::path::Path::new(path).is_file()) {
         return Some(e);
     }
     let want = name.to_lowercase();
@@ -546,4 +546,30 @@ fn lnk_target(p: &std::path::Path) -> Option<String> {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
     }
+}
+
+/// A program with this file name ("translucenttb.exe", any case) is running now: the names
+/// only, no process opened (cheap enough to ask every few seconds).
+pub fn process_running(file: &str) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut found = false;
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                if String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(file) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    found
 }

@@ -1,0 +1,335 @@
+//! Hover descriptions for controls without an island illustration.
+use super::*;
+use crate::studio::Action::*;
+
+pub(crate) fn describe(hit: Hit) -> String {
+    if let Hit::Hint(s) = hit {
+        return describe(Hit::Set(s));
+    }
+    let s = match hit {
+        Hit::Set(s) => s,
+        _ => {
+            return match hit {
+                Hit::EyeTune(i) => [
+                    tr("Red intensity", "Độ đậm màu đỏ"),
+                    tr("Green intensity", "Độ đậm màu xanh lá"),
+                    tr("Blue intensity", "Độ đậm màu xanh dương"),
+                ][i.min(2) as usize],
+                Hit::EyeShape(i) => [
+                    tr("Adjust eye width", "Kéo để chỉnh độ rộng của mắt"),
+                    tr("Adjust eye height", "Kéo để chỉnh độ cao của mắt"),
+                    tr("Round the corners", "Kéo để bo tròn các góc mắt"),
+                    tr(
+                        "Move the eyes closer or apart",
+                        "Kéo để chỉnh khoảng cách giữa hai mắt",
+                    ),
+                ][i.min(3) as usize],
+                Hit::ThemeTune(2) => tr(
+                    "Adjust background brightness",
+                    "Kéo để chỉnh độ sáng của nền",
+                ),
+                Hit::ThemeTune(_) => tr(
+                    "Choose a color for this end of the gradient",
+                    "Chọn màu cho một đầu của dải màu nền",
+                ),
+                Hit::RecVol(true) => tr(
+                    "Set microphone volume in recordings",
+                    "Chỉnh âm lượng mic trong bản ghi",
+                ),
+                Hit::RecVol(false) => tr(
+                    "Adjust system audio in recordings",
+                    "Chỉnh âm lượng máy trong bản ghi",
+                ),
+                Hit::RecFolder => tr("Open the recording folder", "Mở thư mục lưu video đã quay"),
+                Hit::UpdateCheck => tr(
+                    "Check for a newer version of mig",
+                    "Kiểm tra phiên bản mig mới",
+                ),
+                Hit::Update => tr("Install the available update", "Cài phiên bản mig mới"),
+                Hit::CtrlChip(_) | Hit::TabChip(_) => tr(
+                    "Drag to reorder. Click to hide or show.",
+                    "Kéo để đổi vị trí. Bấm để ẩn hoặc hiện.",
+                ),
+                Hit::SetSearch => tr(
+                    "Search settings with Ctrl+F",
+                    "Tìm nhanh một cài đặt bằng Ctrl+F",
+                ),
+                Hit::SetSearchClear => tr("Clear the search", "Xóa từ khóa tìm kiếm"),
+                Hit::SetResult(..) => tr("Jump to this setting", "Mở trang và cuộn đến mục này"),
+                Hit::AlarmStep(true) => tr("Move alarm later", "Chỉnh báo thức muộn hơn"),
+                Hit::AlarmStep(false) => tr("Move alarm earlier", "Chỉnh báo thức sớm hơn"),
+                Hit::AlarmToggle => tr(
+                    "Enable or disable the daily alarm",
+                    "Bật hoặc tắt báo thức hằng ngày",
+                ),
+                Hit::AlarmLabel => tr("Edit the alarm message", "Đặt lời nhắc khi báo thức reo"),
+                Hit::Break(0) => tr("Stop break reminders", "Tắt nhắc nghỉ mắt"),
+                Hit::Break(_) => tr(
+                    "Choose the interval between breaks",
+                    "Chọn khoảng thời gian giữa hai lần nhắc nghỉ mắt",
+                ),
+                Hit::Phone => tr(
+                    "Allow your phone to control mig",
+                    "Bật hoặc tắt điều khiển từ điện thoại",
+                ),
+                Hit::PhoneRelay => tr(
+                    "For 4G, wait for the green dot before pairing",
+                    "Dùng 4G thì chờ chấm xanh rồi quét mã QR",
+                ),
+                Hit::PhoneKey => tr("Replace the pairing code", "Tạo mã ghép nối mới"),
+                Hit::WEdit(N_ALARM) => tr("Enter the alarm time", "Nhập giờ báo thức"),
+                Hit::WEdit(_) => tr(
+                    "Click to edit. Press Enter to save.",
+                    "Bấm để nhập giá trị. Nhấn Enter để lưu.",
+                ),
+                Hit::WPin(_) => tr("Pin or unpin this widget", "Ghim hoặc bỏ ghim tiện ích"),
+                Hit::WWatch(true) => tr("Reset stopwatch", "Đặt lại đồng hồ bấm giờ"),
+                Hit::WWatch(false) => tr("Start or pause stopwatch", "Chạy hoặc tạm dừng đồng hồ"),
+                Hit::WWater(_) => tr(
+                    "Adjust today's glass count",
+                    "Chỉnh số cốc nước đã uống hôm nay",
+                ),
+                Hit::WCopyIp => tr("Copy IP address", "Sao chép địa chỉ IP"),
+                Hit::WUsageDays(_) => tr(
+                    "Choose a reporting period",
+                    "Chọn khoảng thời gian thống kê",
+                ),
+                Hit::WUsageReport => tr("View the usage report", "Xem báo cáo sử dụng"),
+                Hit::WEndApp(_) => tr(
+                    "Close this app. Save your work first.",
+                    "Đóng ứng dụng này. Hãy lưu công việc trước.",
+                ),
+                Hit::WAppSort(_) => {
+                    tr("Change application sort order", "Đổi cách sắp xếp ứng dụng")
+                }
+                _ => "",
+            }
+            .into();
+        }
+    };
+    match s {
+        Setting::Studio(action) => match action {
+            Vinyl => tr(
+                "Spin album art during playback. A cover is required.",
+                "Đĩa xoay khi phát nhạc và dừng khi tạm dừng. Cần bài có ảnh bìa.",
+            ),
+            Slide => tr(
+                "Previous and next slide the cover in opposite directions.",
+                "Bấm bài trước hoặc bài sau để bìa trượt theo hai hướng khác nhau.",
+            ),
+            Pin(0) => tr(
+                "Keep this style and color on the left eye.",
+                "Gán kiểu và màu đang chọn cho mắt trái.",
+            ),
+            Pin(1) => tr(
+                "Keep this style and color on the right eye.",
+                "Gán kiểu và màu đang chọn cho mắt phải.",
+            ),
+            Pin(_) => tr(
+                "Use the current style for both eyes.",
+                "Bỏ gán riêng và dùng kiểu hiện tại cho cả hai mắt.",
+            ),
+            Mode(0) => tr(
+                "Keep the selected eye colors.",
+                "Giữ màu đã chọn cho từng mắt.",
+            ),
+            Mode(1) => tr(
+                "Blend the eye color into pink.",
+                "Chuyển dần từ màu mắt sang hồng.",
+            ),
+            Mode(2) => tr(
+                "Cycle slowly through the spectrum.",
+                "Mắt đổi màu chậm theo vòng màu RGB.",
+            ),
+            Mode(_) => tr(
+                "Match the current album art.",
+                "Lấy màu từ ảnh bìa bài đang phát.",
+            ),
+            Save(i) => {
+                return format!(
+                    "{} {i}.",
+                    tr(
+                        "Save both eyes and blink settings in slot",
+                        "Lưu cả hai mắt và cách chớp vào mẫu"
+                    )
+                );
+            }
+            Recall(i) => {
+                return format!(
+                    "{} {i}.",
+                    tr(
+                        "Restore eye preset",
+                        "Dùng lại kiểu mắt và cách chớp của mẫu"
+                    )
+                );
+            }
+            Share(true) => tr(
+                "Export eyes, theme and music effects to a file.",
+                "Lưu mắt, chủ đề và hiệu ứng nhạc vào file chia sẻ.",
+            ),
+            Share(false) => tr(
+                "Apply a shared look and restart mig.",
+                "Áp dụng giao diện từ file rồi mở lại mig.",
+            ),
+            History => tr(
+                "See up to 30 recent notifications from this session.",
+                "Xem tối đa 30 thông báo trong lần chạy này.",
+            ),
+            Clear => tr(
+                "Clear the notification list in mig.",
+                "Xóa lịch sử thông báo trong mig.",
+            ),
+            Profile(true) => tr(
+                "Remember theme, position and effect for this app.",
+                "Lưu chủ đề, vị trí và hiệu ứng khi chuyển sang ứng dụng này.",
+            ),
+            Profile(false) => tr(
+                "Restore the default look for this app.",
+                "Gỡ giao diện riêng của ứng dụng này.",
+            ),
+        },
+        Setting::Page(p) => setwin::page_about(p),
+        Setting::DiscordYouTube | Setting::DiscordTikTok => tr(
+            "Share the video title and link. Turn off Music apps only first.",
+            "Tắt “Chỉ app nghe nhạc” để chia sẻ tiêu đề và link video khi có.",
+        ),
+        Setting::SettingsBack => tr("Close settings", "Đóng Cài đặt"),
+        Setting::SettingsMin => tr("Minimize settings", "Thu nhỏ cửa sổ Cài đặt"),
+        Setting::SetSize(_) => tr(
+            "Resize the settings window",
+            "Đổi kích thước cửa sổ Cài đặt",
+        ),
+        Setting::SetBg(0) => tr(
+            "Use an opaque background",
+            "Dùng nền đặc cho cửa sổ Cài đặt",
+        ),
+        Setting::SetBg(_) => tr(
+            "Blur the desktop behind settings",
+            "Làm mờ màn hình phía sau Cài đặt",
+        ),
+        Setting::SetGlass(_) => tr("Change glass opacity", "Chỉnh độ đậm của nền kính mờ"),
+        Setting::FsLineApp(_) => tr(
+            "Toggle the thin line for this app",
+            "Bật hoặc tắt chế độ vạch nhỏ cho ứng dụng này",
+        ),
+        Setting::PanelWide(true) => tr(
+            "Show tools and pinned apps on Home",
+            "Mở rộng trang Chính để hiện công cụ và ứng dụng ghim",
+        ),
+        Setting::PanelWide(false) => tr("Use the compact Home panel", "Thu gọn bảng ở trang Chính"),
+        Setting::BackdropPick => tr("Choose your own background picture", "Chọn ảnh nền từ máy"),
+        Setting::BackdropOwn(_) => tr("Use this image as the background", "Dùng ảnh này làm nền"),
+        Setting::BackdropDel(_) => tr("Remove this background from mig", "Gỡ ảnh nền này khỏi mig"),
+        Setting::ControlsReset => tr(
+            "Restore the original control buttons and order",
+            "Khôi phục các nút điều khiển và thứ tự ban đầu",
+        ),
+        Setting::PhoneAsk => tr(
+            "Confirm each incoming file before saving",
+            "Hỏi trước khi lưu file từ điện thoại",
+        ),
+        Setting::OcrGet => tr(
+            "Download text recognition support",
+            "Tải công cụ nhận dạng chữ trên màn hình",
+        ),
+        Setting::WGal(i) if crate::widgets::pinnable(i) => tr(
+            "Pin or unpin on the chosen side",
+            "Ghim hoặc bỏ ghim ở cạnh đang chọn",
+        ),
+        Setting::WShow(_) | Setting::WGal(_) => tr(
+            "Show or hide this widget",
+            "Ẩn hoặc hiện tiện ích trong tab Widget",
+        ),
+        Setting::WSide(_) => tr(
+            "Select which side to pin widgets to",
+            "Chọn bên để ghim tiện ích",
+        ),
+        Setting::WPinMode(_) => tr(
+            "Switch between number and icon",
+            "Đổi giữa số và biểu tượng",
+        ),
+        Setting::WCity(..) => tr("Choose a city for the clock", "Chọn thành phố cho đồng hồ"),
+        Setting::WTab => tr("Show or hide the Widget tab", "Ẩn hoặc hiện tab Widget"),
+        Setting::WaterGoal(_) => tr(
+            "Daily water goal in glasses",
+            "Đặt số cốc nước muốn uống mỗi ngày",
+        ),
+        Setting::PingTarget(_) => tr(
+            "Choose the host used to measure latency",
+            "Chọn máy chủ để đo độ trễ mạng",
+        ),
+        Setting::PingAlert(_) => tr(
+            "Choose when to warn about high latency",
+            "Chọn ngưỡng cảnh báo mạng chậm",
+        ),
+        Setting::LyricExtra(0) => tr(
+            "Choose what appears beside lyrics",
+            "Chọn thông tin hiện cạnh lời bài hát",
+        ),
+        Setting::LyricExtra(1) => tr(
+            "Show the time beside lyrics",
+            "Hiện đồng hồ cạnh lời bài hát",
+        ),
+        Setting::LyricExtra(2) => tr(
+            "Show weather beside lyrics",
+            "Hiện thời tiết cạnh lời bài hát",
+        ),
+        Setting::LyricExtra(_) => tr(
+            "Keep eyes visible beside lyrics",
+            "Giữ đôi mắt bên cạnh lời bài hát",
+        ),
+        Setting::Menu(51) => tr("Choose the ping destination", "Chọn máy chủ đo độ trễ"),
+        Setting::Menu(52) => tr("Set a latency alert", "Chọn ngưỡng cảnh báo độ trễ"),
+        Setting::Menu(53..=60) => tr("Choose a clock city", "Chọn thành phố cho đồng hồ"),
+        Setting::Menu(_) => tr("View available options", "Xem các lựa chọn"),
+        _ => return preview_text(s),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_controls_have_help() {
+        for action in [
+            Vinyl,
+            Slide,
+            Save(1),
+            Recall(2),
+            Pin(0),
+            Pin(1),
+            Pin(2),
+            Mode(0),
+            Mode(1),
+            Mode(2),
+            Mode(3),
+            Profile(true),
+            Profile(false),
+            Share(true),
+            Share(false),
+            History,
+            Clear,
+        ] {
+            assert!(
+                !describe(Hit::Set(Setting::Studio(action))).is_empty(),
+                "{action:?}"
+            );
+        }
+        for hit in [
+            Hit::Set(Setting::DiscordYouTube),
+            Hit::Set(Setting::DiscordTikTok),
+            Hit::EyeShape(3),
+            Hit::EyeTune(0),
+            Hit::TabChip(0),
+            Hit::SetSearch,
+            Hit::AlarmLabel,
+            Hit::Phone,
+            Hit::RecFolder,
+            Hit::WEdit(N_ALARM),
+        ] {
+            assert!(!describe(hit).is_empty(), "{hit:?}");
+        }
+    }
+}

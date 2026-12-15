@@ -375,6 +375,12 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             return LRESULT(0);
         }
         WM_CAPTURECHANGED => with_app(|a| {
+            if matches!(a.dragging, Some(crate::panel::Hit::EyeTune(_))) {
+                crate::eyes::save_custom();
+            }
+            if matches!(a.dragging, Some(crate::panel::Hit::EyeShape(_))) {
+                crate::eyes::save_shape();
+            }
             a.dragging = None;
             a.vol_drag = None;
         }),

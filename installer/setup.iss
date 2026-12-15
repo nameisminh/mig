@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.27.3"
+#define AppVersion "0.27.4"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -41,7 +41,11 @@ Source: "..\target\release\mig_vcam.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Tesseract (Copy text in Vietnamese, with its accents) is not bundled: it is most of the size.
 ; mig fetches it once when asked (the "ocr-vi" release: see OVERVIEW.md)
 ; the Android app (android\, built with gradlew assembleRelease): the phone remote page offers it
+#ifdef MigPhonePreview
+Source: "..\android\app\build\outputs\apk\preview\app-preview.apk"; DestDir: "{app}"; DestName: "mig.apk"; Flags: ignoreversion
+#else
 Source: "..\android\app\build\outputs\apk\release\app-release.apk"; DestDir: "{app}"; DestName: "mig.apk"; Flags: ignoreversion skipifsourcedoesntexist
+#endif
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

@@ -222,30 +222,65 @@ function np(m){$("nti").textContent=m.ti||L.npn;$("nar").textContent=m.ar||"";
  so.querySelector("i").style.background=sl.startsWith("spotify")?"#1ed760":sl.startsWith("youtube")?"#ff4444":"#a0a0aa";document.querySelector(".np").classList.toggle("pl",!!m.pl);
  $("pli").innerHTML=m.pl?'<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>':'<path d="M7 4.5v15L19.5 12z"/>'}
 const st=$("st"),stt=st.querySelector("span");stt.textContent=L.off;
-// the live connection: reconnects with a growing pause, and a "ping" every 15 s finds a dead
-// line (no answer in 40 s) that the phone would otherwise think is still open
-let ws,rx=0,wait=800,live=false;
+// Single live socket. A relay handshake alone does not prove the PC is reachable.
+let ws=null,rx=0,wait=800,retryTimer=0,opening=0,lastPing=0,pings=[];
+function lost(s){
+ if(s!==ws)return;
+ ws=null;clearTimeout(opening);clearTimeout(retryTimer);
+ if(s){s.onclose=s.onerror=s.onmessage=s.onopen=null;try{s.close()}catch(e){}}
+ st.className="st";stt.textContent=L.off;
+ retryTimer=setTimeout(conn,wait);wait=Math.min(wait*1.6,8000);
+}
 function conn(){
- try{ws=new WebSocket(`${NET?"wss":"ws"}://${location.host}${U("/ws")}`)}catch(e){return setTimeout(conn,wait)}
- ws.onopen=()=>{live=true;wait=800;rx=Date.now();st.className="st on";stt.textContent=NET?`${L.on} · ${L.net}`:L.on;ping();
-  ws.send(JSON.stringify({t:"clipsub",on:localStorage.migClip!="0"}))};
- ws.onclose=()=>{live=false;st.className="st";stt.textContent=L.off;setTimeout(conn,wait);wait=Math.min(wait*1.7,10000)};
- ws.onmessage=e=>{rx=Date.now();if(e.data=="pong")return;try{const m=JSON.parse(e.data);if(m.t=="pong")pong(m.n);else if(m.t=="file")incoming(m);else if(m.t=="clip")clip(m.s);else if(m.t=="np")np(m)}catch(x){}}}
-conn();
-// ping: there and back through the computer (and the relay), every 4 s while the page is open;
-// it also keeps the line alive. The chip shows the time, green / orange / red.
-let lastPing=0,pings=[];
-function ping(){if(ws&&ws.readyState==1){lastPing=Date.now();S({t:"ping",n:lastPing})}}
+ if(ws)return;
+ clearTimeout(retryTimer);
+ let s;
+ try{s=ws=new WebSocket(`${NET?"wss":"ws"}://${location.host}${U("/ws")}`)}catch(e){lost(null);return}
+ opening=setTimeout(()=>lost(s),20000);
+ s.onopen=()=>{
+  if(ws!==s)return;
+  rx=Date.now();pings=[];ping();
+  S({t:"clipsub",on:localStorage.migClip!="0"});
+ };
+ s.onclose=s.onerror=()=>lost(s);
+ s.onmessage=e=>{
+  if(ws!==s||e.data==="pong")return;
+  try{
+   const m=JSON.parse(e.data);
+   if(m.t==="pong"){clearTimeout(opening);rx=Date.now();wait=800;pong(m.n)}
+   else if(m.t==="file")incoming(m);
+   else if(m.t==="clip")clip(m.s);
+   else if(m.t==="np")np(m)
+  }catch(e){}
+ };
+}
+const S=o=>{
+ const s=ws;
+ if(!s||s.readyState!==1)return false;
+ try{s.send(JSON.stringify(o));return true}catch(e){lost(s);return false}
+};
+function ping(){lastPing=Date.now();S({t:"ping",n:lastPing})}
 function pong(n){const ms=Date.now()-n;if(!(ms>=0))return;pings.push(ms);if(pings.length>3)pings.shift();
  const avg=Math.round(pings.reduce((a,b)=>a+b,0)/pings.length);
- st.className="st on"+(avg>400?" bad":avg>150?" slow":"");stt.innerHTML="";const t=document.createElement("i");t.textContent=`${avg} ms`;stt.append(t,NET?` · ${L.net}`:"")}
-setInterval(()=>{if(!ws||ws.readyState!=1)return;if(Date.now()-rx>40000){ws.close();return}
- if(!document.hidden)ping();else if(Date.now()-lastPing>15000){lastPing=Date.now();try{ws.send("ping")}catch(e){}}},4000);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&ws&&ws.readyState==1&&Date.now()-rx>20000)ws.close()});
-const S=o=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))};
+ st.className="st on"+(avg>400?" bad":avg>150?" slow":"");stt.innerHTML="";const t=document.createElement("i");t.textContent=avg+" ms";stt.append(t,NET?" · "+L.net:"")}
+setInterval(()=>{
+ if(!ws||ws.readyState!==1)return;
+ if(Date.now()-rx>28000){lost(ws);return}
+ if(!document.hidden||Date.now()-lastPing>12000)ping()
+},4000);
+function resumeRemote(){
+ if(document.hidden)return;
+ if(ws&&ws.readyState===1&&Date.now()-rx<18000){ping();return}
+ if(ws&&ws.readyState===0)return;
+ if(ws)lost(ws);
+ conn();
+}
+window.addEventListener("online",resumeRemote);
+document.addEventListener("visibilitychange",resumeRemote);
+conn();
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{buzz();S({t:"key",k:b.dataset.k})});
 document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{buzz();S({t:"click",b:+b.dataset.c})});
-const sendText=()=>{const v=$("tx").value;if(v){S({t:"text",s:v});$("tx").value=""}};
+const sendText=()=>{const v=$("tx").value;if(v&&S({t:"text",s:v}))$("tx").value=""};
 $("send").onclick=()=>{buzz();sendText()};
 $("clip").onclick=()=>{const v=$("tx").value;if(v){buzz();S({t:"clip",s:v});$("tx").value="";toast(L.cp)}};
 const toast=t=>{const e=$("toast");e.textContent=t;e.className="toast show";clearTimeout(toast.h);toast.h=setTimeout(()=>e.className="toast",2200)};
@@ -303,7 +338,7 @@ if("{{APK}}"&&/Android/i.test(navigator.userAgent)&&!/migApp/.test(navigator.use
 // computer says it got to, so a big file never starts over
 const up=$("up"),ups=$("ups"),bar=$("bar"),upt=up.querySelector(".t");let busy=false;
 up.onclick=()=>{if(!busy){buzz();$("pick").click()}};
-const PIECE=(NET?4:16)*2**20,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const PIECE=(NET?1:16)*2**20,sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function post(url,blob,prog){return new Promise(ok=>{const x=new XMLHttpRequest();x.open("POST",url);x.timeout=120000;
  x.upload.onprogress=e=>prog(e.loaded);x.onload=()=>{let o=null;try{o=JSON.parse(x.responseText)}catch(e){}ok({s:x.status,o})};
  x.onerror=x.ontimeout=()=>ok({s:0,o:null});x.send(blob)})}

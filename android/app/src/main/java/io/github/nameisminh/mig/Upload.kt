@@ -27,7 +27,7 @@ object Upload {
         val url = Pairing.endpoint(base, "/ask") + "&c=$count&s=$total&n=" + URLEncoder.encode(first, "UTF-8")
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 5000
+            c.connectTimeout = if (Pairing.isRelay(base)) 15_000 else 5000
             c.readTimeout = 75_000
             return when (c.responseCode) {
                 200 -> JSONObject(c.inputStream.bufferedReader().readText()).getString("t")
@@ -44,7 +44,7 @@ object Upload {
         val body = text.toByteArray(Charsets.UTF_8)
         val c = URL(Pairing.endpoint(base, "/text")).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 5000
+            c.connectTimeout = if (Pairing.isRelay(base)) 15_000 else 5000
             c.readTimeout = 15_000
             c.doOutput = true
             c.requestMethod = "POST"
@@ -106,7 +106,7 @@ object Upload {
     }
 
     /**
-     * The file in pieces (4 MB through the relay, 16 MB on the Wi-Fi): a piece lost on a weak
+     * The file in pieces (1 MB through the relay, 16 MB on the Wi-Fi): a piece lost on a weak
      * line is sent again from where the computer says it got to, so a big file never starts over.
      */
     private fun pieces(
@@ -114,7 +114,7 @@ object Upload {
         token: String, cancel: AtomicBoolean, progress: (Long, Long) -> Unit,
     ) {
         val id = (1..24).map { "0123456789abcdef"[java.security.SecureRandom().nextInt(16)] }.joinToString("")
-        val piece = if (Pairing.isRelay(base)) 4L shl 20 else 16L shl 20
+        val piece = if (Pairing.isRelay(base)) 1L shl 20 else 16L shl 20
         val q = Pairing.endpoint(base, "/up") + "&t=$token&u=$id&z=$size&n=" + URLEncoder.encode(name, "UTF-8")
         val open = { tmp?.inputStream() ?: cr.openInputStream(uri) ?: throw IOException("cannot open") }
         var input = open()

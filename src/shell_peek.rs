@@ -147,6 +147,34 @@ fn walk(folder: &IShellItem, prefix: &str, out: &mut Vec<Entry>, depth: usize) -
     Some(())
 }
 
+/// Display names in the user's Start menu, including packaged apps without an accessible exe.
+pub(super) fn start_apps() -> std::collections::HashMap<String, String> {
+    use windows::Win32::UI::Shell::{SIGDN, SIGDN_NORMALDISPLAY};
+    fn label(app: &IShellItem, kind: SIGDN) -> Option<String> {
+        unsafe {
+            let p = app.GetDisplayName(kind).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s
+        }
+    }
+    let mut apps = std::collections::HashMap::new();
+    let Some(folder) = item::<IShellItem>("shell:AppsFolder") else { return apps };
+    let Ok(en): Result<IEnumShellItems, _> = (unsafe { folder.BindToHandler(None, &BHID_EnumItems) }) else { return apps };
+    loop {
+        let mut one = [None];
+        let mut got = 0;
+        if unsafe { en.Next(&mut one, Some(&mut got)) }.is_err() || got == 0 {
+            break;
+        }
+        let Some(app) = one[0].take() else { continue };
+        if let (Some(name), Some(id)) = (label(&app, SIGDN_NORMALDISPLAY), label(&app, SIGDN_PARENTRELATIVEPARSING)) {
+            apps.entry(name.to_lowercase()).or_insert(id);
+        }
+    }
+    apps
+}
+
 /// The child of `folder` with this name.
 fn child(folder: &IShellItem, name: &str) -> Option<IShellItem> {
     let en: IEnumShellItems = unsafe { folder.BindToHandler(None, &BHID_EnumItems) }.ok()?;

@@ -1,7 +1,5 @@
-//! Discord "Listening to…" on your profile, like PreMiD but on its own: the song mig sees playing
-//! (any player, the browser too) goes to the Discord app running on this computer through its
-//! local pipe (\\.\pipe\discord-ipc-N, Discord's Rich Presence). Nothing leaves the computer
-//! but a look-up of the cover picture's web address (iTunes search), which Discord shows.
+//! Discord Rich Presence via local IPC. Music can include public links and cover art.
+//! Video platforms are opt-in independently. Only validated permalinks are attached.
 
 use std::io::{Read, Write};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,6 +16,7 @@ const SITE: &str = "https://ming-dev.id.vn/";
 /// What is playing, as Discord shows it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Song {
+    pub video_url: Option<String>,
     pub title: String,
     pub artist: String,
     /// the player ("Spotify", "YouTube Music · Chrome"…)
@@ -25,6 +24,31 @@ pub struct Song {
     /// where the song is now and how long it is (s; 0 unknown)
     pub position: f64,
     pub duration: f64,
+}
+
+impl Song {
+    fn platform(&self)->&str {self.source.split(" · ").next().unwrap_or_default()}
+    fn video(&self)->bool {matches!(self.platform(),"TikTok"|"YouTube")}
+    fn enabled(&self)->bool {
+        if std::env::var_os("ISLAND_SNAP").is_some(){return false}
+        self.allowed_by(|key,default|crate::reg::get_bool(key,default))
+    }
+    fn allowed_by(&self,read:impl Fn(&str,bool)->bool)->bool{
+        match self.platform(){
+            "TikTok"=>read("DiscordTikTok",false),
+            "YouTube"=>read("DiscordYouTube",false),
+            // Avoid treating an unidentified video tab as a song when a site is disabled.
+            "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Web"|"Web app"=>false,
+            _=>read("DiscordOn",true)
+        }
+    }
+}
+
+pub fn youtube_on()->bool {crate::reg::get_bool("DiscordYouTube",false)}
+pub fn set_youtube(enabled:bool){crate::reg::set_bool("DiscordYouTube",enabled);}
+pub fn tiktok_on()->bool {crate::reg::get_bool("DiscordTikTok",false)}
+pub fn set_tiktok(enabled:bool) {
+    crate::reg::set_bool("DiscordTikTok",enabled);
 }
 
 fn tx() -> &'static Mutex<Sender<Option<Song>>> {
@@ -54,14 +78,14 @@ pub fn set_on(v: bool) {
 /// The song now (None: nothing, or paused): sent on only when it changes.
 pub fn show(song: Option<Song>) {
     thread_local!(static LAST: std::cell::RefCell<Option<(Option<Song>, Instant)>> = const { std::cell::RefCell::new(None) });
-    let song = if on() { song } else { None };
+    let song=song.filter(Song::enabled);
     let send = LAST.with(|l| {
         let mut l = l.borrow_mut();
         let same = match (&*l, &song) {
             // the same song: a jump in where it is (a seek) counts, its steady run does not
             (Some((Some(a), at)), Some(b)) => {
                 let drift = (a.position + at.elapsed().as_secs_f64() - b.position).abs();
-                a.title == b.title && a.artist == b.artist && a.source == b.source && drift < 3.0
+                a.title == b.title && a.artist == b.artist && a.source == b.source && a.video_url == b.video_url && (a.video() || drift < 3.0)
             }
             (Some((None, _)), None) => true,
             _ => false,
@@ -133,6 +157,22 @@ pub fn activity(s: &Song, f: &Found) -> Value {
         let t: String = t.chars().take(127).collect();
         if t.chars().count() < 2 { format!("{t}  ") } else { t }
     };
+    if s.video() {
+        let platform=s.platform();
+        let (canonical,label):(fn(&str)->Option<String>,&str)=if platform=="YouTube"{
+            (crate::video_link::youtube,crate::i18n::tr("Watch on YouTube","Xem trên YouTube"))
+        }else{
+            (crate::video_link::canonical,crate::i18n::tr("Watch on TikTok","Xem trên TikTok"))
+        };
+        let title=s.title.trim();
+        let details=if title.starts_with("https://") || title.starts_with("http://") || canonical(title).is_some() {platform}else{title};
+        let mut a=json!({"type":3,"details":cut(details),"state":platform,"status_display_type":1,"instance":false});
+        if let Some(url)=f.video.as_deref().and_then(canonical) {
+            a["details_url"]=json!(url);
+            a["buttons"]=json!([{"label":label,"url":url}]);
+        }
+        return a;
+    }
     let mut a = json!({
         "type": 2,
         "details": cut(&s.title),
@@ -268,6 +308,12 @@ fn lookup(s: &Song) -> Found {
 /// The thread that talks to Discord: keeps the pipe (tries again every 15 s while Discord is
 /// closed) and sends each new song, or clears it.
 fn run(rx: Receiver<Option<Song>>) {
+    unsafe {
+        use windows::Win32::System::Com::{CoInitializeEx,COINIT_MULTITHREADED};
+        let _=CoInitializeEx(None,COINIT_MULTITHREADED);
+    }
+    let mut pending=None;
+    let mut retries=0;
     let mut pipe: Option<std::fs::File> = None;
     let mut want: Option<Song> = None;
     let mut dirty = false;
@@ -275,16 +321,25 @@ fn run(rx: Receiver<Option<Song>>) {
     let pid = std::process::id();
     let mut nonce = 0u64;
     loop {
-        match rx.recv_timeout(Duration::from_secs(5)) {
+        match pending.take().map(Ok).unwrap_or_else(||rx.recv_timeout(Duration::from_secs(5))) {
             Ok(s) => {
                 want = s;
+                retries=0;
                 dirty = true;
                 // a burst of changes (skipping songs): only the last one
                 while let Ok(s) = rx.try_recv() {
                     want = s;
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if retries>0 {
+                    retries-=1;
+                    if let Some(s)=want.as_mut().filter(|s|s.video() && s.enabled()){
+                        s.video_url=crate::video_link::current(&s.title,&s.source);
+                        if s.video_url.is_some(){dirty=true;retries=0;}
+                    }
+                }
+            }
             Err(_) => return,
         }
         if !dirty {
@@ -304,7 +359,18 @@ fn run(rx: Receiver<Option<Song>>) {
                 continue;
             }
         }
-        let found = want.as_ref().map(lookup).unwrap_or_default();
+        let found = match &want {
+            Some(s) if s.video()=>{
+                let video=s.video_url.clone().or_else(||crate::video_link::current(&s.title,&s.source));
+                if video.is_none() && s.source.contains(" · ") {retries=2;}
+                Found{video,..Found::default()}
+            }
+            Some(s)=>lookup(s),
+            None=>Found::default(),
+        };
+        // A slow lookup must not publish a stale clip after a pause or a skip.
+        if let Ok(next)=rx.try_recv(){pending=Some(next);continue}
+        if want.as_ref().is_some_and(|s|!s.enabled()){want=None;}
         let activity = want.as_ref().map_or(Value::Null, |s| activity(s, &found));
         nonce += 1;
         let msg = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": pid, "activity": activity }, "nonce": nonce.to_string() });
@@ -335,12 +401,54 @@ mod tests {
     fn song() -> Song {
         match std::env::var("DISCORD_SONG") {
             // (a player that tells no length, like the one in the bug report)
-            Ok(t) => Song { title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube".into(), position: 63.0, duration: 0.0 },
-            Err(_) => Song { title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
+            Ok(t) => Song { video_url:None, title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube Music".into(), position: 63.0, duration: 0.0 },
+            Err(_) => Song { video_url:None, title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
         }
     }
 
     /// A frame is its kind and length (little-endian) and then the JSON.
+    #[test]
+    fn independent_discord_switches(){
+        let mut clip=song();
+        for mask in 0..8 {
+            let settings=|key:&str,_:bool|mask & match key{"DiscordOn"=>1,"DiscordYouTube"=>2,"DiscordTikTok"=>4,_=>panic!()} !=0;
+            for (source,bit) in [("YouTube · Chrome",2),("TikTok · Edge",4),("TikTok",4),("YouTube",2),("YouTube Music",1),("Spotify",1),("Chrome",0)]{
+                clip.source=source.into();
+                assert_eq!(clip.allowed_by(settings),mask&bit!=0,"{source} / {mask}");
+            }
+        }
+    }
+
+    #[test]
+    fn youtube_and_music_are_distinct() {
+        let mut clip=song();
+        assert!(!clip.video());
+        clip.source="YouTube · Chrome".into();
+        assert!(clip.video());
+        let a=activity(&clip,&Found{video:Some("https://youtu.be/ab_cd-12345?si=abc".into()),..Found::default()});
+        assert_eq!(a["type"],3);
+        assert_eq!(a["state"],"YouTube");
+        assert_eq!(a["details"],clip.title);
+        assert_eq!(a["buttons"][0]["url"],"https://www.youtube.com/watch?v=ab_cd-12345");
+    }
+
+    #[test]
+    fn tiktok_shares_title_and_only_the_video_permalink() {
+        let mut clip=song();
+        clip.source="TikTok · Edge".into();
+        clip.title="Mèo con".into();
+        let link="https://www.tiktok.com/@abc/video/7420123456789012345";
+        let a=activity(&clip,&Found{video:Some(format!("{link}?tracking=1")),..Found::default()});
+        assert_eq!(a["type"],3);
+        assert_eq!(a["details"],"Mèo con");
+        assert_eq!(a["buttons"][0]["url"],link);
+        assert_eq!(a["details_url"],link);
+        for video in [None,Some("https://www.youtube.com/".into())]{
+            let b=activity(&clip,&Found{video,..Found::default()});
+            assert!(b.get("buttons").is_none() && b.get("details_url").is_none());
+        }
+    }
+
     #[test]
     fn frames() {
         let f = frame(1, &json!({"a": 1}));
@@ -358,7 +466,7 @@ mod tests {
         let t = &a["timestamps"];
         assert_eq!(t["end"].as_i64().unwrap() - t["start"].as_i64().unwrap(), 200_000);
         // a one-letter title is padded to Discord's least
-        let short = activity(&Song { title: "A".into(), ..song() }, &Found::default());
+        let short = activity(&Song { video_url:None, title: "A".into(), ..song() }, &Found::default());
         assert_eq!(clean("Lạc Trôi (Official MV) | Sơn Tùng"), "Lạc Trôi Sơn Tùng");
         assert_eq!(clean("Sơn Tùng M-TP | Chúng Ta Của Hiện Tại | Official MV"), "Sơn Tùng M-TP Chúng Ta Của Hiện Tại");
         assert_eq!(short["details"].as_str().unwrap().chars().count(), 3);

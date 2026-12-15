@@ -7,8 +7,6 @@ use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, Path, Path
 pub type Rgb = [u8; 3];
 pub const WHITE: Rgb = [255, 255, 255];
 pub const BLACK: Rgb = [0, 0, 0];
-/// Shadows stay black on every theme (one step off BLACK, so the theme leaves it alone).
-pub const SHADOW: Rgb = [0, 0, 1];
 
 /// A font of Windows, read straight from its mapped file (see `font_file`).
 type FontVec = ab_glyph::FontRef<'static>;
@@ -128,6 +126,26 @@ impl Canvas {
         Outside { outer: o, inner: i, pixels }
     }
 
+    // Blend two complete renders of the same eyes, preserving the backdrop and antialiasing.
+    pub fn gradient_pair(&mut self,x:f32,y:f32,draw:impl Fn(&mut Self,bool)){
+        let rect=(x-40.,y-30.,x+40.,y+30.);
+        let save=|c:&Self|c.save_outside((0.,0.,0.,0.),rect);
+        let base=save(self);
+        draw(self,false);
+        let first=save(self);
+        self.restore_outside(base);
+        draw(self,true);
+        let (l,t,r,b)=first.outer;
+        let width=self.pm.width() as usize;
+        for row in t..b {
+            let f=((row as f32/self.scale-y+5.)/10.).clamp(0.,1.);
+            let dst=&mut self.pm.data_mut()[(row*width+l)*4..(row*width+r)*4];
+            for (v,old) in dst.iter_mut().zip(&first.pixels[(row-t)*(r-l)*4..]){
+                *v=(*v as f32*f+*old as f32*(1.-f)).round() as u8;
+            }
+        }
+    }
+
     pub fn restore_outside(&mut self, k: Outside) {
         let pw = self.pm.width() as usize;
         let (o, i) = (k.outer, k.inner);
@@ -220,6 +238,20 @@ impl Canvas {
 
     /// Like `image`, for a picture `pw` x `ph` px.
     pub fn image_wh(&mut self, px: &[u8], pw: u32, ph: u32, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
+        self.rotated(px,pw,ph,x,y,w,h,r,a,0.);
+    }
+
+    pub fn cover(&mut self, px:&[u8], side:u32,x:f32,y:f32,w:f32,h:f32,r:f32,a:f32){
+        if !crate::reg::get_bool("Vinyl",false){return self.image(px,side,x,y,w,h,r,a)}
+        let (cx,cy,rad)=(x+w/2.,y+h/2.,w/2.);
+        self.circle(cx,cy,rad,[23,23,30],a);
+        for k in [0.81,0.88,0.96] {self.ring(cx,cy,k*rad,0.7,WHITE,a*0.26,1.);}
+        self.rotated(px,side,side,x+w*0.13,y+h*0.13,w*0.74,h*0.74,rad*0.74,a,crate::studio::ANGLE.get());
+        self.circle(cx,cy,rad*0.085,WHITE,a*0.75);
+        self.circle(cx,cy,rad*0.055,BLACK,a);
+    }
+
+    fn rotated(&mut self, px: &[u8], pw:u32, ph:u32, x:f32,y:f32,w:f32,h:f32,r:f32,a:f32,angle:f32) {
         // read in place: no copy of the picture each frame
         let Some(img) = tiny_skia::PixmapRef::from_bytes(px, pw, ph) else { return };
         let Some(path) = rrect_path(x, y, w, h, r) else { return };
@@ -229,7 +261,10 @@ impl Canvas {
             SpreadMode::Pad,
             tiny_skia::FilterQuality::Bicubic,
             a.clamp(0.0, 1.0),
-            Transform::from_row(k.0, 0.0, 0.0, k.1, x, y),
+            {
+                let (s,c)=angle.sin_cos();
+                Transform::from_row(k.0*c,k.0*s,-k.1*s,k.1*c,x+(w*(1.-c)+h*s)*0.5,y+(h*(1.-c)-w*s)*0.5)
+            },
         );
         let mut paint = Paint::default();
         paint.shader = shader;
@@ -385,92 +420,23 @@ impl Canvas {
         self.polyline(&pts, width, c, a);
     }
 
-    /// The music wave hanging off the island: filled in the island's own color through a smooth
-    /// curve (so it reads as the island itself rippling), with a thin rim in `rim` along the
-    /// wave that fades out toward both ends, so it melts into the island's outline.
-    /// `outer` is the wave, `base` the island's outline under it (same count), round the corners.
-    pub fn wave(&mut self, outer: &[(f32, f32)], base: &[(f32, f32)], body: Option<Rgb>, img: Option<(&Pixmap, (f32, f32, f32, f32))>, rim: Rgb, rim_a: f32) {
-        if outer.len() < 4 || base.len() != outer.len() {
-            return;
-        }
-        let curve = |pb: &mut PathBuilder, ps: &[(f32, f32)]| {
-            for i in 1..ps.len() - 1 {
-                let (p, q) = (ps[i], ps[i + 1]);
-                pb.quad_to(p.0, p.1, (p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
-            }
-            let l = ps[ps.len() - 1];
-            pb.line_to(l.0, l.1);
+    /// Keep the entire rim in one stroke, including the two rounded corners.
+    pub fn wave_rim(&mut self, outer: &[(f32, f32)], rim: Rgb, rim_a: f32) {
+        if outer.len()<4 || rim_a<=0.0 {return}
+        let mut pb=PathBuilder::new();
+        wave_curve(&mut pb,outer);
+        let Some(path)=pb.finish() else{return};
+        // At least two physical pixels keep the core saturated between pixel centers.
+        let stroke=Stroke {
+            width:1.65_f32.max(2.0/self.scale),
+            line_cap:tiny_skia::LineCap::Round,
+            line_join:tiny_skia::LineJoin::Round,
+            ..Default::default()
         };
-        let inner = outer;
-        let mut pb = PathBuilder::new();
-        pb.move_to(inner[0].0, inner[0].1);
-        curve(&mut pb, inner);
-        for p in base.iter().rev() {
-            pb.line_to(p.0, p.1);
-        }
-        pb.close();
-        // a background picture carries on into the wave (stretched the same way), else the plain color
-        match img {
-            Some((pm, rect)) => self.fill_pixmap(pb.finish(), pm, rect, 1.0),
-            None => {
-                if let Some(col) = body {
-                    self.fill(pb.finish(), col, 1.0);
-                }
-            }
-        }
-        if rim_a <= 0.0 {
-            return;
-        }
-        // the rim in short pieces, each a little brighter toward the middle (solid colors: a
-        // gradient shader on a stroke bled into the pill)
-        let s = self.scale;
-        let stroke = Stroke { width: 1.2, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
-        let n = inner.len();
-        // how far along the wave each point is, to fade the rim out over its last ~12 px only
-        // (where the corners meet the island's straight sides)
-        let mut along = Vec::with_capacity(n);
-        let mut run = 0.0;
-        for i in 0..n {
-            if i > 0 {
-                run += ((inner[i].0 - inner[i - 1].0).powi(2) + (inner[i].1 - inner[i - 1].1).powi(2)).sqrt();
-            }
-            along.push(run);
-        }
-        // the pieces' alphas; neighbors with the same one (all of the middle, past the fades)
-        // go out as one stroke: one stroke costs about what each short piece did
-        let pieces = 36.min(n - 1);
-        let mut runs: Vec<(usize, usize, u8)> = Vec::with_capacity(16);
-        for k in 0..pieces {
-            let (i0, i1) = (k * (n - 1) / pieces, ((k + 1) * (n - 1) / pieces).min(n - 1));
-            if i1 <= i0 {
-                continue;
-            }
-            let mid = (along[i0] + along[i1]) / 2.0;
-            let fade = smooth_step((mid.min(run - mid) / 12.0).min(1.0));
-            let alpha = (rim_a * fade * 255.0) as u8;
-            match runs.last_mut() {
-                Some(last) if last.2 == alpha && last.1 == i0 => last.1 = i1,
-                _ => runs.push((i0, i1, alpha)),
-            }
-        }
-        for (i0, i1, alpha) in runs {
-            if alpha == 0 {
-                continue;
-            }
-            let mut pb = PathBuilder::new();
-            let m = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
-            let start = if i0 == 0 { inner[0] } else { m(inner[i0], inner[i0 + 1]) };
-            pb.move_to(start.0, start.1);
-            for i in i0 + 1..=i1 {
-                let end = if i + 1 < n { m(inner[i], inner[i + 1]) } else { inner[i] };
-                pb.quad_to(inner[i].0, inner[i].1, end.0, end.1);
-            }
-            let Some(path) = pb.finish() else { continue };
-            let mut paint = Paint::default();
-            paint.set_color_rgba8(rim[0], rim[1], rim[2], alpha);
-            paint.anti_alias = true;
-            self.pm.stroke_path(&path, &paint, &stroke, Transform::from_scale(s, s), None);
-        }
+        let mut paint=Paint::default();
+        paint.set_color_rgba8(rim[0],rim[1],rim[2],(rim_a.clamp(0.,1.)*255.).round() as u8);
+        paint.anti_alias=true;
+        self.pm.stroke_path(&path,&paint,&stroke,Transform::from_scale(self.scale,self.scale),None);
     }
 
     pub fn poly(&mut self, pts: &[(f32, f32)], c: Rgb, a: f32) {
@@ -1077,8 +1043,15 @@ pub fn hanging_path(x: f32, top: f32, w: f32, bottom: f32, r: f32, f: f32) -> Op
     pb.finish()
 }
 
-fn smooth_step(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
+// Same quadratic path for the island fill and the colored stroke.
+fn wave_curve(pb:&mut PathBuilder, outer:&[(f32,f32)]) {
+    let last = outer.len() - 1;
+    pb.move_to(outer[0].0, outer[0].1);
+    for i in 1..last {
+        let (p, q) = (outer[i], outer[i + 1]);
+        pb.quad_to(p.0, p.1, (p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+    }
+    pb.line_to(outer[last].0, outer[last].1);
 }
 
 #[cfg(test)]
@@ -1123,4 +1096,20 @@ mod tests {
             let _ = c.pm.save_png(p);
         }
     }
+}
+
+/// Add the wave to the panel before painting. The 1 px overlap must wind in the same
+/// direction as the panel or the nonzero fill rule leaves a transparent seam.
+pub fn join_wave(body: Option<Path>, outer: &[(f32, f32)], base: &[(f32, f32)]) -> Option<Path> {
+    if outer.len() < 4 || base.len() != outer.len() {
+        return body;
+    }
+    let mut pb = PathBuilder::new();
+    pb.push_path(&body?);
+    wave_curve(&mut pb,outer);
+    for p in base.iter().rev() {
+        pb.line_to(p.0, p.1);
+    }
+    pb.close();
+    pb.finish()
 }

@@ -7,7 +7,7 @@ use tiny_skia::Path;
 use crate::draw::{self, Canvas, Rgb, WHITE};
 use crate::i18n::tr;
 
-pub const COUNT: usize = 5;
+pub const COUNT: usize = 8;
 
 pub fn names() -> [&'static str; COUNT] {
     [
@@ -16,6 +16,9 @@ pub fn names() -> [&'static str; COUNT] {
         tr("Aurora", "Cực quang"),
         tr("EQ bars", "Cột EQ"),
         tr("Sparkles", "Lấp lánh"),
+        tr("Ripples", "Sóng tròn"),
+        tr("Heartbeat", "Điện tim"),
+        tr("Fireflies", "Hạt sáng"),
     ]
 }
 
@@ -51,6 +54,33 @@ pub fn draw(c: &mut Canvas, fx: usize, f: &Frame) {
     // the inner band along the music's edge, `depth` deep
     let inner = |depth: f32| if f.dir > 0.0 { (f.edge - depth, f.edge) } else { (f.edge, f.edge + depth) };
     match fx {
+        5 => {
+            for j in 0..3 {
+                let p=(t*0.68+j as f32/3.).fract();
+                c.ring(x+w*0.5,y+h*0.5,(2.+p*(h*0.44-2.)).max(1.),1.4,col,a*(1.-p)*(0.55+lv*0.45),1.);
+            }
+        }
+        6 | 7 => {
+            let base=f.edge-f.dir*5.;
+            let mut last=None;
+            for j in 0..=96 {
+                let u=j as f32/96.;
+                let px=x+f.r+u*(w-2.*f.r);
+                if fx==6 {
+                    let d=(u*3.-t*1.3).rem_euclid(1.);
+                    let peak=|at:f32| (1.-(d-at).abs()*17.).max(0.);
+                    let py=base-f.dir*(peak(0.4)-0.35*peak(0.47)+0.27*peak(0.59))*(4.+6.*lv);
+                    if let Some((xx,yy))=last {c.line(xx,yy,px,py,1.25,col,a*0.84);}
+                    last=Some((px,py));
+                } else if j%4==0 {
+                    let p=(u*13.7+t*(0.5+u)).fract();
+                    let py=base-f.dir*p*(h*0.45);
+                    let alpha=(p*std::f32::consts::PI).sin()*a;
+                    c.circle(px,py,3.+lv,col,alpha*0.18);
+                    c.circle(px,py,0.85+lv,lighten(col,0.38),alpha);
+                }
+            }
+        }
         3 => {
             // EQ bars standing on the music's edge
             let pad = f.r.max(10.0);

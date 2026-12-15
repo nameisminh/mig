@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 #[derive(Clone)]
 pub struct Media {
+    pub video_url: Option<String>,
     pub title: String,
     pub artist: String,
     pub playing: bool,
@@ -37,6 +38,10 @@ pub struct Media {
 pub const COVER_PX: u32 = 96;
 
 impl Media {
+    pub fn is_tiktok(&self) -> bool {
+        self.source == "TikTok" || self.source.starts_with("TikTok · ")
+    }
+
     /// Current position, advanced by the time since it was sampled while playing.
     pub fn position_now(&self) -> f64 {
         let p = if self.playing { self.position + self.sampled.elapsed().as_secs_f64() } else { self.position };
@@ -89,7 +94,7 @@ pub fn spawn() -> (Shared, Sender<MediaCmd>) {
 fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
     let manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
     let mut last_power: Option<bool> = None;
-    let mut cover_cache: (String, Option<Arc<Vec<u8>>>, u8) = (String::new(), None, 0);
+    let mut cover_cache = CoverCache::default();
     loop {
         // handle queued commands quickly
         while let Ok(cmd) = rx.try_recv() {
@@ -113,7 +118,7 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
         info.cam = crate::reg::device_in_use("webcam");
         info.media = manager.as_ref().and_then(|m| media(m).ok().flatten());
         if let (Some(m), Some(md)) = (&manager, info.media.as_mut()) {
-            md.cover = cover_for(m, &format!("{}|{}", md.title, md.artist), &mut cover_cache);
+            md.cover = cover_for(m, &format!("{}|{}|{}", md.source, md.title, md.artist), &mut cover_cache);
         }
         *shared.lock().unwrap() = info;
         crate::events::thread_cpu("sys");
@@ -135,6 +140,9 @@ pub static MUSIC_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// Is this player (its AppUserModelID) a music app rather than a browser tab?
 pub fn is_music_app(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
+    if id.contains("tiktok") {
+        return false;
+    }
     if id.contains("_crx_") {
         return true; // a web app installed from Chrome/Edge
     }
@@ -154,7 +162,7 @@ fn app_id(s: &Session) -> String {
 
 fn is_browser(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    !id.contains("_crx_") && !is_music_app(&id)
+    !id.contains("tiktok") && !id.contains("_crx_") && !is_music_app(&id)
 }
 
 /// A player the island may follow. With MUSIC_ONLY a browser tab counts only when it plays
@@ -164,13 +172,20 @@ fn allowed(s: &Session) -> bool {
         return true;
     }
     let id = app_id(s);
-    if is_music_app(&id) {
+    let low = id.to_ascii_lowercase();
+    if low.contains("tiktok") {
+        return false;
+    }
+    let web_app = low.contains("_crx_");
+    if !web_app && is_music_app(&id) {
         return true;
     }
-    s.TryGetMediaPropertiesAsync()
-        .and_then(|op| op.join())
-        .and_then(|p| p.AlbumTitle())
-        .is_ok_and(|al| !al.is_empty())
+    let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|op| op.join()) else { return web_app };
+    let album = p.AlbumTitle().unwrap_or_default().to_string_lossy();
+    if !web_app && album.is_empty() {
+        return false;
+    }
+    !tiktok_metadata(&p.Title().unwrap_or_default().to_string_lossy(), &p.Artist().unwrap_or_default().to_string_lossy(), &album)
 }
 
 fn players(m: &Manager) -> Vec<Session> {
@@ -183,7 +198,7 @@ fn session(m: &Manager) -> windows::core::Result<Session> {
     {
         let mut pick = PICK.lock().unwrap();
         if !pick.is_empty() {
-            match m.GetSessions()?.into_iter().find(|s| app_id(s) == *pick) {
+            match m.GetSessions()?.into_iter().find(|s| app_id(s) == *pick && allowed(s)) {
                 Some(s) => return Ok(s),
                 None => pick.clear(), // that player closed: back to following Windows
             }
@@ -221,26 +236,74 @@ fn switch_player(m: &Manager) {
     *PICK.lock().unwrap() = app_id(&all[at % all.len()]);
 }
 
+fn tiktok_metadata(title: &str, artist: &str, album: &str) -> bool {
+    let t = title.trim().to_ascii_lowercase();
+    [artist, album].iter().any(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "tiktok" | "tiktok.com" | "www.tiktok.com"))
+        || t == "tiktok" || t.starts_with("tiktok - ") || t.starts_with("tiktok · ")
+        || [" | tiktok", " - tiktok", " on tiktok", " trên tiktok", " • tiktok"].iter().any(|suffix| t.ends_with(suffix))
+}
+
+/// A browser can have many windows. Require the playing video's own title in the
+/// TikTok window, not just a TikTok tab somewhere on the desktop.
+fn tiktok_window(window: &str, title: &str, browser: &str) -> bool {
+    let w = window.to_lowercase();
+    let title = title.trim().to_lowercase();
+    if title.chars().count() < 4 || !w.contains(&title) {
+        return false;
+    }
+    let page = if browser.is_empty() {
+        w.as_str()
+    } else {
+        let Some((page, suffix)) = w.rsplit_once(" - ").or_else(|| w.rsplit_once(" — ")) else { return false };
+        if !suffix.contains(&browser.to_ascii_lowercase()) {
+            return false;
+        }
+        page
+    };
+    tiktok_metadata(page, "", "")
+}
+
 /// What to call the player on the card: Spotify / YouTube Music (the app, or on the web in a
 /// browser, told by the browser window's title), else the app's own name.
-fn source_name(id: &str, title: &str, artist: &str, album: bool) -> String {
+fn source_name(id: &str, title: &str, artist: &str, album: &str) -> String {
     let low = id.to_ascii_lowercase();
+    if low.contains("tiktok") {
+        return "TikTok".into();
+    }
     if low.contains("spotify") {
         return "Spotify".into();
     }
+    if low.contains("youtube") && !low.contains("music") {return "YouTube".into()}
     if low.contains("cinhimbnkkaeohfgghhklpknlkffjgod") || low.contains("youtube") || low.contains("ytm") {
         return "YouTube Music".into();
     }
+    let tiktok = tiktok_metadata(title, artist, album);
+    let youtube=title.trim().to_lowercase().ends_with(" - youtube") || album.eq_ignore_ascii_case("YouTube") || crate::video_link::youtube(album).is_some();
     if low.contains("_crx_") {
+        if tiktok || window_titles().iter().any(|w| tiktok_window(w, title, "")) {
+            return "TikTok".into();
+        }
+        if youtube || window_titles().iter().any(|w|crate::video_link::youtube_page(w,title,"")){return "YouTube".into()}
         return "Web app".into();
     }
     if is_browser(id) {
+        let browser = [("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
+            .iter()
+            .find(|(k, _)| low.contains(k))
+            .map_or("Web", |(_, n)| n);
+        let windows = window_titles();
+        if tiktok || windows.iter().any(|w| tiktok_window(w, title, browser)) {
+            return format!("TikTok · {browser}");
+        }
+        if youtube || windows.iter().any(|w|crate::video_link::youtube_page(w,title,browser)){
+            return format!("YouTube · {browser}");
+        }
         // only a tab that plays music (it tells the album) can be one of them
         // Spotify's tab reads "Song • Artist", YouTube Music's ends in "YouTube Music"
         let spotify = format!("{title} \u{2022} {artist}");
         let mut web = None;
-        for t in if album { window_titles() } else { Vec::new() } {
-            if t.contains("YouTube Music") {
+        for t in windows.iter().filter(|_| !album.is_empty()) {
+            if t.contains("YouTube Music") && t.contains(title) {
                 web = Some("YouTube Music");
             } else if !title.is_empty() && t.starts_with(&spotify) {
                 web = Some("Spotify");
@@ -249,10 +312,6 @@ fn source_name(id: &str, title: &str, artist: &str, album: bool) -> String {
                 break;
             }
         }
-        let browser = [("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
-            .iter()
-            .find(|(k, _)| low.contains(k))
-            .map_or("Web", |(_, n)| n);
         return match web {
             Some(w) => format!("{w} \u{00B7} {browser}"),
             None => browser.to_string(),
@@ -295,6 +354,7 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
         return Ok(());
     }
     let s = session(m)?;
+    if matches!(cmd, MediaCmd::Next | MediaCmd::Prev) {crate::music_motion::skipped(cmd==MediaCmd::Prev);}
     let ok = match cmd {
         MediaCmd::Toggle => s.TryTogglePlayPauseAsync()?.join()?,
         MediaCmd::Next => s.TrySkipNextAsync()?.join()?,
@@ -330,24 +390,30 @@ fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
         return Ok(None);
     };
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
-    let title = props.Title()?.to_string_lossy();
-    if title.is_empty() {
+    let id = app_id(&s);
+    let mut title = props.Title()?.to_string_lossy();
+    let artist = props.Artist()?.to_string_lossy();
+    let album = props.AlbumTitle().unwrap_or_default().to_string_lossy();
+    if title.trim().is_empty() && (id.to_ascii_lowercase().contains("tiktok") || tiktok_metadata("", &artist, &album)) {
+        title = "TikTok".into();
+    }
+    if title.trim().is_empty() {
         return Ok(None);
     }
-    let artist = props.Artist()?.to_string_lossy();
     let info = s.GetPlaybackInfo()?;
     let playing = info.PlaybackStatus()? == Status::Playing;
     let (position, duration) = timeline(&s, playing).unwrap_or((0.0, 0.0));
-    let id = app_id(&s);
     let source = {
         let mut c = SOURCE.lock().unwrap();
-        let key = format!("{id}|{title}");
+        let key = format!("{id}|{title}|{artist}|{album}");
         if c.0 != key {
-            let album = props.AlbumTitle().is_ok_and(|a| !a.is_empty());
-            *c = (key, source_name(&id, &title, &artist, album));
+            *c = (key, source_name(&id, &title, &artist, &album));
         }
         c.1.clone()
     };
+    if (source.starts_with("TikTok") || source=="YouTube" || source.starts_with("YouTube · ")) && MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(None);
+    }
     let ctl = info.Controls()?;
     let shuffle = if ctl.IsShuffleEnabled().unwrap_or(false) {
         Some(info.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false))
@@ -360,7 +426,13 @@ fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
         None
     };
     let players = m.GetSessions().map_or(1, |v| v.into_iter().filter(allowed).count()).min(9) as u8;
+    let video_url=if source.starts_with("TikTok") {
+        [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::canonical(s))
+    } else if source=="YouTube" || source.starts_with("YouTube · "){
+        [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::youtube(s))
+    } else {None};
     Ok(Some(Media {
+        video_url,
         title,
         artist,
         playing,
@@ -485,19 +557,39 @@ pub fn local_hour() -> u16 {
     unsafe { GetLocalTime().wHour }
 }
 
-/// Album art of the current track, read once per track (title + artist) and kept.
-fn cover_for(m: &Manager, key: &str, cache: &mut (String, Option<Arc<Vec<u8>>>, u8)) -> Option<Arc<Vec<u8>>> {
-    if cache.0 != key {
-        *cache = (key.to_string(), None, 0);
+/// The current track's album art and the one before it.
+#[derive(Default)]
+struct CoverCache {
+    key: String,
+    cover: Option<Arc<Vec<u8>>>,
+    tries: u8,
+    // the last track's art: a player that sets the new title first still shows it for a moment
+    prev: Option<Arc<Vec<u8>>>,
+}
+
+/// Album art of the current track (title + artist). Players often set the art a moment after
+/// the title, and until then still give the last track's: that one is not taken, and the art is
+/// read again every ~2 s for the first ~12 s of a track, so a late change still shows.
+fn cover_for(m: &Manager, key: &str, cache: &mut CoverCache) -> Option<Arc<Vec<u8>>> {
+    if cache.key != key {
+        let prev = cache.cover.take().or(cache.prev.take());
+        *cache = CoverCache { key: key.to_string(), prev, ..Default::default() };
     }
-    // players often set the art a moment after the title: retry a few times (every ~2 s)
-    if cache.1.is_none() && cache.2 < 24 {
-        if cache.2 % 4 == 0 {
-            cache.1 = read_cover(m).ok().flatten().map(Arc::new);
+    if cache.tries < 24 {
+        // Catch late art at the next poll while switching, then back off.
+        if (cache.cover.is_none() && cache.tries < 4) || cache.tries % 4 == 0 {
+            if let Some(px) = read_cover(m).ok().flatten() {
+                // the last track's art still there: wait (taken anyway after ~6 s: two tracks
+                // of one album share their art)
+                let stale = cache.prev.as_deref().is_some_and(|p| *p == px) && cache.tries < 12;
+                if !stale && cache.cover.as_deref() != Some(&px) {
+                    cache.cover = Some(Arc::new(px));
+                }
+            }
         }
-        cache.2 += 1;
+        cache.tries += 1;
     }
-    cache.1.clone()
+    cache.cover.clone()
 }
 
 fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
@@ -543,6 +635,21 @@ fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod music_app_tests {
+    #[test]
+    fn tiktok_matches_the_playing_video_only() {
+        use super::*;
+        assert!(!is_music_app("Bytedance.TikTok_123!App"));
+        assert_eq!(source_name("TikTok.exe", "Clip", "", ""), "TikTok");
+        assert!(tiktok_metadata("Mèo con | TikTok", "", ""));
+        assert!(tiktok_metadata("Clip", "TikTok", ""));
+        assert!(!tiktok_metadata("Top TikTok songs", "Artist", "Album"));
+        let w = "Mèo con | TikTok - Google Chrome";
+        assert!(tiktok_window(w, "Mèo con", "Chrome"));
+        assert!(!tiktok_window(w, "Mèo con", "Edge"));
+        assert!(!tiktok_window(w, "Một bài hát", "Chrome"));
+        assert!(!tiktok_window("TikTok review - YouTube - Google Chrome", "TikTok review", "Chrome"));
+    }
+
     #[test]
     fn browsers_are_not_music_apps() {
         assert!(!super::is_music_app("MSEdge"));

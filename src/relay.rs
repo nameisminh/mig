@@ -6,9 +6,7 @@
 //! the asking before files and everything else work the same as on the Wi-Fi.
 //!
 //! Frames: [type u8][connection id u32 BE][payload], see relay/src/index.js.
-//! Weak networks: TLS and the proxy come from Windows (WinHTTP), a "ping" every 10 s keeps the
-//! line warm and finds a dead one (no answer in 25 s), and it reconnects with a growing pause
-//! (2, 4, 8, then every 10 s).
+//! A receive watchdog closes stalled WebSockets even if WinHTTP still considers them open.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -16,7 +14,7 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Networking::WinHttp::*;
 use windows::core::{PCWSTR, w};
@@ -100,6 +98,20 @@ pub fn phone_url(key: &str, lan: &str) -> Option<String> {
     Some(format!("{}/r/{}/?k={key}&l={lan}", url()?, room()))
 }
 
+const STALE_AFTER:Duration=Duration::from_secs(24);
+
+fn retry_delay(failures:u32)->u32 {
+    1 << failures.min(3)
+}
+
+fn mark_online(stop:&Arc<AtomicBool>, online:bool){
+    let current=RUN.lock().unwrap();
+    if current.as_ref().is_some_and(|r|Arc::ptr_eq(r,stop)) &&
+        ONLINE.swap(online,Ordering::Relaxed)!=online {
+        crate::events::emit(crate::events::Event::Redraw);
+    }
+}
+
 /// Start (or keep) the connection to the relay for the phone server on `port`.
 /// `server_stop` is the phone server's: turning the remote off ends this too.
 pub fn start(port: u16, server_stop: Arc<AtomicBool>) {
@@ -110,23 +122,20 @@ pub fn start(port: u16, server_stop: Arc<AtomicBool>) {
     let stop = Arc::new(AtomicBool::new(false));
     *run = Some(stop.clone());
     std::thread::spawn(move || {
-        let mut pause = 2;
+        let mut failures = 0;
         while !stop.load(Ordering::Relaxed) && !server_stop.load(Ordering::Relaxed) {
             let Some(base) = url() else { break };
             let target = format!("{base}/h/{}?s={}", room(), secret());
-            match unsafe { Ws::connect(&target) } {
-                Some(ws) => {
-                    crate::events::log("relay: online");
-                    ONLINE.store(true, Ordering::Relaxed);
-                    crate::events::emit(crate::events::Event::Redraw);
-                    serve(Arc::new(ws), port, &stop, &server_stop);
-                    ONLINE.store(false, Ordering::Relaxed);
-                    crate::events::emit(crate::events::Event::Redraw);
-                    crate::events::log("relay: offline");
-                    pause = 2;
-                }
-                None => pause = (pause * 2).min(10),
+            if let Some(ws) = unsafe { Ws::connect(&target) } {
+                if stop.load(Ordering::Relaxed) || server_stop.load(Ordering::Relaxed){break}
+                let opened=Instant::now();
+                serve(Arc::new(ws), port, &stop, &server_stop,STALE_AFTER);
+                mark_online(&stop,false);
+                if opened.elapsed()>=Duration::from_secs(10){failures=0;}
+                crate::events::log("relay: offline");
             }
+            let pause=retry_delay(failures);
+            failures=failures.saturating_add(1);
             // wait, but notice a stop quickly
             for _ in 0..pause * 4 {
                 if stop.load(Ordering::Relaxed) || server_stop.load(Ordering::Relaxed) {
@@ -146,6 +155,7 @@ pub fn start(port: u16, server_stop: Arc<AtomicBool>) {
 pub fn stop() {
     if let Some(r) = RUN.lock().unwrap().take() {
         r.store(true, Ordering::Relaxed);
+        ONLINE.store(false,Ordering::Relaxed);
     }
 }
 
@@ -181,7 +191,7 @@ impl Tunnel {
     }
 }
 
-fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<AtomicBool>) {
+fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<AtomicBool>, stale_after:Duration) {
     let t = Arc::new(Tunnel {
         ws: ws.clone(),
         port,
@@ -190,27 +200,46 @@ fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<Atomi
         acked: Condvar::new(),
         phones: Mutex::new(HashMap::new()),
     });
-    // keepalive: the relay answers "ping" with "pong"; a closed line or a stop ends the receive
     let alive = Arc::new(AtomicBool::new(true));
+    let last_rx=Arc::new(Mutex::new(Instant::now()));
+    // Separate from the sender: a congested send can hold the write lock.
     {
-        let (ws, alive, stop, server_stop) = (ws.clone(), alive.clone(), stop.clone(), server_stop.clone());
+        let (ws,alive,last_rx,stop,server_stop)=(ws.clone(),alive.clone(),last_rx.clone(),stop.clone(),server_stop.clone());
         std::thread::spawn(move || {
-            let mut n = 0;
             while alive.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(250));
-                n += 1;
-                if stop.load(Ordering::Relaxed) || server_stop.load(Ordering::Relaxed) {
+                if stop.load(Ordering::Relaxed) || server_stop.load(Ordering::Relaxed)
+                    || last_rx.lock().unwrap().elapsed()>=stale_after {
                     ws.close();
                     break;
                 }
-                if n % 40 == 0 && !ws.send(b"ping", false) {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+    }
+    {
+        let (ws,alive)=(ws.clone(),alive.clone());
+        std::thread::spawn(move || {
+            while alive.load(Ordering::Relaxed) {
+                if !ws.send(b"ping", false) {
                     ws.close();
                     break;
+                }
+                for _ in 0..28 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if !alive.load(Ordering::Relaxed){return}
                 }
             }
         });
     }
+    let mut verified=false;
     while let Some(msg) = ws.recv() {
+        if stop.load(Ordering::Relaxed) || server_stop.load(Ordering::Relaxed){break}
+        *last_rx.lock().unwrap()=Instant::now();
+        if !verified && (msg==b"pong" || msg.len()>=5){
+            verified=true;
+            mark_online(stop,true);
+            crate::events::log("relay: online");
+        }
         let Some((kind, cid, body)) = (msg.len() >= 5).then(|| (msg[0], u32::from_be_bytes([msg[1], msg[2], msg[3], msg[4]]), &msg[5..])) else {
             continue; // "pong"
         };
@@ -375,8 +404,7 @@ impl Ws {
             if session.is_null() {
                 return None;
             }
-            // connect, send, and wait for any frame: a "ping" goes every 10 s, so 25 s without even
-            // a "pong" is a dead line (a weak network drops it without a word): reconnect
+            // HTTP handshake timeouts. The upgraded socket has a separate watchdog.
             let _ = WinHttpSetTimeouts(session, 10_000, 10_000, 15_000, 25_000);
             let wurl: Vec<u16> = url.encode_utf16().collect();
             let mut host = vec![0u16; 256];
@@ -608,6 +636,43 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!online());
         let _ = std::fs::remove_file(ini);
+    }
+
+    #[test]
+    fn stalled_relay_closes_then_reconnects() {
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url=format!("http://{}/h/test",listener.local_addr().unwrap());
+        let server=std::thread::spawn(move|| {
+            for silent in [true,false]{
+                let (s,_)=listener.accept().unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket=tungstenite::accept(s).unwrap();
+                assert_eq!(socket.read().unwrap().into_text().unwrap(),"ping");
+                if silent {
+                    let _=socket.read();
+                }else{
+                    std::thread::sleep(Duration::from_millis(180));
+                    socket.send(tungstenite::Message::text("pong")).unwrap();
+                    let _=socket.close(None);
+                }
+            }
+        });
+        let flag=Arc::new(AtomicBool::new(false));
+        let first=Arc::new(unsafe{Ws::connect(&url)}.unwrap());
+        let at=Instant::now();
+        serve(first.clone(),0,&flag,&flag,Duration::from_millis(600));
+        assert!(!first.open());
+        assert!(at.elapsed()<Duration::from_secs(4));
+        let next=unsafe{Ws::connect(&url)}.unwrap();
+        assert!(next.send(b"ping",false));
+        assert_eq!(next.recv().unwrap(),b"pong");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn retry_after_weak_network_drop(){
+        assert_eq!((0..6).map(retry_delay).collect::<Vec<_>>(),[1,2,4,8,8,8]);
+        assert!(STALE_AFTER+Duration::from_secs(retry_delay(0) as u64)<Duration::from_secs(65));
     }
 
     #[test]

@@ -25,7 +25,7 @@ pub fn drag_zone(x: f32, y: f32) -> bool {
 }
 
 /// What each page holds, in a line under its title.
-fn page_about(page: u8) -> &'static str {
+pub(super) fn page_about(page: u8) -> &'static str {
     match page {
         1 => tr("Themes, colors, size and the background picture", "Chủ đề, màu sắc, kích thước và ảnh nền"),
         2 => tr("The eyes on the island and how they look", "Đôi mắt trên island và kiểu dáng của chúng"),
@@ -345,7 +345,7 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
         draw_menu(c, cx, &m, (TOP - 10.0, wh - 10.0), a, hits);
     }
     let low = NAV_Y + pages.len() as f32 * NAV_H + 8.0;
-    preview_card(c, cx, (SIDEBAR - 120.0) / 2.0, (low + 40.0, wh - 52.0 - low), a, hits);
+    preview_card(c, cx, (12.0,low,SIDEBAR-24.0,wh-low-10.0), a);
 }
 
 /// The window's background over `(x, y, w, h)`: the theme's base lit by soft pools of light
@@ -825,9 +825,9 @@ fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
 fn phone_guide(c: &mut Canvas, (x, y, w): (f32, f32, f32), a: f32) {
     let steps: [(&str, &str); 5] = [
         (tr("Switch on Phone remote here.", "Bật Điều khiển bằng điện thoại ở bên trái."), ""),
-        (tr("Open the Phone tab on the island and scan its QR code with the phone's camera.", "Mở tab Điện thoại trên island, quét mã QR bằng camera điện thoại."), ""),
-        (tr("Phone and computer on the same Wi-Fi. The first time, let Windows Firewall allow private networks.", "Điện thoại và máy chung Wi-Fi. Lần đầu Windows hỏi tường lửa: cho phép mạng riêng."), ""),
-        (tr("Away from home: set up your relay (see README), copy its address, switch on Over the internet.", "Ra ngoài: dựng relay (xem README), copy địa chỉ relay rồi bật Qua internet."), ""),
+        (tr("For 4G, turn on Over the internet and wait for the green dot.", "Nếu dùng 4G, bật Qua internet và chờ chấm xanh."), ""),
+        (tr("Open Phone on the island. Scan the QR code in the mig app.", "Mở tab Điện thoại trên island. Dùng app mig quét mã QR."), ""),
+        (tr("On a weak network, keep the app open while it retries.", "Nếu mạng yếu, giữ app mở để tự kết nối lại."), ""),
         (tr("On the phone: Mouse, Music and Files tabs.", "Trên điện thoại có 3 tab: Chuột, Nhạc, File."), ""),
     ];
     let (pad, px, lh) = (14.0, 11.0, 15.0);

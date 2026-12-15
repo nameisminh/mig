@@ -13,7 +13,7 @@ type Pic = Arc<(u32, u32, Vec<u8>)>;
 /// key → its picture (None: tried, there is none), filled on a thread of its own.
 static PICS: Mutex<Option<HashMap<String, Option<Pic>>>> = Mutex::new(None);
 static LOADING: Mutex<Vec<(String, Source)>> = Mutex::new(Vec::new());
-/// sites whose icon could not be fetched, and when: asked for again a while later
+/// entries whose icon could not be fetched, and when: asked for again a while later
 static RETRY: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
 /// a running program's file name → its name as shown ("Path of Exile")
 static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -29,8 +29,6 @@ pub(super) fn running_app(file: &str) -> (Option<Pic>, Option<String>) {
 
 #[derive(Clone)]
 enum Source {
-    /// a program's own icon
-    Exe(String),
     /// an app counted by name: its program found first (usage::find_exe), then its icon
     App(String),
     /// a program running now, by its file name ("msedge.exe"): its icon, and its name as shown
@@ -44,7 +42,7 @@ fn pic(key: &str, src: impl FnOnce() -> Option<Source>) -> Option<Pic> {
     let mut g = PICS.lock().unwrap();
     let map = g.get_or_insert_with(HashMap::new);
     if let Some(p) = map.get(key) {
-        // a site that failed (no network then): tried again half a minute later
+        // Retry missing icons after a network or app update.
         let mut r = RETRY.lock().unwrap();
         let due = p.is_none() && r.iter().any(|(k, at)| k == key && at.elapsed().as_secs() >= 30);
         if !due {
@@ -65,17 +63,68 @@ fn pic(key: &str, src: impl FnOnce() -> Option<Source>) -> Option<Pic> {
     None
 }
 
+fn usage_icon(name: &str, start: &mut Option<HashMap<String, String>>) -> Option<(u32, u32, Vec<u8>)> {
+    let lower = name.to_lowercase();
+    // Windows gives dllhost and temporary installers a generic application icon.
+    if matches!(lower.as_str(), "com surrogate" | "setup/uninstall") {
+        return None;
+    }
+    let exe = crate::usage::exe_of(name);
+    if let Some(path) = exe.as_deref() {
+        let file = std::path::Path::new(path);
+        if let Some(package) = file.ancestors().find(|dir| dir.parent().and_then(|p| p.file_name()).is_some_and(|p| p.eq_ignore_ascii_case("WindowsApps"))) {
+            // Packaged apps may record a helper executable instead of their launcher.
+            for asset in ["Square44x44Logo.targetsize-64_altform-unplated.png", "Square44x44Logo.scale-200.png", "Square44x44Logo.png"] {
+                let logo = package.join("assets").join(asset);
+                if !logo.metadata().is_ok_and(|m| m.len() <= 1_048_576) {
+                    continue;
+                }
+                if let Ok(pm) = tiny_skia::Pixmap::load_png(logo) {
+                    return Some((pm.width(), pm.height(), pm.take()));
+                }
+            }
+        } else if lower != "file explorer" && file.is_file() {
+            if let Some(icon) = crate::pins::read_icon(path) {
+                return Some(icon);
+            }
+        }
+    }
+    let apps = start.get_or_insert_with(crate::peek::start_apps);
+    let id = apps.get(&lower).map(String::as_str)
+        .or_else(|| (lower == "file explorer").then_some("Microsoft.Windows.Explorer"));
+    if let Some(px) = id.and_then(|id| crate::peek::app_icon(id, 64)) {
+        if px.chunks_exact(4).any(|p| p[3] > 0) {
+            return Some((64, 64, px));
+        }
+    }
+    let path = crate::usage::find_exe(name)?;
+    if lower == "codex" && path.to_lowercase().contains("\\windowsapps\\") {
+        return None;
+    }
+    crate::pins::read_icon(&path)
+}
+
+fn system_badge(name: &str) -> Option<([u8; 3], char)> {
+    Some(match name.to_lowercase().as_str() {
+        "file explorer" => ([213, 150, 28], IC_FOLDER),
+        "com surrogate" => ([76, 111, 147], IC_GEAR),
+        "setup/uninstall" => ([119, 83, 190], '\u{E896}'),
+        "codex" => ([37, 108, 221], '\u{E756}'),
+        _ => return None,
+    })
+}
+
 fn load_pics() {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
+    let mut start = None;
     loop {
         let next = LOADING.lock().unwrap().first().cloned();
         let Some((key, src)) = next else { break };
         let got = match &src {
-            Source::Exe(path) => crate::pins::read_icon(path),
-            Source::App(name) => crate::usage::find_exe(name).and_then(|e| crate::pins::read_icon(&e)),
+            Source::App(name) => usage_icon(name, &mut start),
             Source::Proc(file) => crate::usage::running_app(file).and_then(|(path, name)| {
                 NAMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(file.clone(), name);
                 crate::pins::read_icon(&path)
@@ -83,7 +132,7 @@ fn load_pics() {
             Source::Site(domain) => site_icon(domain),
         };
         if let Some(m) = PICS.lock().unwrap().as_mut() {
-            if got.is_none() && matches!(src, Source::Site(_)) {
+            if got.is_none() && !matches!(&src, Source::App(n) if matches!(n.to_lowercase().as_str(), "com surrogate" | "setup/uninstall")) {
                 RETRY.lock().unwrap().push((key.clone(), std::time::Instant::now()));
             }
             m.insert(key.clone(), got.map(Arc::new));
@@ -202,6 +251,42 @@ fn weekday(back: usize) -> &'static str {
     if crate::i18n::is_vi() { ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][wd] } else { ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"][wd] }
 }
 
+fn usage_badge(c: &mut Canvas, app: &str, x: f32, mid: f32, a: f32) {
+    let path = crate::usage::exe_of(app).unwrap_or_default();
+    if let Some(p) = pic(&format!("app:{app}:{path}"), || Some(Source::App(app.to_string()))) {
+        c.image_wh(&p.2, p.0, p.1, x, mid - 11.0, 22.0, 22.0, 0.0, a);
+        return;
+    }
+    let (color, glyph) = system_badge(app).unwrap_or(([70, 99, 124], IC_WIDGETS));
+    c.rrect(x, mid - 11.0, 22.0, 22.0, 6.0, color, a);
+    if !c.icon(glyph, x + 11.0, mid, 14.0, WHITE, a) {
+        c.text(&app.chars().take(1).collect::<String>(), x + 11.0, mid, 11.0, 0.5, 0.5, WHITE, a);
+    }
+}
+
+#[test]
+#[ignore = "manual offscreen preview using Windows icons"]
+fn preview_usage_icons() {
+    let output = std::env::var_os("MIG_ICON_PREVIEW").unwrap();
+    let _ = crate::usage::summary(1);
+    let names = ["Codex", "File Explorer", "COM Surrogate", "Setup/Uninstall"];
+    let mut c = Canvas::new(214.0, 174.0, 2.0);
+    for _ in 0..2 {
+        c.rrect(0.0, 0.0, 214.0, 174.0, 12.0, [23, 23, 26], 1.0);
+        for (i, app) in names.iter().enumerate() {
+            let mid = 27.0 + 40.0 * i as f32;
+            usage_badge(&mut c, app, 16.0, mid, 1.0);
+            home::bold(&mut c, app, 48.0, mid, 12.5, 0.0, 0.5, WHITE, 1.0);
+        }
+        for _ in 0..200 {
+            if LOADING.lock().unwrap().is_empty() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(LOADING.lock().unwrap().is_empty());
+    }
+    c.pm.save_png(output).unwrap();
+}
+
 /// The Screen time tab: the range and the total on the left over a bar a day (the last 7), the
 /// apps used most on the right (beside each other when the panel is wide, one under the other
 /// when it is compact).
@@ -300,19 +385,7 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
     for (i, (app, t)) in s.apps.iter().take(fit).enumerate() {
         let ry = ay + i as f32 * row;
         let mid = ry + 13.0;
-        // its icon (the program's own), else its first letter
-        let icon = match crate::usage::exe_of(app) {
-            Some(exe) => pic(&format!("exe:{exe}"), || Some(Source::Exe(exe.clone()))),
-            None => pic(&format!("app:{app}"), || Some(Source::App(app.clone()))),
-        };
-        match icon {
-            Some(p) => c.image_wh(&p.2, p.0, p.1, ax, mid - 11.0, 22.0, 22.0, 0.0, a),
-            None => {
-                c.rrect(ax, mid - 11.0, 22.0, 22.0, 6.0, accent, a * 0.3);
-                let first: String = app.chars().take(1).collect();
-                c.text(&first, ax + 11.0, mid, 11.0, 0.5, 0.5, WHITE, a * 0.9);
-            }
-        }
+        usage_badge(c, app, ax, mid, a);
         let tx = ax + 32.0;
         let behind = s.behind.get(app).copied().unwrap_or(0);
         let right_t = if *t > 0 { span(*t) } else { "—".to_string() };

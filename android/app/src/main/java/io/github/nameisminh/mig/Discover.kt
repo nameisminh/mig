@@ -2,6 +2,8 @@ package io.github.nameisminh.mig
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.SystemClock
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -29,22 +31,35 @@ object Discover {
      * one (UDP), the relay (any network), and last the slow sweep of the Wi-Fi. Null if none.
      * Save `Pairing.merge(saved, result)` after.
      */
-    fun find(ctx: Context, saved: String, checkSaved: Boolean = true): String? {
+    fun localNetwork(ctx: Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(false)
+
+    fun find(ctx: Context, saved: String, checkSaved: Boolean = true, cancelled: () -> Boolean = { false }): String? {
         val key = Pairing.key(saved) ?: return null
         val lan = Pairing.lan(saved)
-        if (lan != null) {
+        if (lan != null && localNetwork(ctx) && !cancelled()) {
             if (checkSaved && ping(Pairing.host(lan), key, 1500)) return lan
             udp(ctx).firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(lan, it) }
         }
         // the relay: a computer on a weak network may answer slowly, or be reconnecting its line
         // to the relay (it notices a dead one within ~25 s), so wait longer and try again
         Pairing.relay(saved)?.let { base ->
-            repeat(4) { i ->
-                if (reachable(base, 15000)) return base
-                if (i < 3) Thread.sleep(3000)
+            // A fast 503 should not exhaust all retries before the PC reconnects.
+            val until = SystemClock.elapsedRealtime() + 65_000
+            var delay = 1000L
+            while (!cancelled()) {
+                val left = until - SystemClock.elapsedRealtime()
+                if (left < 1000) break
+                if (reachable(base, (left / 2).coerceAtMost(12_000).toInt())) return base
+                if (cancelled()) return null
+                Thread.sleep(delay.coerceAtMost((until - SystemClock.elapsedRealtime()).coerceAtLeast(0)))
+                delay = (delay * 2).coerceAtMost(5000)
             }
         }
-        if (lan == null) return null
+        if (lan == null || cancelled() || !localNetwork(ctx)) return null
         return scan(ctx, key)?.let { Pairing.at(lan, it) }
     }
 
@@ -57,7 +72,13 @@ object Discover {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeout
         c.readTimeout = timeout
-        try { c.responseCode == 200 } finally { c.disconnect() }
+        c.instanceFollowRedirects = false
+        c.useCaches = false
+        try {
+            c.responseCode == 200 && c.inputStream.use { stream ->
+                "mig".all { stream.read() == it.code } && stream.read() == -1
+            }
+        } finally { c.disconnect() }
     }.getOrDefault(false)
 
     /** "ip:port" of every island that answered within ~1.5 s. */

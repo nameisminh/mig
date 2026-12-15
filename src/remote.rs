@@ -145,6 +145,7 @@ pub fn clients() -> usize {
 
 /// Turn the remote off (and keep it off at the next start).
 pub fn stop() {
+    crate::relay::stop();
     if let Some(i) = SERVER.lock().unwrap().take() {
         i.stop.store(true, Ordering::Relaxed);
     }

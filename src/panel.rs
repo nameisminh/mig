@@ -193,6 +193,8 @@ pub enum Hit {
     RecVol(bool),
     /// Settings → Look → Custom theme: the left hue (0), right hue (1), lightness (2) slider
     ThemeTune(u8),
+    EyeTune(u8),
+    EyeShape(u8),
     /// recording settings: open the folder videos are saved in
     RecFolder,
     Clip(usize),
@@ -293,6 +295,8 @@ pub enum Hit {
     Dock,
     /// a control on the settings page
     Set(Setting),
+    // Descriptive area of a settings row. Never applies its value.
+    Hint(Setting),
     /// reminders tab: the alarm switch, its time - / +, a break interval, the to-do box,
     /// ticking / deleting a to-do
     AlarmToggle,
@@ -315,6 +319,7 @@ pub enum Hit {
 /// What a control on the settings page changes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Setting {
+    Studio(crate::studio::Action),
     /// true = Vietnamese
     Lang(bool),
     /// true = in the taskbar
@@ -324,6 +329,8 @@ pub enum Setting {
     Capture,
     EyeStyle(usize),
     EyeColor(usize),
+    EyeBlink(usize, usize),
+    EyeBounce,
     /// the size, percent (SIZE_MIN..=SIZE_MAX)
     Size(usize),
     Minimal,
@@ -333,6 +340,8 @@ pub enum Setting {
     MusicOnly,
     /// music: show the song on Discord (discord.rs)
     Discord,
+    DiscordYouTube,
+    DiscordTikTok,
     /// music: the effect drawn while a song plays (index into fx::names)
     MusicFx(usize),
     /// music: the wave's and effect's color, 0 = the album art's, 1 = the theme's
@@ -468,7 +477,7 @@ pub enum Setting {
 
 impl Hit {
     pub fn is_slider(self) -> bool {
-        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_) | Hit::MirrorFrost | Hit::ThemeTune(_))
+        matches!(self, Hit::Volume | Hit::Bright | Hit::Seek | Hit::RecVol(_) | Hit::MirrorFrost | Hit::ThemeTune(_) | Hit::EyeTune(_) | Hit::EyeShape(_))
     }
 }
 
@@ -876,6 +885,9 @@ pub(super) fn num_field(c: &mut Canvas, cx: &Ctx, id: u8, text: &str, (ax, mid):
 /// A row with a number: its label, then − value +. The buttons step to `dec` / `inc` (None: at the
 /// end, shown dim); the value can be clicked and typed (field `id`).
 fn num_row(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), id: u8, text: &str, dec: Option<Setting>, inc: Option<Setting>, a: f32, hits: &mut Hits) {
+    if let Some(set)=dec.or(inc) {
+        hits.add(x,ry,w-132.,ROW_H,Hit::Hint(set));
+    }
     let before = ROW_STEPS.with(|m| m.borrow_mut().insert(id, (dec, inc))).unwrap_or((None, None));
     row_label(c, label, x, ry, a);
     let right = x + w - IN + 6.0;
@@ -1975,8 +1987,9 @@ fn phone_prefs(c: &mut Canvas, cx: &Ctx, (x, top, w): (f32, f32, f32), a: f32, h
     let (on, online) = (crate::relay::enabled(), crate::relay::online());
     let (state, scol) = match (on, online) {
         (false, _) => (tr("off · same Wi-Fi only", "tắt · chỉ chung Wi-Fi"), None),
-        (true, true) => (tr("on · any network", "đang bật · mọi mạng"), Some(GREEN)),
-        (true, false) => (tr("connecting…", "đang nối…"), Some(MIC_ORANGE)),
+        (true, _) if cx.phone.is_none() => (tr("Enable Phone remote first", "Bật điều khiển điện thoại trước"), Some(MIC_ORANGE)),
+        (true, true) => (tr("Connected · 4G ready", "Đã kết nối · sẵn sàng cho 4G"), Some(GREEN)),
+        (true, false) => (tr("Connecting to relay…", "Đang kết nối máy chủ…"), Some(MIC_ORANGE)),
     };
     let mid = top + rh / 2.0;
     row_hover(c, x, top, w, rh, cx.hv(Hit::PhoneRelay), a);
@@ -1995,6 +2008,7 @@ fn phone_prefs(c: &mut Canvas, cx: &Ctx, (x, top, w): (f32, f32, f32), a: f32, h
     c.text(tr("Ask before receiving files", "Hỏi trước khi nhận file"), x + 14.0, mid - 8.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
     let note = c.fit(tr("saved in Downloads\\mig", "lưu vào Downloads\\mig"), 11.5, w - 90.0);
     c.text(&note, x + 14.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.5);
+    hits.add(x,top+rh,w,rh,Hit::Set(Setting::PhoneAsk));
     switch(c, cx, x + w - 12.0, mid, crate::remote::ask_first(), Setting::PhoneAsk, a, hits);
 }
 
@@ -2220,18 +2234,24 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Accent", "Màu nhấn", "Switches, bars and highlights", "Công tắc, thanh và điểm nhấn"),
         ("Size", "Kích thước", "How big the island is", "Island to hay nhỏ"),
         ("Shape", "Kiểu dáng", "The island's corners and outline", "Góc và viền của island"),
-        ("Effect", "Hiệu ứng", "How the island moves as it opens", "Cách island chuyển động khi mở"),
+        ("Vinyl record","Đĩa Vinyl","Album art spins during playback","Ảnh bìa xoay khi phát, dừng khi tạm dừng"),
+        ("Slide on track change","Trượt khi chuyển bài","Slide the cover left or right","Bìa trượt theo hướng chuyển bài"),
+        ("Music effect", "Hiệu ứng nhạc", "Follows playback", "Chuyển động theo nhạc"),
         ("Tab bar", "Thanh tab", "The row of tabs at the top of the panel", "Hàng tab ở đầu bảng"),
         ("Style", "Kiểu mắt", "How the eyes are drawn", "Kiểu vẽ đôi mắt"),
         ("Personality", "Tính cách", "How lively the eyes are", "Mắt lanh lợi hay điềm tĩnh"),
+        ("Blink speed", "Tốc độ chớp mắt", "How fast the eyes close and reopen", "Thời gian nhắm và mở mắt"),
+        ("Bounce to the bass", "Nhún theo nhịp bass", "For lyrics, enable Eyes under Music", "Khi có lời hát, bật Mắt trong mục Nhạc"),
         ("Area", "Vùng quay", "The whole screen or a part of it", "Cả màn hình hay một vùng"),
         ("Frame rate", "Khung hình", "Smoother video, bigger files", "Mượt hơn thì file nặng hơn"),
         ("Computer sound", "Tiếng máy", "Record what the computer plays", "Thu âm thanh máy đang phát"),
         ("Microphone", "Mic", "Record your voice too", "Thu cả giọng bạn"),
+        ("Show YouTube on Discord","Hiện YouTube trên Discord","Video title and link when available","Chia sẻ tiêu đề và link video nếu có"),
+        ("Show TikTok on Discord","Hiện TikTok trên Discord","Show video title and link when available","Chia sẻ tiêu đề và link video nếu có"),
         ("Show the song on Discord", "Hiện bài đang nghe lên Discord", "Your Discord status shows what plays", "Trạng thái Discord hiện bài đang phát"),
-        ("Music apps only", "Chỉ app nghe nhạc", "Ignore videos in the browser", "Bỏ qua video trong trình duyệt"),
+        ("Music apps only", "Chỉ app nghe nhạc", "Turn off to show TikTok and browser videos", "Tắt để hiện TikTok và video trong trình duyệt"),
         ("Album art", "Ảnh bìa", "The cover of what plays", "Ảnh bìa của bài đang phát"),
-        ("Music wave", "Sóng nhạc", "Bars that move with the sound", "Các vạch nhảy theo nhạc"),
+        ("Music wave", "Sóng nhạc", "Water along the edge", "Sóng nước dọc viền island"),
         ("Background", "Nền", "Behind the player", "Phía sau trình phát"),
         ("Phone remote", "Điều khiển bằng điện thoại", "Music, volume, files and the clipboard", "Nhạc, âm lượng, file và clipboard"),
         ("Warn on high ping", "Báo khi ping cao", "The island tells you when the network lags", "Island báo khi mạng bị lag"),
@@ -2342,6 +2362,7 @@ const IC_NEXT: char = '\u{E76C}';
 fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f32), items: &[(&str, Setting)], chosen: Setting, other: &str, a: f32, hits: &mut Hits) {
     row_label(c, label, x, ry, a);
     let (right, mid) = (x + w - IN + 6.0, ry + ROW_H / 2.0);
+    hits.add(x,ry,w,ROW_H,Hit::Hint(chosen));
     let room = right - (x + IN + label_w(c, label) + 24.0);
     let (px, pad, h, inset) = (12.5, 13.0, 32.0, 3.0);
     let widths: Vec<f32> = items.iter().map(|i| c.text_width(i.0, px) + 2.0 * pad).collect();
@@ -2408,7 +2429,7 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
         c.rrect(bx + inset, py, bw - 2.0 * inset, ph, 4.5, WHITE, a * mix(0.06, 0.16, hv));
         ic(c, icon, fb, bx + bw / 2.0, mid, 9.0 * bump(cx, hit), WHITE, a * mix(0.7, 1.0, hv));
         hits.add(bx, ry, bw, ROW_H, hit);
-        STEPS.with(|st| st.borrow_mut().push((set, chosen)));
+
     }
     let value = cur.map_or(other, |i| items[i].0);
     let v = c.fit(value, 12.0, vw - 8.0);
@@ -2418,10 +2439,7 @@ fn pick_buttons(c: &mut Canvas, cx: &Ctx, label: &str, (x, ry, w): (f32, f32, f3
 /// Choices as buttons (the settings window) or drop-down lists (elsewhere).
 pub(crate) fn set_buttons(on: bool) {
     BUTTONS.with(|b| b.set(on));
-    // a fresh page: its stepped rows are recorded again as it is drawn
-    if on {
-        STEPS.with(|st| st.borrow_mut().clear());
-    }
+
 }
 
 fn draw_menu(c: &mut Canvas, cx: &Ctx, m: &Menu, (ceil, bottom): (f32, f32), a: f32, hits: &mut Hits) {
@@ -2477,24 +2495,18 @@ fn empty_state(c: &mut Canvas, icon: char, title: &str, hint: &str, (cx, cy, w):
     }
 }
 
-const PREVIEW_W: f32 = 120.0;
+pub(crate) mod hover_help;
 
 // ---------------------------------------------------------------- settings preview
 
-thread_local! {
-    /// The ‹ › of stepped choice rows drawn this frame, each with the choice it is on now: the
-    /// preview shows that choice (the one named between the arrows), not the one a click goes to.
-    static STEPS: std::cell::RefCell<Vec<(Setting, Setting)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
+
 
 /// The setting a hovered control stands for: a choice in a list or a switch is itself, a row
 /// with a list shows what it is set to now.
 fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
     let Hit::Set(s) = hit else { return None };
-    if let Some(now) = STEPS.with(|st| st.borrow().iter().find(|(arrow, _)| *arrow == s).map(|(_, now)| *now)) {
-        return Some(now);
-    }
     Some(match s {
+        Setting::Studio(crate::studio::Action::Vinyl | crate::studio::Action::Slide)=>s,
         Setting::Menu(id) => match id {
             0 => Setting::Lang(i18n::is_vi()),
             1 => Setting::HoverMode(cx.hover_mode),
@@ -2509,6 +2521,8 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             15 => Setting::MusicFx(cx.music.fx),
             16 => Setting::FxColor(cx.music.color),
             17 => Setting::Backdrop(cx.music.backdrop),
+            18 => Setting::EyeBlink(0, crate::eyes::speed(0)),
+            19 => Setting::EyeBlink(1, crate::eyes::speed(1)),
             20 => Setting::RecRegion(cx.rec.1.region),
             21 => Setting::RecFps(cx.rec.1.fps),
             22 => Setting::TimerFocus(cx.timer_len.0),
@@ -2521,7 +2535,7 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             _ => return None,
         },
         Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
-        Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
+        Setting::Studio(_) | Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
         // the widget page shows its own pictures
@@ -2578,6 +2592,7 @@ fn preview_text(s: Setting) -> String {
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
         Setting::NotifMode(_) => t("No notifications on the island", "Không hiện thông báo trên island"),
+
         Setting::SettingsExport => t("Save every setting to a file, to bring to another PC", "Lưu mọi cài đặt ra file để mang sang máy khác"),
         Setting::SettingsImport => t("Take the settings from a saved file (mig starts over)", "Lấy cài đặt từ file đã lưu (mig sẽ mở lại)"),
         Setting::NotifUnmute => t("Apps turned off with the bell button show again", "Các app đã tắt bằng nút chuông sẽ hiện lại"),
@@ -2596,7 +2611,7 @@ fn preview_text(s: Setting) -> String {
         Setting::Minimal => t("When idle only the eyes show, in a small notch", "Lúc nghỉ chỉ còn đôi mắt trong notch nhỏ"),
         Setting::MusicOnly => t("Only music shows here: music apps, and Spotify or YouTube Music on the web; a video in a browser tab doesn't", "Chỉ hiện nhạc: app nghe nhạc, Spotify hay YouTube Music trên web; video trong trình duyệt thì không"),
         Setting::Discord => t("Your Discord profile shows the song, its cover and a link to its video (Discord must be open)", "Hồ sơ Discord hiện bài đang nghe, ảnh bìa và link mở video (cần mở Discord)"),
-        Setting::LyricExtra(_) => t("Off: the island shows only the lyric, roomier and calmer", "Tắt thì island chỉ hiện lời bài hát, gọn và dễ đọc hơn"),
+        Setting::ShutdownIn(_) => t("Choose how long to wait before shutdown","Chọn thời gian chờ trước khi tắt máy"),
         Setting::MusicFx(0) => t("No effect, just the song", "Không có hiệu ứng, chỉ có bài hát"),
         Setting::MusicFx(i) => format!("{} · {}", tr("While music plays", "Khi phát nhạc"), crate::fx::names()[i.min(crate::fx::COUNT - 1)]),
         Setting::FxColor(0) => t("The wave and effect take the album art's color", "Sóng và hiệu ứng lấy màu theo ảnh bìa"),
@@ -2608,9 +2623,13 @@ fn preview_text(s: Setting) -> String {
         Setting::Liquid(1) => t("A few soft waves, barely moving", "Ít sóng, gợn nhẹ"),
         Setting::Liquid(3) => t("Lots of small waves and drips, deep when it's loud", "Nhiều sóng nhỏ và giọt, nhạc to thì gợn sâu"),
         Setting::Liquid(_) => t("While music plays the edge ripples, a drop follows the cursor", "Khi nghe nhạc mép island gợn sóng, giọt chạy theo chuột"),
-        Setting::EyeStyle(i) if i + 1 >= crate::eyes::STYLES => t("No eyes: the clock shows instead", "Không có mắt, hiện đồng hồ"),
+        Setting::EyeStyle(crate::eyes::OFF) => t("No eyes: the clock shows instead", "Không có mắt, hiện đồng hồ"),
         Setting::EyeStyle(i) => format!("{} · {}", tr("Eyes", "Mắt"), crate::eyes::style_names()[i]),
-        Setting::EyeColor(i) => format!("{} · {}", tr("Eye color", "Màu mắt"), crate::eyes::color_names()[i.min(4)]),
+        Setting::EyeColor(i) => format!("{} · {}", tr("Eye color", "Màu mắt"), crate::eyes::color_names()[i.min(crate::eyes::CUSTOM)]),
+        Setting::EyeBlink(0, _) => t("How fast the eyes close and open", "Thời gian mắt nhắm và mở lại"),
+        Setting::EyeBlink(_, 3) => t("Keep the eyes open between reactions", "Tắt chớp mắt tự động"),
+        Setting::EyeBlink(..) => t("How often the eyes blink", "Khoảng cách giữa hai lần chớp mắt"),
+        Setting::EyeBounce => t("A small bounce to the bass while music plays", "Mắt nhún nhẹ theo tiếng bass khi phát nhạc"),
         Setting::EyeMood(0) => t("Calm: slow blinks, the eyes follow lazily", "Điềm tĩnh: chớp chậm, liếc theo thong thả"),
         Setting::EyeMood(2) => t("Lively: quick blinks, the eyes dart after the cursor", "Lanh lợi: chớp nhanh, liếc theo chuột ngay"),
         Setting::EyeMood(_) => t("Blinks and follows the cursor at a normal pace", "Chớp và liếc theo chuột vừa phải"),
@@ -2631,30 +2650,29 @@ fn preview_text(s: Setting) -> String {
 
 /// While a setting is under the cursor, a card beside the panel shows what it does: a small
 /// picture of the island (or the screen) with that setting, and a line about it.
-fn preview_card(c: &mut Canvas, cx: &Ctx, px: f32, (y, h): (f32, f32), a: f32, hits: &Hits) {
-    let Some(hit) = cx.hover else { return };
-    let Some(set) = preview_of(cx, hit) else { return };
-    let k = cx.hv(hit);
-    if k <= 0.0 {
-        return;
+fn preview_card(c:&mut Canvas,cx:&Ctx,(x,y,w,h):(f32,f32,f32,f32),a:f32) {
+    let Some(hover)=cx.hover else{return};
+    let hit=if let Hit::Hint(s)=hover{Hit::Set(s)}else{hover};
+    let a=a*cx.hv(hover);
+    if a<=0. || h<42. {return}
+    let set=preview_of(cx,hit);
+    let text=hover_help::describe(set.map(Hit::Set).unwrap_or(hit));
+    if text.is_empty(){return}
+    let scene=set.filter(|s| !matches!(s,Setting::HomeWide|Setting::PanelWide(_)|Setting::SetSize(_)|Setting::SetGlass(_)|Setting::SetBg(_)|Setting::FsLineApp(_)|Setting::Discord|Setting::DiscordYouTube|Setting::DiscordTikTok|Setting::LyricExtra(_)|Setting::EyeBlink(..)|Setting::EyeBounce|Setting::BackdropOwn(_)|Setting::BackdropDel(_)|Setting::TimerFocus(_)|Setting::TimerBreak(_)|Setting::ShutdownIn(_)|Setting::WCity(..)|Setting::PingTarget(_)|Setting::PingAlert(_)));
+    let lines=wrap(c,&text,11.5,w-20.,if scene.is_some(){4}else{6});
+    let height=lines.len() as f32*15.;
+    let picture=if height+84.<=h {scene}else{None};
+    let ch=height+if picture.is_some(){84.}else{22.};
+    let top=y+(h-ch)/2.;
+    c.rrect(x,top,w,ch,12.,WHITE,a*0.065);
+    if let Some(s)=picture {
+        let (sx,sy)=(x+(w-104.)/2.,top+8.);
+        c.fill_vgrad(draw::rrect_path(sx,sy,104.,60.,9.),sy,[88,104,150],a,sy+60.,[44,50,78],a);
+        preview_scene(c,cx,s,(sx,sy,104.,60.),a);
     }
-    let a = a * k;
-    let text = preview_text(set);
-    let lines = wrap(c, &text, 10.5, 104.0, 3);
-    const CW: f32 = PREVIEW_W;
-    let sh = 60.0;
-    let ch = 8.0 + sh + 8.0 + 13.0 * lines.len() as f32 + 6.0;
-    // beside the panel, level with the control (on the right when the island sits on the left)
-    let at = hits.0.iter().rev().find(|r| r.hit == hit).map_or(y + h / 2.0, |r| r.y + r.h / 2.0);
-    let py = (at - ch / 2.0).clamp(y - 40.0, y + h - ch);
-    c.rrect(px - 1.0, py - 1.0, CW + 2.0, ch + 2.0, 15.0, WHITE, a * 0.16);
-    c.rrect(px, py, CW, ch, 14.0, crate::theme::BASE_BG, a);
-    let (sx, sy, sw) = (px + 8.0, py + 8.0, CW - 16.0);
-    // the "screen": a soft desktop gradient
-    c.fill_vgrad(draw::rrect_path(sx, sy, sw, sh, 9.0), sy, [88, 104, 150], a, sy + sh, [44, 50, 78], a);
-    preview_scene(c, cx, set, (sx, sy, sw, sh), a);
-    for (i, l) in lines.iter().enumerate() {
-        c.text(l, sx, sy + sh + 14.0 + 13.0 * i as f32, 10.5, 0.0, 0.5, WHITE, a * 0.75);
+    let ty=top+ch-height-3.;
+    for (i,line) in lines.iter().enumerate(){
+        c.text(line,x+w/2.,ty+i as f32*15.,11.5,0.5,0.5,WHITE,a*0.90);
     }
 }
 
@@ -2681,8 +2699,25 @@ fn mini_cursor(c: &mut Canvas, x: f32, y: f32, a: f32) {
 fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
     use crate::theme;
     let mx = x + w / 2.0;
-    let eye = crate::theme::eye_color(crate::eyes::COLORS[crate::eyes::color()]);
+    let eye = crate::theme::eye_color(crate::eyes::rgb(crate::eyes::color()));
     match s {
+        Setting::Studio(crate::studio::Action::Vinyl)=>{
+            let cy=y+h/2.;
+            c.circle(mx,cy,24.,[20,19,32],a);
+            for r in [17.,19.,21.,23.] { c.ring(mx,cy,r,0.6,WHITE,a*0.3,1.); }
+            c.fill_vgrad(draw::rrect_path(mx-15.,cy-15.,30.,30.,15.),cy-15.,[255,108,159],a,cy+15.,[113,67,246],a);
+            c.circle(mx,cy,3.,WHITE,a);
+            c.circle(mx,cy,1.7,BLACK,a);
+        }
+        Setting::Studio(crate::studio::Action::Slide)=>{
+            for (dx,col) in [(7.,[231,113,139]),(67.,[135,112,250])]{
+                c.rrect(x+dx,y+15.,30.,30.,6.,col,a);
+                c.circle(x+dx+15.,y+30.,10.,BLACK,a*0.55);
+                c.circle(x+dx+15.,y+30.,3.,col,a);
+            }
+            c.line(mx-8.,y+30.,mx+8.,y+30.,1.5,WHITE,a);
+            for d in [-5.,5.]{c.line(mx+3.,y+30.+d,mx+8.,y+30.,1.5,WHITE,a);}
+        }
         Setting::Lang(vi) => {
             mini_notch(c, mx, y, 74.0, 18.0, BLACK, a);
             c.text(if vi { "Xin chào" } else { "Hello" }, mx, y + 9.0, 10.0, 0.5, 0.5, WHITE, a);
@@ -2917,7 +2952,7 @@ fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): (f32, f32, 
                 _ => (crate::eyes::style(), i),
             };
             c.fill(draw::hanging_path(mx - 34.0, y, 68.0, y + 30.0, 12.0, 3.0), BLACK, a);
-            if style + 1 >= crate::eyes::STYLES {
+            if style == crate::eyes::OFF {
                 c.text("9:41", mx, y + 15.0, 11.0, 0.5, 0.5, WHITE, a);
             } else {
                 let e = crate::eyes::Eyes { look: (0.0, 0.0), blink: 0.0, mood: crate::eyes::Mood::Normal, charging: false, t: 0.0 };
@@ -3143,6 +3178,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         ry += ROW_H;
     }
 
+    ry=studio_ui::rows(c,cx,(x,ry,w),a,hits,0);
     // the version (or the update), and the settings to / from a file on the right
     card(c, x, ry, w, &[ROW_H], a);
     let mid_v = ry + ROW_H / 2.0;
@@ -3585,6 +3621,7 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
 
 
 /// Settings → Eyes: compact when idle, the style, color and personality of the eyes.
+mod studio_ui;
 fn eyes_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::{eyes, theme};
     let right = x + w - IN;
@@ -3597,31 +3634,124 @@ fn eyes_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
             c.circle(dx, mid, r + 3.0, WHITE, a * 0.25 * hov);
         }
     };
-    let eh = ROW_H + 6.0;
-    card(c, x, ry, w, &[ROW_H, eh, ROW_H], a);
+    let eh = 46.0;
+    let designing = eyes::style() == eyes::DESIGN;
+    let editor_h = if designing { 124.0 } else { 108.0 };
+    let preview = eyes::Eyes { look: (0.0, 0.0), blink: 0.0, mood: eyes::Mood::Normal, charging: false, t: 0.0 };
     let names = eyes::style_names();
-    let styles: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::EyeStyle(i))).collect();
-    menu = pick_row(c, cx, 12, tr("Style", "Kiểu mắt"), (x, ry, w), &styles, Setting::EyeStyle(eyes::style()), "", a, hits).or(menu);
-    ry += ROW_H;
+    let cell = w / eyes::STYLES as f32;
+    for (slot, style) in eyes::ORDER.into_iter().enumerate() {
+        let mid = x + (slot as f32 + 0.5) * cell;
+        let hit = Hit::Set(Setting::EyeStyle(style));
+        let active = eyes::style() == style;
+        c.rrect(mid - cell / 2.0 + 1.5, ry + 2.0, cell - 3.0, 56.0, 8.0, WHITE, a * (if active { 0.16 } else { 0.055 } + 0.055 * cx.hv(hit)));
+        if style == eyes::OFF {
+            c.text("9:41", mid, ry + 19.0, 11.0, 0.5, 0.5, WHITE, a * 0.7);
+        } else {
+            eyes::draw_as(c, preview, mid, ry + 19.0, a, style, eyes::color());
+        }
+        c.text(names[style], mid, ry + 39.0, 11.5, 0.5, 0.5, WHITE, a * if active { 1.0 } else { 0.78 });
+        if active {
+            c.rrect(mid - 9.0, ry + 51.0, 18.0, 3.0, 1.5, theme::BASE_ACCENT, a);
+        }
+        hits.add(mid - cell / 2.0, ry, cell, 60.0, hit);
+    }
+    ry += 60.0;
+    card(c, x, ry, w, &[eh, editor_h], a);
     c.text(tr("Color", "Màu mắt"), x + IN + 4.0, ry + eh / 2.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let mid = ry + eh / 2.0;
     let n = eyes::COLORS.len();
     for (i, col) in eyes::COLORS.iter().enumerate() {
-        let dx = right - 9.0 - (n - 1 - i) as f32 * 26.0;
+        let dx = right - 135.0 - (n - 1 - i) as f32 * 28.0;
         let set = Setting::EyeColor(i);
         ring(c, dx, mid, 7.5, eyes::color() == i, cx.hv(Hit::Set(set)));
         c.circle(dx, mid, 7.5, theme::eye_color(*col), a);
         hits.add(dx - 13.0, mid - 13.0, 26.0, 26.0, Hit::Set(set));
     }
+    let custom = Hit::Set(Setting::EyeColor(eyes::CUSTOM));
+    let rgb = eyes::rgb(eyes::CUSTOM);
+    let selected = eyes::color() == eyes::CUSTOM;
+    c.rrect(right - 111.0, mid - 15.0, 116.0, 30.0, 7.0, WHITE, a * (if selected { 0.13 } else { 0.05 } + 0.05 * cx.hv(custom)));
+    ring(c, right - 94.0, mid, 7.5, selected, cx.hv(custom));
+    c.circle(right - 94.0, mid, 7.5, rgb, a);
+    c.text(tr("Custom", "Tùy chỉnh"), right - 43.0, mid, 12.5, 0.5, 0.5, WHITE, a);
+    hits.add(right - 111.0, mid - 16.0, 116.0, 32.0, custom);
     ry += eh;
+    let [r, g, b] = rgb;
+    let (px, py, hex_x, hex_y) = if designing {
+        let labels = [tr("Width", "Chiều rộng"), tr("Height", "Chiều cao"), tr("Rounding", "Bo góc"), tr("Spacing", "Khoảng cách")];
+        let values = eyes::shape();
+        let (bx, bw) = (x + 108.0, w * 0.5 - 166.0);
+        for (i, name) in labels.iter().enumerate() {
+            let hit = Hit::EyeShape(i as u8);
+            let mid = ry + 20.0 + 28.0 * i as f32;
+            let fill = bw * values[i] as f32 / 100.0;
+            c.text(name, x + IN + 4.0, mid, 12.0, 0.0, 0.5, WHITE, a * 0.9);
+            c.rrect(bx, mid - 2.5, bw, 5.0, 2.5, WHITE, a * 0.16);
+            c.rrect(bx, mid - 2.5, fill, 5.0, 2.5, theme::BASE_ACCENT, a);
+            c.circle(bx + fill, mid, 6.5 + cx.hv(hit), WHITE, a);
+            c.text(&format!("{}%", values[i]), bx + bw + 43.0, mid, 11.5, 1.0, 0.5, WHITE, a * 0.75);
+            hits.add(bx - 6.0, mid - 13.0, bw + 12.0, 26.0, hit);
+        }
+        let center = x + w * 0.5;
+        c.rect(center, ry + 14.0, 1.0, 96.0, WHITE, a * 0.12);
+        (center + 101.0, ry + 20.0, center + 181.0, ry + 20.0)
+    } else {
+        (x + 66.0, ry + 39.0, x + 66.0, ry + 76.0)
+    };
+    let ph = if designing { 24.0 } else { 36.0 };
+    c.rrect(px - 36.0, py - ph / 2.0, 72.0, ph, ph / 2.0, BLACK, a);
+    eyes::draw_as(c, preview, px, py, a, if eyes::off() { 0 } else { eyes::style() }, eyes::CUSTOM);
+    c.text(&format!("#{r:02X}{g:02X}{b:02X}"), hex_x, hex_y, 12.5, 0.5, 0.5, WHITE, a * 0.85);
+    hits.add(px - 36.0, py - ph / 2.0, 72.0, ph, custom);
+    for (i, label) in ["R", "G", "B"].iter().enumerate() {
+        let hit = Hit::EyeTune(i as u8);
+        let mid = ry + if designing { 48.0 + 28.0 * i as f32 } else { 22.0 + 32.0 * i as f32 };
+        let bx = if designing { x + w * 0.5 + 51.0 } else { x + 164.0 };
+        let bw = right - bx - 46.0;
+        let mut lo = rgb;
+        let mut hi = rgb;
+        lo[i] = 0;
+        hi[i] = 255;
+        c.text(label, bx - 24.0, mid, 12.5, 0.5, 0.5, WHITE, a * 0.8);
+        c.text(&rgb[i].to_string(), right, mid, 12.5, 1.0, 0.5, WHITE, a * 0.9);
+        c.fill_hgrad(draw::rrect_path(bx, mid - 4.0, bw, 8.0, 4.0), bx, lo, bx + bw, hi, a);
+        let knob = bx + bw * rgb[i] as f32 / 255.0;
+        c.circle(knob, mid, 8.0 + cx.hv(hit), WHITE, a);
+        c.circle(knob, mid, 5.5, rgb, a);
+        hits.add(bx - 6.0, mid - 14.0, bw + 12.0, 28.0, hit);
+    }
+    ry += editor_h + GAP;
+    card(c, x, ry, w, &[ROW_H; 4], a);
     let moods = [
         (tr("Calm", "Điềm tĩnh"), Setting::EyeMood(0)),
         (tr("Normal", "Bình thường"), Setting::EyeMood(1)),
         (tr("Lively", "Lanh lợi"), Setting::EyeMood(2)),
     ];
     let s = eyes::speed(0);
-    let now = if (1..3).all(|k| eyes::speed(k) == s) { Setting::EyeMood(s) } else { Setting::EyeMood(9) };
+    let preset = eyes::speed(2) == s && (!eyes::blinking() || eyes::speed(1) == s);
+    let now = if preset { Setting::EyeMood(s) } else { Setting::EyeMood(9) };
     menu = pick_row(c, cx, 13, tr("Personality", "Tính cách"), (x, ry, w), &moods, now, tr("Custom", "Tuỳ chỉnh"), a, hits).or(menu);
+    ry += ROW_H;
+    let speeds = [
+        (tr("Slow", "Chậm"), Setting::EyeBlink(0, 0)),
+        (tr("Normal", "Vừa"), Setting::EyeBlink(0, 1)),
+        (tr("Fast", "Nhanh"), Setting::EyeBlink(0, 2)),
+    ];
+    menu = pick_row(c, cx, 18, tr("Blink speed", "Tốc độ chớp mắt"), (x, ry, w), &speeds, Setting::EyeBlink(0, s), "", a, hits).or(menu);
+    ry += ROW_H;
+    let rates = [
+        (tr("Rarely", "Thưa"), Setting::EyeBlink(1, 0)),
+        (tr("Normal", "Vừa"), Setting::EyeBlink(1, 1)),
+        (tr("Often", "Thường xuyên"), Setting::EyeBlink(1, 2)),
+        (tr("Never", "Không chớp"), Setting::EyeBlink(1, 3)),
+    ];
+    menu = pick_row(c, cx, 19, tr("Blink frequency", "Tần suất chớp mắt"), (x, ry, w), &rates, Setting::EyeBlink(1, eyes::speed(1)), "", a, hits).or(menu);
+    ry += ROW_H;
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::EyeBounce)), a);
+    row_label(c, tr("Bounce to the bass", "Nhún theo nhịp bass"), x, ry, a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::EyeBounce));
+    switch(c, cx, right, ry + ROW_H / 2.0, eyes::bounce(), Setting::EyeBounce, a, hits);
     ry += ROW_H + GAP;
 
     card(c, x, ry, w, &[ROW_H], a);
@@ -3629,6 +3759,7 @@ fn eyes_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Minimal));
     row_label(c, tr("Only the eyes when idle", "Chỉ hiện mắt khi nghỉ"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, cx.ui.1, Setting::Minimal, a, hits);
+    studio_ui::rows(c,cx,(x,ry+ROW_H+GAP,w),a,hits,2);
     menu
 }
 
@@ -3649,12 +3780,13 @@ fn music_look(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     ry += ROW_H;
     let names = crate::fx::names();
     let effects: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::MusicFx(i))).collect();
-    menu = pick_row(c, cx, 15, tr("Effect", "Hiệu ứng"), (x, ry, w), &effects, Setting::MusicFx(m.fx), "", a, hits).or(menu);
+    menu = pick_row(c, cx, 15, tr("Music effect", "Hiệu ứng nhạc"), (x, ry, w), &effects, Setting::MusicFx(m.fx), "", a, hits).or(menu);
     ry += ROW_H;
     let colors = [(tr("Album art", "Ảnh bìa"), Setting::FxColor(0)), (tr("Theme", "Chủ đề"), Setting::FxColor(1))];
     menu = pick_row(c, cx, 16, tr("Color", "Màu"), (x, ry, w), &colors, Setting::FxColor(m.color), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
+    ry=studio_ui::rows(c,cx,(x,ry,w),a,hits,1);
     // the background: every picture side by side, the user's own after the built-in ones and a
     // "+" to add one more; the chosen one ringed in the accent
     use crate::backdrop::{OWN, OWN_MAX};
@@ -3752,8 +3884,9 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let m = &cx.music;
 
     // while a song plays: what rides beside the lyric, and which players count
-    card(c, x, ry, w, &[ROW_H; 3], a);
+    card(c, x, ry, w, &[ROW_H; 5], a);
     row_label(c, tr("Beside the lyric", "Hiện cạnh lời hát"), x, ry, a);
+    hits.add(x,ry,w,ROW_H,Hit::Hint(Setting::LyricExtra(0)));
     let chips = [(tr("Time", "Giờ"), 1u8), (tr("Weather", "Thời tiết"), 2), (tr("Eyes", "Mắt"), 4)];
     let mut cx_r = right;
     for (name, bit) in chips.iter().rev() {
@@ -3777,7 +3910,24 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
     row_label(c, tr("Show the song on Discord", "Hiện bài đang nghe lên Discord"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, crate::discord::on(), Setting::Discord, a, hits);
-    ry += ROW_H + GAP;
+    ry += ROW_H;
+    for (set,label,on) in [
+        (Setting::DiscordYouTube, tr("Show YouTube on Discord","Hiện YouTube trên Discord"),crate::discord::youtube_on()),
+        (Setting::DiscordTikTok, tr("Show TikTok on Discord","Hiện TikTok trên Discord"),crate::discord::tiktok_on()),
+    ] {
+        row_hover(c,x,ry,w,ROW_H,cx.hv(Hit::Set(set)),a);
+        hits.add(x,ry,w,ROW_H,Hit::Set(set));
+        if m.only && on {
+            let mid=ry+ROW_H/2.;
+            c.text(label,x+IN+4.,mid-8.,13.5,0.,0.5,WHITE,a*0.95);
+            c.text(tr("Turn off Music apps only to detect videos","Tắt “Chỉ app nghe nhạc” để nhận video"),x+IN+4.,mid+9.,11.5,0.,0.5,WHITE,a*0.68);
+        }else{
+            row_label(c,label,x,ry,a);
+        }
+        switch(c,cx,right,ry+ROW_H/2.,on,set,a,hits);
+        ry+=ROW_H;
+    }
+    ry+=GAP;
 
     // the Home page: wide with tools and pinned apps, or the compact card
     card(c, x, ry, w, &[ROW_H], a);
@@ -4597,12 +4747,19 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Size", "Kích thước", 1, "size scale to nho zoom phong"),
     ("Panel: compact or wide", "Cỡ bảng: Gọn hay Rộng", 1, "panel bang rong gon wide compact tab"),
     ("Tab bar", "Thanh tab", 1, "tabs an hien"),
-    ("Eye style", "Kiểu mắt", 2, "eyes mat"),
-    ("Eye color", "Màu mắt", 2, "eyes mat mau"),
+    ("Eye style", "Kiểu mắt", 2, "eyes mat custom tu tao robot tim sao cuoi chieu rong cao bo goc khoang cach"),
+    ("Eye color", "Màu mắt", 2, "eyes mat mau rgb custom tuy chinh"),
+    ("Blink speed", "Tốc độ chớp mắt", 2, "blink speed nhay mat chop mat"),
+    ("Blink frequency", "Tần suất chớp mắt", 2, "never khong chop tat nhay mat"),
+    ("Bounce to the bass", "Nhún theo nhịp bass", 2, "bass nhip nhac music eyes"),
     ("Personality", "Tính cách", 2, "mood toc do speed"),
     ("Only the eyes when idle", "Chỉ hiện mắt khi nghỉ", 2, "compact minimal gon nghi"),
     ("Beside the lyric", "Hiện cạnh lời hát", 3, "lyrics loi bai hat gio thoi tiet"),
-    ("Music apps only", "Chỉ app nghe nhạc", 3, "music browser video nhac"),
+    ("Music apps only", "Chỉ app nghe nhạc", 3, "music browser video nhac tiktok youtube"),
+    ("Vinyl record","Đĩa Vinyl",1,"album anh bia dia xoay"),
+    ("Slide on track change","Trượt khi chuyển bài",1,"slide anh bia"),
+    ("Show YouTube on Discord","Hiện YouTube trên Discord",3,"youtube discord"),
+    ("Show TikTok on Discord","Hiện TikTok trên Discord",3,"tiktok discord"),
     ("Music wave", "Sóng nhạc", 1, "wave song"),
     ("Music effect", "Hiệu ứng nhạc", 1, "effect hieu ung aurora eq"),
     ("Island background", "Nền island", 1, "backdrop nen anh hinh"),

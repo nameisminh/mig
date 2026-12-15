@@ -40,17 +40,28 @@ class MainActivity : Activity() {
     private var web: WebView? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
     private var pendingDownload: (() -> Unit)? = null
-    /** Set once the page failed and the computer was looked for; cleared when a page loads. */
-    private var searched = false
+    private var pageFailures = 0
+    private var localPage = false
+    private val networks by lazy { getSystemService(android.net.ConnectivityManager::class.java) }
+    private val networkListener = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            runOnUiThread {
+                if (isDestroyed || isFinishing || web == null || !localPage || Discover.localNetwork(this@MainActivity)) return@runOnUiThread
+                val saved = Pairing.url(this@MainActivity) ?: return@runOnUiThread
+                if (Pairing.relay(saved) != null) connect(saved)
+            }
+        }
+    }
     private var loadFailed = false
     /** Bumped by each connect / search, so a late answer from an older one is ignored. */
-    private var attempt = 0
+    @Volatile private var attempt = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         adopt(intent)
         show()
-        Updater.check(this)
+        runCatching { networks?.registerDefaultNetworkCallback(networkListener) }
+        if (packageName == "io.github.nameisminh.mig") Updater.check(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -77,7 +88,12 @@ class MainActivity : Activity() {
      * search for the computer's new address even started.
      */
     private fun connect(url: String) {
+        pageFailures = 0
         val key = Pairing.key(url) ?: return pairScreen(null)
+        if (!Discover.localNetwork(this)) {
+            if (Pairing.relay(url) == null) return unreachable()
+            return reconnect(skipSaved = true)
+        }
         waiting(getString(R.string.connecting), Pairing.host(url))
         // load the WebView engine while the computer is pinged (the first WebView costs a few hundred ms)
         android.os.Looper.myQueue().addIdleHandler { runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }; false }
@@ -112,6 +128,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ pairing
 
     private fun pairScreen(message: String?) {
+        attempt++
         dropWeb()
         val box = column()
         box.addView(EyesLogo(this), LinearLayout.LayoutParams(dp(92), dp(54)).apply { gravity = Gravity.CENTER_HORIZONTAL })
@@ -199,6 +216,9 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun remote(url: String) {
         dropWeb()
+        localPage = !Pairing.isRelay(url)
+        loadFailed = false
+        val token = ++attempt
         val w = WebView(this).apply {
             setBackgroundColor(Ui.BG)
             settings.javaScriptEnabled = true
@@ -213,28 +233,37 @@ class MainActivity : Activity() {
             settings.userAgentString = settings.userAgentString + " migApp/" + BuildConfigVersion
             webViewClient = object : WebViewClient() {
                 override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
-                    if (req.isForMainFrame) {
-                        loadFailed = true
-                        view.post { if (searched) unreachable() else reconnect() }
-                    }
+                    if (req.isForMainFrame) failed(view, 0)
                 }
 
                 override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
-                    // 403: the island made a new code
-                    if (req.isForMainFrame && res.statusCode == 403) view.post { pairScreen(getString(R.string.key_changed)) }
+                    if (req.isForMainFrame && res.statusCode >= 400) failed(view, res.statusCode)
+                }
+
+                private fun failed(view: WebView, status: Int) {
+                    if (token != attempt || loadFailed) return
+                    loadFailed = true
+                    view.post {
+                        if (token != attempt || web !== view || isFinishing || isDestroyed) return@post
+                        when {
+                            status == 403 -> pairScreen(getString(R.string.key_changed))
+                            ++pageFailures > 3 -> unreachable()
+                            else -> reconnect(skipSaved = true)
+                        }
+                    }
                 }
 
                 override fun onPageStarted(view: WebView, u: String, icon: android.graphics.Bitmap?) {
-                    loadFailed = false
+                    if (token == attempt) loadFailed = false
                 }
 
                 override fun onPageCommitVisible(view: WebView, u: String) {
-                    if (!loadFailed) uncover(view)
+                    if (token == attempt && !loadFailed) uncover(view)
                 }
 
                 override fun onPageFinished(view: WebView, u: String) {
-                    if (!loadFailed) {
-                        searched = false
+                    if (token == attempt && !loadFailed) {
+                        pageFailures = 0
                         uncover(view)
                     }
                 }
@@ -274,6 +303,11 @@ class MainActivity : Activity() {
         val cover = waitingView(getString(R.string.connecting), Pairing.host(url))
         frame.addView(cover, -1, -1)
         cover.tag = COVER
+        cover.postDelayed({
+            if (token == attempt && web === w && cover.tag == COVER && !isFinishing && !isDestroyed) {
+                if (++pageFailures > 3) unreachable() else reconnect(skipSaved = true)
+            }
+        }, 35_000)
         setContentView(frame)
     }
 
@@ -304,11 +338,11 @@ class MainActivity : Activity() {
     /** The page did not load: the computer may have a new address on the Wi-Fi, so look for it. */
     private fun reconnect(skipSaved: Boolean = false) {
         val saved = Pairing.url(this) ?: return pairScreen(null)
-        searched = true
-        waiting(getString(R.string.finding), getString(R.string.finding_hint))
+        val internet = !Discover.localNetwork(this) && Pairing.relay(saved) != null
+        waiting(getString(R.string.finding), getString(if (internet) R.string.relay_wait else R.string.finding_hint))
         val token = ++attempt
         Thread {
-            val found = Discover.find(this, saved, checkSaved = !skipSaved)
+            val found = Discover.find(this, saved, checkSaved = !skipSaved) { token != attempt }
             runOnUiThread {
                 if (isFinishing || token != attempt) return@runOnUiThread
                 if (found == null) {
@@ -332,11 +366,16 @@ class MainActivity : Activity() {
         val box = column()
         box.addView(EyesLogo(this, asleep = true), LinearLayout.LayoutParams(dp(92), dp(54)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         box.addView(Ui.text(this, getString(R.string.cant_reach), 24f, bold = true).apply { gravity = Gravity.CENTER }, gap(26))
-        box.addView(Ui.text(this, getString(R.string.cant_reach_hint), 15f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(10))
+        val hint = when {
+            Discover.localNetwork(this) -> R.string.cant_reach_hint
+            Pairing.url(this)?.let(Pairing::relay) == null -> R.string.need_relay
+            else -> R.string.relay_failed
+        }
+        box.addView(Ui.text(this, getString(hint), 15f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(10))
         Pairing.url(this)?.let { u ->
             box.addView(Ui.text(this, Pairing.host(u), 13f, 0x55FFFFFF).apply { gravity = Gravity.CENTER }, gap(10))
         }
-        box.addView(Ui.button(this, getString(R.string.retry), true) { searched = false; Pairing.url(this)?.let(::connect) ?: pairScreen(null) }, gap(36))
+        box.addView(Ui.button(this, getString(R.string.retry), true) { Pairing.url(this)?.let(::connect) ?: pairScreen(null) }, gap(36))
         box.addView(Ui.button(this, getString(R.string.rescan), false) { scan() }, gap(10))
         setContentView(scroll(box))
     }
@@ -412,6 +451,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        attempt++
+        runCatching { networks?.unregisterNetworkCallback(networkListener) }
         dropWeb()
         super.onDestroy()
     }

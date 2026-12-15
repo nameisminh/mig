@@ -7,15 +7,28 @@ use std::time::Duration;
 use crate::draw::{BLACK, Canvas, Rgb};
 use crate::reg;
 
-pub const STYLES: usize = 5; // capsule, round, square, cat, off
+pub const STYLES: usize = 10;
 pub const CAT: usize = 3;
+// EyeKind is persistent. Keep Off at its original index, last only in the UI.
+pub const OFF: usize = 4;
+const HEART: usize = 5;
+const SPARK: usize = 6;
+const SMILE: usize = 7;
+const ROBOT: usize = 8;
+pub const DESIGN: usize = 9;
+pub const ORDER: [usize; STYLES] = [0, 1, 2, CAT, HEART, SPARK, SMILE, ROBOT, DESIGN, OFF];
+const DEFAULT_SHAPE: u32 = u32::from_be_bytes([55, 70, 40, 50]);
+static SHAPE: AtomicU32 = AtomicU32::new(DEFAULT_SHAPE);
 pub const COLORS: [Rgb; 5] = [[210, 232, 255], [255, 255, 255], [120, 230, 150], [255, 150, 200], [255, 205, 110]];
 
 static STYLE: AtomicU32 = AtomicU32::new(0);
 static COLOR: AtomicU32 = AtomicU32::new(0);
+pub const CUSTOM: usize = COLORS.len();
+static CUSTOM_RGB: AtomicU32 = AtomicU32::new(0xA88AFF);
+static BOUNCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// 0 slow, 1 normal, 2 fast
 static BLINK_SPEED: AtomicU32 = AtomicU32::new(1);
-/// 0 rarely, 1 normal, 2 often
+/// 0 rarely, 1 normal, 2 often, 3 never
 static BLINK_OFTEN: AtomicU32 = AtomicU32::new(1);
 /// 0 slow, 1 normal, 2 fast
 static FOLLOW: AtomicU32 = AtomicU32::new(1);
@@ -29,15 +42,19 @@ pub fn load() {
                 3 => 4,
                 v => v,
             };
-            reg::set_dword(reg::SETTINGS, "EyeKind", v.min(STYLES as u32 - 1));
+            let v = v.min(OFF as u32);
+            reg::set_dword(reg::SETTINGS, "EyeKind", v);
             v
         }
     };
-    STYLE.store(style.min(STYLES as u32 - 1), Ordering::Relaxed);
-    COLOR.store(reg::get_dword(reg::SETTINGS, "EyeColor").unwrap_or(0).min(COLORS.len() as u32 - 1), Ordering::Relaxed);
+    STYLE.store(if style < STYLES as u32 { style } else { OFF as u32 }, Ordering::Relaxed);
+    SHAPE.store(reg::get_dword(reg::SETTINGS, "EyeShape").unwrap_or(DEFAULT_SHAPE), Ordering::Relaxed);
+    COLOR.store(reg::get_dword(reg::SETTINGS, "EyeColor").unwrap_or(0).min(CUSTOM as u32), Ordering::Relaxed);
+    CUSTOM_RGB.store(reg::get_dword(reg::SETTINGS, "EyeCustomRGB").unwrap_or(0xA88AFF), Ordering::Relaxed);
+    BOUNCE.store(reg::get_bool("EyeBounce", true), Ordering::Relaxed);
     let three = |name: &str| reg::get_dword(reg::SETTINGS, name).unwrap_or(1).min(2);
     BLINK_SPEED.store(three("EyeBlinkSpeed"), Ordering::Relaxed);
-    BLINK_OFTEN.store(three("EyeBlinkOften"), Ordering::Relaxed);
+    BLINK_OFTEN.store(reg::get_dword(reg::SETTINGS, "EyeBlinkOften").unwrap_or(1).min(3), Ordering::Relaxed);
     FOLLOW.store(three("EyeFollow"), Ordering::Relaxed);
 }
 
@@ -55,8 +72,70 @@ pub fn set_style(i: usize) {
 }
 
 pub fn set_color(i: usize) {
+    let i = i.min(CUSTOM);
     COLOR.store(i as u32, Ordering::Relaxed);
     reg::set_dword(reg::SETTINGS, "EyeColor", i as u32);
+}
+
+pub fn rgb(i: usize) -> Rgb {
+    COLORS.get(i).copied().unwrap_or_else(|| {
+        let [_, r, g, b] = CUSTOM_RGB.load(Ordering::Relaxed).to_be_bytes();
+        [r, g, b]
+    })
+}
+
+pub fn tune(channel: usize, v: f32) {
+    let mut col = rgb(CUSTOM);
+    col[channel] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let [r, g, b] = col;
+    let packed = u32::from_be_bytes([0, r, g, b]);
+    CUSTOM_RGB.store(packed, Ordering::Relaxed);
+    if color() != CUSTOM {
+        set_color(CUSTOM);
+    }
+}
+
+/// Save once on release instead of rewriting settings for every pointer movement.
+pub fn save_custom() {
+    reg::set_dword(reg::SETTINGS, "EyeCustomRGB", CUSTOM_RGB.load(Ordering::Relaxed));
+}
+
+/// Width, height, corner rounding and spacing as four percentages.
+pub fn shape() -> [u8; 4] {
+    SHAPE.load(Ordering::Relaxed).to_be_bytes().map(|n| n.min(100))
+}
+
+pub fn tune_shape(i: usize, v: f32) {
+    let mut values = shape();
+    values[i] = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+    SHAPE.store(u32::from_be_bytes(values), Ordering::Relaxed);
+}
+
+pub fn save_shape() {
+    reg::set_dword(reg::SETTINGS, "EyeShape", SHAPE.load(Ordering::Relaxed));
+}
+
+fn geometry(values: [u8; 4]) -> (f32, f32, f32, f32) {
+    let [w, h, round, gap] = values.map(|n| n.min(100) as f32 / 100.0);
+    let width = 2.0 + w * 7.0;
+    let height = 3.0 + h * 9.0;
+    // Keep both eyes inside the smallest music slot, including a full sideways glance.
+    let min = (width / 2.0 + 1.0).max(3.5);
+    let offset = min + ((12.0 - width / 2.0).min(8.5) - min) * gap;
+    (width, height, round * width.min(height) * 0.5, offset)
+}
+
+pub fn bounce() -> bool {
+    BOUNCE.load(Ordering::Relaxed)
+}
+
+pub fn set_bounce(on: bool) {
+    BOUNCE.store(on, Ordering::Relaxed);
+    reg::set_bool("EyeBounce", on);
+}
+
+pub fn blinking() -> bool {
+    speed(1) != 3
 }
 
 /// Which speed: 0 how fast a blink is, 1 how often they blink, 2 how fast they follow the cursor.
@@ -65,7 +144,7 @@ pub fn speed(which: usize) -> usize {
 }
 
 pub fn set_speed(which: usize, v: usize) {
-    let v = v.min(2);
+    let v = v.min(if which == 1 { 3 } else { 2 });
     [&BLINK_SPEED, &BLINK_OFTEN, &FOLLOW][which.min(2)].store(v as u32, Ordering::Relaxed);
     reg::set_dword(reg::SETTINGS, ["EyeBlinkSpeed", "EyeBlinkOften", "EyeFollow"][which.min(2)], v as u32);
 }
@@ -77,7 +156,7 @@ pub fn blink_len() -> Duration {
 
 /// The wait before the next blink, from a random number: now and then a quick double blink.
 pub fn blink_gap(rnd: u32) -> Duration {
-    let (lo, span) = [(5000, 7000), (2500, 4000), (1200, 2300)][speed(1)];
+    let (lo, span) = [(5000, 7000), (2500, 4000), (1200, 2300)][speed(1).min(2)];
     Duration::from_millis(if rnd % 5 == 0 { 320 } else { lo + (rnd % span) as u64 })
 }
 
@@ -88,17 +167,18 @@ pub fn follow_rate() -> f32 {
 
 /// Eyes turned off in the menu: the island shows only the clock.
 pub fn off() -> bool {
-    style() == STYLES - 1
+    style() == OFF
 }
 
 pub fn style_names() -> [&'static str; STYLES] {
     use crate::i18n::tr;
-    [tr("Capsule", "Nhộng"), tr("Round", "Tròn"), tr("Square", "Vuông"), tr("Cat", "Mèo"), tr("Off", "Tắt")]
+    [tr("Capsule", "Nhộng"), tr("Round", "Tròn"), tr("Square", "Vuông"), tr("Cat", "Mèo"), tr("Off", "Tắt"),
+     tr("Heart", "Tim"), tr("Spark", "Sao"), tr("Smile", "Cười"), tr("Robot", "Robot"), tr("Custom", "Tự tạo")]
 }
 
-pub fn color_names() -> [&'static str; 5] {
+pub fn color_names() -> [&'static str; CUSTOM + 1] {
     use crate::i18n::tr;
-    [tr("Ice blue", "Xanh băng"), tr("White", "Trắng"), tr("Green", "Xanh lá"), tr("Pink", "Hồng"), tr("Amber", "Vàng")]
+    [tr("Ice blue", "Xanh băng"), tr("White", "Trắng"), tr("Green", "Xanh lá"), tr("Pink", "Hồng"), tr("Amber", "Vàng"), tr("Custom", "Tùy chỉnh")]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -152,15 +232,28 @@ pub fn blink_curve(p: f32) -> f32 {
 }
 
 pub fn draw(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32) {
-    draw_as(c, e, cx, cy, a, style(), color());
+    if crate::studio::get("EyeMode")==1 {
+        c.gradient_pair(cx,cy,|c,warm|pair(c,e,cx,cy,a,style(),color(),true,warm));
+    } else {pair(c,e,cx,cy,a,style(),color(),true,false);}
+
 }
 
 /// The eyes in a given style and color (the settings preview shows a choice before it is made).
 pub fn draw_as(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32, style: usize, color: usize) {
-    let col = crate::theme::eye_color(COLORS[color.min(COLORS.len() - 1)]);
-    let glow: Rgb = if e.charging { [120, 230, 150] } else { col };
+    pair(c,e,cx,cy,a,style,color,false,false);
+}
+
+fn pair(c: &mut Canvas,e:Eyes,cx:f32,cy:f32,a:f32,style:usize,color:usize,live:bool,warm:bool) {
+    if style == OFF { return; }
+    let col = crate::theme::eye_color(rgb(color));
     for side in [-1.0f32, 1.0] {
-        let ex = cx + side * 6.5 + e.look.0 * 2.5;
+    let (style,raw,values)=if live {crate::studio::side((side>0.) as usize,style,rgb(color))} else {(style,rgb(color),shape())};
+    if style==OFF {continue}
+    let col=crate::theme::eye_color(if warm {[255,125,204]} else {raw});
+    let glow: Rgb = if e.charging { [120, 230, 150] } else { col };
+    let design = style == DESIGN && matches!(e.mood, Mood::Normal | Mood::Tired);
+    let (width, height, radius, offset) = if design { geometry(values) } else { (5.2, 10.0, 2.6, 6.5) };
+        let ex = cx + side * offset + e.look.0 * 2.5;
         let ey = cy + e.look.1 * 2.0;
         c.circle(ex, ey, 5.5, glow, a * if e.charging { 0.22 } else { 0.12 });
         // what this eye does: a wink shuts only the right one, a wave smiles with both
@@ -185,11 +278,39 @@ pub fn draw_as(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32, style: usize, 
             }
             Mood::Sleep => c.rrect(ex - 3.5, ey + 1.0, 7.0, 1.8, 0.9, col, a * 0.8),
             Mood::Normal | Mood::Tired if style == CAT => cat_eye(c, Eyes { mood, ..e }, ex, ey, side, col, a),
+            Mood::Normal | Mood::Tired if matches!(style, HEART | SPARK | SMILE | ROBOT) => {
+                let open = (1.0 - e.blink) * if mood == Mood::Tired { 0.45 } else { 1.0 };
+                let y = ey + (1.0 - open) * 0.8;
+                if open < 0.16 {
+                    c.rrect(ex - 4.0, y - 0.8, 8.0, 1.6, 0.8, col, a);
+                } else if style == HEART {
+                    let mut pts = heart(ex, y, 0.30);
+                    for p in &mut pts { p.1 = y + (p.1 - y) * open; }
+                    c.poly(&pts, col, a);
+                } else if style == SPARK {
+                    let pts = [(0.0, -6.0), (1.6, -1.7), (5.2, 0.0), (1.6, 1.7),
+                               (0.0, 6.0), (-1.6, 1.7), (-5.2, 0.0), (-1.6, -1.7)];
+                    c.poly(&pts.map(|(dx, dy)| (ex + dx, y + dy * open)), col, a);
+                } else if style == SMILE {
+                    let pts: [_; 13] = std::array::from_fn(|i| {
+                        let t = i as f32 / 6.0 - 1.0;
+                        (ex + t * 4.1, y + (t * t * 4.4 - 2.0) * open)
+                    });
+                    c.polyline(&pts, 2.1, col, a);
+                } else {
+                    let h = (7.6 * open).max(1.6);
+                    c.rrect(ex - 4.8, y - h * 0.5, 9.6, h, 2.0, col, a);
+                    if h > 3.8 {
+                        c.rrect(ex - 3.0, y - h * 0.26, 6.0, h * 0.52, 0.8, BLACK, a);
+                        c.circle(ex + e.look.0 * 1.8, y, 1.0, col, a);
+                    }
+                }
+            }
             Mood::Normal | Mood::Tired => {
                 let (w, full): (f32, f32) = match style {
                     1 => (7.0, 7.0),
                     2 => (6.5, 7.0),
-                    _ => (5.2, 10.0),
+                    _ => (width, height),
                 };
                 let open = if mood == Mood::Tired { 0.45 } else { 1.0 };
                 let h = (full * open * (1.0 - e.blink)).max(1.6);
@@ -197,6 +318,7 @@ pub fn draw_as(c: &mut Canvas, e: Eyes, cx: f32, cy: f32, a: f32, style: usize, 
                 let top = ey - full * open / 2.0 + (full * open - h) * 0.6;
                 let r = match style {
                     2 => 1.8_f32.min(h / 2.0),
+                    DESIGN => radius.min(h * 0.5),
                     _ => (w / 2.0).min(h / 2.0),
                 };
                 c.rrect(ex - w / 2.0, top, w, h, r, col, a);
@@ -307,6 +429,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custom_geometry_fits_and_never_overlaps() {
+        for w in 0..=100 {
+            for gap in [0, 50, 100] {
+                for height in [0, 100] {
+                    let (width, h, radius, offset) = geometry([w, height, 100, gap]);
+                    assert!(offset + width * 0.5 <= 12.001);
+                    assert!(2.0 * offset - width >= 1.999);
+                    assert!(radius <= width.min(h) * 0.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_style_draws_during_a_blink_except_legacy_off() {
+        let mut order = ORDER;
+        order.sort_unstable();
+        assert_eq!(order, std::array::from_fn(|i| i));
+        let mut canvas = Canvas::new(40.0, 20.0, 2.0);
+        for style in ORDER {
+            for blink in [0.0, 0.5, 1.0] {
+                canvas.pm.fill(tiny_skia::Color::TRANSPARENT);
+                let e = Eyes { look: (1.0, 0.5), blink, mood: Mood::Normal, charging: false, t: 0.0 };
+                draw_as(&mut canvas, e, 20.0, 10.0, 1.0, style, CUSTOM);
+                assert_eq!(canvas.pm.pixels().iter().any(|p| p.alpha() > 120), style != 4, "{style} {blink}");
+            }
+        }
+    }
+
+    #[test]
     fn cat_almond_has_no_nan_corners() {
         for side in [-1.0, 1.0] {
             for h in [1.2, 4.0, 7.6] {
@@ -341,11 +493,12 @@ pub fn nap_size() -> (f32, f32) {
 
 /// The napping island (a small pill at the top edge, `x`..`x + w`, `y`..`y + h`): its two eyes.
 pub fn draw_nap(c: &mut Canvas, e: Eyes, (x, y, w, h): (f32, f32, f32, f32), a: f32) {
-    let col = crate::theme::eye_color(COLORS[color().min(COLORS.len() - 1)]);
+    let col = crate::theme::eye_color(rgb(color()));
     let mx = x + w / 2.0;
     let my = y + h / 2.0 - 1.0;
     if !off() {
         match e.mood {
+            Mood::Normal | Mood::Tired if style() >= HEART || style() == CAT || crate::studio::get("EyeMode")!=0 || crate::studio::get("EyeLeft")!=0 || crate::studio::get("EyeRight")!=0 => draw(c, e, mx, my, a),
             Mood::Normal | Mood::Tired => {
                 for side in [-1.0f32, 1.0] {
                     let ex = mx + side * 5.5 + e.look.0 * 1.5;
