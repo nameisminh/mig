@@ -598,6 +598,7 @@ struct App {
     updated_nudge: Option<String>,                // the island says a newer mig is out: a click installs it
     shelf_nudge: Option<u8>,           // the island reminds about shelf files: the filter a click opens
     shelf_after: Instant,              // no shelf reminder before this
+    shelf_selection: Option<shelf::Selection>,
     shelf_filter: u8,                  // the shelf shows: all, a kind, not opened yet, long unused (shelf::FILTER_*)
     shelf_scroll: f32,                 // ... scrolled this far (px), and as it shows, gliding there
     shelf_shown: f32,
@@ -735,6 +736,7 @@ macro_rules! panel_ctx {
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
                 shelf_view: ($s.shelf_filter, $s.shelf_shown),
+                shelf_selection: $s.shelf_selection.as_ref(),
                 shelf_max: &$s.shelf_max,
                 set_find: (&$s.set_query, $s.ask_focus && $s.set_find),
                 set_first: &$s.set_first,
@@ -1739,15 +1741,52 @@ impl App {
             Hit::Dock => self.set_taskbar(!self.taskbar),
             Hit::Hint(_) => {},
             Hit::Set(s) => self.apply_setting(s),
-            Hit::ShelfClear => {
-                // only offered on "kept long unused": those go to the Recycle Bin
-                let now = shelf::now();
-                for it in shelf::items().into_iter().filter(|i| i.old(now)) {
-                    shelf::remove(it.id);
+            Hit::ShelfSelect => {
+                self.refresh_shelf_selection();
+                self.shelf_selection = if self.shelf_selection.is_some() { None } else { Some(shelf::Selection::default()) };
+            }
+            Hit::ShelfToggle(id) => {
+                if let Some(sel) = &mut self.shelf_selection {
+                    if shelf::get(id).is_some_and(|it| !it.copying) { sel.toggle(id); }
                 }
-                self.shelf_scroll = 0.0;
+            }
+            Hit::ShelfAll => {
+                if let Some(sel) = &mut self.shelf_selection {
+                    sel.toggle_all(&shelf::items(), self.shelf_filter, shelf::now());
+                }
+            }
+            Hit::ShelfClear | Hit::ShelfDelete => {
+                let list = shelf::items();
+                let now = shelf::now();
+                if hit == Some(Hit::ShelfClear) {
+                    let mut sel = shelf::Selection::default();
+                    sel.toggle_all(&list, shelf::FILTER_OLD, now);
+                    self.shelf_selection = Some(sel);
+                }
+                if let Some(sel) = &mut self.shelf_selection {
+                    sel.prepare(&list, self.shelf_filter, now);
+                }
+            }
+            Hit::ShelfConfirm => {
+                if let Some(sel) = self.shelf_selection.take().filter(|s| s.confirm) {
+                    let failed = shelf::remove_many(&sel.ids);
+                    self.refresh_shelf_selection();
+                    if failed > 0 {
+                        self.show(Act::Info { icon: '\u{E7BA}', label: tr("Could not delete", "Không xóa được").into(),
+                            state: format!("{failed} file"), on: false });
+                    }
+                    self.shelf_scroll = 0.0;
+                    self.shelf_shown = 0.0;
+                }
+            }
+            Hit::ShelfFolder(id) => {
+                if let Some(it) = shelf::get(id).filter(|i| !i.copying) {
+                    controls::show_in_folder(&it.path);
+                    self.open = false;
+                }
             }
             Hit::ShelfFilter(f) => {
+                self.shelf_selection = None;
                 self.shelf_filter = f;
                 self.shelf_scroll = 0.0;
                 self.shelf_shown = 0.0;
@@ -2080,7 +2119,7 @@ impl App {
                 Some(PeekSrc::Notes) => self.peek_src = Some(PeekSrc::Notes),
                 None => {}
             },
-            Hit::Shelf(id) => {
+            Hit::Shelf(id) | Hit::ShelfOpen(id) => {
                 // a click opens it in its app
                 if let Some(it) = shelf::get(id).filter(|i| !i.copying) {
                     shelf::mark_used(id);
@@ -2088,7 +2127,10 @@ impl App {
                     self.open = false;
                 }
             }
-            Hit::ShelfDel(id) => shelf::remove(id),
+            Hit::ShelfDel(id) => {
+                shelf::remove(id);
+                self.refresh_shelf_selection();
+            }
             Hit::ShelfPhone(id) => {
                 shelf::mark_used(id);
                 // no phone yet: the same as sending from the tray (how to connect one, it waits)
@@ -2956,6 +2998,22 @@ impl App {
         }
     }
 
+    fn refresh_shelf_selection(&mut self) {
+        let list = shelf::items();
+        let at = shelf::now();
+        if !list.iter().any(|it| shelf::passes(it, self.shelf_filter, at)) {
+            self.shelf_filter = shelf::FILTER_ALL;
+            self.shelf_selection = None;
+        }
+        if let Some(sel) = &mut self.shelf_selection {
+            let before = sel.ids.len();
+            let available: std::collections::BTreeSet<_> = list.iter()
+                .filter(|it| !it.copying && shelf::passes(it,self.shelf_filter,at)).map(|i| i.id).collect();
+            sel.ids.retain(|id| available.contains(id));
+            if before != sel.ids.len() { sel.confirm = false; }
+        }
+    }
+
     fn on_event(&mut self, e: Event) {
         self.dirty = true;
         match e {
@@ -3047,7 +3105,9 @@ impl App {
                     });
                 }
             }
-            Event::ShelfChanged => {}
+            Event::ShelfChanged => {
+                self.refresh_shelf_selection();
+            }
             Event::Received(name) => {
                 if !self.open {
                     self.show(Act::Info {
@@ -4610,6 +4670,9 @@ impl App {
             }
             false
         };
+        if !self.open || self.tab != panel::T_SHELF {
+            self.shelf_selection = None;
+        }
         let to = self.shelf_scroll.min(self.shelf_max.get());
         let shelf_moving = if self.shelf_glide {
             self.shelf_glide = vsync::glide_to(&mut self.shelf_shown, to, adt, 0.06, 0.3);
@@ -7120,6 +7183,7 @@ fn main() -> windows::core::Result<()> {
             updated_nudge: None,
             shelf_after: Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3 } else { 180 }),
             // debug: ISLAND_SHELF_FILTER=<n> opens the shelf on that filter
+            shelf_selection: None,
             shelf_filter: std::env::var("ISLAND_SHELF_FILTER").ok().and_then(|v| v.parse().ok()).unwrap_or(shelf::FILTER_ALL),
             shelf_scroll: 0.0,
             shelf_shown: 0.0,
@@ -7183,6 +7247,47 @@ fn main() -> windows::core::Result<()> {
         };
         if offscreen {
             let mut app=app;
+            if let Ok(mode) = std::env::var("ISLAND_SHELF_PREVIEW") {
+                let (w,h) = if mode.contains("compact") { SQUARE } else { HOME_WIDE };
+                app.tab = panel::T_SHELF;
+                app.tab_from = panel::T_SHELF;
+                app.shelf_filter = shelf::KIND_VIDEO + 1;
+                if mode.contains("select") || mode.contains("confirm") {
+                    app.shelf_selection = Some(shelf::Selection {
+                        ids: [9000,9002].into_iter().collect(), confirm: mode.contains("confirm"), recycle_count: 2,
+                    });
+                }
+                let mut canvas = Canvas::new(w,h,1.6);
+                canvas.rrect(0.,0.,w,h,22.,[23,23,27],1.);
+                let info = SysInfo::default();
+                let mut hits = Hits(Vec::new());
+                let mut ctx = panel_ctx!(app,&info,&[],None,None,[159,219,240],&[],panel::T_SHELF);
+                ctx.tab_anim = (panel::T_SHELF,1.);
+                ctx.shelf = shelf::demo_items().into_iter().take(4).enumerate().map(|(i,mut it)| {
+                    it.name = format!("mig 2026-12-15 19-0{i}-42.mp4");
+                    it.kind = shelf::KIND_VIDEO;
+                    it.size = [43,107,31,37][i]*1_000_000;
+                    if i > 0 { it.used = 0; }
+                    it
+                }).collect();
+                panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
+                let check = |hit: Hit| {
+                    let r = hits.0.iter().find(|r|r.hit==hit).expect("missing shelf button");
+                    assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit,hit);
+                };
+                check(Hit::ShelfSelect);
+                if let Some(sel) = &app.shelf_selection {
+                    check(Hit::ShelfToggle(9000));
+                    check(if sel.confirm { Hit::ShelfConfirm } else { Hit::ShelfDelete });
+                    if !sel.confirm { check(Hit::ShelfAll); }
+                    assert!(!hits.0.iter().any(|r|matches!(r.hit,Hit::Shelf(_) | Hit::ShelfOpen(_) | Hit::ShelfDel(_))));
+                } else {
+                    check(Hit::ShelfOpen(9000));
+                    check(Hit::ShelfFolder(9000));
+                }
+                canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).expect("save shelf preview");
+                return Ok(());
+            }
             app.settings_page=std::env::var("ISLAND_OPEN").ok().and_then(|s|s.split(',').nth(1)?.parse().ok()).unwrap_or(0);
             if app.settings_page == panel::SP_SHORTCUTS && std::env::var_os("ISLAND_SHORTCUT_PICKER").is_some() {
                 app.menu = Some(210);

@@ -52,6 +52,16 @@ pub const UNSEEN_SECS: u64 = 24 * 3600;
 pub const OLD_DAYS: u64 = 30;
 
 impl Item {
+    pub fn recording_label(&self) -> Option<String> {
+        let stamp = self.name.strip_prefix("mig ")?.strip_suffix(".mp4")?;
+        if stamp.len() != 19 || !stamp.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 | 13 | 16 => b == b'-',
+            10 => b == b' ',
+            _ => b.is_ascii_digit(),
+        }) { return None; }
+        Some(format!("{} {}/{}", stamp[11..].replace('-', ":"), &stamp[8..10], &stamp[5..7]))
+    }
+
     pub fn unseen(&self) -> bool {
         self.used == 0 && !self.copying
     }
@@ -170,18 +180,70 @@ pub fn mark_used(id: u32) {
     });
 }
 
-/// Off the shelf. A file in one of mig's folders (a copy the shelf made, a recording, a voice
-/// note, a file from the phone) goes to the Recycle Bin with it; any other file stays where it is.
-pub fn remove(id: u32) {
-    let gone = with(|v| {
-        let i = v.iter().position(|i| i.id == id)?;
-        let it = v.remove(i);
-        save(v);
-        Some(it)
-    });
-    if let Some(it) = gone.filter(|it| ours(&it.path)) {
-        recycle(&it.path);
+#[derive(Default)]
+pub struct Selection {
+    pub ids: std::collections::BTreeSet<u32>,
+    pub confirm: bool,
+    pub recycle_count: usize,
+}
+
+impl Selection {
+    pub fn toggle(&mut self, id: u32) {
+        self.confirm = false;
+        if !self.ids.remove(&id) {
+            self.ids.insert(id);
+        }
     }
+
+    pub fn toggle_all(&mut self, items: &[Item], filter: u8, at: u64) {
+        let ids = items.iter().filter(|i| !i.copying && passes(i, filter, at)).map(|i| i.id).collect();
+        self.confirm = false;
+        if self.ids == ids { self.ids.clear(); } else { self.ids = ids; }
+    }
+
+    pub fn prepare(&mut self, items: &[Item], filter: u8, at: u64) {
+        let available: std::collections::BTreeSet<_> = items.iter()
+            .filter(|i| !i.copying && passes(i, filter, at)).map(|i| i.id).collect();
+        self.ids.retain(|id| available.contains(id));
+        self.recycle_count = items.iter().filter(|i| self.ids.contains(&i.id) && ours(&i.path)).count();
+        self.confirm = !self.ids.is_empty();
+    }
+}
+
+pub fn remove(id: u32) {
+    remove_many(&[id].into_iter().collect());
+}
+
+// Resolve by stable ID, never by the tile's position. Keep failed operations on the shelf.
+pub fn remove_many(ids: &std::collections::BTreeSet<u32>) -> usize {
+    let pending = items();
+    let mut removed = std::collections::BTreeSet::new();
+    let mut managed = Vec::new();
+    for it in pending.iter().filter(|i| !i.copying && ids.contains(&i.id)) {
+        if ours(&it.path) {
+            managed.push(it);
+        } else {
+            removed.insert(it.id);
+        }
+    }
+    let mut failed = 0;
+    if !managed.is_empty() {
+        recycle(&managed);
+        for it in managed {
+            if std::fs::metadata(&it.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                removed.insert(it.id);
+            } else {
+                failed += 1;
+            }
+        }
+    }
+    if !removed.is_empty() {
+        with(|v| {
+            v.retain(|i| !removed.contains(&i.id));
+            save(v);
+        });
+    }
+    failed
 }
 
 /// The folder files dropped on the shelf are copied to: Documents\mig (ISLAND_SHELF_DIR for tests).
@@ -204,24 +266,43 @@ pub fn folder() -> Option<String> {
 /// In one of mig's own folders (Documents\mig, Videos\mig, Music\mig, Downloads\mig...).
 fn ours(path: &str) -> bool {
     let p = std::path::Path::new(path);
-    let in_mig = p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("mig"));
-    in_mig || folder().is_some_and(|f| p.parent().is_some_and(|d| d == std::path::Path::new(&f)))
+    let Some(parent) = p.parent() else { return false };
+    if std::env::var_os("ISLAND_SHELF_DIR").is_some_and(|d| parent == std::path::Path::new(&d)) {
+        return true;
+    }
+    if !parent.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mig")) {
+        return false;
+    }
+    // A directory merely named mig (e.g. the user's repo) is not a managed location.
+    use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Videos, FOLDERID_Music,
+        FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    [FOLDERID_Documents, FOLDERID_Videos, FOLDERID_Music, FOLDERID_Downloads].iter().any(|id| unsafe {
+        let Ok(ptr) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) else { return false };
+        let base = ptr.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(ptr.0 as _));
+        base.is_some_and(|base| parent.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(&base)))
+    })
 }
 
 /// Into the Recycle Bin (it can be got back from there).
-fn recycle(path: &str) {
+fn recycle(files: &[&Item]) {
     use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW};
-    let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
+    // A single Windows operation for the batch, with one NUL per path and a final NUL.
+    let mut from = Vec::new();
+    for it in files {
+        if std::path::Path::new(&it.path).is_file() && !it.path.contains(['*', '?', '\0']) {
+            from.extend(it.path.encode_utf16().chain([0]));
+        }
+    }
+    if from.is_empty() { return; }
+    from.push(0);
     let mut op = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: windows::core::PCWSTR(from.as_ptr()),
         fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
         ..Default::default()
     };
-    let r = unsafe { SHFileOperationW(&mut op) };
-    if r != 0 {
-        crate::events::log(&format!("shelf: recycle {path} failed ({r})"));
-    }
+    let _ = unsafe { SHFileOperationW(&mut op) };
 }
 
 /// A file on the shelf, kept: one of mig's own files stays where it is, any other is copied into
@@ -810,6 +891,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shelf_selection_scope() {
+        let mut list = demo_items();
+        list[0].name = "mig 2026-12-15 14-03-59.mp4".into();
+        assert_eq!(list[0].recording_label().as_deref(), Some("14:03:59 15/12"));
+        assert_eq!(list[1].recording_label(), None);
+        list[0].kind = KIND_VIDEO;
+        list[1].kind = KIND_VIDEO;
+        list[2].kind = KIND_VIDEO;
+        list[2].copying = true;
+        let mut select = Selection::default();
+        select.toggle_all(&list, KIND_VIDEO + 1, now());
+        assert_eq!(select.ids, [9000, 9001].into_iter().collect());
+        select.toggle_all(&list, KIND_VIDEO + 1, now());
+        assert!(select.ids.is_empty());
+        select.toggle(9001);
+        select.toggle(9002);
+        select.toggle(9003);
+        list.reverse();
+        select.prepare(&list, KIND_VIDEO + 1, now());
+        assert_eq!(select.ids, [9001].into_iter().collect());
+        assert!(select.confirm);
+        assert_eq!(select.recycle_count, 0);
+        select.toggle(9001);
+        assert!(!select.confirm);
+        assert!(!ours(r"C:\some-project\mig\readme.md"));
+    }
+
+    #[test]
+    #[ignore = "run alone, sends two temporary fixtures to the Windows Recycle Bin"]
+    fn recycle_selected_fixtures() {
+        let root = std::env::temp_dir().join(format!("mig-shelf-batch-{}-{}", std::process::id(), now()));
+        std::fs::create_dir(&root).unwrap();
+        let managed = root.join("kept");
+        std::fs::create_dir(&managed).unwrap();
+        unsafe {
+            std::env::set_var("ISLAND_SETTINGS", root.join("settings.ini"));
+            std::env::set_var("ISLAND_SHELF_DIR", &managed);
+        }
+        let paths = [managed.join("mig-test-a.txt"), managed.join("mig-test-b.txt"), managed.join("keep.txt"), root.join("external.txt")];
+        for path in &paths {
+            std::fs::write(path, b"mig test").unwrap();
+            keep(path.to_string_lossy().into_owned());
+        }
+        let list = items();
+        assert_eq!(list.len(),4);
+        let mut sel = Selection::default();
+        sel.toggle_all(&list, FILTER_ALL, now());
+        sel.toggle(list.iter().find(|i|i.name=="keep.txt").unwrap().id);
+        sel.prepare(&list, FILTER_ALL, now());
+        assert_eq!(sel.recycle_count, 2);
+        assert_eq!(remove_many(&sel.ids), 0);
+        assert!(!paths[0].exists() && !paths[1].exists());
+        assert!(paths[2].exists() && paths[3].exists());
+        assert_eq!(items().len(),1);
+        assert_eq!(items()[0].name,"keep.txt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn kinds_and_filters() {
         assert_eq!(kind_of(r"C:\x\song.MP3"), KIND_MUSIC);
         assert_eq!(kind_of(r"C:\x\report.pdf"), KIND_DOC);
@@ -853,6 +993,15 @@ mod tests {
         assert_eq!(items().iter().filter(|i| i.name.starts_with("notes")).count(), 1);
         mark_used(it.id);
         assert!(!get(it.id).unwrap().unseen());
+        // External references are removed from the shelf only. Unselected files stay put.
+        let other = dir.join("src").join("other.txt");
+        std::fs::write(&other, "keep me").unwrap();
+        keep(other.to_string_lossy().into_owned());
+        let external = items().into_iter().find(|i| i.name == "other.txt").unwrap();
+        assert_eq!(remove_many(&[external.id].into_iter().collect()), 0);
+        assert!(get(external.id).is_none());
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "keep me");
+        assert!(get(it.id).is_some() && kept.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

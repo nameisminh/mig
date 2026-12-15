@@ -224,6 +224,13 @@ pub enum Hit {
     PeekTool(u8),
     ClipClear,
     Shelf(u32),
+    ShelfOpen(u32),
+    ShelfFolder(u32),
+    ShelfSelect,
+    ShelfToggle(u32),
+    ShelfAll,
+    ShelfDelete,
+    ShelfConfirm,
     ShelfDel(u32),
     /// send this shelf file to the phone that has mig open
     ShelfPhone(u32),
@@ -576,6 +583,7 @@ pub struct Ctx<'a> {
     pub clip_max: &'a std::cell::Cell<usize>,
     /// the shelf: its filter, and how far it is scrolled (px); how far it can go
     pub shelf_view: (u8, f32),
+    pub shelf_selection: Option<&'a shelf::Selection>,
     pub shelf_max: &'a std::cell::Cell<f32>,
     /// the settings search: what is typed, typing in it; the first result (for Enter); a
     /// setting just jumped to, glowing for a moment (page, y on the page, 1..0)
@@ -1664,6 +1672,13 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     let now = shelf::now();
     let (filter, scroll) = cx.shelf_view;
 
+    let selection = cx.shelf_selection;
+    let select = if selection.is_some() { tr("Cancel", "Hủy") } else { tr("Select", "Chọn") };
+    let select_w = c.text_width(select, 11.5) + 26.;
+    let select_x = x + w - select_w;
+    c.rrect(select_x, y-1., select_w, 22., 11., cx.accent, a*mix(0.15,0.27,cx.hv(Hit::ShelfSelect)));
+    home::bold(c, select, select_x+select_w/2., y+10., 11.5, 0.5, 0.5, cx.accent, a);
+    hits.add(select_x, y-1., select_w, 22., Hit::ShelfSelect);
     // ---- the filter chips: all, each kind there is, not opened yet, long unused
     let count = |f: u8| cx.shelf.iter().filter(|i| shelf::passes(i, f, now)).count();
     let mut chips = vec![(shelf::FILTER_ALL, tr("All", "Tất cả"), cx.shelf.len())];
@@ -1684,7 +1699,7 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     // too many for the row: the kinds with the fewest files go (All still has them); never the
     // one picked, New or Unused
     let chip_w = |c: &Canvas, name: &str, n: usize| c.text_width(name, 11.5) + c.text_width(&n.to_string(), 10.5) + 26.0;
-    while chips.iter().map(|ch| chip_w(c, ch.1, ch.2) + 6.0).sum::<f32>() - 6.0 > w {
+    while chips.iter().map(|ch| chip_w(c, ch.1, ch.2) + 6.0).sum::<f32>() > w - select_w {
         let kinds = chips.iter().enumerate().filter(|(_, ch)| ch.0 >= 1 && ch.0 <= shelf::KINDS && ch.0 != filter);
         let Some(i) = kinds.min_by_key(|(_, ch)| ch.2).map(|(i, _)| i) else { break };
         chips.remove(i);
@@ -1693,7 +1708,7 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     for (f, name, n) in chips {
         let num = n.to_string();
         let cw = chip_w(c, name, n);
-        if px + cw > x + w {
+        if px + cw > select_x - 5. {
             break;
         }
         let on = f == filter;
@@ -1711,8 +1726,9 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     // ---- the files, five a row; the wheel glides through them
     let list: Vec<&shelf::Item> = cx.shelf.iter().filter(|i| shelf::passes(i, filter, now)).collect();
     let (gy, gb) = (y + 30.0, y + h - 26.0);
-    let (row, colw) = (SHELF_TILE, w / SHELF_COLS as f32);
-    let content = list.len().div_ceil(SHELF_COLS) as f32 * row;
+    let cols = if w < 400.0 { 3 } else { SHELF_COLS };
+    let (row, colw) = (SHELF_TILE, w / cols as f32);
+    let content = list.len().div_ceil(cols) as f32 * row;
     let max = (content - (gb - gy)).max(0.0);
     cx.shelf_max.set(max);
     let scroll = scroll.clamp(0.0, max);
@@ -1726,15 +1742,58 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     let mut cut = Hits(Vec::new());
     c.clip_v(x - 16.0, x + w + 4.0, gy - 4.0, gb, row + 16.0, |c| {
         for (i, it) in list.iter().enumerate() {
-            let ty = gy + (i / SHELF_COLS) as f32 * row - scroll;
+            let ty = gy + (i / cols) as f32 * row - scroll;
             if ty + row < gy - 4.0 || ty > gb {
                 continue;
             }
             let whole = ty >= gy - 5.0 && ty + row - 4.0 <= gb + 1.0;
-            let tx = x + colw * (i % SHELF_COLS) as f32;
+            let tx = x + colw * (i % cols) as f32;
             shelf_item(c, cx, it, (tx, ty, colw), now, a, if whole { &mut *hits } else { &mut cut });
         }
     });
+
+    if let Some(sel) = selection {
+        let n = sel.ids.len();
+        let total = list.iter().filter(|it| !it.copying).count();
+        let delete = if sel.confirm { tr("Confirm", "Xác nhận") } else { tr("Delete", "Xóa") };
+        let label = format!("{delete} ({n})");
+        let bw = c.text_width(&label, 11.5) + 38.;
+        let bx = if sel.confirm { x } else { x+w-bw };
+        let hit = if sel.confirm { Hit::ShelfConfirm } else { Hit::ShelfDelete };
+        let fg = [255, 150, 144];
+        let alpha = if n == 0 { a*0.4 } else { a };
+        c.rrect(bx, bar-11., bw, 22., 11., RED, alpha*mix(0.2,0.36,cx.hv(hit)));
+        ic(c, IC_TRASH, "×", bx+14., bar, 11., fg, alpha);
+        home::bold(c, &label, bx+26., bar, 11.5, 0., 0.5, fg, alpha);
+        if n > 0 { hits.add(bx, bar-11., bw, 22., hit); }
+        if sel.confirm {
+            let recycled = sel.recycle_count;
+            let unlinked = n.saturating_sub(recycled);
+            let mut parts = Vec::new();
+            if recycled > 0 { parts.push(format!("{recycled} {}",tr("to Recycle Bin","tệp vào Thùng rác"))); }
+            if unlinked > 0 { parts.push(format!("{unlinked} {}",tr("removed from shelf only","mục chỉ gỡ khỏi Kệ"))); }
+            let room = w-bw-10.;
+            let message = parts.join(" · ");
+            if parts.len() == 2 && c.text_width(&message,11.5) > room {
+                for (j,part) in parts.iter().enumerate() {
+                    c.text(part,x+bw+10.,bar-6.+j as f32*12.,10.,0.,0.5,WHITE,a*0.85);
+                }
+            } else {
+                c.text(&message,x+bw+10.,bar,11.5,0.,0.5,WHITE,a*0.85);
+            }
+        } else {
+            let all = if total > 0 && n == total { tr("Deselect all","Bỏ chọn tất cả") } else { tr("Select all","Chọn tất cả") };
+            let aw = c.text_width(all,11.5)+24.;
+            c.rrect(x,bar-11.,aw,22.,11.,WHITE,a*mix(0.1,0.18,cx.hv(Hit::ShelfAll)));
+            c.text(all,x+aw/2.,bar,11.5,0.5,0.5,WHITE,a);
+            hits.add(x,bar-11.,aw,22.,Hit::ShelfAll);
+            let summary = format!("{} {n}/{total}",tr("Selected","Đã chọn"));
+            if c.text_width(&summary,11.) + 20. < bx-x-aw {
+                c.text(&summary,x+aw+12.,bar,11.,0.,0.5,WHITE,a*0.65);
+            }
+        }
+        return;
+    }
 
     // ---- the bar: a voice note, what a click does, and on "unused": clear them out
     let vw = shelf_voice(c, cx, x, bar, a, hits);
@@ -1750,7 +1809,11 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         hits.add(bx, bar - 11.0, bw, 22.0, Hit::ShelfClear);
         end = bx - 8.0;
     }
-    let s = if filter == shelf::FILTER_OLD {
+    let s = if matches!(cx.hover, Some(Hit::ShelfFolder(_))) {
+        tr("Show in File Explorer", "Mở thư mục chứa tệp")
+    } else if matches!(cx.hover, Some(Hit::ShelfOpen(_))) {
+        tr("Open in the default app", "Mở bằng ứng dụng mặc định")
+    } else if filter == shelf::FILTER_OLD {
         tr("Deleted files go to the Recycle Bin", "File xoá sẽ vào Thùng rác")
     } else if cx.clients > 0 {
         tr("Click to open · drag out · blue sends to the phone", "Bấm để mở · kéo ra · nút xanh gửi điện thoại")
@@ -1799,28 +1862,36 @@ fn shelf_voice(c: &mut Canvas, cx: &Ctx, x: f32, mid: f32, a: f32, hits: &mut Hi
 /// the size (or how long it has sat unused); hovered, its buttons.
 fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f32, f32), now: u64, a: f32, hits: &mut Hits) {
     let id = it.id;
-    let hov = matches!(cx.hover, Some(Hit::Shelf(i)) | Some(Hit::ShelfDel(i)) | Some(Hit::ShelfPhone(i)) | Some(Hit::ShelfConvert(i)) | Some(Hit::ShelfView(i)) if i == id);
+    let hov = matches!(cx.hover, Some(Hit::Shelf(i)) | Some(Hit::ShelfOpen(i)) | Some(Hit::ShelfFolder(i)) | Some(Hit::ShelfToggle(i)) | Some(Hit::ShelfDel(i)) | Some(Hit::ShelfPhone(i)) | Some(Hit::ShelfConvert(i)) | Some(Hit::ShelfView(i)) if i == id);
     let lit = cx.hv(Hit::Shelf(id)).max(cx.hv(Hit::ShelfDel(id))).max(if hov { 1.0 } else { 0.0 });
     // the tile: a soft card, a little lighter (and lifted) under the cursor
     let (cx0, cw, ch) = (tx + 4.0, col - 8.0, SHELF_TILE - 8.0);
     let cy0 = ty - 1.5 * lit;
-    c.rrect(cx0, cy0, cw, ch, 14.0, WHITE, a * mix(0.07, 0.13, lit));
+    let selected = cx.shelf_selection.is_some_and(|sel| sel.ids.contains(&id));
+    c.rrect(cx0, cy0, cw, ch, 14.0, if selected { cx.accent } else { WHITE }, a * if selected { 0.18 } else { mix(0.07, 0.13, lit) });
+    if selected {
+        if let Some(p) = crate::draw::rrect_path(cx0+0.7, cy0+0.7, cw-1.4, ch-1.4, 13.5) {
+            c.stroke(&p, 1.4, cx.accent, a*0.88);
+        }
+    }
     // the file's kind: a rounded square in its color with its glyph
     let s = 40.0;
-    let (dx, dy) = (cx0 + cw / 2.0 - s / 2.0, cy0 + 12.0);
+    let (dx, dy) = (cx0 + cw / 2.0 - s / 2.0, cy0 + 8.0);
     // (a name without an extension: a folder, in folder yellow)
     let col_ = if it.name.contains('.') { ext_color(&it.name) } else { [240, 175, 50] };
     c.rrect(dx, dy, s, s, 11.0, col_, a * if it.copying { 0.45 } else { 1.0 });
     c.rrect(dx, dy, s, s / 2.0, 11.0, WHITE, a * 0.10);
     ic(c, kind_glyph(&it.name), "", dx + s / 2.0, dy + s / 2.0, 18.0, WHITE, a);
     // the name (a dot before it: not opened yet), then its size or how long it has sat unused
-    let name = c.fit(&it.name, 11.0, cw - 12.0);
-    let nw = c.text_width(&name, 11.0);
-    let ny = dy + s + 15.0;
+    let recording = it.recording_label();
+    let size = if recording.is_some() { 9.5 } else { 11.0 };
+    let name = c.fit(recording.as_deref().unwrap_or(&it.name), size, cw - if it.unseen() { 17. } else { 10. });
+    let nw = c.text_width(&name, size);
+    let ny = dy + s + 11.0;
     if it.unseen() {
         c.circle(cx0 + cw / 2.0 - nw / 2.0 - 7.0, ny, 3.0, cx.accent, a);
     }
-    c.text(&name, cx0 + cw / 2.0, ny, 11.0, 0.5, 0.5, WHITE, a * 0.9);
+    c.text(&name, cx0 + cw / 2.0, ny, size, 0.5, 0.5, WHITE, a * 0.9);
     let (sub, sc, sa) = if it.copying {
         (tr("Copying…", "Đang chép…").to_string(), WHITE, 0.4)
     } else if it.old(now) {
@@ -1830,8 +1901,37 @@ fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f
     };
     let sub = c.fit(&sub, 9.5, cw - 8.0);
     c.text(&sub, cx0 + cw / 2.0, ny + 14.0, 9.5, 0.5, 0.5, sc, a * sa);
+    if it.copying { return; }
+    let mid = cy0 + ch - 16.;
+    if cx.shelf_selection.is_some() {
+        hits.add(cx0, cy0, cw, ch, Hit::ShelfToggle(id));
+        let mx = cx0 + cw/2.;
+        c.circle(mx, mid, 9., if selected { cx.accent } else { WHITE }, a*if selected { 1. } else { 0.25 });
+        if selected {
+            ic(c, IC_CHECK, "✓", mx, mid, 10., BLACK, a);
+        } else {
+            c.circle(mx, mid, 7.5, [43,44,50], a);
+        }
+        return;
+    }
     hits.add(cx0, cy0, cw, ch, Hit::Shelf(id));
-    if !hov || it.copying {
+    let open = Hit::ShelfOpen(id);
+    let folder = Hit::ShelfFolder(id);
+    let left = cx0+6.;
+    let bw = cw-38.;
+    c.rrect(left, mid-10., bw, 20., 7., cx.accent, a*mix(0.13,0.28,cx.hv(open)));
+    let label = tr("Open","Mở");
+    if c.text_width(label,11.)+3. <= bw {
+        home::bold(c, label, left+bw/2., mid, 11., 0.5, 0.5, cx.accent, a);
+    } else {
+        ic(c, '\u{E8A7}', "↗", left+bw/2., mid, 10., cx.accent, a);
+    }
+    hits.add(left,mid-11.,bw,22.,open);
+    let fx = cx0+cw-17.;
+    c.rrect(fx-11.,mid-10.,22.,20.,7.,WHITE,a*mix(0.09,0.21,cx.hv(folder)));
+    ic(c, IC_FOLDER, "F", fx, mid, 11., WHITE, a*0.9);
+    hits.add(fx-11.,mid-11.,22.,22.,folder);
+    if !hov {
         return;
     }
     // remove it: a small × in the tile's corner (a copy goes to the Recycle Bin)
@@ -1866,7 +1966,7 @@ fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f
 }
 
 /// A shelf tile's height (with the gap under it).
-const SHELF_TILE: f32 = 104.0;
+const SHELF_TILE: f32 = 120.0;
 /// Files a shelf row holds.
 const SHELF_COLS: usize = 5;
 

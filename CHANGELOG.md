@@ -10,7 +10,17 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.5 · Mới nhất
+## Phiên bản 0.27.6 · Mới nhất
+
+**15 tháng 12, 2026**
+
+- **Chọn nhanh trong Kệ file** — Bấm Chọn để đánh dấu nhiều tệp. Chọn tất cả chỉ áp dụng cho bộ lọc hiện tại và bỏ qua tệp đang sao chép.
+- **Mở tệp và thư mục** — Mỗi thẻ có nút Mở và biểu tượng thư mục để tìm tệp trong File Explorer. Video quay bằng mig hiện giờ và ngày quay để dễ phân biệt.
+- **Xác nhận trước khi xóa hàng loạt** — mig hiển thị số tệp sẽ chuyển vào Thùng rác và số mục chỉ gỡ khỏi Kệ. Tệp bên ngoài các thư mục lưu trữ của mig được giữ nguyên.
+
+---
+
+## Phiên bản 0.27.5
 
 **15 tháng 12, 2026**
 
