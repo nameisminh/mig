@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.4 · Mới nhất
+## Phiên bản 0.27.5 · Mới nhất
+
+**15 tháng 12, 2026**
+
+- **Phím tắt** — Mở Cài đặt → Phím tắt → Thêm phím tắt để chọn một trong 9 thao tác. Bạn có thể gán F10 để bật hoặc tắt mic, đổi phím hay xóa từng mục. mig giữ các phím bạn đã gán và không gán sẵn phím mới.
+- **Mic** — Sau khi đổi trạng thái, mig hiển thị kết quả Windows trả về.
+- **YouTube trên Edge** — Nhận diện thêm tiêu đề cửa sổ có nhiều tab và kiểm tra lại khi tiêu đề cập nhật chậm. Ưu tiên phiên đang phát nếu Windows còn chọn phiên đã tạm dừng.
+- **Discord** — Giữ hai công tắc riêng cho YouTube và TikTok. mig gửi tiêu đề trước, bổ sung liên kết khi xác định được video và hiển thị tình trạng kết nối trong Cài đặt → Nhạc. Tự kết nối lại khi Discord khởi động lại.
+
+---
+
+## Phiên bản 0.27.4
 
 **15 tháng 12, 2026**
 

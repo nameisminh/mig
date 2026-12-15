@@ -390,6 +390,14 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let mut taken = false;
+            // The key capture gets first refusal, including Ctrl+F and F10.
+            with_app(|a| {
+                if a.hk_edit.is_some() {
+                    taken = a.on_key(wp.0 as u32);
+                    if let Some(sw) = a.sw.as_mut() { sw.dirty = true; }
+                }
+            });
+            if taken { return LRESULT(0); }
             // Ctrl + F: the search box
             let ctrl = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0;
             if wp.0 as u32 == 0x46 && ctrl {

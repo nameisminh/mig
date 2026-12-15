@@ -30,7 +30,8 @@ pub(super) fn page_about(page: u8) -> &'static str {
         1 => tr("Themes, colors, size and the background picture", "Chủ đề, màu sắc, kích thước và ảnh nền"),
         2 => tr("The eyes on the island and how they look", "Đôi mắt trên island và kiểu dáng của chúng"),
         3 => tr("The player, lyrics and how music looks", "Trình phát, lời bài hát và giao diện nhạc"),
-        4 => tr("Buttons on the island and keyboard shortcuts", "Nút trên island và phím tắt"),
+        4 => tr("Clicks and controls on the island", "Thao tác chuột và nút điều khiển"),
+        SP_SHORTCUTS => tr("Works even while another app is in front", "Dùng được cả khi đang mở ứng dụng khác"),
         5 => tr("Area, frame rate, sound and where videos go", "Vùng quay, khung hình, âm thanh và nơi lưu video"),
         SP_WIDGETS => tr("The Widget tab, pinned widgets and their options", "Tab Widget, widget ghim và tuỳ chọn"),
         SP_PHONE => tr("Music, volume and files from your phone", "Nhạc, âm lượng và file từ điện thoại"),
@@ -46,16 +47,17 @@ fn page_list() -> [(&'static str, char, Rgb); SETTINGS_PAGES as usize] {
         (tr("Look", "Giao diện"), '\u{E790}', [175, 82, 222]),
         (tr("Eyes", "Mắt"), '\u{E7B3}', [48, 176, 199]),
         (tr("Music", "Nhạc"), '\u{EC4F}', [255, 55, 95]),
-        (tr("Buttons & keys", "Nút & phím tắt"), '\u{E765}', [255, 149, 0]),
+        (tr("Buttons", "Nút điều khiển"), '\u{E9E9}', [255, 149, 0]),
         (tr("Screen recording", "Quay màn hình"), '\u{E714}', [255, 69, 58]),
         (tr("Widgets", "Widget"), '\u{ECA5}', [10, 132, 255]),
         (tr("Phone", "Điện thoại"), '\u{E8EA}', [52, 199, 89]),
         (tr("Alarm", "Báo thức"), crate::remind::IC_ALARM, [94, 92, 230]),
+        (tr("Shortcuts", "Phím tắt"), '\u{E765}', [90, 145, 255]),
     ]
 }
 
 /// The pages in the sidebar, top to bottom.
-const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, 4, 5, 6, SP_PHONE];
+const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, 4, SP_SHORTCUTS, 5, 6, SP_PHONE];
 
 /// Draw the whole window. Returns how tall the page is (logical px, for scrolling).
 pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
@@ -150,6 +152,7 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
         1 => look_page(c, cx, (x, top, w), a, hits),
         2 => eyes_page(c, cx, (x, top, w), a, hits),
         3 => music_page(c, cx, (x, top, w), a, hits),
+        SP_SHORTCUTS => shortcut_page(c, cx, (x, top, w), a, hits),
         4 => buttons_page(c, cx, (x, top, w), a, hits),
         5 => rec_page(c, cx, (x, top, w), a, hits),
         SP_WIDGETS => widgets_page(c, cx, (x, top, w), a, hits),
@@ -157,6 +160,84 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
         SP_ALARM => alarm_page(c, cx, (x, top, w), a, hits),
         _ => general_page(c, cx, (x, top, w), a, hits),
     }
+}
+
+fn shortcut_page(c: &mut Canvas, cx: &Ctx, (x, mut y, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    use crate::keys;
+    let order = [keys::HK_MIC, 3, 4, 5, 6, 7, keys::HK_TEXT, keys::HK_ASK, 8];
+    let icons = [IC_SEARCH, IC_PASTE, IC_MIC, IC_VOL, '\u{E768}', IC_PREV, IC_NEXT, IC_CAMERA, IC_HOME];
+    let active = |i: usize| cx.hotkeys[i].vk != 0;
+    let count = order.iter().filter(|&&i| active(i)).count();
+    let adding = cx.menu == Some(210);
+    let accent = crate::theme::BASE_ACCENT;
+    let head = if adding { tr("Choose an action", "Chọn thao tác") } else { tr("My shortcuts", "Phím tắt của tôi") };
+    home::bold(c, head, x, y + 16., 15., 0., 0.5, WHITE, a);
+    let count_text = format!("{count}");
+    let bx = x + c.text_width(head, 15.) + 19.;
+    if !adding {
+        c.circle(bx, y + 16., 10., accent, a * 0.18);
+        c.text(&count_text, bx, y + 16., 11., 0.5, 0.5, accent, a);
+    }
+    if count < order.len() || adding {
+        let hit = Hit::Set(Setting::Menu(210));
+        let label = if adding { tr("Cancel", "Hủy") } else { tr("+  Add shortcut", "+  Thêm phím tắt") };
+        let bw = c.text_width(label, 13.) + 30.;
+        let left = x + w - bw;
+        c.rrect(left, y, bw, 32., 9., accent, a * mix(0.85, 1., cx.hv(hit)));
+        home::bold(c, label, left + bw/2., y+16., 13., 0.5, 0.5, BLACK, a);
+        hits.add(left, y, bw, 32., hit);
+    }
+    y += 48.;
+    if adding {
+        let width = (w - 10.) / 2.;
+        for (j, i) in order.into_iter().filter(|&i| !active(i)).enumerate() {
+            let left = x + (j % 2) as f32 * (width + 10.);
+            let top = y + (j / 2) as f32 * 58.;
+            let hit = Hit::Set(Setting::Hotkey(i));
+            c.rrect(left, top, width, 48., 10., WHITE, a * mix(0.07, 0.15, cx.hv(hit)));
+            ic(c, icons[i], "", left+24., top+24., 16., accent, a);
+            c.text(keys::shortcut_name(i), left+46., top+24., 13.5, 0., 0.5, WHITE, a);
+            c.text("+", left+width-22., top+24., 18., 0.5, 0.5, WHITE, a*0.65);
+            hits.add(left, top, width, 48., hit);
+        }
+        return None;
+    }
+    if let Some(i) = cx.hk_edit {
+        c.rrect(x, y, w, 88., 12., accent, a*0.12);
+        home::bold(c, &format!("{}  ·  {}", keys::shortcut_name(i), tr("Press the keys…", "Nhấn phím muốn gán…")), x+16., y+24., 14., 0., 0.5, accent, a);
+        c.text(tr("Use F1–F24 or Ctrl / Alt / Win + a key", "Dùng F1–F24 hoặc Ctrl / Alt / Win + một phím"), x+16., y+47., 12., 0., 0.5, WHITE, a*0.85);
+        c.text(tr("Esc to cancel · Delete to remove", "Esc để hủy · Delete để xóa"), x+16., y+67., 12., 0., 0.5, WHITE, a*0.65);
+        hits.add(x, y, w, 88., Hit::Set(Setting::Hotkey(i)));
+        y += 100.;
+    } else if let Some(i) = cx.hk_fail {
+        c.text(&format!("{} · {}", keys::shortcut_name(i), tr("Key in use. Try a different one.", "Phím đã được dùng. Hãy chọn phím khác.")), x, y+10., 13., 0., 0.5, RED, a);
+        y += 34.;
+    }
+    if count == 0 && cx.hk_edit.is_none() {
+        c.rrect(x, y, w, 176., 14., WHITE, a*0.055);
+        let mid = x + w / 2.;
+        c.circle(mid, y+49., 24., accent, a*0.14);
+        ic(c, '\u{E765}', "", mid, y+49., 23., accent, a);
+        home::bold(c, tr("No shortcuts yet", "Chưa có phím tắt"), mid, y+96., 16., 0.5, 0.5, WHITE, a);
+        c.text(tr("Choose Add shortcut, then an action and a key.", "Chọn Thêm phím tắt, chọn thao tác rồi nhấn phím."), mid, y+123., 13., 0.5, 0.5, WHITE, a*0.65);
+    }
+    for i in order.into_iter().filter(|&i| active(i)) {
+        let edit = Hit::Set(Setting::Hotkey(i));
+        let remove = Hit::Set(Setting::HotkeyRemove(i));
+        let mid = y+24.;
+        c.rrect(x, y, w, 48., 10., WHITE, a*mix(0.07, 0.12, cx.hv(edit)));
+        ic(c, icons[i], "", x+24., mid, 16., accent, a);
+        c.text(keys::shortcut_name(i), x+46., mid, 13.5, 0., 0.5, WHITE, a);
+        let label = keys::name(cx.hotkeys[i]);
+        let bw = (c.text_width(&label, 12.)+22.).max(50.);
+        c.rrect(x+w-54.-bw, mid-13., bw, 26., 7., WHITE, a*0.11);
+        c.text(&label, x+w-54.-bw/2., mid, 12., 0.5, 0.5, WHITE, a);
+        ic(c, IC_TRASH, "×", x+w-24., mid, 14., if cx.hv(remove)>0. {RED} else {WHITE}, a*0.8);
+        hits.add(x, y, w-46., 48., edit);
+        hits.add(x+w-46., y, 46., 48., remove);
+        y += 54.;
+    }
+    None
 }
 
 /// Every page's words, for the search: what each page writes (its text, caught by a canvas

@@ -36,7 +36,8 @@ pub const T_SETTINGS: u8 = 8;
 pub const SP_WIDGETS: u8 = 6;
 pub const SP_PHONE: u8 = 7;
 pub const SP_ALARM: u8 = 8;
-pub const SETTINGS_PAGES: u8 = 9;
+pub const SP_SHORTCUTS: u8 = 9;
+pub const SETTINGS_PAGES: u8 = 10;
 /// the computer's load, a countdown, the world clock, a note
 pub const T_WIDGET: u8 = 9;
 /// Controls' second page: capture buttons and app shortcuts
@@ -416,6 +417,7 @@ pub enum Setting {
     RecMic,
     /// buttons: wait for a key press to become this hotkey slot (keys::HK_*)
     Hotkey(usize),
+    HotkeyRemove(usize),
     /// buttons: every Controls button back, in the first order
     ControlsReset,
     /// general: a watcher process restarts the island after a crash (mig starts over to apply it)
@@ -2642,7 +2644,8 @@ fn preview_text(s: Setting) -> String {
         Setting::RecSys => t("Records what the computer plays", "Thu tiếng máy đang phát"),
         Setting::RecMic => t("Records your microphone too", "Thu cả tiếng mic"),
         Setting::Hotkey(keys::HK_TEXT) => t("Drag around text on screen to copy it", "Kéo quanh chữ trên màn hình để copy"),
-        Setting::Hotkey(_) => t("Opens Quick ask from anywhere", "Mở Hỏi nhanh từ bất cứ đâu"),
+        Setting::Hotkey(slot) => format!("{} · {}", keys::shortcut_name(slot), tr("Click and press a key", "Bấm rồi nhấn phím muốn gán")),
+        Setting::HotkeyRemove(_) => t("Remove this shortcut", "Xóa phím tắt này"),
         Setting::GestureSet(g, i) => format!("{} → {}", keys::gesture_name(g), keys::ACTIONS[i.min(keys::ACTIONS.len() - 1)].name()),
         _ => String::new(),
     }
@@ -3343,42 +3346,12 @@ fn chip_row(c: &mut Canvas, cx: &Ctx, (x, ry, w): (f32, f32, f32), icons: &[(cha
     }
 }
 
-/// Settings, "Buttons" page: the two hotkeys, what clicks on the closed island do, and which
+/// Settings, "Buttons" page: what clicks on the closed island do, and which
 /// buttons the Controls tab shows.
 fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::keys;
     let right = x + w - IN;
     let mut menu = None;
-
-    // ---- hotkeys: click a row, then press the keys
-    let head = if cx.hk_edit.is_some() {
-        tr("Ctrl / Alt / Win + a key, or an F-key · Esc: cancel · Delete: off", "Ctrl / Alt / Win + một phím, hoặc phím F · Esc: huỷ · Delete: tắt")
-    } else {
-        tr("Hotkeys, from anywhere · click to change", "Phím tắt, dùng ở bất cứ đâu · bấm để đổi")
-    };
-    caption(c, head, x, ry, a);
-    ry += 18.0;
-    card(c, x, ry, w, &[ROW_H; 2], a);
-    for (slot, name) in [(keys::HK_ASK, tr("Quick ask", "Hỏi nhanh")), (keys::HK_TEXT, tr("Copy text", "Copy chữ"))] {
-        let set = Setting::Hotkey(slot);
-        let editing = cx.hk_edit == Some(slot);
-        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
-        row_label(c, name, x, ry, a);
-        let mid = ry + ROW_H / 2.0;
-        if editing {
-            let t = tr("Press the keys…", "Nhấn tổ hợp phím…");
-            let bw = c.text_width(t, 11.5) + 22.0;
-            c.rrect(right - bw + 6.0, mid - 10.0, bw, 20.0, 10.0, crate::theme::BASE_ACCENT, a * 0.9);
-            c.text(t, right + 6.0 - bw / 2.0, mid, 11.5, 0.5, 0.5, BLACK, a);
-        } else if cx.hk_fail == Some(slot) {
-            c.text(tr("Taken by another app", "App khác đang dùng"), right, mid, 12.0, 1.0, 0.5, RED, a * 0.9);
-        } else {
-            c.text(&keys::name(cx.hotkeys[slot]), right, mid, 12.0, 1.0, 0.5, WHITE, a * 0.6);
-        }
-        hits.add(x, ry, w, ROW_H, Hit::Set(set));
-        ry += ROW_H;
-    }
-    ry += GAP;
 
     // ---- clicks on the closed island; one click always opens the panel (keys::ACTIONS)
     caption(c, tr("Clicks on the island (closed)", "Bấm vào island (khi thu gọn)"), x, ry, a);
@@ -3908,7 +3881,10 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     ry += ROW_H;
     row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Discord)), a);
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
-    row_label(c, tr("Show the song on Discord", "Hiện bài đang nghe lên Discord"), x, ry, a);
+    let mid = ry + ROW_H / 2.0;
+    c.text(tr("Show the song on Discord", "Hiện bài đang nghe lên Discord"), x+IN+4., mid-8., 13.5, 0., 0.5, WHITE, a*0.95);
+    let status = c.fit(&crate::discord::status(), 11.5, w - 2.0 * IN - 62.0);
+    c.text(&status, x+IN+4., mid+9., 11.5, 0., 0.5, WHITE, a*0.76);
     switch(c, cx, right, ry + ROW_H / 2.0, crate::discord::on(), Setting::Discord, a, hits);
     ry += ROW_H;
     for (set,label,on) in [
@@ -4763,7 +4739,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Music wave", "Sóng nhạc", 1, "wave song"),
     ("Music effect", "Hiệu ứng nhạc", 1, "effect hieu ung aurora eq"),
     ("Island background", "Nền island", 1, "backdrop nen anh hinh"),
-    ("Hotkeys", "Phím tắt", 4, "hotkey phim tat keyboard"),
+    ("Hotkeys", "Phím tắt", SP_SHORTCUTS, "hotkey phim tat keyboard mic f10"),
     ("Click actions", "Bấm vào island làm gì", 4, "click chuot giua phai gesture"),
     ("Controls buttons", "Nút ở tab Điều khiển", 4, "controls nut"),
     ("Recording area", "Vùng quay", 5, "record quay video man hinh"),
@@ -4803,6 +4779,7 @@ pub fn settings_page_name(p: u8) -> &'static str {
         SP_WIDGETS => tr("Widgets", "Widget"),
         SP_PHONE => tr("Phone", "Điện thoại"),
         SP_ALARM => tr("Alarm", "Báo thức"),
+        SP_SHORTCUTS => tr("Shortcuts", "Phím tắt"),
         _ => tr("General", "Chung"),
     }
 }

@@ -74,8 +74,10 @@ pub fn youtube(text: &str) -> Option<String> {
 }
 
 pub fn youtube_page(window: &str, title: &str, browser: &str) -> bool {
-    let window = window.to_lowercase();
-    let title = title.trim().to_lowercase();
+    let normalize = |s: &str| s.replace(['\u{200b}', '\u{200e}', '\u{200f}', '\u{feff}'], "")
+        .split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let window = normalize(window);
+    let title = normalize(title);
     let title = title.strip_suffix(" - youtube").unwrap_or(&title);
     if title.is_empty() {
         return false;
@@ -83,6 +85,10 @@ pub fn youtube_page(window: &str, title: &str, browser: &str) -> bool {
     let Some((page, end)) = window.rsplit_once(" - youtube") else {
         return false;
     };
+    // Edge may append the number of other tabs before the profile name.
+    let end = if browser == "Edge" {
+        edge_tab_suffix(end).unwrap_or(end)
+    } else { end };
     let page = page
         .strip_prefix('(')
         .and_then(|s| s.split_once(") "))
@@ -92,6 +98,14 @@ pub fn youtube_page(window: &str, title: &str, browser: &str) -> bool {
         && (end.is_empty() && browser.is_empty()
             || (end.starts_with(" - ") || end.starts_with(" — "))
                 && end.contains(&browser.to_lowercase()))
+}
+
+fn edge_tab_suffix(end: &str) -> Option<&str> {
+    let rest = end.strip_prefix(" và ").or_else(|| end.strip_prefix(" and "))?;
+    let (number, rest) = rest.split_once(' ')?;
+    number.parse::<u32>().ok()?;
+    ["trang khác", "tab khác", "thẻ khác", "more pages", "more page", "more tabs", "more tab", "other tabs", "other tab"]
+        .iter().find_map(|suffix| rest.strip_prefix(suffix))
 }
 
 fn matches_page(window: &str, title: &str, browser: &str) -> bool {
@@ -270,6 +284,11 @@ mod tests {
             "Nhạc Việt",
             "Chrome"
         ));
+        assert!(youtube_page(
+            "(5) Nhạc\u{a0}Việt - YouTube - Cá nhân - Microsoft\u{200b} Edge",
+            "Nhạc Việt",
+            "Edge"
+        ));
         assert!(!youtube_page(
             "Song - YouTube Music - Google Chrome",
             "Song",
@@ -281,6 +300,17 @@ mod tests {
             "Chrome"
         ));
     }
+    #[test]
+    fn edge_multi_tab_titles() {
+        for suffix in [" và 3 trang khác", " và 1 tab khác", " and 4 more pages", " and 1 more tab"] {
+            let window = format!("(12) Một ngày - YouTube{suffix} - Cá nhân - Microsoft Edge");
+            assert!(youtube_page(&window, "Một ngày", "Edge"));
+            assert!(!youtube_page(&window, "Ngày khác", "Edge"));
+            assert!(!youtube_page(&window, "Một ngày", "Chrome"));
+        }
+        assert!(!youtube_page("Clip - YouTube Music và 2 trang khác - Microsoft Edge", "Clip", "Edge"));
+    }
+
     #[test]
     fn public_video_only() {
         let link = "https://www.tiktok.com/@abc.123/video/7420123456789012345";

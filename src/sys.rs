@@ -92,10 +92,15 @@ pub fn spawn() -> (Shared, Sender<MediaCmd>) {
 }
 
 fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
-    let manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
+    let mut manager = None;
+    let mut retry_manager = std::time::Instant::now();
     let mut last_power: Option<bool> = None;
     let mut cover_cache = CoverCache::default();
     loop {
+        if manager.is_none() && std::time::Instant::now() >= retry_manager {
+            manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
+            retry_manager = std::time::Instant::now() + Duration::from_secs(5);
+        }
         // handle queued commands quickly
         while let Ok(cmd) = rx.try_recv() {
             if let Some(m) = &manager {
@@ -146,7 +151,7 @@ pub fn is_music_app(id: &str) -> bool {
     if id.contains("_crx_") {
         return true; // a web app installed from Chrome/Edge
     }
-    !["chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "thebrowsercompany", "browser.exe", "zen.exe", "308046b0af4a39cb"]
+    !["chrome", "msedge", "microsoftedge", "firefox", "opera", "brave", "vivaldi", "thebrowsercompany", "browser.exe", "zen.exe", "308046b0af4a39cb"]
         .iter()
         .any(|b| id.contains(b))
 }
@@ -205,9 +210,6 @@ fn session(m: &Manager) -> windows::core::Result<Session> {
         }
     }
     let cur = m.GetCurrentSession();
-    if !MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
-        return cur;
-    }
     let playing = |s: &Session| s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|st| st == Status::Playing);
     if let Ok(c) = &cur {
         if allowed(c) && playing(c) {
@@ -215,9 +217,14 @@ fn session(m: &Manager) -> windows::core::Result<Session> {
         }
     }
     let all = players(m);
-    if let Some(s) = all.iter().find(|s| playing(s)).or(all.first()) {
+    // Windows sometimes keeps a paused session current after Edge starts.
+    if let Some(s) = all.iter().find(|s| playing(s)) {
         return Ok(s.clone());
     }
+    if let Ok(c) = &cur {
+        if allowed(c) { return cur; }
+    }
+    if let Some(s) = all.first() { return Ok(s.clone()); }
     Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
 }
 
@@ -287,7 +294,7 @@ fn source_name(id: &str, title: &str, artist: &str, album: &str) -> String {
         return "Web app".into();
     }
     if is_browser(id) {
-        let browser = [("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
+        let browser = [("msedge", "Edge"), ("microsoftedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
             .iter()
             .find(|(k, _)| low.contains(k))
             .map_or("Web", |(_, n)| n);
@@ -332,7 +339,7 @@ fn window_titles() -> Vec<String> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
         let out = unsafe { &mut *(l.0 as *mut Vec<String>) };
         if unsafe { IsWindowVisible(h) }.as_bool() {
-            let mut buf = [0u16; 256];
+            let mut buf = [0u16; 1024];
             let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
             if n > 0 {
                 out.push(String::from_utf16_lossy(&buf[..n]));
@@ -383,9 +390,16 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
     Ok(())
 }
 
+// A media session often updates before the browser caption. Retry unresolved
+// sources, but keep an identified player when the user switches to another tab.
+fn retry_source(source: &str, elapsed: Duration) -> bool {
+    elapsed >= Duration::from_secs(2) && matches!(source,
+        "Chrome" | "Edge" | "Firefox" | "Brave" | "Opera" | "Vivaldi" | "Web" | "Web app")
+}
+
 fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
-    // the player's name, worked out once per player and song (it reads the window titles)
-    static SOURCE: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+    use std::time::Instant;
+    static SOURCE: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
     let Ok(s) = session(m) else {
         return Ok(None);
     };
@@ -406,10 +420,10 @@ fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
     let source = {
         let mut c = SOURCE.lock().unwrap();
         let key = format!("{id}|{title}|{artist}|{album}");
-        if c.0 != key {
-            *c = (key, source_name(&id, &title, &artist, &album));
+        if c.as_ref().is_none_or(|(old, name, at)| old != &key || retry_source(name, at.elapsed())) {
+            *c = Some((key, source_name(&id, &title, &artist, &album), Instant::now()));
         }
-        c.1.clone()
+        c.as_ref().unwrap().1.clone()
     };
     if (source.starts_with("TikTok") || source=="YouTube" || source.starts_with("YouTube · ")) && MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(None);
@@ -636,6 +650,26 @@ fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod music_app_tests {
     #[test]
+    #[ignore = "requires a local Windows media session"]
+    fn check_media_kind_only() {
+        use super::*;
+        let manager = Manager::RequestAsync().and_then(|op| op.join()).expect("media service unavailable");
+        let Some(m) = media(&manager).unwrap() else { println!("no media"); return };
+        println!("playing={} youtube={} generic={} title={}", m.playing, m.source.split(" · ").next()==Some("YouTube"),
+            retry_source(&m.source,Duration::from_secs(2)), !m.title.is_empty());
+    }
+
+    #[test]
+    fn delayed_browser_caption_is_rechecked() {
+        use super::*;
+        assert!(!retry_source("Edge", Duration::from_millis(500)));
+        assert!(retry_source("Edge", Duration::from_secs(2)));
+        assert!(retry_source("Chrome", Duration::from_secs(5)));
+        assert!(!retry_source("YouTube · Edge", Duration::from_secs(60)));
+        assert!(!retry_source("YouTube Music", Duration::from_secs(60)));
+    }
+
+    #[test]
     fn tiktok_matches_the_playing_video_only() {
         use super::*;
         assert!(!is_music_app("Bytedance.TikTok_123!App"));
@@ -653,6 +687,7 @@ mod music_app_tests {
     #[test]
     fn browsers_are_not_music_apps() {
         assert!(!super::is_music_app("MSEdge"));
+        assert!(!super::is_music_app("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App"));
         assert!(!super::is_music_app("chrome.exe"));
         assert!(!super::is_music_app("308046B0AF4A39CB")); // Firefox, by its id
         assert!(super::is_music_app("Spotify.exe"));

@@ -78,7 +78,11 @@ pub fn set_on(v: bool) {
 /// The song now (None: nothing, or paused): sent on only when it changes.
 pub fn show(song: Option<Song>) {
     thread_local!(static LAST: std::cell::RefCell<Option<(Option<Song>, Instant)>> = const { std::cell::RefCell::new(None) });
+    let unknown = song.as_ref().is_some_and(|s| matches!(s.platform(), "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Web"|"Web app"));
     let song=song.filter(Song::enabled);
+    if song.is_none() {
+        report(if unknown { Delivery::UnknownBrowser } else { Delivery::Idle });
+    }
     let send = LAST.with(|l| {
         let mut l = l.borrow_mut();
         let same = match (&*l, &song) {
@@ -110,30 +114,160 @@ fn frame(op: u32, body: &Value) -> Vec<u8> {
     out
 }
 
-fn read_frame(p: &mut std::fs::File) -> std::io::Result<(u32, Value)> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Delivery {
+    Idle, UnknownBrowser, Connecting, Offline, Denied, Sending, Sent, Basic, Rejected(i64), Lost,
+}
+
+static DELIVERY: Mutex<Delivery> = Mutex::new(Delivery::Idle);
+
+fn report(value: Delivery) {
+    let mut last = DELIVERY.lock().unwrap();
+    if *last != value {
+        *last = value;
+        drop(last);
+        crate::events::emit(crate::events::Event::Redraw);
+    }
+}
+
+pub fn status() -> String {
+    use crate::i18n::tr;
+    match *DELIVERY.lock().unwrap() {
+        Delivery::Idle => tr("Waiting for playback", "Chờ phát nhạc hoặc video"),
+        Delivery::UnknownBrowser => tr("Browser source unknown", "Chưa nhận diện trang đang phát"),
+        Delivery::Connecting => tr("Connecting to Discord…", "Đang kết nối Discord…"),
+        Delivery::Offline => tr("Open Discord desktop", "Chưa kết nối được Discord trên PC"),
+        Delivery::Denied => tr("Discord access denied", "Windows từ chối kết nối Discord"),
+        Delivery::Sending => tr("Waiting for Discord…", "Chờ Discord phản hồi…"),
+        Delivery::Sent => tr("Discord accepted the activity", "Discord đã nhận hoạt động"),
+        Delivery::Basic => tr("Discord accepted text only", "Discord đã nhận bản chỉ có chữ"),
+        Delivery::Lost => tr("No reply · retrying", "Mất phản hồi · đang thử lại"),
+        Delivery::Rejected(code) => return format!("{} {code}", tr("Discord error", "Discord báo lỗi")),
+    }.to_owned()
+}
+
+#[derive(Debug, PartialEq)]
+enum Reply { Accepted, Rejected(i64), Failed }
+
+fn exchange(io: &mut (impl Read + Write), msg: &Value) -> Reply {
+    if io.write_all(&frame(1, msg)).is_err() { return Reply::Failed; }
+    for _ in 0..8 {
+        let Ok((op, body)) = read_frame(io) else { break };
+        match op {
+            3 => if io.write_all(&frame(4, &body)).is_err() { break; },
+            1 if body["nonce"] == msg["nonce"] => {
+                if body["evt"] == "ERROR" {
+                    return Reply::Rejected(body["data"]["code"].as_i64().unwrap_or(-1));
+                }
+                if body["cmd"] == "SET_ACTIVITY" && body["evt"].is_null() {
+                    return Reply::Accepted;
+                }
+                break;
+            }
+            1 | 4 => continue,
+            _ => break,
+        }
+    }
+    Reply::Failed
+}
+
+fn publish(io: &mut (impl Read + Write), activity: Value, nonce: &mut u64) -> Delivery {
+    let mut send = |a: Value| {
+        *nonce += 1;
+        exchange(io, &json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":a},"nonce":nonce.to_string()}))
+    };
+    match send(activity.clone()) {
+        Reply::Accepted => Delivery::Sent,
+        Reply::Rejected(4000 | 4001) if !activity.is_null() => {
+            // Some desktop clients reject optional rich fields. Keep the title and source.
+            let basic = json!({"details":activity["details"],"state":activity["state"]});
+            match send(basic) {
+                Reply::Accepted => Delivery::Basic,
+                Reply::Rejected(code) => Delivery::Rejected(code),
+                Reply::Failed => Delivery::Lost,
+            }
+        }
+        Reply::Rejected(code) => Delivery::Rejected(code),
+        Reply::Failed => Delivery::Lost,
+    }
+}
+
+#[test]
+fn rpc_requires_matching_reply_and_handles_ping() {
+    struct Mock(std::io::Cursor<Vec<u8>>, Vec<u8>);
+    impl Read for Mock {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { self.0.read(b) }
+    }
+    impl Write for Mock {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.1.write(b) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let ack = frame(1, &json!({"cmd":"SET_ACTIVITY","nonce":"2"}));
+    let ping = frame(3, &json!({"id":4}));
+    let rejected = frame(1, &json!({"nonce":"1","evt":"ERROR","data":{"code":4000}}));
+    let mut mock = Mock(std::io::Cursor::new([ack.clone(),ping,rejected,ack.clone()].concat()), vec![]);
+    let a = json!({"type":3,"details":"Movie","state":"YouTube"});
+    assert_eq!(publish(&mut mock,a.clone(),&mut 0),Delivery::Basic);
+    let mut sent = std::io::Cursor::new(mock.1);
+    assert_eq!(read_frame(&mut sent).unwrap().1["args"]["activity"],a);
+    assert_eq!(read_frame(&mut sent).unwrap().0,4);
+    assert_eq!(read_frame(&mut sent).unwrap().1["args"]["activity"]["details"],"Movie");
+    let mut wrong = Mock(std::io::Cursor::new(ack), vec![]);
+    assert_eq!(publish(&mut wrong,a,&mut 0),Delivery::Lost);
+}
+
+fn read_frame(p: &mut impl Read) -> std::io::Result<(u32, Value)> {
     let mut head = [0u8; 8];
     p.read_exact(&mut head)?;
     let op = u32::from_le_bytes(head[..4].try_into().unwrap());
     let len = u32::from_le_bytes(head[4..].try_into().unwrap()) as usize;
-    let mut data = vec![0u8; len.min(1 << 20)];
+    if len > 1 << 20 { return Err(std::io::ErrorKind::InvalidData.into()); }
+    let mut data = vec![0u8; len];
     p.read_exact(&mut data)?;
     Ok((op, serde_json::from_slice(&data).unwrap_or(Value::Null)))
 }
 
 /// Open Discord's pipe and say hello: the pipe once Discord answers READY.
 fn connect() -> Option<std::fs::File> {
+    let mut denied = false;
     for i in 0..10 {
-        let Ok(mut p) = std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")) else { continue };
+        let mut p = match std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")) {
+            Ok(file) => file,
+            Err(e) => {
+                denied |= e.kind() == std::io::ErrorKind::PermissionDenied;
+                continue;
+            }
+        };
         if p.write_all(&frame(0, &json!({ "v": 1, "client_id": CLIENT_ID }))).is_err() {
             continue;
         }
         match read_frame(&mut p) {
             Ok((1, v)) if v["evt"] == "READY" => return Some(p),
-            Ok((_, v)) => crate::events::log(&format!("discord: no hello: {v}")),
+            Ok(_) => crate::events::log("discord: no READY response"),
             Err(e) => crate::events::log(&format!("discord: {e}")),
         }
     }
+    report(if denied { Delivery::Denied } else { Delivery::Offline });
     None
+}
+
+#[test]
+#[ignore = "requires the Discord desktop client, does not set an activity"]
+fn discord_handshake_only() {
+    let pipe = connect().expect("Discord did not return READY");
+    assert!(connected(&pipe));
+}
+
+fn connected(pipe: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn PeekNamedPipe(pipe: *mut std::ffi::c_void, buf: *mut u8, len: u32, read: *mut u32,
+                         available: *mut u32, left: *mut u32) -> i32;
+    }
+    use std::ptr::null_mut;
+    let mut available = 0;
+    unsafe { PeekNamedPipe(pipe.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut()) != 0 }
 }
 
 fn now_ms() -> i64 {
@@ -308,23 +442,48 @@ fn lookup(s: &Song) -> Found {
 /// The thread that talks to Discord: keeps the pipe (tries again every 15 s while Discord is
 /// closed) and sends each new song, or clears it.
 fn run(rx: Receiver<Option<Song>>) {
-    unsafe {
-        use windows::Win32::System::Com::{CoInitializeEx,COINIT_MULTITHREADED};
-        let _=CoInitializeEx(None,COINIT_MULTITHREADED);
-    }
+    // Keep blocking browser and artwork lookups off the IPC thread. Results from
+    // previous tracks are discarded, and queued lookups collapse to the latest.
+    let (jobs, work) = channel::<(u64, Song)>();
+    let (done, results) = channel::<(u64, Found)>();
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        while let Ok(mut job) = work.recv() {
+            while let Ok(newer) = work.try_recv() { job = newer; }
+            let (id, s) = job;
+            let extra = if !s.enabled() {
+                Found::default()
+            } else if s.video() {
+                Found { video: crate::video_link::current(&s.title, &s.source), ..Found::default() }
+            } else {
+                lookup(&s)
+            };
+            if done.send((id, extra)).is_err() { break; }
+        }
+        if initialized { unsafe { CoUninitialize() }; }
+    });
+    let mut generation = 0u64;
+    let mut waiting = false;
     let mut pending=None;
     let mut retries=0;
     let mut pipe: Option<std::fs::File> = None;
     let mut want: Option<Song> = None;
     let mut dirty = false;
     let mut retry_at = Instant::now();
-    let pid = std::process::id();
+    let mut enriched: Option<Found> = None;
+    let mut enrich_at = None;
     let mut nonce = 0u64;
     loop {
-        match pending.take().map(Ok).unwrap_or_else(||rx.recv_timeout(Duration::from_secs(5))) {
+        let wait = if waiting || enrich_at.is_some() { Duration::from_millis(500) } else { Duration::from_secs(5) };
+        match pending.take().map(Ok).unwrap_or_else(||rx.recv_timeout(wait)) {
             Ok(s) => {
                 want = s;
+                generation += 1;
+                waiting = false;
                 retries=0;
+                enriched = None;
+                enrich_at = None;
                 dirty = true;
                 // a burst of changes (skipping songs): only the last one
                 while let Ok(s) = rx.try_recv() {
@@ -332,15 +491,31 @@ fn run(rx: Receiver<Option<Song>>) {
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if retries>0 {
-                    retries-=1;
-                    if let Some(s)=want.as_mut().filter(|s|s.video() && s.enabled()){
-                        s.video_url=crate::video_link::current(&s.title,&s.source);
-                        if s.video_url.is_some(){dirty=true;retries=0;}
+                while let Ok((id, extra)) = results.try_recv() {
+                    if id != generation { continue; }
+                    waiting = false;
+                    if extra != Found::default() {
+                        enriched = Some(extra);
+                        dirty = true;
+                    } else if retries < 2 && want.as_ref().is_some_and(Song::video) {
+                        retries += 1;
+                        enrich_at = Some(Instant::now() + Duration::from_secs(5));
+                    }
+                }
+                if enrich_at.is_some_and(|at| Instant::now() >= at) {
+                    enrich_at = None;
+                    if let Some(s) = want.as_ref().filter(|s| s.enabled()) {
+                        waiting = jobs.send((generation, s.clone())).is_ok();
                     }
                 }
             }
             Err(_) => return,
+        }
+        // Discord may restart while the same video is playing. Probe the existing
+        // pipe without sending new activity or reading any message contents.
+        if !dirty && want.is_some() && pipe.as_ref().is_some_and(|p| !connected(p)) {
+            pipe = None;
+            dirty = true;
         }
         if !dirty {
             continue;
@@ -353,39 +528,30 @@ fn run(rx: Receiver<Option<Song>>) {
                 }
                 continue;
             }
+            report(Delivery::Connecting);
             pipe = connect();
             if pipe.is_none() {
                 retry_at = Instant::now() + Duration::from_secs(15);
                 continue;
             }
         }
-        let found = match &want {
-            Some(s) if s.video()=>{
-                let video=s.video_url.clone().or_else(||crate::video_link::current(&s.title,&s.source));
-                if video.is_none() && s.source.contains(" · ") {retries=2;}
-                Found{video,..Found::default()}
-            }
-            Some(s)=>lookup(s),
-            None=>Found::default(),
-        };
+        // Deliver the title first. A slow browser or artwork lookup must not block it.
+        let found = enriched.clone().unwrap_or_else(|| Found {
+            video: want.as_ref().and_then(|s| s.video_url.clone()),
+            ..Found::default()
+        });
         // A slow lookup must not publish a stale clip after a pause or a skip.
         if let Ok(next)=rx.try_recv(){pending=Some(next);continue}
         if want.as_ref().is_some_and(|s|!s.enabled()){want=None;}
         let activity = want.as_ref().map_or(Value::Null, |s| activity(s, &found));
-        nonce += 1;
-        let msg = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": pid, "activity": activity }, "nonce": nonce.to_string() });
-        let p = pipe.as_mut().unwrap();
-        let ok = p.write_all(&frame(1, &msg)).is_ok()
-            && match read_frame(p) {
-                Ok((_, v)) if v["evt"] == "ERROR" => {
-                    crate::events::log(&format!("discord: {}", v["data"]));
-                    true
-                }
-                Ok(_) => true,
-                Err(_) => false,
-            };
-        if ok {
+        if want.is_some() { report(Delivery::Sending); }
+        let result = publish(pipe.as_mut().unwrap(), activity, &mut nonce);
+        if want.is_some() { report(result); }
+        if matches!(result, Delivery::Sent | Delivery::Basic) {
             dirty = false;
+            if !waiting && enriched.is_none() && want.as_ref().is_some_and(|s| !s.video() || (s.video_url.is_none() && s.source.contains(" · "))) {
+                enrich_at = Some(Instant::now());
+            }
         } else {
             // Discord closed: find it again later
             pipe = None;

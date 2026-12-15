@@ -278,6 +278,7 @@ pub(crate) fn describe(hit: Hit) -> String {
             "Keep eyes visible beside lyrics",
             "Giữ đôi mắt bên cạnh lời bài hát",
         ),
+        Setting::Menu(210) => tr("Choose an action to bind", "Chọn thao tác để gán phím"),
         Setting::Menu(51) => tr("Choose the ping destination", "Chọn máy chủ đo độ trễ"),
         Setting::Menu(52) => tr("Set a latency alert", "Chọn ngưỡng cảnh báo độ trễ"),
         Setting::Menu(53..=60) => tr("Choose a clock city", "Chọn thành phố cho đồng hồ"),

@@ -1,4 +1,4 @@
-//! What the user set up for keys and clicks: the two global hotkeys (Ask, Copy text), what a
+//! What the user set up for keys and clicks: opt-in global hotkeys, what a
 //! click / middle click / right click on the closed island does, and which buttons the Controls
 //! tab shows in which order. All of it lives in settings.ini.
 
@@ -18,7 +18,30 @@ use crate::reg;
 /// Hotkey slots; RegisterHotKey's id is the slot + 1.
 pub const HK_ASK: usize = 0;
 pub const HK_TEXT: usize = 1;
-pub const HOTKEYS: usize = 2;
+pub const HK_MIC: usize = 2;
+pub const HOTKEYS: usize = 9;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shortcut {
+    Island(Action),
+    Previous,
+    Speaker,
+}
+
+pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
+    Shortcut::Island(Action::Ask), Shortcut::Island(Action::CopyText),
+    Shortcut::Island(Action::MicMute), Shortcut::Speaker,
+    Shortcut::Island(Action::PlayPause), Shortcut::Previous, Shortcut::Island(Action::NextTrack),
+    Shortcut::Island(Action::Screenshot), Shortcut::Island(Action::Open),
+];
+
+pub fn shortcut_name(slot: usize) -> &'static str {
+    match SHORTCUTS[slot] {
+        Shortcut::Island(action) => action.name(),
+        Shortcut::Previous => tr("Previous track", "Bài trước"),
+        Shortcut::Speaker => tr("Mute / unmute sound", "Tắt / bật loa"),
+    }
+}
 
 /// A key with its modifiers (MOD_* bits); vk 0 = no hotkey.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,12 +54,11 @@ impl Hotkey {
     pub const OFF: Hotkey = Hotkey { mods: 0, vk: 0 };
 }
 
-const DEFAULT: [Hotkey; HOTKEYS] = [
-    // not Ctrl + Alt + Space: the Claude app holds that one
-    Hotkey { mods: MOD_CONTROL.0 | MOD_ALT.0, vk: b'M' as u32 },
-    Hotkey { mods: MOD_CONTROL.0 | MOD_ALT.0, vk: b'T' as u32 },
+const DEFAULT: [Hotkey; HOTKEYS] = [Hotkey::OFF; HOTKEYS];
+const KEY_NAME: [&str; HOTKEYS] = [
+    "HotkeyAsk", "HotkeyText", "HotkeyMic", "HotkeySound", "HotkeyPlay",
+    "HotkeyPrevious", "HotkeyNext", "HotkeyScreenshot", "HotkeyOpen",
 ];
-const KEY_NAME: [&str; HOTKEYS] = ["HotkeyAsk", "HotkeyText"];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
 
@@ -136,6 +158,10 @@ pub fn from_press(vk: u32) -> Option<Hotkey> {
     if down(VK_LWIN) || down(VK_RWIN) {
         mods |= MOD_WIN.0;
     }
+    shortcut_chord(mods, vk)
+}
+
+fn shortcut_chord(mods: u32, vk: u32) -> Option<Hotkey> {
     let fkey = (VK_F1.0 as u32..=VK_F24.0 as u32).contains(&vk);
     (fkey || mods & (MOD_CONTROL.0 | MOD_ALT.0 | MOD_WIN.0) != 0).then_some(Hotkey { mods, vk })
 }
@@ -270,8 +296,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn opt_in_shortcuts() {
+        assert_eq!(shortcut_chord(0, 0x79), Some(Hotkey { mods: 0, vk: 0x79 }));
+        assert_eq!(shortcut_chord(0, b'A' as u32), None);
+        assert_eq!(shortcut_chord(MOD_SHIFT.0, b'A' as u32), None);
+        assert!(shortcut_chord(MOD_CONTROL.0, b'F' as u32).is_some());
+        for slot in 0..HOTKEYS {
+            assert!(!KEY_NAME[..slot].contains(&KEY_NAME[slot]));
+            assert!(!SHORTCUTS[..slot].contains(&SHORTCUTS[slot]));
+        }
+    }
+
+    #[test]
     fn hotkey_names() {
-        assert_eq!(name(DEFAULT[HK_TEXT]).replace("Tắt", "Off"), "Ctrl + Alt + T");
+        assert!(DEFAULT.iter().all(|hk| *hk == Hotkey::OFF));
+        assert_eq!(SHORTCUTS[HK_MIC], Shortcut::Island(Action::MicMute));
+        assert_eq!(name(Hotkey { mods: 0, vk: 0x79 }), "F10");
+        assert_eq!(name(Hotkey { mods: MOD_CONTROL.0 | MOD_ALT.0, vk: b'T' as u32 }), "Ctrl + Alt + T");
         assert_eq!(name(Hotkey { mods: MOD_SHIFT.0 | MOD_WIN.0, vk: VK_F1.0 as u32 + 4 }), "Shift + Win + F5");
         assert_eq!(name(Hotkey { mods: MOD_ALT.0, vk: b'7' as u32 }), "Alt + 7");
     }

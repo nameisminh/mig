@@ -1692,6 +1692,7 @@ impl App {
         }
         if hit.is_none() || hit != pressed {
             if self.in_sw {
+                if self.hk_edit.is_some() { self.ask_blur(); }
                 // a click beside an open drop-down list closes it
                 self.menu = None;
             } else if hit.is_none() && pressed.is_none() {
@@ -2271,7 +2272,7 @@ impl App {
             });
         }
     }
-    /// Ctrl + Alt + M from anywhere: open the island on the Ask page, ready to type.
+    /// The assigned Ask hotkey: open the island on the Ask page, ready to type.
     /// Pressed again while typing there, it folds the island back. Ignored during games.
     /// Moves each hover highlight toward on (under the cursor) or off. True while any moves.
     fn step_hover_fx(&mut self, dt: f32) -> bool {
@@ -2437,7 +2438,7 @@ impl App {
         self.ask_focus_on();
     }
 
-    /// Ctrl + Alt + T or the Copy text button: drag around some text on screen to copy it.
+    /// The assigned hotkey or the Copy text button: drag around some text on screen to copy it.
     fn pick_text(&mut self) {
         self.pick_region(select::Purpose::Text);
     }
@@ -2961,6 +2962,19 @@ impl App {
             // the open panel has its own volume slider
             Event::Volume { .. } if self.open => {}
             Event::Volume { level, muted } => self.show(Act::Volume { level, muted }),
+            Event::MicChanged(muted) => {
+                let state = match muted {
+                    Some(true) => tr("Muted", "Đã tắt"),
+                    Some(false) => tr("On", "Đã bật"),
+                    None => tr("Unavailable", "Không khả dụng"),
+                };
+                self.show(Act::Info {
+                    icon: if muted == Some(false) { '\u{E720}' } else { '\u{EC54}' },
+                    label: tr("Microphone", "Mic").into(),
+                    state: state.into(),
+                    on: muted == Some(false),
+                });
+            }
             Event::AudioDevice(name) => {
                 // a Bluetooth headset: its battery, once Windows has read it
                 let out = name.clone();
@@ -5178,6 +5192,9 @@ impl App {
     /// One setting changed, from the settings page or the tray menu.
     fn apply_setting(&mut self, s: panel::Setting) {
         use panel::Setting;
+        if self.hk_edit.is_some() && !matches!(s, Setting::Hotkey(_)) {
+            self.ask_blur();
+        }
         // a choice made, a page changed, a click beside the list: the drop-down list closes
         if !matches!(s, Setting::Menu(_)) {
             self.menu = None;
@@ -5459,6 +5476,11 @@ impl App {
                 }
             }
             Setting::Hotkey(slot) => self.edit_hotkey(slot),
+            Setting::HotkeyRemove(slot) => {
+                keys::unregister(self.hwnd, slot);
+                keys::save_hotkey(slot, keys::Hotkey::OFF);
+                self.hk_fail = None;
+            }
             Setting::AutoRestart => {
                 // the watcher exists from the start or not at all: start mig over the new way
                 reg::set_bool("AutoRestart", !guard::enabled());
@@ -6638,7 +6660,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_SYSCHAR => return LRESULT(0),
         WM_MBUTTONUP => with_app(|a| a.on_other_click(keys::MIDDLE)),
         WM_RBUTTONUP => with_app(|a| a.on_other_click(keys::RIGHT)),
-        WM_HOTKEY => with_app(|a| if wp.0 == 2 { a.pick_text() } else { a.on_hotkey() }),
+        WM_HOTKEY => with_app(|a| {
+            let Some(slot) = wp.0.checked_sub(1).filter(|&i| i < keys::HOTKEYS) else { return };
+            if a.hk_edit.is_some() || keys::hotkey(slot).vk == 0 { return; }
+            match keys::SHORTCUTS[slot] {
+                keys::Shortcut::Island(action) => a.island_action(action),
+                keys::Shortcut::Speaker => audio::send(audio::Cmd::ToggleMute),
+                keys::Shortcut::Previous => { let _ = a.cmd.send(MediaCmd::Prev); }
+            }
+        }),
         WM_KILLFOCUS => with_app(|a| a.ask_blur()),
         WM_MOUSEWHEEL => with_app(|a| a.on_wheel((wp.0 >> 16) as u16 as i16)),
         WM_LBUTTONDOWN => with_app(|a| a.on_down()),
@@ -7154,6 +7184,9 @@ fn main() -> windows::core::Result<()> {
         if offscreen {
             let mut app=app;
             app.settings_page=std::env::var("ISLAND_OPEN").ok().and_then(|s|s.split(',').nth(1)?.parse().ok()).unwrap_or(0);
+            if app.settings_page == panel::SP_SHORTCUTS && std::env::var_os("ISLAND_SHORTCUT_PICKER").is_some() {
+                app.menu = Some(210);
+            }
             let scroll=std::env::var("ISLAND_SW_SCROLL").ok().and_then(|s|s.parse().ok()).unwrap_or(0.);
             let id=std::env::var("ISLAND_SW_HOVER").unwrap_or_default();
             let mut canvas=Canvas::new(panel::SW_W,panel::SW_H,1.4);
@@ -7284,7 +7317,7 @@ fn main() -> windows::core::Result<()> {
         tray::add(hwnd);
         // Explorer's right-click "Convert with mig" on images (kept in the current language)
         reg::register_convert_menu(tr("Convert with mig", "Đổi định dạng với mig"));
-        // the Ask and Copy text hotkeys (Ctrl + Alt + M / T unless changed in settings)
+        // Register only shortcuts the user assigned.
         for slot in 0..keys::HOTKEYS {
             let hk = keys::hotkey(slot);
             if !keys::register(hwnd, slot, hk) {

@@ -125,10 +125,12 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
                         }
                     }
                     Cmd::ToggleMicMute => {
-                        if let Some(m) = &mic {
-                            let cur = m.GetMute().map(|m| m.as_bool()).unwrap_or(false);
-                            let _ = m.SetMute(!cur, std::ptr::null());
-                        }
+                        let muted = mic.as_ref().and_then(|m| {
+                            let cur = m.GetMute().ok()?.as_bool();
+                            m.SetMute(!cur, std::ptr::null()).ok()?;
+                            m.GetMute().ok().map(|value| value.as_bool())
+                        });
+                        emit(Event::MicChanged(muted));
                     }
                 }
             }

@@ -12,6 +12,7 @@ pub const WM_WAKE: u32 = WM_APP + 1;
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    MicChanged(Option<bool>),
     Volume { level: f32, muted: bool },
     AudioDevice(String),
     Power { charging: bool, percent: u8 },
