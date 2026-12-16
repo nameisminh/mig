@@ -186,8 +186,8 @@ pub enum Hit {
     AppPin(usize),
     AppPinDel(usize),
     AppPinAdd,
-    /// hide the playing song from the island (true) or show it again (false)
-    MusicHide(bool),
+    /// Toggle lyrics without interrupting the media session.
+    LyricsHide(bool),
     /// the lyrics: jump to the line just sung (-1), the start of this one (0), the next one (1)
     LyricJump(i8),
     /// recording settings: the computer-sound (false) or mic (true) volume slider
@@ -457,6 +457,8 @@ pub enum Setting {
     NotifUnmute,
     /// general: save the settings to a file / take them from one
     SettingsExport,
+    SettingsFolder,
+    SettingsReset,
     /// the settings window's back button: close it, the island opens on its menu again
     SettingsBack,
     /// the settings window down to the taskbar
@@ -617,8 +619,7 @@ pub struct Ctx<'a> {
     pub hotkeys: [crate::keys::Hotkey; crate::keys::HOTKEYS],
     pub hk_edit: Option<usize>,
     pub hk_fail: Option<usize>,
-    /// music plays, but the user hid it from the island
-    pub music_hidden: bool,
+    pub lyrics_hidden: bool,
     /// how much the edge waves while music plays (0 off)
     pub liquid: usize,
     /// the playing track's album art color (the wide music panel's bars and glow)
@@ -2315,7 +2316,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Position", "Vị trí", "At the top of the screen or on the taskbar", "Ở mép trên màn hình hay trên taskbar"),
         ("Placed at", "Đặt ở", "Where along that edge", "Chỗ nằm dọc theo cạnh đó"),
         ("Notifications", "Thông báo", "What the island shows when an app notifies", "Island hiện gì khi app gửi thông báo"),
-        ("Settings background", "Nền bảng Cài đặt", "Solid, or frosted glass over the desktop", "Màu đặc, hay kính mờ nhìn xuyên màn hình"),
+        ("Island & settings", "Island và Cài đặt", "Taskbar glass depends on Windows support", "Kính mờ trên taskbar tùy phiên bản Windows"),
         ("Glass strength", "Độ đậm kính mờ", "Low: the desktop glows through. High: the panel's color covers it", "Thấp: màn hình sau lộ ra rực rỡ. Cao: màu bảng phủ kín hơn"),
         ("Settings size", "Cỡ bảng Cài đặt", "How big this window is", "Cỡ của cửa sổ này"),
         ("Update automatically", "Tự cập nhật", "Installs new versions when you step away", "Tự cài bản mới lúc bạn không dùng máy"),
@@ -2637,7 +2638,7 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             _ => return None,
         },
         Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
-        Setting::Studio(_) | Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
+        Setting::Studio(_) | Setting::SettingsReset | Setting::SettingsFolder | Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
         // the widget page shows its own pictures
@@ -2695,6 +2696,8 @@ fn preview_text(s: Setting) -> String {
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
         Setting::NotifMode(_) => t("No notifications on the island", "Không hiện thông báo trên island"),
 
+        Setting::SettingsFolder => t("Show settings.ini in File Explorer", "Mở thư mục và chọn tệp settings.ini"),
+        Setting::SettingsReset => t("Back up preferences and restart mig after confirmation", "Sao lưu cài đặt và mở lại mig sau khi xác nhận"),
         Setting::SettingsExport => t("Save every setting to a file, to bring to another PC", "Lưu mọi cài đặt ra file để mang sang máy khác"),
         Setting::SettingsImport => t("Take the settings from a saved file (mig starts over)", "Lấy cài đặt từ file đã lưu (mig sẽ mở lại)"),
         Setting::NotifUnmute => t("Apps turned off with the bell button show again", "Các app đã tắt bằng nút chuông sẽ hiện lại"),
@@ -3204,8 +3207,8 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     // over the panel too)
     let glass = crate::setwin::bg() == crate::setwin::BG_GLASS;
     card(c, x, ry, w, &vec![ROW_H; if glass { 3 } else { 2 }], a);
-    let bgs = [(tr("Solid", "Đặc"), Setting::SetBg(0)), (tr("Frosted glass", "Kính mờ"), Setting::SetBg(1))];
-    menu = pick_row(c, cx, 71, tr("Settings background", "Nền bảng Cài đặt"), (x, ry, w), &bgs, Setting::SetBg(crate::setwin::bg()), "", a, hits).or(menu);
+    let bgs = [(tr("Solid", "Đặc"), Setting::SetBg(0)), (tr("Frosted glass", "Kính mờ"), Setting::SetBg(1)), (tr("Glass + taskbar", "Kính mờ + taskbar"), Setting::SetBg(2))];
+    menu = pick_row(c, cx, 71, tr("Island & settings", "Island và Cài đặt"), (x, ry, w), &bgs, Setting::SetBg(if glass && crate::reg::get_bool("ShellGlass",false){2}else{crate::setwin::bg()}), "", a, hits).or(menu);
     ry += ROW_H;
     if glass {
         // how much of the panel's color lies over the blur: low, the desktop glows through
@@ -3296,6 +3299,24 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         c.text(label, bx + bw / 2.0, mid_v, 11.0, 0.5, 0.5, WHITE, a * 0.85);
         hits.add(bx, mid_v - 12.0, bw, 24.0, hit);
         bx -= 6.0;
+    }
+    ry += ROW_H + GAP;
+    card(c, x, ry, w, &[ROW_H; 2], a);
+    for (set, title, action, color) in [
+        (Setting::SettingsFolder, tr("Settings file", "Tệp cài đặt"), tr("Open folder", "Mở thư mục"), WHITE),
+        (Setting::SettingsReset, tr("Restore defaults", "Khôi phục mặc định"), tr("Reset…", "Đặt lại…"), RED),
+    ] {
+        let hit = Hit::Set(set);
+        let mid = ry + ROW_H / 2.;
+        let bw = c.text_width(action, 12.) + 28.;
+        row_label(c, title, x, ry, a);
+        if set == Setting::SettingsFolder {
+            c.text("settings.ini", x + IN + label_w(c, title) + 12., mid, 12., 0., 0.5, WHITE, a * 0.58);
+        }
+        c.rrect(right-bw, mid-14., bw, 28., 8., color, a * mix(0.10, 0.19, cx.hv(hit)));
+        c.text(action, right-bw/2., mid, 12., 0.5, 0.5, color, a);
+        hits.add(x, ry, w, ROW_H, hit);
+        ry += ROW_H;
     }
     menu
 }
@@ -4839,6 +4860,8 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Music wave", "Sóng nhạc", 1, "wave song"),
     ("Music effect", "Hiệu ứng nhạc", 1, "effect hieu ung aurora eq"),
     ("Island background", "Nền island", 1, "backdrop nen anh hinh"),
+    ("Settings file", "Tệp cài đặt", 0, "settings.ini thu muc file backup"),
+    ("Restore defaults", "Khôi phục mặc định", 0, "reset dat lai mac dinh"),
     ("Hotkeys", "Phím tắt", SP_SHORTCUTS, "hotkey phim tat keyboard mic f10"),
     ("Click actions", "Bấm vào island làm gì", 4, "click chuot giua phai gesture"),
     ("Controls buttons", "Nút ở tab Điều khiển", 4, "controls nut"),

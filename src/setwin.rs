@@ -111,6 +111,7 @@ pub fn dim_k() -> f32 {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct AccentPolicy {
     state: u32,
     flags: u32,
@@ -137,6 +138,63 @@ fn set_composition(hwnd: HWND, data: *mut CompAttr) {
         }
     }
 }
+
+// Match the tint on Explorer's existing taskbars. Never hide, clip or replace them.
+#[derive(Default)]
+pub struct ShellGlass {
+    saved: Vec<(HWND,u32,AccentPolicy,AccentPolicy)>,
+    checked:Option<std::time::Instant>,
+    level:Option<u8>,
+}
+fn policy(hwnd: HWND, mut value: Option<AccentPolicy>)->Option<AccentPolicy>{
+    type F=unsafe extern "system" fn(HWND,*mut CompAttr)->i32;
+    unsafe {
+        let user=GetModuleHandleW(w!("user32.dll")).ok()?;
+        let name=if value.is_some(){windows::core::s!("SetWindowCompositionAttribute")}else{windows::core::s!("GetWindowCompositionAttribute")};
+        let f:F=std::mem::transmute(windows::Win32::System::LibraryLoader::GetProcAddress(user,name)?);
+        let accent=value.get_or_insert_with(Default::default);
+        let mut data=CompAttr{attr:19,data:accent as *mut _ as *mut _,size:size_of::<AccentPolicy>()};
+        (f(hwnd,&mut data)!=0).then_some(*accent)
+    }
+}
+fn shell_id(hwnd:HWND)->u32 {
+    let mut pid=0;
+    unsafe{GetWindowThreadProcessId(hwnd,Some(&mut pid));}
+    pid
+}
+impl ShellGlass{
+    fn restore(&mut self){
+        for (h,pid,original,ours) in self.saved.drain(..){
+            if shell_id(h)==pid && policy(h,None)==Some(ours){policy(h,Some(original));}
+        }
+    }
+    pub fn sync(&mut self){
+        let level=(bg()==BG_GLASS && crate::glass_on() && crate::reg::get_bool("ShellGlass",false)).then(glass);
+        if self.level!=level {self.restore();self.checked=None;self.level=level;}
+        let Some(level)=level else{return};
+        if self.checked.is_some_and(|t|t.elapsed().as_secs()<2){return;}
+        self.checked=Some(std::time::Instant::now());
+        self.saved.retain(|(h,pid,_,_)|shell_id(*h)==*pid);
+        let light=crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme")==Some(1);
+        let tint=if light{0x00f7f4f1}else{0x00140c0e};
+        let desired=AccentPolicy{state:4,flags:0,color:((level as u32*255/100)<<24)|tint,anim:0};
+        for class in [w!("Shell_TrayWnd"),w!("Shell_SecondaryTrayWnd")]{
+            let mut after=None;
+            while let Ok(h)=unsafe{FindWindowExW(None,after,class,None)}{
+                after=Some(h);
+                let pid=shell_id(h);
+                if pid==0 || self.saved.iter().any(|e|e.0==h){continue;}
+                let Some(original)=policy(h,None) else{continue};
+                if original==desired || original.state>5{continue;}
+                if policy(h,Some(desired)).is_some(){
+                    if policy(h,None)==Some(desired){self.saved.push((h,pid,original,desired));}
+                    else if shell_id(h)==pid {policy(h,Some(original));}
+                }
+            }
+        }
+    }
+}
+impl Drop for ShellGlass{fn drop(&mut self){self.restore();}}
 
 /// Choose the panel's size, % (kept); an open panel takes it at its next frame.
 pub fn set_size(s: u8) {

@@ -19,13 +19,26 @@ use crate::reg;
 pub const HK_ASK: usize = 0;
 pub const HK_TEXT: usize = 1;
 pub const HK_MIC: usize = 2;
-pub const HOTKEYS: usize = 9;
+pub const HOTKEYS: usize = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
     Island(Action),
     Previous,
     Speaker,
+    VolumeUp,
+    VolumeDown,
+    Back5,
+    Ahead5,
+    Shuffle,
+    Repeat,
+    SwitchPlayer,
+    Lyrics,
+    Music,
+    Files,
+    Clipboard,
+    Controls,
+    Settings,
 }
 
 pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
@@ -33,11 +46,37 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::Island(Action::MicMute), Shortcut::Speaker,
     Shortcut::Island(Action::PlayPause), Shortcut::Previous, Shortcut::Island(Action::NextTrack),
     Shortcut::Island(Action::Screenshot), Shortcut::Island(Action::Open),
+    Shortcut::VolumeUp,
+    Shortcut::VolumeDown,
+    Shortcut::Back5,
+    Shortcut::Ahead5,
+    Shortcut::Shuffle,
+    Shortcut::Repeat,
+    Shortcut::SwitchPlayer,
+    Shortcut::Lyrics,
+    Shortcut::Music,
+    Shortcut::Files,
+    Shortcut::Clipboard,
+    Shortcut::Controls,
+    Shortcut::Settings,
 ];
 
 pub fn shortcut_name(slot: usize) -> &'static str {
     match SHORTCUTS[slot] {
         Shortcut::Island(action) => action.name(),
+        Shortcut::VolumeUp => tr("Volume +5%", "Tăng âm lượng 5%"),
+        Shortcut::VolumeDown => tr("Volume −5%", "Giảm âm lượng 5%"),
+        Shortcut::Back5 => tr("Back 5 seconds", "Lùi 5 giây"),
+        Shortcut::Ahead5 => tr("Forward 5 seconds", "Tiến 5 giây"),
+        Shortcut::Shuffle => tr("Shuffle", "Trộn bài"),
+        Shortcut::Repeat => tr("Cycle repeat", "Đổi chế độ lặp"),
+        Shortcut::SwitchPlayer => tr("Switch player", "Đổi trình phát"),
+        Shortcut::Lyrics => tr("Show / hide lyrics", "Hiện / ẩn lời bài hát"),
+        Shortcut::Music => tr("Music panel", "Bảng nhạc"),
+        Shortcut::Files => tr("File shelf", "Khay tệp"),
+        Shortcut::Clipboard => tr("Clipboard", "Bảng tạm"),
+        Shortcut::Controls => tr("Controls", "Điều khiển"),
+        Shortcut::Settings => tr("Open settings", "Mở cài đặt mig"),
         Shortcut::Previous => tr("Previous track", "Bài trước"),
         Shortcut::Speaker => tr("Mute / unmute sound", "Tắt / bật loa"),
     }
@@ -58,6 +97,19 @@ const DEFAULT: [Hotkey; HOTKEYS] = [Hotkey::OFF; HOTKEYS];
 const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyAsk", "HotkeyText", "HotkeyMic", "HotkeySound", "HotkeyPlay",
     "HotkeyPrevious", "HotkeyNext", "HotkeyScreenshot", "HotkeyOpen",
+    "HotkeyVolumeUp",
+    "HotkeyVolumeDown",
+    "HotkeyBack5",
+    "HotkeyAhead5",
+    "HotkeyShuffle",
+    "HotkeyRepeat",
+    "HotkeySwitchPlayer",
+    "HotkeyLyrics",
+    "HotkeyMusic",
+    "HotkeyFiles",
+    "HotkeyClipboard",
+    "HotkeyControls",
+    "HotkeySettings",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);

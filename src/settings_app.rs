@@ -39,6 +39,7 @@ impl App {
             sw.dirty = true;
             let h = sw.hwnd;
             unsafe {
+                if IsIconic(h).as_bool(){let _=ShowWindow(h,SW_RESTORE);}else if !IsWindowVisible(h).as_bool(){let _=ShowWindow(h,SW_SHOW);}
                 let _ = SetForegroundWindow(h);
             }
             return;
@@ -111,11 +112,12 @@ impl App {
         let mouse = std::mem::replace(&mut self.mouse, sw.mouse);
         let dirty = self.dirty;
         let page = self.settings_page;
+        let picking = self.menu == Some(210);
         self.in_sw = true;
         f(self);
         self.in_sw = false;
         // a new page starts at its top
-        if self.settings_page != page {
+        if self.settings_page != page || picking != (self.menu == Some(210)) {
             sw.scroll = 0.0;
         }
         sw.mouse = std::mem::replace(&mut self.mouse, mouse);
@@ -322,7 +324,7 @@ impl App {
         sw.scroll = (sw.scroll - delta as f32 / 120.0 * 60.0).clamp(0.0, room);
         sw.glide = true;
         sw.dirty = true;
-        self.menu = None;
+        if self.menu != Some(210) { self.menu = None; }
     }
 }
 

@@ -99,7 +99,7 @@ pub fn menu(hwnd: HWND, s: &MenuState) -> usize {
         item(m, MF_STRING | check(s.notif), CMD_NOTIF, tr("Show notifications", "Hiện thông báo"));
         item(m, MF_STRING | check(s.taskbar), CMD_TASKBAR, tr("Put island in the taskbar", "Đặt island trong taskbar"));
         item(m, MF_STRING | check(s.capture), CMD_CAPTURE, tr("Show in screenshots and recordings", "Hiện trong ảnh chụp và quay màn hình"));
-        item(m, MF_STRING | check(s.glass), CMD_GLASS, tr("Frosted glass background (open island)", "Nền kính mờ khi mở island"));
+        item(m, MF_STRING | check(s.glass), CMD_GLASS, tr("Frosted glass", "Kính mờ"));
         item(m, MF_STRING | check(s.discord), CMD_DISCORD, tr("Show the song on Discord", "Hiện bài đang nghe lên Discord"));
         item(m, MF_STRING | check(s.autostart), CMD_AUTOSTART, tr("Start with Windows", "Khởi động cùng Windows"));
         // games and full-screen apps hide the island: a game in a window may leave it up, a

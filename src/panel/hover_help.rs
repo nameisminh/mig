@@ -203,9 +203,10 @@ pub(crate) fn describe(hit: Hit) -> String {
             "Use an opaque background",
             "Dùng nền đặc cho cửa sổ Cài đặt",
         ),
+        Setting::SetBg(2)=>tr("Match the Windows taskbar where supported","Đồng bộ kính mờ với taskbar nếu Windows hỗ trợ"),
         Setting::SetBg(_) => tr(
-            "Blur the desktop behind settings",
-            "Làm mờ màn hình phía sau Cài đặt",
+            "Frost the Island and Settings",
+            "Dùng kính mờ cho Island và Cài đặt",
         ),
         Setting::SetGlass(_) => tr("Change glass opacity", "Chỉnh độ đậm của nền kính mờ"),
         Setting::FsLineApp(_) => tr(

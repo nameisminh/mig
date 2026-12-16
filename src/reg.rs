@@ -376,7 +376,16 @@ fn with_store<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
 }
 
 fn write_file(m: &BTreeMap<String, String>) {
-    let path = settings_path();
+    if RESET_DONE.load(std::sync::atomic::Ordering::Acquire) { return; }
+    if let Err(e) = save_map(&settings_path(), m) {
+        crate::events::log(&format!("settings write failed: {e}"));
+    }
+}
+
+// Prevent shutdown callbacks saving stale window positions after a reset.
+static RESET_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn save_map(path: &std::path::Path, m: &BTreeMap<String, String>) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -386,9 +395,43 @@ fn write_file(m: &BTreeMap<String, String>) {
     }
     // write beside it, then swap in, so a crash never leaves half a file
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, s).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+    std::fs::write(&tmp, s)?;
+    std::fs::rename(&tmp, path)
+}
+
+fn reset_map(path: &std::path::Path, map: &mut BTreeMap<String, String>) -> std::io::Result<()> {
+    use std::io::Write;
+    let (keep, reset): (BTreeMap<_, _>, BTreeMap<_, _>) = map.clone().into_iter().partition(|(k, _)| {
+        LOCAL_ONLY.contains(&k.as_str()) || matches!(k.as_str(),
+            "Todos" | "WidgetNote" | "ClipPins" | "AlarmOn" | "AlarmTime" | "AlarmLabel" |
+            "RemoteOn" | "RelayOn" | "RelayUrl" | "RunAsAdmin" | "LastVersion")
+    });
+    // Use a separate, importable backup per reset. Never overwrite an earlier backup.
+    if !reset.is_empty() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis();
+        let backup = path.with_file_name(format!("settings-before-reset-{stamp}.ini"));
+        let mut file = std::fs::File::create_new(backup)?;
+        for (key, value) in &reset {
+            writeln!(file, "{key}={}", escape(value))?;
+        }
+        file.sync_all()?;
     }
+    save_map(path, &keep)?;
+    *map = keep;
+    Ok(())
+}
+
+pub fn reset_defaults() -> std::io::Result<()> {
+    with_store(|map| {
+        reset_map(&settings_path(), map)?;
+        RESET_DONE.store(true, std::sync::atomic::Ordering::Release);
+        Ok(())
+    })
+}
+
+pub fn resume_writes() {
+    RESET_DONE.store(false, std::sync::atomic::Ordering::Release);
 }
 
 fn store_get(name: &str) -> Option<String> {
@@ -455,6 +498,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reset_preserves_data_and_backs_up_only_preferences() {
+        let dir = std::env::temp_dir().join(format!("mig-reset-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        let mut map = BTreeMap::from([
+            ("WidgetNote".into(), "note".into()), ("RelaySecret".into(), "private".into()),
+            ("HotkeyMic".into(), "0,121".into()), ("Theme".into(), "4".into()),
+        ]);
+        let before = map.clone();
+        assert!(reset_map(&dir.join("missing/settings.ini"), &mut map).is_err());
+        assert_eq!(map, before);
+        save_map(&path, &map).unwrap();
+        reset_map(&path, &mut map).unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["WidgetNote"], "note");
+        assert_eq!(map["RelaySecret"], "private");
+        let backup = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path())
+            .find(|p| p != &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "HotkeyMic=0,121\nTheme=4\n");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("Theme="));
+        std::fs::remove_file(backup).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn escape_round_trip() {
         let s = "0\tbuy milk\n1\tC:\\path\\x";
         assert!(!escape(s).contains('\n'));
@@ -463,7 +532,7 @@ mod tests {
 }
 
 /// Settings that belong to this PC only (the phone's pairing key): never written out or read in.
-const LOCAL_ONLY: [&str; 1] = ["RemoteKey"];
+const LOCAL_ONLY: [&str; 3] = ["RemoteKey", "RelayRoom", "RelaySecret"];
 
 /// Save every setting (but the phone's key) to `path`, to bring them to another PC.
 pub fn export_to(path: &std::path::Path) -> std::io::Result<()> {

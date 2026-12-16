@@ -83,6 +83,9 @@ pub enum MediaCmd {
     Switch,
 }
 
+#[path="player_shuffle.rs"]
+pub mod shuffle;
+
 pub fn spawn() -> (Shared, Sender<MediaCmd>) {
     let shared: Shared = Arc::new(Mutex::new(SysInfo::default()));
     let (tx, rx) = mpsc::channel();
@@ -96,6 +99,7 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
     let mut retry_manager = std::time::Instant::now();
     let mut last_power: Option<bool> = None;
     let mut cover_cache = CoverCache::default();
+    let mut watcher=shuffle::Watch::default();
     loop {
         if manager.is_none() && std::time::Instant::now() >= retry_manager {
             manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
@@ -103,9 +107,7 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
         }
         // handle queued commands quickly
         while let Ok(cmd) = rx.try_recv() {
-            if let Some(m) = &manager {
-                let _ = send_cmd(m, cmd);
-            }
+            dispatch(manager.as_ref(),cmd);
         }
 
         let mut info = SysInfo::default();
@@ -121,7 +123,7 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
         }
         info.mic = crate::reg::device_in_use("microphone");
         info.cam = crate::reg::device_in_use("webcam");
-        info.media = manager.as_ref().and_then(|m| media(m).ok().flatten());
+        info.media = manager.as_ref().and_then(|m| media(m,&mut watcher).ok().flatten());
         if let (Some(m), Some(md)) = (&manager, info.media.as_mut()) {
             md.cover = cover_for(m, &format!("{}|{}|{}", md.source, md.title, md.artist), &mut cover_cache);
         }
@@ -130,9 +132,7 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
 
         // wait up to 500ms, but wake early for a command
         if let Ok(cmd) = rx.recv_timeout(Duration::from_millis(500)) {
-            if let Some(m) = &manager {
-                let _ = send_cmd(m, cmd);
-            }
+            dispatch(manager.as_ref(),cmd);
             std::thread::sleep(Duration::from_millis(150)); // let the player update
         }
     }
@@ -354,6 +354,21 @@ fn window_titles() -> Vec<String> {
     out
 }
 
+fn dispatch(manager:Option<&Manager>,cmd:MediaCmd){
+    if cmd!=MediaCmd::Shuffle {
+        if let Some(m)=manager{let _=send_cmd(m,cmd);}
+        return;
+    }
+    use std::sync::atomic::{AtomicBool,Ordering};
+    static BUSY:AtomicBool=AtomicBool::new(false);
+    let Some(s)=manager.and_then(|m|session(m).ok())else{shuffle::feedback(shuffle::Notice::Unavailable);return;};
+    if BUSY.swap(true,Ordering::AcqRel){return;}
+    shuffle::feedback(shuffle::Notice::Pending);
+    std::thread::spawn(move||{
+        shuffle::feedback(shuffle::request(&s));
+        BUSY.store(false,Ordering::Release);
+    });
+}
 fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
     use windows::Media::MediaPlaybackAutoRepeatMode as Repeat;
     if cmd == MediaCmd::Switch {
@@ -370,10 +385,7 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
             let start = s.GetTimelineProperties()?.StartTime()?.duration;
             s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?.join()?
         }
-        MediaCmd::Shuffle => {
-            let on = s.GetPlaybackInfo()?.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false);
-            s.TryChangeShuffleActiveAsync(!on)?.join()?
-        }
+        MediaCmd::Shuffle => unreachable!("handled by dispatch"),
         MediaCmd::Repeat => {
             // off → the whole list → this song → off, like the players' own button
             let now = s.GetPlaybackInfo()?.AutoRepeatMode().and_then(|v| v.Value()).unwrap_or(Repeat::None);
@@ -397,7 +409,7 @@ fn retry_source(source: &str, elapsed: Duration) -> bool {
         "Chrome" | "Edge" | "Firefox" | "Brave" | "Opera" | "Vivaldi" | "Web" | "Web app")
 }
 
-fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
+fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Option<Media>> {
     use std::time::Instant;
     static SOURCE: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
     let Ok(s) = session(m) else {
@@ -429,11 +441,7 @@ fn media(m: &Manager) -> windows::core::Result<Option<Media>> {
         return Ok(None);
     }
     let ctl = info.Controls()?;
-    let shuffle = if ctl.IsShuffleEnabled().unwrap_or(false) {
-        Some(info.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false))
-    } else {
-        None
-    };
+    let shuffle = watcher.read(&id,&title).or_else(||info.IsShuffleActive().and_then(|v|v.Value()).ok());
     let repeat = if ctl.IsRepeatEnabled().unwrap_or(false) {
         Some(info.AutoRepeatMode().and_then(|v| v.Value()).map_or(0, |r| r.0.clamp(0, 2) as u8))
     } else {
@@ -654,7 +662,11 @@ mod music_app_tests {
     fn check_media_kind_only() {
         use super::*;
         let manager = Manager::RequestAsync().and_then(|op| op.join()).expect("media service unavailable");
-        let Some(m) = media(&manager).unwrap() else { println!("no media"); return };
+        for s in players(&manager){
+            let id=app_id(&s).to_ascii_lowercase();
+            println!("ytm_id={} spotify={} shuffle_supported={}",shuffle::is_ytm(&id),id.contains("spotify"),s.GetPlaybackInfo().and_then(|p|p.Controls()).and_then(|c|c.IsShuffleEnabled()).unwrap_or(false));
+        }
+        let Some(m) = media(&manager,&mut shuffle::Watch::default()).unwrap() else { println!("no media"); return };
         println!("playing={} youtube={} generic={} title={}", m.playing, m.source.split(" · ").next()==Some("YouTube"),
             retry_source(&m.source,Duration::from_secs(2)), !m.title.is_empty());
     }

@@ -44,6 +44,7 @@ pub enum Event {
     Progress { kind: u8, name: String, pct: Option<f32>, detail: String, done: bool, path: Option<String> },
     /// settings were saved to a file (true) or read from one and mig should start over (false); Err: why not
     SettingsFile(bool, Result<usize, String>),
+    ResetConfirmed,
     /// the alarm banner across the screen was clicked: stop the alarm
     AlarmStop,
     /// background data changed: just redraw

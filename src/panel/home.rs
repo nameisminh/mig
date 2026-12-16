@@ -68,16 +68,7 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
     c.rrect(x - 4.0, top, w + 8.0, bottom - top, 16.0, WHITE, a * 0.06);
     let Some(m) = &info.media else {
         let mid = (top + bottom) / 2.0;
-        if cx.music_hidden {
-            // the song is hidden: say so, with a button to bring it back
-            ic(c, IC_HIDE, "-", x + w / 2.0, mid - 26.0, 18.0, WHITE, a * 0.45);
-            c.text(tr("The song is hidden", "Đang ẩn bài hát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.5);
-            let t = tr("Show it", "Hiện bài hát");
-            let bw = c.text_width(t, 11.0) + 26.0;
-            button_small(c, cx, t, x + w / 2.0 - bw / 2.0, mid + 16.0, bw, Hit::MusicHide(false), a, hits);
-        } else {
-            c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.4);
-        }
+        c.text(tr("Nothing playing", "Không có nhạc đang phát"), x + w / 2.0, mid, 13.0, 0.5, 0.5, WHITE, a * 0.4);
         return;
     };
     let (x, w) = (x + 8.0, w - 16.0);
@@ -96,7 +87,9 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
     c.text(&artist, tx, top + 45.0, 12.5, 0.0, 0.5, WHITE, a * 0.55);
     let cy = bottom - 26.0;
     let by = cy - 50.0;
+    lyrics_toggle(c,cx,x+w-9.,top+76.,a,hits);
     if let Some(l) = &cx.lyric {
+        let w=w-30.;
         // lines roll up like a music app's lyrics: the sung line leaves upward, the next one
         // rises into its place (growing, turning green), and a new next line comes up from below.
         // A lone "♪" (a break in the song) is left out.
@@ -145,24 +138,69 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
     }
     ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", sx, cy, 14.0, if muted { RED } else { WHITE }, a * 0.8);
     hits.add(sx - 16.0, cy - 16.0, 32.0, 32.0, Hit::VolumeMute);
-    // ⏪ 10 s · ⏮ · ⏯ · ⏭ · 10 s ⏩
-    let mid = x + (w - 88.0) / 2.0;
-    let gap = 40.0;
-    for (ahead, bx) in [(false, mid - 2.0 * gap), (true, mid + 2.0 * gap)] {
-        let hit = Hit::Skip(ahead);
-        if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 17.0, WHITE, a * 0.15 * cx.hv(hit));
-        }
-        skip_icon(c, bx, cy - 3.0, ahead, a * 0.7);
-        c.text("10", bx, cy + 10.0, 9.0, 0.5, 0.5, WHITE, a * 0.5);
-        hits.add(bx - 19.0, cy - 21.0, 38.0, 42.0, hit);
+    transport(c,cx,m,x+(w-88.)/2.,cy,39.,a,hits);
+}
+
+fn lyrics_toggle(c:&mut Canvas,cx:&Ctx,x:f32,y:f32,a:f32,hits:&mut Hits){
+    let hidden=cx.lyrics_hidden;
+    let hit=Hit::LyricsHide(!hidden);
+    let hv=cx.hv(hit);
+    if hv>0. {
+        let text=if hidden{tr("Show lyrics","Hiện lời")}else{tr("Hide lyrics","Ẩn lời")};
+        let w=c.text_width(text,11.)+16.;
+        c.rrect(x-w-17.,y-10.,w,20.,7.,[23,24,31],a*hv);
+        c.text(text,x-w/2.-17.,y,11.,0.5,0.5,WHITE,a*hv);
     }
-    for (cmd, bx) in [(MediaCmd::Prev, mid - gap), (MediaCmd::Toggle, mid), (MediaCmd::Next, mid + gap)] {
-        if cx.hv(Hit::Media(cmd)) > 0.0 {
-            c.circle(bx, cy, 19.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
+    ic(c,if hidden{'\u{e7b3}'}else{IC_HIDE},"L",x,y,14.,if hidden{cx.accent}else{WHITE},a*(0.7+0.3*hv));
+    hits.add(x-12.,y-12.,24.,24.,hit);
+}
+
+fn shuffle(c:&mut Canvas,cx:&Ctx,m:&crate::sys::Media,x:f32,y:f32,a:f32,hits:&mut Hits){
+    let hit=Hit::Media(MediaCmd::Shuffle);
+    let on=m.shuffle==Some(true);
+    if on || cx.hv(hit)>0. {c.circle(x,y,12.,cx.accent,a*(0.18+0.1*cx.hv(hit)));}
+    ic(c,'\u{e8b1}',"S",x,y,15.,if on{cx.accent}else{WHITE},a*if on{1.0}else{0.84});
+    hits.add(x-13.,y-13.,26.,26.,hit);
+    if let Some(n)=crate::sys::shuffle::notice(){
+        let text=n.text();
+        let w=c.text_width(text,11.)+20.;
+        let left=if x>300. {x+12.-w} else {x-16.};
+        c.rrect(left,y-40.,w,24.,8.,[35,34,46],a);
+        c.text(text,left+w/2.,y-28.,11.,0.5,0.5,WHITE,a);
+    }
+}
+
+fn transport(c:&mut Canvas, cx:&Ctx, m:&crate::sys::Media, mid:f32, cy:f32, step:f32, a:f32, hits:&mut Hits) {
+    let half=(step/2.).min(19.);
+    for (i,cmd) in [MediaCmd::Prev, MediaCmd::Toggle, MediaCmd::Next].into_iter().enumerate() {
+        let x=mid+(i as f32-1.)*step;
+        let hit=Hit::Media(cmd);
+        let hv=cx.hv(hit);
+        let k=super::bump(cx,hit)*(1.+0.05*hv);
+        if cmd==MediaCmd::Toggle {
+            let radius=(half-1.).min(18.)*k;
+            c.circle(x,cy,radius,WHITE,a);
+            let ink=[19,19,28];
+            let s=radius/17.;
+            if m.playing {
+                for dx in [-4.,4.] {
+                    c.rrect(x+(dx-1.9)*s,cy-6.6*s,3.8*s,13.2*s,1.6*s,ink,a);
+                }
+            } else {
+                c.poly(&[(x-4.6*s,cy-7.*s),(x-4.6*s,cy+7.*s),(x+7.3*s,cy)],ink,a);
+            }
+        } else {
+            if hv>0. {c.circle(x,cy,half-1.,WHITE,a*0.11*hv);}
+            crate::icon(c,cmd,m.playing,x,cy,a,0.96*k);
         }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.9 * super::bump(cx, Hit::Media(cmd)));
-        hits.add(bx - 20.0, cy - 21.0, 40.0, 42.0, Hit::Media(cmd));
+        hits.add(x-half,cy-18.,2.*half,36.,hit);
+    }
+    for (ahead,x) in [(false,mid-step*2.),(true,mid+step*2.)]{
+        let hit=Hit::Skip(ahead);
+        let hv=cx.hv(hit);
+        if hv>0. {c.circle(x,cy,half-1.,WHITE,a*0.11*hv);}
+        skip_icon(c,x,cy,ahead,a*if m.duration>0.{0.9}else{0.30});
+        if m.duration>0.{hits.add(x-half,cy-18.,2.*half,36.,hit);}
     }
 }
 
@@ -172,7 +210,8 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
 /// open. Returns how wide it is.
 fn player_row(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, right: f32, cy: f32, a: f32, hits: &mut Hits) -> f32 {
     if m.source.is_empty() {
-        return 0.0;
+        shuffle(c,cx,m,right-13.,cy,a,hits);
+        return 26.;
     }
     let low = m.source.to_ascii_lowercase();
     let brand: Rgb = if low.starts_with("spotify") {
@@ -185,7 +224,7 @@ fn player_row(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, right: f32, cy: f
         [160, 160, 170]
     };
     let many = m.players > 1;
-    let name = c.fit(&m.source, 10.5, 130.0);
+    let name = c.fit(&m.source, 10.5, 86.0);
     let cw = c.text_width(&name, 10.5) + if many { 34.0 } else { 20.0 };
     let x0 = right - cw;
     let hit = Hit::Media(MediaCmd::Switch);
@@ -197,22 +236,16 @@ fn player_row(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, right: f32, cy: f
         ic(c, '\u{E8AB}', "\u{21C4}", right - 10.0, cy, 9.5, WHITE, a * 0.6);
         hits.add(x0 - 2.0, cy - 12.0, cw + 4.0, 24.0, hit);
     }
-    let mut bx = x0 - 14.0;
-    for (cmd, on) in [(MediaCmd::Repeat, m.repeat.map(|r| r > 0)), (MediaCmd::Shuffle, m.shuffle)] {
-        let Some(on) = on else { continue };
-        let hit = Hit::Media(cmd);
-        if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 11.0, WHITE, a * 0.14 * cx.hv(hit));
-        }
-        let code = match cmd {
-            MediaCmd::Repeat if m.repeat == Some(1) => '\u{E8ED}', // this song
-            MediaCmd::Repeat => '\u{E8EE}',
-            _ => '\u{E8B1}',
-        };
-        ic(c, code, if cmd == MediaCmd::Repeat { "R" } else { "S" }, bx, cy, 12.0, if on { brand } else { WHITE }, a * if on { 1.0 } else { 0.45 });
-        hits.add(bx - 12.0, cy - 12.0, 24.0, 24.0, hit);
-        bx -= 26.0;
+    let mut bx=x0-14.;
+    if let Some(mode)=m.repeat {
+        let hit=Hit::Media(MediaCmd::Repeat);
+        if cx.hv(hit)>0. {c.circle(bx,cy,11.,WHITE,a*0.14*cx.hv(hit));}
+        ic(c,if mode==1{'\u{e8ed}'}else{'\u{e8ee}'},"R",bx,cy,13.,if mode>0{brand}else{WHITE},a*if mode>0{1.}else{0.55});
+        hits.add(bx-12.,cy-12.,24.,24.,hit);
+        bx-=26.;
     }
+    shuffle(c,cx,m,bx,cy,a,hits);
+    bx-=26.;
     right - (bx + 12.0)
 }
 
@@ -246,42 +279,21 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
         hits.add(x, y, cs, cs, hit);
     }
 
-    // ⏪ ⏯ ⏩ on the right, white, no circles; the volume under them
-    let right = x + w - 4.0;
-    let cy = y + 26.0;
-    let (prev_x, play_x, next_x) = (right - 116.0, right - 62.0, right - 12.0);
-    for (cmd, bx) in [(MediaCmd::Prev, prev_x), (MediaCmd::Next, next_x)] {
-        let hit = Hit::Media(cmd);
-        let k = super::bump(cx, hit);
-        if cx.hv(hit) > 0.0 {
-            c.circle(bx, cy, 20.0, WHITE, a * 0.1 * cx.hv(hit));
-        }
-        let d = if cmd == MediaCmd::Next { 1.0 } else { -1.0 };
-        for off in [-6.5, 6.5] {
-            let tx = bx + off * k;
-            c.poly(&[(tx - 6.5 * d * k, cy - 7.5 * k), (tx - 6.5 * d * k, cy + 7.5 * k), (tx + 6.5 * d * k, cy)], WHITE, a);
-        }
-        hits.add(bx - 22.0, cy - 21.0, 44.0, 42.0, hit);
-    }
-    let hit = Hit::Media(MediaCmd::Toggle);
-    let k = super::bump(cx, hit) * (1.0 + 0.08 * cx.hv(hit));
-    if m.playing {
-        c.rrect(play_x - 8.0 * k, cy - 11.0 * k, 5.5 * k, 22.0 * k, 2.0, WHITE, a);
-        c.rrect(play_x + 2.5 * k, cy - 11.0 * k, 5.5 * k, 22.0 * k, 2.0, WHITE, a);
-    } else {
-        c.poly(&[(play_x - 7.0 * k, cy - 12.0 * k), (play_x - 7.0 * k, cy + 12.0 * k), (play_x + 11.0 * k, cy)], WHITE, a);
-    }
-    hits.add(play_x - 22.0, cy - 22.0, 44.0, 44.0, hit);
+    // Center the transport row and volume track together.
+    let right=x+w-6.;
+    let cy=y+26.;
+    let play_x=right-84.;
+    transport(c,cx,m,play_x,cy,38.,a,hits);
     let vy = cy + 44.0;
     let muted = cx.audio.muted;
-    let vx = prev_x - 10.0;
+    let vx = play_x - 96.;
     if cx.hv(Hit::VolumeMute) > 0.0 {
         c.circle(vx, vy, 12.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
     }
     ic(c, if muted { IC_MUTE } else { IC_VOL }, "V", vx, vy, 11.0, if muted { RED } else { WHITE }, a * 0.6);
     hits.add(vx - 13.0, vy - 13.0, 26.0, 26.0, Hit::VolumeMute);
     {
-        let (sx, sw) = (vx + 18.0, right - vx - 18.0);
+        let (sx,sw)=(play_x-76.,152.);
         let v = if muted { 0.0 } else { cx.volume };
         let hov = cx.hv(Hit::Volume);
         let th = mix(4.0, 6.0, hov);
@@ -295,7 +307,7 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
 
     // the title and the artist between the cover and the buttons
     let tx = x + cs + 18.0;
-    let room = prev_x - 30.0 - tx;
+    let room = play_x - 111. - tx;
     let title = c.fit(&m.title, 17.0, room);
     bold(c, &title, tx, y + 26.0, 17.0, 0.0, 0.5, WHITE, a);
     let artist = c.fit(&m.artist, 12.5, room);
@@ -303,12 +315,12 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
     crate::draw_dots(c, cx.info, tx + c.text_width(&artist, 12.5) + 14.0, y + 50.0, a);
     // the player (Spotify, YouTube Music…), small, under the artist
     if !m.source.is_empty() {
-        let name = c.fit(&m.source, 10.5, room);
+        let name = c.fit(&m.source, 10.5, 86.0);
         let pw = c.text_width(&name, 10.5) + if m.players > 1 { 34.0 } else { 20.0 };
         // (shuffle and repeat, when there, come first: the whole row starts under the artist)
-        let icons = m.shuffle.is_some() as u8 as f32 + m.repeat.is_some() as u8 as f32;
+        let icons = 1.0 + m.repeat.is_some() as u8 as f32;
         player_row(c, cx, m, tx + pw + icons * 26.0, y + 72.0, a, hits);
-    }
+    } else {shuffle(c,cx,m,tx+12.,y+72.,a,hits);}
 
     // the seek bar: a wave up to where the song is, a white tick there, a thin line after
     let sy = y + cs + 24.0;
@@ -344,39 +356,32 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
     // the lyrics, centered: the line being sung (karaoke-lit), the next one dim
     let ly = sy + 44.0;
     let mid = x + w / 2.0;
-    match &cx.lyric {
+    if !cx.lyrics_hidden {match &cx.lyric {
         Some(l) if !l.cur.trim().is_empty() || !l.next.trim().is_empty() => {
             let clean = |s: &str| if s.trim() == "\u{266a}" { String::new() } else { s.to_string() };
             let (cur, next) = (clean(&l.cur), clean(&l.next));
             let p = l.p.clamp(0.0, 1.0);
             let lift = 8.0 * (1.0 - p);
-            let cur = c.fit(&cur, 14.5, w - 40.0);
+            let cur = c.fit(&cur, 14.5, w - 168.0);
             let cw = c.text_width(&cur, 14.5);
             let lo = (WHITE, a * 0.45 * p);
             let hi = (WHITE, a * p);
             c.text_sweep(&cur, mid - cw / 2.0, ly + lift, 14.5, 0.0, 0.5, lo, hi, l.k);
             c.text_sweep(&cur, mid - cw / 2.0 + 0.45, ly + lift, 14.5, 0.0, 0.5, (WHITE, lo.1 * 0.8), (WHITE, hi.1 * 0.8), l.k);
             if ly + 20.0 < y + h + 10.0 {
-                let next = c.fit(&next, 12.0, w - 40.0);
+                let next = c.fit(&next, 12.0, w - 168.0);
                 c.text(&next, mid, ly + 20.0 + lift, 12.0, 0.5, 0.5, WHITE, a * 0.45 * p);
             }
             if l.jump {
-                hits.add(x + 30.0, ly - 12.0, w - 60.0, 24.0, Hit::LyricJump(0));
-                hits.add(x + 30.0, ly + 12.0, w - 60.0, 22.0, Hit::LyricJump(1));
+                hits.add(x + 84.0, ly - 12.0, w - 168.0, 24.0, Hit::LyricJump(0));
+                hits.add(x + 84.0, ly + 12.0, w - 168.0, 22.0, Hit::LyricJump(1));
             }
         }
         _ => c.text(tr("No lyrics for this song", "Bài này chưa có lời"), mid, ly + 8.0, 12.0, 0.5, 0.5, WHITE, a * 0.35),
     }
-    // hide the song from the island: a small button at the lyrics' right end
-    let hx = x + w - 8.0;
-    let hy = ly + 8.0;
-    let hit = Hit::MusicHide(true);
-    if cx.hv(hit) > 0.0 {
-        c.circle(hx, hy, 12.0, WHITE, a * 0.12 * cx.hv(hit));
-        c.text(tr("Hide the song", "Ẩn bài hát"), hx - 18.0, hy, 10.5, 1.0, 0.5, WHITE, a * 0.7 * cx.hv(hit));
     }
-    ic(c, IC_HIDE, "-", hx, hy, 11.5, WHITE, a * 0.4);
-    hits.add(hx - 13.0, hy - 13.0, 26.0, 26.0, hit);
+    let hy = ly + 8.0;
+    lyrics_toggle(c,cx,x+w-10.,hy,a,hits);
     // the lyrics too early or late for this recording: − sync + at the left end, shown on hover
     if let Some(l) = cx.lyric.as_ref().filter(|l| l.jump) {
         let near = [Hit::LyricShift(false), Hit::LyricShift(true)].iter().map(|h| cx.hv(*h)).fold(0.0, f32::max);
@@ -400,15 +405,19 @@ pub(super) fn bold(c: &mut Canvas, s: &str, x: f32, y: f32, px: f32, ha: f32, va
     c.text(s, x + 0.45, y, px, ha, va, col, a * 0.8);
 }
 
-/// Two small triangles pointing back (rewind) or ahead (fast forward).
-fn skip_icon(c: &mut Canvas, x: f32, y: f32, ahead: bool, a: f32) {
-    let d = if ahead { 1.0 } else { -1.0 };
-    for off in [-4.5, 4.5] {
-        let bx = x + off;
-        c.poly(&[(bx - 4.5 * d, y - 5.0), (bx - 4.5 * d, y + 5.0), (bx + 4.5 * d, y)], WHITE, a);
+/// The digit stays upright while the arrow reverses direction.
+fn skip_icon(c:&mut Canvas,x:f32,y:f32,ahead:bool,a:f32){
+    let dir=if ahead{1.}else{-1.};
+    let mut path=tiny_skia::PathBuilder::new();
+    for i in 0..=32 {
+        let t=-0.76+5.52*i as f32/32.;
+        let (px,py)=(x+dir*8.6*t.cos(),y+0.7+8.6*t.sin());
+        if i==0{path.move_to(px,py);}else{path.line_to(px,py);}
     }
+    if let Some(p)=path.finish(){c.stroke(&p,1.55,WHITE,a);}
+    c.poly(&[(x-0.9*dir,y-11.2),(x+4.1*dir,y-7.9),(x-0.9*dir,y-4.8)],WHITE,a);
+    bold(c,"5",x-0.2,y+1.,10.5,0.5,0.5,WHITE,a);
 }
-
 
 /// The tool tiles of the wide Home page: (icon, fallback, English, Vietnamese).
 pub const TOOLS: [(char, &str, &str, &str); 8] = [
@@ -451,7 +460,7 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         1 => left_clips(c, cx, (x, cy0, lw, ch), a, hits),
         2 => left_sound(c, cx, (x, cy0, lw, ch), a, hits),
         _ => match &cx.info.media {
-            Some(m) if !cx.music_hidden => left_player(c, cx, m, (x, cy0, lw, ch), a, hits),
+            Some(m) => left_player(c, cx, m, (x, cy0, lw, ch), a, hits),
             _ => left_clock(c, cx, (x, cy0, lw, ch), a),
         },
     }
@@ -593,9 +602,10 @@ fn left_player(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f
     bold(c, &title, tx, y + 26.0, 13.5, 0.0, 0.5, WHITE, a);
     let artist = c.fit(&m.artist, 11.5, room);
     c.text(&artist, tx, y + 44.0, 11.5, 0.0, 0.5, WHITE, a * 0.55);
+    lyrics_toggle(c,cx,x0+w0-9.,y+72.,a,hits);
     // the sung line, swept like karaoke
     if let Some(l) = cx.lyric.as_ref().filter(|l| !l.cur.trim().is_empty() && l.cur.trim() != "\u{266a}") {
-        let line = c.fit(&l.cur, 12.0, w0);
+        let line = c.fit(&l.cur, 12.0, w0-30.);
         c.text_sweep(&line, x0, y + 72.0, 12.0, 0.0, 0.5, (WHITE, a * 0.45), (WHITE, a), l.k);
     }
     let by = y + h - 56.0;
@@ -616,25 +626,10 @@ fn left_player(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f
     }
     let cy = y + h - 24.0;
     let mid = x + w / 2.0;
-    for (cmd, bx) in [(MediaCmd::Prev, mid - 46.0), (MediaCmd::Next, mid + 46.0)] {
-        if cx.hv(Hit::Media(cmd)) > 0.0 {
-            c.circle(bx, cy, 17.0, WHITE, a * 0.15 * cx.hv(Hit::Media(cmd)));
-        }
-        crate::icon(c, cmd, m.playing, bx, cy, a, 0.85 * super::bump(cx, Hit::Media(cmd)));
-        hits.add(bx - 18.0, cy - 18.0, 36.0, 36.0, Hit::Media(cmd));
-    }
-    let k = super::bump(cx, Hit::Media(MediaCmd::Toggle));
-    let r = (16.0 + 1.5 * cx.hv(Hit::Media(MediaCmd::Toggle))) * k;
-    c.circle(mid, cy, r, WHITE, a);
-    if m.playing {
-        c.rrect(mid - 5.5 * k, cy - 6.5 * k, 3.5 * k, 13.0 * k, 1.5, BLACK, a);
-        c.rrect(mid + 2.0 * k, cy - 6.5 * k, 3.5 * k, 13.0 * k, 1.5, BLACK, a);
-    } else {
-        c.poly(&[(mid - 4.0 * k, cy - 7.5 * k), (mid - 4.0 * k, cy + 7.5 * k), (mid + 7.5 * k, cy)], BLACK, a);
-    }
-    hits.add(mid - 20.0, cy - 20.0, 40.0, 40.0, Hit::Media(MediaCmd::Toggle));
+    shuffle(c,cx,m,mid-99.,cy,a,hits);
+    transport(c,cx,m,mid,cy,33.,a,hits);
     // mute on the right end of the buttons
-    let sx = x0 + w0 - 6.0;
+    let sx = mid+99.;
     let muted = cx.audio.muted;
     if cx.hv(Hit::VolumeMute) > 0.0 {
         c.circle(sx, cy, 13.0, WHITE, a * 0.12 * cx.hv(Hit::VolumeMute));
@@ -659,11 +654,7 @@ fn left_clock(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
         let desc = c.fit(&format!("{} · {}", i18n::weather_text(wt.code), wt.city), 11.0, w - 110.0);
         c.text(&desc, x + 88.0, y + h - 32.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
     }
-    if cx.music_hidden {
-        c.text(tr("The song is hidden", "Đang ẩn bài hát"), x + w - 14.0, y + 22.0, 10.5, 1.0, 0.5, WHITE, a * 0.4);
-    } else {
-        c.text(tr("Nothing playing", "Không có nhạc"), x + w - 14.0, y + 22.0, 10.5, 1.0, 0.5, WHITE, a * 0.4);
-    }
+    c.text(tr("Nothing playing", "Không có nhạc"), x + w - 14.0, y + 22.0, 10.5, 1.0, 0.5, WHITE, a * 0.4);
 }
 
 /// The newest four copies: a click copies one again.

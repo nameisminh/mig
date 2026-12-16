@@ -516,8 +516,7 @@ struct App {
     liquid: wave::Liquid,         // the liquid edge while music plays
     liquid_on: bool,              // ... drawn this frame
     lyr_times: (Option<f64>, Option<f64>, Option<f64>), // when the shown lyric lines start (old, current, next)
-    music_hidden: bool,           // the user hid the playing song from the island (Home → hide button)
-    music_masked: bool,           // ... and a song plays now, kept out of sight
+    lyrics_hidden: bool,
     liquid_pref: usize,           // ... how much wave (Settings → Music): 0 off .. 3 a lot
     music: panel::MusicPrefs,     // Settings → Music: effect, its color, which players, the background
     meter: fx::Meter,             // the music's loudness and beats, for the effects
@@ -674,7 +673,7 @@ macro_rules! panel_ctx {
         let audio = audio::state();
         panel::Ctx {
                 accent,
-                music_hidden: $s.music_masked,
+                lyrics_hidden: $s.lyrics_hidden,
                 liquid: $s.liquid_pref,
                 peek: $s.peek_src.as_ref().map(|src| panel::PeekView {
                     peek: $s.sheet.as_ref(),
@@ -1732,12 +1731,7 @@ impl App {
                     let _ = self.cmd.send(MediaCmd::Seek((t - shift).max(0.0)));
                 }
             }
-            Hit::Skip(ahead) => {
-                if let Some(m) = self.info.lock().unwrap().media.as_ref().filter(|m| m.duration > 0.0) {
-                    let to = (m.position_now() + if ahead { 10.0 } else { -10.0 }).clamp(0.0, m.duration - 1.0);
-                    let _ = self.cmd.send(MediaCmd::Seek(to));
-                }
-            }
+            Hit::Skip(ahead) => self.skip_five(ahead),
             Hit::Dock => self.set_taskbar(!self.taskbar),
             Hit::Hint(_) => {},
             Hit::Set(s) => self.apply_setting(s),
@@ -2005,11 +1999,7 @@ impl App {
             }
             Hit::AppPinDel(i) => pins::remove(i),
             Hit::AppPinAdd => self.pin_rx = Some(pick_file(self.cap_hwnd().0 as isize, tr("App to pin", "Chọn app để ghim"), tr("Apps", "Ứng dụng"), "*.exe;*.lnk;*.url;*.bat;*.cmd")),
-            Hit::MusicHide(hide) => {
-                self.music_hidden = hide;
-                reg::set_bool("HideMusic", hide);
-                self.dirty = true;
-            }
+            Hit::LyricsHide(hide) => self.hide_lyrics(hide),
             Hit::RecVol(_) | Hit::ThemeTune(_) | Hit::EyeTune(_) | Hit::EyeShape(_) => {}
             Hit::ClipPin(i) => self.toggle_pin(i),
             Hit::Clip(i) => {
@@ -2595,6 +2585,22 @@ impl App {
     }
 
     /// What a click on the closed island does (set per mouse button in Settings → Buttons).
+    fn skip_five(&self, ahead: bool) {
+        if let Some(m) = self.info.lock().unwrap().media.as_ref().filter(|m| m.duration > 0.0) {
+            let to = skip_position(m.position_now(), m.duration, ahead);
+            let _ = self.cmd.send(MediaCmd::Seek(to));
+        }
+    }
+
+    fn hide_lyrics(&mut self, hide: bool) {
+        self.lyrics_hidden = hide;
+        reg::set_bool("HideLyrics", hide);
+        self.lyr_old.clear();
+        self.lyr_at.0 = usize::MAX;
+        self.last_key.clear();
+        self.dirty = true;
+    }
+
     fn island_action(&mut self, act: keys::Action) {
         use keys::Action;
         self.dirty = true;
@@ -3046,6 +3052,21 @@ impl App {
                     }
                 });
                 self.show(Act::Device { usb: false, name, state: tr("Audio output", "Đầu ra âm thanh").into(), on: true })
+            }
+            Event::ResetConfirmed => {
+                let msg = if reg::reset_defaults().is_err() {
+                    tr("Could not save the backup or reset settings.", "Không thể sao lưu hoặc đặt lại cài đặt.")
+                } else if guard::restart(Some(0)) {
+                    self.quit();
+                    return;
+                } else {
+                    reg::resume_writes();
+                    tr("Settings reset. Please reopen mig.", "Đã đặt lại cài đặt. Hãy mở lại mig.")
+                };
+                std::thread::spawn(move || unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let _ = MessageBoxW(None, &windows::core::HSTRING::from(msg), windows::core::w!("mig"), MB_OK | MB_ICONWARNING);
+                });
             }
             Event::SettingsFile(save, r) => {
                 let ok = r.is_ok();
@@ -3786,13 +3807,13 @@ impl App {
     /// (every frame).
     fn step_liquid(&mut self, dt: f32, info: &SysInfo, eyes_on: bool) -> u8 {
         let demo = std::env::var_os("ISLAND_LYRICS_DEMO").is_some();
-        let playing = (demo && !self.music_hidden) || info.media.as_ref().is_some_and(|m| m.playing);
+        let playing = demo || info.media.as_ref().is_some_and(|m| m.playing);
         // the open panel keeps it on the music page only: the other pages are for work, and a
         // colored, moving edge under a list or a form only gets in the way
         let calm = (self.view == View::Square && self.tab != panel::T_HOME) || self.line_thin || self.nap;
         let visible = matches!(self.view, View::Pill | View::Square) && self.shown && !calm;
         let showing = playing && visible;
-        let enabled = visible && self.liquid_pref > 0 && !self.music_hidden;
+        let enabled = visible && self.liquid_pref > 0;
         let reduced = sys::reduce_motion();
         let bounce = showing && eyes_on && eyes::bounce() && !reduced && self.eye_mood == Mood::Normal;
         let listen = (enabled && playing) || bounce;
@@ -4107,6 +4128,7 @@ impl App {
     /// Ask for lyrics when the track changes; returns the old / current / next lines and how
     /// far the roll between them has gone.
     fn lyric_lines(&mut self, info: &SysInfo) -> Option<panel::LyricView> {
+        if self.lyrics_hidden {return None;}
         let (idx, cur, next) = self.lyric_now(info)?;
         if (idx, &cur) != (self.lyr_at.0, &self.lyr_at.1) {
             // a new line rolls in; on a fresh track nothing rolls away, the first line just rises
@@ -4363,11 +4385,6 @@ impl App {
                 shuffle: Some(true),
                 repeat: Some(2),
             });
-        }
-        // the song hidden by the user: the island acts as if nothing played (media keys still work)
-        self.music_masked = self.music_hidden && info.media.is_some();
-        if self.music_hidden {
-            info.media = None;
         }
         match (info.mic, self.mic_since) {
             (true, None) => self.mic_since = Some(Instant::now()),
@@ -4697,7 +4714,7 @@ impl App {
         let eyes_moving = eyes_on && self.step_eyes(dt, &info);
         let liquid = self.step_liquid(dt, &info, eyes_on);
         let cover = info.media.as_ref().and_then(|m| m.cover.clone());
-        let art_moving = self.artwork.step(cover, dt, sys::reduce_motion() || !self.shown || self.music_hidden);
+        let art_moving = self.artwork.step(cover, dt, sys::reduce_motion() || !self.shown);
         if let Some(m) = &mut info.media {
             m.cover = self.artwork.shown.clone();
         }
@@ -4739,7 +4756,7 @@ impl App {
             self.view,
             self.content_a,
             info.clock,
-            info.media.as_ref().map(|m| (&m.title, &m.artist, m.playing)),
+            info.media.as_ref().map(|m| (&m.title, &m.artist, m.playing, m.shuffle, m.repeat)),
             info.battery.map(|b| (b.percent, b.charging)),
             self.hovered(),
             self.act_draw,
@@ -4873,7 +4890,7 @@ impl App {
         }).flatten();
         // frosted glass behind the open panel (not under a background picture, and not while mig
         // shows in captures: the picture would hold the island itself)
-        let glass_k = if self.open && glass_on() && !self.capture && bd.is_none() { ((h - 60.0) / 120.0).clamp(0.0, 1.0) } else { 0.0 };
+        let glass_k = if glass_on() && !self.capture && bd.is_none() && (self.open || !self.taskbar) { 1.0 } else { 0.0 };
         let glass = if glass_k > 0.0 {
             self.frost()
         } else {
@@ -4968,7 +4985,7 @@ impl App {
                     c.rect(x, mid, w, (jy - mid).max(0.0), col, 1.0);
                     c.rect(x, jy.max(mid), w, WIN_H - jy.max(mid), BLACK, CLEAR);
                 } else {
-                    // switching edges: the dot turns solid so the slide stays visible
+                    // The taskbar itself supplies the background. Only the wave has a rim.
                     c.rrect(x, y, w, h, pill_r, BLACK, solid.max(CLEAR));
                 }
             } else if k > 0.0 {
@@ -5002,8 +5019,8 @@ impl App {
                     }
                 }
             } else {
-                body = with_wave(draw::rrect_path(x, y, w, h, pill_r));
-                c.fill(body.clone(), BLACK, 1.0);
+                // Keep the same transparent hit area before the first taskbar sample.
+                c.rrect(x, y, w, h, pill_r, BLACK, solid.max(1.5 / 255.0));
             }
             if let (Some(g), false) = (&glass, bd_done) {
                 paint_glass(c, body.as_ref(), g, win_size, glass_k, y);
@@ -5296,6 +5313,20 @@ impl App {
                 self.notif_private = i == 1;
                 reg::set_bool("NotifPrivate", i == 1);
             }
+            Setting::SettingsFolder => controls::show_in_folder(&reg::settings_path().to_string_lossy()),
+            Setting::SettingsReset => {
+                let owner = self.cap_hwnd().0 as isize;
+                std::thread::spawn(move || {
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let msg = tr(
+                        "Restore mig defaults and remove your shortcuts?\n\nChanged preferences will be backed up next to settings.ini. Notes, tasks, alarms, phone pairing and Windows integration are kept. mig will restart.",
+                        "Khôi phục cài đặt mặc định và xóa phím tắt đã gán?\n\nmig sẽ sao lưu các tùy chỉnh cạnh settings.ini rồi mở lại. Ghi chú, việc cần làm, báo thức, ghép nối điện thoại và tích hợp Windows được giữ lại."
+                    );
+                    let answer = unsafe { MessageBoxW(Some(HWND(owner as _)), &windows::core::HSTRING::from(msg),
+                        windows::core::w!("mig"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) };
+                    if answer == IDYES { events::emit(Event::ResetConfirmed); }
+                });
+            }
             Setting::SettingsExport => settings_file(self.cap_hwnd().0 as isize, true, false),
             Setting::SettingsBack => {
                 if self.sw_back.is_none() {
@@ -5525,8 +5556,14 @@ impl App {
                 reg::set_bool("HoverMode", on);
             }
             Setting::SetSize(s) => setwin::set_size(s),
-            Setting::SetBg(b) => setwin::set_bg(b),
-            Setting::SetGlass(g) => setwin::set_glass(g),
+            Setting::SetBg(b) => {
+                reg::set_bool("ShellGlass",b==2);
+                setwin::set_bg(b.min(setwin::BG_GLASS));
+                set_glass(b!=0);
+                self.glass=None;
+                self.dirty=true;
+            }
+            Setting::SetGlass(g) => { setwin::set_glass(g); self.dirty = true; }
             Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) | Setting::ConvPdf(i) => {
                 if let Some((_, o)) = self.conv.as_mut() {
                     match s {
@@ -5645,6 +5682,7 @@ impl App {
             tray::CMD_DISCORD => discord::set_on(!discord::on()),
             tray::CMD_GLASS => {
                 set_glass(!glass_on());
+                setwin::set_bg(if glass_on() { setwin::BG_GLASS } else { 0 });
                 self.glass = None;
                 self.dirty = true;
             }
@@ -6263,6 +6301,16 @@ fn battery(c: &mut Canvas, x: f32, y: f32, frac: f32, charging: bool, a: f32) {
     c.rrect(x - 12.0, y - 5.0, (22.0 * frac.clamp(0.0, 1.0)).max(3.0), 10.0, 2.5, col, a);
 }
 
+fn skip_position(pos:f64,duration:f64,ahead:bool)->f64 {
+    (pos+if ahead {5.}else{-5.}).clamp(0.,duration.max(0.))
+}
+#[test]
+fn skip_five_seconds_within_track() {
+    assert_eq!(skip_position(24.,60.,false),19.);
+    assert_eq!(skip_position(24.,60.,true),29.);
+    assert_eq!(skip_position(2.,60.,false),0.);
+    assert_eq!(skip_position(0.2,0.4,true),0.4);
+}
 fn mmss(s: f64) -> String {
     let s = s.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
@@ -6726,7 +6774,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_HOTKEY => with_app(|a| {
             let Some(slot) = wp.0.checked_sub(1).filter(|&i| i < keys::HOTKEYS) else { return };
             if a.hk_edit.is_some() || keys::hotkey(slot).vk == 0 { return; }
+            use keys::Shortcut::*;
             match keys::SHORTCUTS[slot] {
+                VolumeUp | VolumeDown => {
+                    let delta = if keys::SHORTCUTS[slot] == VolumeUp { 0.05 } else { -0.05 };
+                    audio::send(audio::Cmd::SetVolume((audio::state().level + delta).clamp(0., 1.)));
+                }
+                Ahead5 | Back5 => a.skip_five(keys::SHORTCUTS[slot] == Ahead5),
+                Shuffle => { let _ = a.cmd.send(MediaCmd::Shuffle); }
+                Repeat => { let _ = a.cmd.send(MediaCmd::Repeat); }
+                SwitchPlayer => { let _ = a.cmd.send(MediaCmd::Switch); }
+                Lyrics => a.hide_lyrics(!a.lyrics_hidden),
+                Settings => a.open_settings(None),
+                action @ (Music | Files | Clipboard | Controls) => {
+                    a.tab = match action {
+                        Files => panel::T_SHELF,
+                        Clipboard => panel::T_CLIP,
+                        Controls => panel::T_CONTROLS,
+                        _ => panel::T_HOME,
+                    };
+                    a.island_action(keys::Action::Open);
+                }
                 keys::Shortcut::Island(action) => a.island_action(action),
                 keys::Shortcut::Speaker => audio::send(audio::Cmd::ToggleMute),
                 keys::Shortcut::Previous => { let _ = a.cmd.send(MediaCmd::Prev); }
@@ -7104,8 +7172,7 @@ fn main() -> windows::core::Result<()> {
             liquid: wave::Liquid::default(),
             liquid_on: false,
             lyr_times: (None, None, None),
-            music_hidden: reg::get_bool("HideMusic", false),
-            music_masked: false,
+            lyrics_hidden: reg::get_bool("HideLyrics",reg::get_bool("HideMusic",false)),
             // "Liquid" was an on / off switch before the levels came in
             liquid_pref: reg::get_dword(reg::SETTINGS, "LiquidLevel")
                 .map_or(if reg::get_bool("Liquid", true) { 2 } else { 0 }, |v| (v as usize).min(wave::LEVELS - 1)),
@@ -7247,6 +7314,32 @@ fn main() -> windows::core::Result<()> {
         };
         if offscreen {
             let mut app=app;
+            if let Ok(mode)=std::env::var("ISLAND_PLAYER_PREVIEW"){
+                let compact=mode.contains("compact");
+                let mini=mode.contains("mini");
+                let (w,h)=if compact{SQUARE}else{HOME_WIDE};
+                app.tab=panel::T_HOME;
+                app.tab_from=panel::T_HOME;
+                app.music.big=!mini;
+                app.music.home_wide=!compact;
+                let mut canvas=Canvas::new(w,h,1.5);
+                canvas.rrect(0.,0.,w,h,22.,[22,22,34],1.);
+                let mut info=SysInfo::default();
+                info.clock="13:08".into();info.ymd=(2026,12,16,3);
+                info.media=Some(sys::Media{title:"Evening over the hills".into(),artist:"The Paper Lanterns".into(),source:"YouTube Music".into(),playing:true,position:84.,duration:212.,sampled:Instant::now(),cover:None,video_url:None,players:1,shuffle:if mode.contains("unknown"){None}else{Some(true)},repeat:Some(0)});
+                let mut hits=Hits(Vec::new());
+                let lyric=(!app.lyrics_hidden).then(||panel::LyricView{cur:"Dòng lời thứ hai của bài hát đang phát".into(),next:"Dòng lời thứ ba của bài hát đang phát".into(),old:String::new(),p:1.,k:0.5,shift:0.,jump:true});
+                let mut ctx=panel_ctx!(app,&info,&[],None,lyric,[188,144,255],&[],panel::T_HOME);
+                ctx.tab_anim=(panel::T_HOME,1.);
+                panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
+                canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
+                for hit in [Hit::Skip(false),Hit::Skip(true),Hit::Media(MediaCmd::Shuffle),Hit::Media(MediaCmd::Toggle),Hit::LyricsHide(!app.lyrics_hidden)]{
+                    let r=hits.0.iter().find(|r|r.hit==hit).unwrap_or_else(||panic!("missing {hit:?}"));
+                    assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit,hit);
+                }
+                if app.lyrics_hidden {assert!(!hits.0.iter().any(|r|matches!(r.hit,Hit::LyricJump(_)|Hit::LyricShift(_))));}
+                return Ok(());
+            }
             if let Ok(mode) = std::env::var("ISLAND_SHELF_PREVIEW") {
                 let (w,h) = if mode.contains("compact") { SQUARE } else { HOME_WIDE };
                 app.tab = panel::T_SHELF;
@@ -7438,6 +7531,7 @@ fn main() -> windows::core::Result<()> {
         // when still, sleep until input arrives or 60 ms pass (for clock / outside-click polling).
         let mut msg = MSG::default();
         let mut last_frame = Instant::now();
+        let mut shell_glass=setwin::ShellGlass::default();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -7446,6 +7540,7 @@ fn main() -> windows::core::Result<()> {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            shell_glass.sync();
             let mut motion = Motion::Still;
             with_app(|a| motion = a.tick());
             // the settings window's highlights fade and its page glides at the full frame rate
@@ -7944,10 +8039,14 @@ fn paint_glass(c: &mut Canvas, body: Option<&tiny_skia::Path>, glass: &tiny_skia
     // a light theme writes in dark letters, so its glass is milky rather than smoky
     match theme::glass_tint() {
         Some(bg) => c.fill(Some(body.clone()), bg, 0.78 * k),
-        None => c.fill(Some(body.clone()), [14, 12, 20], 0.42 * k),
+        None => c.fill(Some(body.clone()), [14, 12, 20], setwin::glass() as f32 / 100.0 * k),
     }
     // Keep the light anchored to the panel, even when the tallest peak moves.
-    c.fill_vgrad(Some(body.clone()), y, WHITE, 0.07 * k, y + 80.0, WHITE, 0.0);
+    c.fill_vgrad(Some(body.clone()), y, WHITE, 0.15 * k, y + 64.0, WHITE, 0.0);
+    // The wave has its own rim. Stroking the joined path draws a seam at its base.
+    if body.bounds().top() >= y - 0.5 {
+        c.stroke_vgrad(Some(body.clone()), 1.3, y, WHITE, 0.55 * k, body.bounds().bottom(), WHITE, 0.16 * k);
+    }
 }
 
 impl App {
@@ -7967,7 +8066,7 @@ impl App {
         let shrink = (6.0 * self.canvas.scale).round().max(4.0) as i32;
         match &self.glass {
             Some((at, pm)) => {
-                if at.elapsed() >= Duration::from_millis(500) && !BUSY.swap(true, Ordering::AcqRel) {
+                if at.elapsed() >= Duration::from_millis(if self.open { 500 } else { 1500 }) && !BUSY.swap(true, Ordering::AcqRel) {
                     std::thread::spawn(move || {
                         let pm = frosted(r, shrink);
                         *FRESH.lock().unwrap() = pm;
