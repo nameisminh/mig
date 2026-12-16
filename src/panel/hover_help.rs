@@ -221,6 +221,12 @@ pub(crate) fn describe(hit: Hit) -> String {
         Setting::BackdropPick => tr("Choose your own background picture", "Chọn ảnh nền từ máy"),
         Setting::BackdropOwn(_) => tr("Use this image as the background", "Dùng ảnh này làm nền"),
         Setting::BackdropDel(_) => tr("Remove this background from mig", "Gỡ ảnh nền này khỏi mig"),
+        Setting::ShowPowerMode => tr(
+            "Show the Windows power selector in Controls. Hiding it leaves the current power mode unchanged.",
+            "Ba mức Tiết kiệm, Cân bằng và Hiệu năng áp dụng cho cả máy. Ẩn hàng này vẫn giữ nguyên chế độ nguồn.",
+        ),
+        Setting::Hotkey(crate::keys::HK_RECORD) => tr("Press once to record the screen, again to stop. Uses your capture area setting.", "Nhấn để quay theo vùng đã cài đặt. Nhấn lại để dừng và lưu video."),
+        Setting::Hotkey(crate::keys::HK_VOICE) => tr("Press once to record the microphone, again to save.", "Nhấn để ghi âm từ mic. Nhấn lại để dừng và lưu bản ghi."),
         Setting::ControlsReset => tr(
             "Restore the original control buttons and order",
             "Khôi phục các nút điều khiển và thứ tự ban đầu",

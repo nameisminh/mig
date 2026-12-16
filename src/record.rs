@@ -107,8 +107,13 @@ pub fn stop() -> bool {
     if since().is_some_and(|t| t.elapsed() < GRACE) {
         return false;
     }
-    STOP.store(true, Ordering::Relaxed);
+    stop_from_key();
     true
+}
+
+/// Registered hotkeys suppress repeats, so the mouse double-click grace period doesn't apply.
+pub fn stop_from_key() {
+    STOP.store(true, Ordering::Relaxed);
 }
 
 /// Record `monitor` (an HMONITOR), the whole of it or `area` (x, y, w, h in its pixels).
@@ -279,6 +284,70 @@ pub(crate) unsafe fn sample(bytes: &[u8], time: i64, dur: i64) -> windows::core:
     }
 }
 
+/// Only remove files reserved by this capture if encoding fails.
+pub(crate) struct Output(pub(crate) String);
+
+impl Output {
+    pub(crate) fn reserve(dir: &str, prefix: &str, extension: &str) -> Result<Self, String> {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let stem = format!("{dir}\\{prefix} {:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        for n in 0..1000 {
+            let suffix = if n == 0 { String::new() } else { format!(" ({n})") };
+            let path = format!("{stem}{suffix}.{extension}");
+            match std::fs::File::create_new(&path) {
+                Ok(_) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Err("no free recording name".into())
+    }
+
+    pub(crate) fn keep(mut self) -> String {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+unsafe fn screen_writer(path: &str, cw: u32, ch: u32, fps: u32, with_audio: bool) -> Result<(IMFSinkWriter, u32, u32), String> {
+    unsafe {
+        let mut attrs: Option<IMFAttributes> = None;
+        MFCreateAttributes(&mut attrs, 2).map_err(e2s)?;
+        let attrs = attrs.ok_or("no attributes")?;
+        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1).map_err(e2s)?;
+        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1).map_err(e2s)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attrs).map_err(e2s)?;
+
+        let out = video_type(&MFVideoFormat_H264, cw, ch, fps).map_err(e2s)?;
+        // about 0.1 bit per pixel per frame, at least 2 Mbit/s
+        let bitrate = ((cw as u64 * ch as u64 * fps as u64) / 10).clamp(2_000_000, 40_000_000) as u32;
+        out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate).map_err(e2s)?;
+        let vs = writer.AddStream(&out).map_err(e2s)?;
+        let inp = video_type(&MFVideoFormat_RGB32, cw, ch, fps).map_err(e2s)?;
+        inp.SetUINT32(&MF_MT_DEFAULT_STRIDE, cw * 4).map_err(e2s)?;
+        writer.SetInputMediaType(vs, &inp, None).map_err(e2s)?;
+        let mut aus = 0;
+        if with_audio {
+            let out = audio_type(&MFAudioFormat_AAC).map_err(e2s)?;
+            out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000).map_err(e2s)?; // 192 kbit/s
+            aus = writer.AddStream(&out).map_err(e2s)?;
+            let inp = audio_type(&MFAudioFormat_PCM).map_err(e2s)?;
+            inp.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4).map_err(e2s)?;
+            inp.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 4).map_err(e2s)?;
+            writer.SetInputMediaType(aus, &inp, None).map_err(e2s)?;
+        }
+        writer.BeginWriting().map_err(e2s)?;
+        Ok((writer, vs, aus))
+    }
+}
+
 unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32, want_sys: bool, want_mic: bool) -> Result<String, String> {
     unsafe {
         // Direct3D device for the capture
@@ -342,34 +411,8 @@ unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32
 
         // the file
         let dir = folder().ok_or("no Videos folder")?;
-        let t = windows::Win32::System::SystemInformation::GetLocalTime();
-        let path = format!("{dir}\\mig {:04}-{:02}-{:02} {:02}-{:02}-{:02}.mp4", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-        let mut attrs: Option<IMFAttributes> = None;
-        MFCreateAttributes(&mut attrs, 2).map_err(e2s)?;
-        let attrs = attrs.ok_or("no attributes")?;
-        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1).map_err(e2s)?;
-        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1).map_err(e2s)?;
-        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path.as_str()), None, &attrs).map_err(e2s)?;
-
-        let out = video_type(&MFVideoFormat_H264, cw, ch, fps).map_err(e2s)?;
-        // about 0.1 bit per pixel per frame, at least 2 Mbit/s
-        let bitrate = ((cw as u64 * ch as u64 * fps as u64) / 10).clamp(2_000_000, 40_000_000) as u32;
-        out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate).map_err(e2s)?;
-        let vs = writer.AddStream(&out).map_err(e2s)?;
-        let inp = video_type(&MFVideoFormat_RGB32, cw, ch, fps).map_err(e2s)?;
-        inp.SetUINT32(&MF_MT_DEFAULT_STRIDE, row as u32).map_err(e2s)?;
-        writer.SetInputMediaType(vs, &inp, None).map_err(e2s)?;
-        let mut aus = 0;
-        if with_audio {
-            let out = audio_type(&MFAudioFormat_AAC).map_err(e2s)?;
-            out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000).map_err(e2s)?; // 192 kbit/s
-            aus = writer.AddStream(&out).map_err(e2s)?;
-            let inp = audio_type(&MFAudioFormat_PCM).map_err(e2s)?;
-            inp.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4).map_err(e2s)?;
-            inp.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 4).map_err(e2s)?;
-            writer.SetInputMediaType(aus, &inp, None).map_err(e2s)?;
-        }
-        writer.BeginWriting().map_err(e2s)?;
+        let path = Output::reserve(&dir, "mig", "mp4")?;
+        let (writer, vs, aus) = screen_writer(&path.0, cw, ch, fps, with_audio)?;
 
         let start = Instant::now();
         let frame_hns = HNS / fps as i64;
@@ -466,16 +509,67 @@ unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32
             let s = sample(&picture, 0, frame_hns).map_err(e2s)?;
             writer.WriteSample(vs, &s).map_err(e2s)?;
         }
-        if let Err(e) = writer.Finalize() {
-            drop(writer);
-            let _ = std::fs::remove_file(&path);
-            return Err(e2s(e));
-        }
-        Ok(path)
+        writer.Finalize().map_err(e2s)?;
+        Ok(path.keep())
     }
 }
 
 /// "Recording · 01:23" style text for the island.
 pub fn label() -> &'static str {
     tr("Recording", "Đang quay")
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn output_does_not_overwrite_or_leave_failed_captures() {
+        let dir = std::env::temp_dir();
+        let reserve = || Output::reserve(dir.to_str().unwrap(), "mig-test", "mp4").unwrap();
+        let first = reserve();
+        std::fs::write(&first.0, b"existing").unwrap();
+        let second = reserve();
+        assert_ne!(first.0, second.0);
+        let path = second.0.clone();
+        drop(second);
+        assert!(!std::path::Path::new(&path).exists());
+        assert_eq!(std::fs::read(&first.0).unwrap(), b"existing");
+    }
+
+    #[test]
+    #[ignore = "requires Windows Media Foundation encoders"]
+    fn synthetic_capture_files() {
+        let dir = std::env::temp_dir();
+        let dir = dir.to_str().unwrap();
+        let video = Output::reserve(dir, "mig-test", "mp4").unwrap();
+        let audio = Output::reserve(dir, "mig-test", "m4a").unwrap();
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+            {
+                let (screen, vs, aus) = screen_writer(&video.0, 320, 240, 25, true).unwrap();
+                let (voice, st) = crate::voice::voice_writer(&audio.0).unwrap();
+                for i in 0..25 {
+                    let dt = HNS / 25;
+                    let frame = sample(&vec![i as u8 * 9; 320 * 240 * 4], i * dt, dt).unwrap();
+                    screen.WriteSample(vs, &frame).unwrap();
+                    let pcm = vec![10u8; (RATE / 25 * 4) as usize];
+                    for (writer, stream) in [(&screen, aus), (&voice, st)] {
+                        writer.WriteSample(stream, &sample(&pcm, i * dt, dt).unwrap()).unwrap();
+                    }
+                }
+                screen.Finalize().unwrap();
+                voice.Finalize().unwrap();
+            }
+            MFShutdown().unwrap();
+            CoUninitialize();
+        }
+        for path in [&video.0, &audio.0] {
+            let bytes = std::fs::read(path).unwrap();
+            for atom in [b"ftyp", b"moov", b"mdat"] {
+                assert!(bytes.windows(4).any(|p| p == atom));
+            }
+        }
+    }
 }

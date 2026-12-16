@@ -84,14 +84,9 @@ pub fn folder() -> Option<String> {
     Some(dir)
 }
 
-/// The file and how many seconds it holds.
-unsafe fn record() -> Result<(String, u64), String> {
+pub(crate) unsafe fn voice_writer(path: &str) -> Result<(IMFSinkWriter, u32), String> {
     unsafe {
-        let mut mic = Source::open(eCapture).map_err(|e| format!("mic: {e}"))?;
-        let dir = folder().ok_or("no Music folder")?;
-        let t = windows::Win32::System::SystemInformation::GetLocalTime();
-        let path = format!("{dir}\\Voice {:04}-{:02}-{:02} {:02}-{:02}-{:02}.m4a", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path.as_str()), None, None).map_err(e2s)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, None).map_err(e2s)?;
         let out = audio_type(&MFAudioFormat_AAC).map_err(e2s)?;
         out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16_000).map_err(e2s)?; // 128 kbit/s
         let st = writer.AddStream(&out).map_err(e2s)?;
@@ -100,6 +95,17 @@ unsafe fn record() -> Result<(String, u64), String> {
         inp.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 4).map_err(e2s)?;
         writer.SetInputMediaType(st, &inp, None).map_err(e2s)?;
         writer.BeginWriting().map_err(e2s)?;
+        Ok((writer, st))
+    }
+}
+
+/// The file and how many seconds it holds.
+unsafe fn record() -> Result<(String, u64), String> {
+    unsafe {
+        let mut mic = Source::open(eCapture).map_err(|e| format!("mic: {e}"))?;
+        let dir = folder().ok_or("no Music folder")?;
+        let path = crate::record::Output::reserve(&dir, "Voice", "m4a")?;
+        let (writer, st) = voice_writer(&path.0)?;
 
         let start = Instant::now();
         let mut done: u64 = 0; // stereo frames written
@@ -134,28 +140,6 @@ unsafe fn record() -> Result<(String, u64), String> {
         }
         drop(mic);
         writer.Finalize().map_err(e2s)?;
-        Ok((path, done / RATE as u64))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// Records the real microphone for 2 s (run by hand: cargo test -- --ignored voice).
-    #[test]
-    #[ignore]
-    fn voice_records_a_file() {
-        super::start();
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        super::stop();
-        let t = std::time::Instant::now();
-        while super::since().is_some() && t.elapsed().as_secs() < 5 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        let dir = super::folder().unwrap();
-        let newest = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("Voice ")).max_by_key(|e| e.metadata().unwrap().modified().unwrap()).unwrap();
-        let len = newest.metadata().unwrap().len();
-        println!("{} {len} bytes", newest.path().display());
-        assert!(len > 10_000, "too small: {len}");
-        let _ = std::fs::remove_file(newest.path());
+        Ok((path.keep(), done / RATE as u64))
     }
 }

@@ -19,7 +19,9 @@ use crate::reg;
 pub const HK_ASK: usize = 0;
 pub const HK_TEXT: usize = 1;
 pub const HK_MIC: usize = 2;
-pub const HOTKEYS: usize = 22;
+pub const HK_RECORD: usize = 22;
+pub const HK_VOICE: usize = 23;
+pub const HOTKEYS: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
@@ -39,6 +41,8 @@ pub enum Shortcut {
     Clipboard,
     Controls,
     Settings,
+    ScreenRecording,
+    VoiceNote,
 }
 
 pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
@@ -59,7 +63,15 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::Clipboard,
     Shortcut::Controls,
     Shortcut::Settings,
+    Shortcut::ScreenRecording,
+    Shortcut::VoiceNote,
 ];
+
+pub fn shortcut_for_message(id: usize, editing: bool, binding: impl FnOnce(usize) -> Hotkey) -> Option<Shortcut> {
+    let slot = id.checked_sub(1)?;
+    let action = *SHORTCUTS.get(slot)?;
+    (!editing && binding(slot).vk != 0).then_some(action)
+}
 
 pub fn shortcut_name(slot: usize) -> &'static str {
     match SHORTCUTS[slot] {
@@ -76,6 +88,8 @@ pub fn shortcut_name(slot: usize) -> &'static str {
         Shortcut::Files => tr("File shelf", "Khay tệp"),
         Shortcut::Clipboard => tr("Clipboard", "Bảng tạm"),
         Shortcut::Controls => tr("Controls", "Điều khiển"),
+        Shortcut::ScreenRecording => tr("Record screen", "Quay màn hình"),
+        Shortcut::VoiceNote => tr("Record voice", "Ghi âm"),
         Shortcut::Settings => tr("Open settings", "Mở cài đặt mig"),
         Shortcut::Previous => tr("Previous track", "Bài trước"),
         Shortcut::Speaker => tr("Mute / unmute sound", "Tắt / bật loa"),
@@ -109,7 +123,7 @@ const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyFiles",
     "HotkeyClipboard",
     "HotkeyControls",
-    "HotkeySettings",
+    "HotkeySettings", "HotkeyRecord", "HotkeyVoice",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
@@ -360,8 +374,45 @@ mod tests {
     }
 
     #[test]
+    fn capture_message_routing() {
+        let binding = |slot| match slot {
+            HK_RECORD => Hotkey { mods: 0, vk: 0x77 },
+            HK_VOICE => Hotkey { mods: 0, vk: 0x78 },
+            _ => Hotkey::OFF,
+        };
+        for (slot, action) in [(HK_RECORD, Shortcut::ScreenRecording), (HK_VOICE, Shortcut::VoiceNote)] {
+            assert_eq!(shortcut_for_message(slot + 1, false, binding), Some(action));
+            assert_eq!(shortcut_for_message(slot + 1, true, binding), None);
+            assert_eq!(shortcut_for_message(slot + 1, false, |_| Hotkey::OFF), None);
+        }
+        for id in [0, HK_MIC + 1, HOTKEYS + 1, usize::MAX] {
+            assert_eq!(shortcut_for_message(id, false, binding), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows session"]
+    fn capture_hotkeys_register_and_release() {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let hwnd = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), windows::core::w!("STATIC"), None,
+                WINDOW_STYLE::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap()
+        };
+        for slot in [HK_RECORD, HK_VOICE] {
+            let key = Hotkey { mods: MOD_CONTROL.0 | MOD_SHIFT.0, vk: VK_F24.0 as u32 - (slot - HK_RECORD) as u32 };
+            assert!(register(hwnd, slot, key), "RegisterHotKey: {:?}", windows::core::Error::from_thread());
+            unregister(hwnd, slot);
+            assert!(register(hwnd, slot, key), "RegisterHotKey: {:?}", windows::core::Error::from_thread());
+            unregister(hwnd, slot);
+        }
+        unsafe { DestroyWindow(hwnd).unwrap(); }
+    }
+
+    #[test]
     fn hotkey_names() {
         assert!(DEFAULT.iter().all(|hk| *hk == Hotkey::OFF));
+        assert_eq!(SHORTCUTS[HK_RECORD], Shortcut::ScreenRecording);
+        assert_eq!(SHORTCUTS[HK_VOICE], Shortcut::VoiceNote);
         assert_eq!(SHORTCUTS[HK_MIC], Shortcut::Island(Action::MicMute));
         assert_eq!(name(Hotkey { mods: 0, vk: 0x79 }), "F10");
         assert_eq!(name(Hotkey { mods: MOD_CONTROL.0 | MOD_ALT.0, vk: b'T' as u32 }), "Ctrl + Alt + T");

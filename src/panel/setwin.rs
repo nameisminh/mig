@@ -165,11 +165,11 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
 fn shortcut_page(c: &mut Canvas, cx: &Ctx, (x, mut y, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::keys;
     let order: [usize; keys::HOTKEYS] = [
-        keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, 17, 7, keys::HK_TEXT,
+        keys::HK_RECORD, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, 17, 7, keys::HK_TEXT,
         keys::HK_ASK, 8, 18, 19, 20, 21,
     ];
     let icons: [char; keys::HOTKEYS] = [IC_SEARCH, IC_PASTE, IC_MIC, IC_VOL, '\u{E768}', IC_PREV, IC_NEXT, IC_CAMERA, IC_HOME,
-        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}'];
+        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC];
     let active = |i: usize| cx.hotkeys[i].vk != 0;
     let count = order.iter().filter(|&&i| active(i)).count();
     let adding = cx.menu == Some(210);

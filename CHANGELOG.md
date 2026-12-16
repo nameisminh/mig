@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.7 · Mới nhất
+## Phiên bản 0.27.8 · Mới nhất
+
+**16 tháng 12, 2026**
+
+- **Phím tắt** — Quay màn hình và Ghi âm nằm đầu danh sách Thêm phím tắt. Nhấn một lần để bắt đầu, nhấn lại để dừng. Mặc định chưa gán phím.
+- **Quay màn hình** — Dùng vùng quay đã chọn trong cài đặt. Nhấn lại khi đang chọn vùng hoặc chờ bắt đầu để hủy.
+- **Lưu tệp** — Các bản ghi tạo trong cùng một giây có tên riêng. mig dọn tệp đang ghi nếu mã hóa thất bại.
+- **Điều khiển** — Có nhãn Chế độ nguồn Windows. Có thể ẩn hàng này trong Cài đặt → Nút điều khiển mà vẫn giữ chế độ nguồn của máy.
+- **Android** — Dùng lại APK đã ký v0.27.7 vì ứng dụng điện thoại không thay đổi.
+
+---
+
+## Phiên bản 0.27.7
 
 **16 tháng 12, 2026**
 

@@ -49,6 +49,18 @@ pub fn active() -> bool {
     STATE.with(|s| s.borrow().hwnd.is_some())
 }
 
+/// A second record shortcut cancels only the recording picker.
+pub fn cancel_recording() -> bool {
+    let hwnd = STATE.with(|s| {
+        let state = s.borrow();
+        state.hwnd.filter(|_| state.purpose == Purpose::Record)
+    });
+    if let Some(hwnd) = hwnd {
+        finish(hwnd, None);
+    }
+    hwnd.is_some()
+}
+
 /// Cover `mon` (screen pixels) with the overlay.
 pub fn open(mon: RECT, purpose: Purpose) {
     if active() {

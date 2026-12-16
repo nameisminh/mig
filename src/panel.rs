@@ -427,6 +427,7 @@ pub enum Setting {
     HotkeyRemove(usize),
     /// buttons: every Controls button back, in the first order
     ControlsReset,
+    ShowPowerMode,
     /// general: a watcher process restarts the island after a crash (mig starts over to apply it)
     AutoRestart,
     /// general: run elevated (asks Windows once; mig starts over to apply it)
@@ -1009,7 +1010,7 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
     }
     // the power mode along the bottom, when Windows offers it
     let pm_h = 30.0;
-    let body = if cx.power.is_some() { h - pm_h - 12.0 } else { h - 4.0 }.min(206.0);
+    let body = if cx.power.is_some() { h - pm_h - 22.0 } else { h - 4.0 }.min(206.0);
 
     // like a phone's control center: tall sliders on the left, tiles on the right
     let sliders: Vec<u8> = shown.iter().copied().filter(|id| *id < 2).collect();
@@ -1088,7 +1089,8 @@ fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a:
 
     // the power mode: three choices, the one in use on a light pill
     if let Some(mode) = cx.power {
-        let py = y + body + 12.0;
+        let py = y + body + 22.0;
+        c.text(tr("Windows power mode", "Chế độ nguồn Windows"), x + w / 2., py - 11., 10.5, 0.5, 0.5, WHITE, a * 0.7);
         c.rrect(x, py, w, pm_h, pm_h / 2.0, WHITE, a * 0.06);
         let names = [tr("Battery saver", "Tiết kiệm"), tr("Balanced", "Cân bằng"), tr("Performance", "Hiệu năng")];
         let seg = w / 3.0;
@@ -2637,7 +2639,7 @@ fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             }
             _ => return None,
         },
-        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
+        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::ShowPowerMode | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
         Setting::Studio(_) | Setting::SettingsReset | Setting::SettingsFolder | Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,
@@ -3516,6 +3518,10 @@ fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         })
         .collect();
     chip_row(c, cx, (x, ry, w), &chips, dragging.map(Hit::CtrlChip), a, hits);
+    ry += 40.0 + GAP;
+    card(c, x, ry, w, &[ROW_H], a);
+    row_label(c, tr("Show Windows power modes", "Hiện chế độ nguồn Windows"), x, ry, a);
+    switch(c, cx, right, ry + ROW_H / 2., crate::reg::get_bool("ShowPowerMode", true), Setting::ShowPowerMode, a, hits);
     menu
 }
 
@@ -4862,8 +4868,9 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Island background", "Nền island", 1, "backdrop nen anh hinh"),
     ("Settings file", "Tệp cài đặt", 0, "settings.ini thu muc file backup"),
     ("Restore defaults", "Khôi phục mặc định", 0, "reset dat lai mac dinh"),
-    ("Hotkeys", "Phím tắt", SP_SHORTCUTS, "hotkey phim tat keyboard mic f10"),
+    ("Hotkeys", "Phím tắt", SP_SHORTCUTS, "hotkey phim tat keyboard mic f10 quay man hinh ghi am record voice"),
     ("Click actions", "Bấm vào island làm gì", 4, "click chuot giua phai gesture"),
+    ("Windows power modes", "Chế độ nguồn Windows", 4, "pin tiet kiem can bang hieu nang power"),
     ("Controls buttons", "Nút ở tab Điều khiển", 4, "controls nut"),
     ("Recording area", "Vùng quay", 5, "record quay video man hinh"),
     ("Frame rate", "Khung hình", 5, "fps record"),

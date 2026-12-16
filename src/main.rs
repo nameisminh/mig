@@ -725,7 +725,7 @@ macro_rules! panel_ctx {
                 bt: if tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                 dark: $s.dark,
                 radios: if tab == panel::T_CONTROLS { quick::radios() } else { (None, None) },
-                power: if tab == panel::T_CONTROLS { quick::power_mode() } else { None },
+                power: if tab == panel::T_CONTROLS && reg::get_bool("ShowPowerMode", true) { quick::power_mode() } else { None },
                 clips: &$s.clips,
                 mirror: (tab == panel::T_MIRROR && $s.open).then(camera::view),
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
@@ -1954,25 +1954,8 @@ impl App {
                 self.open = false;
                 self.shot_at = Some(Instant::now() + Duration::from_millis(350));
             }
-            Hit::Record => {
-                self.open = false;
-                if record::since().is_some() {
-                    record::stop();
-                } else if self.rec_prefs.region {
-                    select::open(self.mon_rect, select::Purpose::Record);
-                } else {
-                    // let the panel fold away first
-                    self.rec_at = Some((Instant::now() + Duration::from_millis(350), None));
-                }
-            }
-            Hit::Voice => {
-                self.open = false;
-                if voice::since().is_some() {
-                    voice::stop();
-                } else {
-                    voice::start();
-                }
-            }
+            Hit::Record => self.toggle_recording(false),
+            Hit::Voice => self.toggle_voice(),
             Hit::RecFolder => record::open_folder(),
             Hit::Ocr => self.pick_region(select::Purpose::Text),
             Hit::Tool(t) => self.home_tool(t),
@@ -2395,8 +2378,38 @@ impl App {
         }
     }
 
-    /// Starts a recording when its moment comes, and keeps the recording pill showing (with its
-    /// timer) while one runs.
+    fn toggle_recording(&mut self, from_key: bool) {
+        self.open = false;
+        self.dirty = true;
+        if record::since().is_some() {
+            if from_key {
+                record::stop_from_key();
+            } else {
+                record::stop();
+            }
+        } else {
+            // Pressing again during the countdown or region selection cancels the request.
+            if self.rec_at.take().is_some() || select::cancel_recording() || select::active() {
+                return;
+            }
+            if self.rec_prefs.region {
+                select::open(self.mon_rect, select::Purpose::Record);
+            } else {
+                self.rec_at = Some((Instant::now() + Duration::from_millis(350), None));
+            }
+        }
+    }
+
+    fn toggle_voice(&mut self) {
+        self.open = false;
+        self.dirty = true;
+        if voice::since().is_some() {
+            voice::stop();
+        } else {
+            voice::start();
+        }
+    }
+
     fn step_recording(&mut self) {
         if let Some((at, area)) = self.rec_at {
             if Instant::now() >= at {
@@ -2567,16 +2580,7 @@ impl App {
                 };
                 self.show(Act::Info { icon: '', label: tr("Plain text", "Chữ trơn").into(), state: state.into(), on: true });
             }
-            6 => {
-                self.open = false;
-                if record::since().is_some() {
-                    record::stop();
-                } else if self.rec_prefs.region {
-                    select::open(self.mon_rect, select::Purpose::Record);
-                } else {
-                    self.rec_at = Some((Instant::now() + Duration::from_millis(350), None));
-                }
-            }
+            6 => self.toggle_recording(false),
             _ => {
                 self.tab = panel::T_ASK;
                 self.ask_focus_on();
@@ -5627,7 +5631,9 @@ impl App {
             }
             Setting::GestureSet(g, i) => keys::set_action(g, i),
             Setting::PhoneAsk => remote::set_ask_first(!remote::ask_first()),
+            Setting::ShowPowerMode => reg::set_bool("ShowPowerMode", !reg::get_bool("ShowPowerMode", true)),
             Setting::ControlsReset => {
+                reg::set_bool("ShowPowerMode", true);
                 self.ctrl_order = std::array::from_fn(|i| i as u8);
                 self.ctrl_hidden = 0;
                 keys::save_control_order(&self.ctrl_order);
@@ -6772,15 +6778,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_MBUTTONUP => with_app(|a| a.on_other_click(keys::MIDDLE)),
         WM_RBUTTONUP => with_app(|a| a.on_other_click(keys::RIGHT)),
         WM_HOTKEY => with_app(|a| {
-            let Some(slot) = wp.0.checked_sub(1).filter(|&i| i < keys::HOTKEYS) else { return };
-            if a.hk_edit.is_some() || keys::hotkey(slot).vk == 0 { return; }
+            let Some(shortcut) = keys::shortcut_for_message(wp.0, a.hk_edit.is_some(), keys::hotkey) else { return };
             use keys::Shortcut::*;
-            match keys::SHORTCUTS[slot] {
+            match shortcut {
+                ScreenRecording => a.toggle_recording(true),
+                VoiceNote => a.toggle_voice(),
                 VolumeUp | VolumeDown => {
-                    let delta = if keys::SHORTCUTS[slot] == VolumeUp { 0.05 } else { -0.05 };
+                    let delta = if shortcut == VolumeUp { 0.05 } else { -0.05 };
                     audio::send(audio::Cmd::SetVolume((audio::state().level + delta).clamp(0., 1.)));
                 }
-                Ahead5 | Back5 => a.skip_five(keys::SHORTCUTS[slot] == Ahead5),
+                Ahead5 | Back5 => a.skip_five(shortcut == Ahead5),
                 Shuffle => { let _ = a.cmd.send(MediaCmd::Shuffle); }
                 Repeat => { let _ = a.cmd.send(MediaCmd::Repeat); }
                 SwitchPlayer => { let _ = a.cmd.send(MediaCmd::Switch); }
