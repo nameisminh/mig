@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.6 · Mới nhất
+## Phiên bản 0.27.7 · Mới nhất
+
+**16 tháng 12, 2026**
+
+- **Mới** — 22 thao tác có thể gán phím tắt, gồm chỉnh âm lượng, tua 5 giây, trộn bài và mở nhanh các bảng. Các phím mới mặc định để trống.
+- **Mới** — Cuối mục Cài đặt → Chung có nút mở thư mục chứa settings.ini và đặt lại mặc định. mig sao lưu tùy chỉnh trước khi đặt lại.
+- **Cải thiện** — Thêm tùy chọn kính mờ cho bảng mig, cửa sổ cài đặt và taskbar Windows. Khi thu gọn trên taskbar, mig giữ viền sóng phía trên.
+- **Sửa lỗi** — Ẩn lời bài hát vẫn giữ thông tin bài đang phát. Shuffle hỗ trợ ytm-rs khi bật Stream Deck và các trình phát tương thích.
+- **Android** — Cập nhật số phiên bản lên 0.27.7, giữ nguyên chức năng ứng dụng đồng hành.
+
+---
+
+## Phiên bản 0.27.6
 
 **15 tháng 12, 2026**
 
