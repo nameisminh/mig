@@ -37,7 +37,8 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
     }
     if is_speed_test(&low) {
         std::thread::spawn(|| {
-            let r = match crate::net::speed_test() {
+            // debug: ISLAND_SPEED_DEMO=1 answers at once without the network (for screenshots)
+            let r = match if std::env::var_os("ISLAND_SPEED_DEMO").is_some() { Some((351.8, 71)) } else { crate::net::speed_test() } {
                 Some((mbps, ping)) => (format!("↓ {} Mbps  ·  ping {ping} ms", number((mbps * 10.0).round() / 10.0)), false),
                 None => (tr("Could not reach the speed test server", "Không nối được máy chủ đo").to_string(), false),
             };

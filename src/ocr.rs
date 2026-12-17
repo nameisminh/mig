@@ -275,7 +275,10 @@ fn tesseract(dir: &std::path::Path, px: &[u8], w: i32, h: i32) -> Option<String>
     // a gray PGM: clarify() already made the picture gray, and Tesseract reads PNM as is
     let mut img = format!("P5\n{w} {h}\n255\n").into_bytes();
     img.extend(px.chunks_exact(4).map(|p| p[0]));
-    let file = std::env::temp_dir().join(format!("mig-ocr-{}.pgm", std::process::id()));
+    // one file per reading: two at once (a copied picture while the screen is read) must not share it
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = std::env::temp_dir().join(format!("mig-ocr-{}-{n}.pgm", std::process::id()));
     std::fs::write(&file, img).ok()?;
     // automatic page layout first (it finds columns); a uniform block when that finds nothing
     let run = |psm: &str| -> Option<String> {
@@ -284,7 +287,8 @@ fn tesseract(dir: &std::path::Path, px: &[u8], w: i32, h: i32) -> Option<String>
             .arg("stdout")
             .arg("--tessdata-dir")
             .arg(dir.join("tessdata"))
-            .args(["-l", "vie", "--psm", psm, "tsv"])
+            // TSV by setting, not the "tsv" config file: the bundled tessdata has no configs folder
+            .args(["-l", "vie", "--psm", psm, "-c", "tessedit_create_tsv=1"])
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

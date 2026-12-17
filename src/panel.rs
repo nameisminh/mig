@@ -5087,6 +5087,7 @@ pub const TOOL_NO_ACCENTS: u8 = 3;
 pub const TOOL_JOIN: u8 = 4;
 pub const TOOL_QR: u8 = 5;
 pub const TOOL_OCR: u8 = 6;
+pub const TOOL_SHARPEN: u8 = 7;
 
 fn tool_name(t: u8) -> &'static str {
     match t {
@@ -5096,6 +5097,7 @@ fn tool_name(t: u8) -> &'static str {
         TOOL_NO_ACCENTS => tr("No accents", "Bỏ dấu"),
         TOOL_JOIN => tr("Join lines", "Gộp dòng"),
         TOOL_QR => "QR",
+        TOOL_SHARPEN => tr("Sharpen", "Làm nét"),
         _ => tr("Copy its text", "Lấy chữ"),
     }
 }

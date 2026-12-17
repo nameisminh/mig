@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.12 · Mới nhất
+## Phiên bản 0.27.13 · Mới nhất
+
+**17 tháng 12, 2026**
+
+- **Mới: Làm nét ảnh** — Copy một ảnh, mở nó trong lịch sử copy rồi bấm Làm nét: ảnh rõ cạnh hơn được copy lại, dán là dùng được. Làm ngay trên máy, không gửi ảnh đi đâu.
+- **Sửa lỗi: Đọc chữ** — Khi đã tải gói tiếng Việt, Chữ từ màn hình, Dịch chữ trên màn hình và Lấy chữ từ ảnh có thể ra trống dù ảnh có chữ. Giờ đọc đúng.
+
+---
+
+## Phiên bản 0.27.12
 
 **17 tháng 12, 2026**
 

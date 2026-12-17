@@ -63,6 +63,8 @@ pub enum Event {
     QrFound(Option<(String, u32, u32, Vec<u8>)>),
     /// the phone started watching the screen (remote /shot)
     PhoneWatching,
+    /// a copied picture made crisper (w, h, top-down BGRA), to put on the clipboard; None: unreadable
+    Sharpened(Option<(u32, u32, Vec<u8>)>),
     /// text read from a picture just copied, and the picture's preview (clip::THUMB square)
     ImageText(String, (u32, u32, std::sync::Arc<Vec<u8>>)),
     /// a screen recording ended: the saved file, or None if it failed

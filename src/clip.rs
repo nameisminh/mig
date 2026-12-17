@@ -424,6 +424,33 @@ pub fn write_text(hwnd: HWND, s: &str) -> bool {
 }
 
 /// Put a top-down BGRA image on the clipboard as a DIB.
+/// Top-down straight RGBA made crisper (an unsharp mask: each pixel pushed away from the mean of
+/// its 3x3 neighbours), as top-down BGRA for `write_image`. Alpha is kept.
+pub fn sharpen(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    const AMOUNT: i32 = 16; // tenths: 1.6x the difference from the blur
+    let (w, h) = (w as usize, h as usize);
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 4;
+            for c in 0..3 {
+                let mut sum = 0i32;
+                for dy in [-1i32, 0, 1] {
+                    for dx in [-1i32, 0, 1] {
+                        // the edge repeats outward
+                        let (sx, sy) = ((x as i32 + dx).clamp(0, w as i32 - 1) as usize, (y as i32 + dy).clamp(0, h as i32 - 1) as usize);
+                        sum += rgba[(sy * w + sx) * 4 + c] as i32;
+                    }
+                }
+                let p = rgba[o + c] as i32;
+                out[o + 2 - c] = (p + (p * 9 - sum) * AMOUNT / 90).clamp(0, 255) as u8;
+            }
+            out[o + 3] = rgba[o + 3];
+        }
+    }
+    out
+}
+
 pub fn write_image(hwnd: HWND, w: u32, h: u32, bgra: &[u8]) -> bool {
     let mut data = Vec::with_capacity(40 + bgra.len());
     let header: [u32; 10] = [40, w, h, 0, 0, 0, 0, 0, 0, 0]; // filled below
@@ -516,5 +543,43 @@ mod format_tests {
     fn html_words() {
         let h = b"Version:0.9\r\n<html><body><!--StartFragment--><b>Bold</b> &amp; <a href=\"x\">link</a><br>two<p>three</p><!--EndFragment--></body></html>";
         assert_eq!(super::html_text(h), "Bold & link\ntwo\nthree");
+    }
+}
+
+#[cfg(test)]
+mod sharpen_tests {
+    #[test]
+    fn sharpen_keeps_flat_areas_and_lifts_edges() {
+        // 3x1: dark, mid, light (RGBA); flat 2x2 gray stays gray
+        let flat = [100u8, 100, 100, 255].repeat(4);
+        assert_eq!(super::sharpen(2, 2, &flat), flat);
+        let px = [[40u8, 40, 40, 255], [120, 120, 120, 255], [200, 200, 200, 200]].concat();
+        let out = super::sharpen(3, 1, &px);
+        assert!(out[0] < 40 && out[8] > 200, "{out:?}"); // ends pushed apart
+        assert_eq!(out[11], 200); // alpha kept
+        let bgr = super::sharpen(1, 1, &[10, 20, 30, 255]);
+        assert_eq!(bgr, [30, 20, 10, 255]); // BGRA out
+    }
+}
+
+#[cfg(test)]
+mod sharpen_look {
+    /// before | after, side by side: SHARPEN_IMG=in.png SHARPEN_OUT=out.png cargo test -- --ignored sharpen_side_by_side
+    #[test]
+    #[ignore]
+    fn sharpen_side_by_side() {
+        let (w, h, px) = crate::convert::load_rgba(&std::env::var("SHARPEN_IMG").unwrap()).unwrap();
+        let out = super::sharpen(w, h, &px);
+        let mut pm = tiny_skia::Pixmap::new(w * 2, h).unwrap();
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let s = (y * w as usize + x) * 4;
+                let a = (y * 2 * w as usize + x) * 4;
+                pm.data_mut()[a..a + 4].copy_from_slice(&[px[s], px[s + 1], px[s + 2], 255]);
+                let b = a + w as usize * 4;
+                pm.data_mut()[b..b + 4].copy_from_slice(&[out[s + 2], out[s + 1], out[s], 255]);
+            }
+        }
+        pm.save_png(std::env::var("SHARPEN_OUT").unwrap()).unwrap();
     }
 }

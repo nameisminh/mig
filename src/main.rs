@@ -1289,7 +1289,7 @@ impl App {
             return Vec::new();
         }
         if it.image.is_some() {
-            return vec![TOOL_OCR];
+            return vec![TOOL_OCR, TOOL_SHARPEN];
         }
         let t = &it.text;
         let mut v = Vec::new();
@@ -1321,6 +1321,19 @@ impl App {
         let Some(PeekSrc::Clip(it)) = self.peek_src.clone() else { return };
         if t == TOOL_QR {
             self.peek_qr = if self.peek_qr.is_some() { None } else { Some(remote::qr(it.text.trim())) };
+            return;
+        }
+        if t == TOOL_SHARPEN {
+            if let Some(img) = it.image.clone() {
+                // a big screenshot takes a moment: off the UI thread, the clipboard written back here
+                std::thread::spawn(move || {
+                    let done = clip::dib_rgba(&img.dib).map(|(w, h, rgba)| (w, h, clip::sharpen(w, h, &rgba)));
+                    events::emit(Event::Sharpened(done));
+                });
+                self.show(Act::Info { icon: '\u{E91B}', label: tr("Sharpen", "Làm nét").into(), state: tr("Working…", "Đang làm…").into(), on: true });
+            }
+            self.close_peek();
+            self.open = false;
             return;
         }
         if t == TOOL_OCR {
@@ -3832,10 +3845,15 @@ impl App {
             // offered only while the island is free: a screenshot's own card, the panel open... win
             Event::ImageText(text, pic) => {
                 // still the newest copy (a later one makes it stale)
-                let newest = self.clips.iter().find(|c| !c.pinned).and_then(|c| c.image.as_ref()).is_some_and(|i| i.thumb == *pic.2);
+                let newest = self.clips.iter().find(|c| !c.pinned).and_then(|c| c.image.as_ref()).is_some_and(|i| i.thumb == *pic.2) || std::env::var_os("ISLAND_IMGTEXT").is_some();
                 if newest && self.act.is_none() && !self.open {
                     self.show(Act::Qr { text, link: false, pic: Some(pic), ocr: true });
                 }
+            }
+            Event::Sharpened(done) => {
+                let ok = done.is_some_and(|(w, h, px)| clip::write_image(self.hwnd, w, h, &px));
+                let state = if ok { tr("Copied, ready to paste", "Đã copy, dán để dùng") } else { tr("Could not sharpen", "Không làm nét được") };
+                self.show(Act::Info { icon: '\u{E91B}', label: tr("Sharpen", "Làm nét").into(), state: state.into(), on: ok });
             }
             Event::PhoneWatching => self.show(Act::Info { icon: '\u{E8EA}', label: tr("Phone", "Điện thoại").into(), state: tr("Watching your screen", "Đang xem màn hình").into(), on: true }),
             Event::QrFound(found) => match found {
@@ -8466,6 +8484,19 @@ fn main() -> windows::core::Result<()> {
                 if let Some((w, h, px)) = saved::picture(&t) {
                     events::emit(Event::QrFound(Some((t, w, h, px))));
                 }
+            }
+            // Debug: env ISLAND_IMGTEXT=<file.png> reads it like a copied picture and shows its card
+            if let Ok(p) = std::env::var("ISLAND_IMGTEXT") {
+                std::thread::spawn(move || {
+                    let Ok(pm) = tiny_skia::Pixmap::load_png(&p) else { return };
+                    let (w, h) = (pm.width(), pm.height());
+                    let bgra: Vec<u8> = pm.data().chunks(4).flat_map(|c| [c[2], c[1], c[0], c[3]]).collect();
+                    let (tw, th, pic) = thumb(w, h, &bgra, 96);
+                    let r = ocr::picture_text(w, h, pm.data().to_vec());
+                    if let Some(t) = r {
+                        events::emit(Event::ImageText(t.trim().to_string(), (tw, th, Arc::new(pic))));
+                    }
+                });
             }
             // Debug: env ISLAND_TR=<text>|<translation> fills the translator (no network)
             if let Ok(v) = std::env::var("ISLAND_TR") {
