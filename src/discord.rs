@@ -89,7 +89,7 @@ pub fn show(song: Option<Song>) {
             // the same song: a jump in where it is (a seek) counts, its steady run does not
             (Some((Some(a), at)), Some(b)) => {
                 let drift = (a.position + at.elapsed().as_secs_f64() - b.position).abs();
-                a.title == b.title && a.artist == b.artist && a.source == b.source && a.video_url == b.video_url && (a.video() || drift < 3.0)
+                a.title == b.title && a.artist == b.artist && a.source == b.source && a.video_url == b.video_url && ((a.video() && a.duration <= 0.0) || drift < 3.0)
             }
             (Some((None, _)), None) => true,
             _ => false,
@@ -301,10 +301,21 @@ pub fn activity(s: &Song, f: &Found) -> Value {
         let title=s.title.trim();
         let details=if title.starts_with("https://") || title.starts_with("http://") || canonical(title).is_some() {platform}else{title};
         let mut a=json!({"type":3,"details":cut(details),"state":platform,"status_display_type":1,"instance":false});
-        if let Some(url)=f.video.as_deref().and_then(canonical) {
+        let video=f.video.as_deref().and_then(canonical);
+        if let Some(url)=&video {
             a["details_url"]=json!(url);
             a["buttons"]=json!([{"label":label,"url":url}]);
         }
+        // a TikTok account read from the page: its picture, and its page behind the names
+        if let Some(acc)=Some(s.artist.trim()).filter(|_| platform=="TikTok").filter(|a| tiktok_account(a)) {
+            // every click on the card opens the video; the account's page only when there is no video link
+            let link=video.clone().unwrap_or_else(|| format!("https://www.tiktok.com/@{acc}"));
+            a["state_url"]=json!(link);
+            a["details_url"]=json!(link);
+            a["assets"]=json!({"large_image":crate::sys::avatar_url(acc),"large_text":cut(&format!("@{acc}")),"large_url":link});
+        }
+        // where the video is and how long it is, as Discord draws it for a song
+        if s.duration > 0.0 { a["timestamps"] = times(s.position, s.duration); }
         return a;
     }
     let mut a = json!({
@@ -317,13 +328,7 @@ pub fn activity(s: &Song, f: &Found) -> Value {
     });
     // the length: the player's, else the video's (some players tell only where they are),
     // so Discord draws its bar with both times
-    let dur = if s.duration > 0.0 { s.duration } else { f.length.unwrap_or(0.0) };
-    if dur > 0.0 && s.position <= dur + 2.0 {
-        let start = now_ms() - (s.position * 1000.0) as i64;
-        a["timestamps"] = json!({ "start": start, "end": start + (dur * 1000.0) as i64 });
-    } else {
-        a["timestamps"] = json!({ "start": now_ms() - (s.position * 1000.0) as i64 });
-    }
+    a["timestamps"] = times(s.position, if s.duration > 0.0 { s.duration } else { f.length.unwrap_or(0.0) });
     let q = crate::net::enc(&format!("{} {}", s.title, s.artist));
     let search = format!("https://www.youtube.com/results?search_query={q}");
     // the song's name is a link: a click on it in Discord opens the video (or the search)
@@ -536,10 +541,9 @@ fn run(rx: Receiver<Option<Song>>) {
             }
         }
         // Deliver the title first. A slow browser or artwork lookup must not block it.
-        let found = enriched.clone().unwrap_or_else(|| Found {
-            video: want.as_ref().and_then(|s| s.video_url.clone()),
-            ..Found::default()
-        });
+        // the player's own link (a TikTok video read from its page) beats one looked up earlier
+        let mut found = enriched.clone().unwrap_or_default();
+        found.video = want.as_ref().and_then(|s| s.video_url.clone()).or(found.video);
         // A slow lookup must not publish a stale clip after a pause or a skip.
         if let Ok(next)=rx.try_recv(){pending=Some(next);continue}
         if want.as_ref().is_some_and(|s|!s.enabled()){want=None;}
@@ -652,5 +656,45 @@ mod tests {
         println!("{v}");
         assert_ne!(v["evt"], "ERROR", "{v}");
         std::thread::sleep(Duration::from_secs(std::env::var("DISCORD_HOLD").ok().and_then(|s| s.parse().ok()).unwrap_or(20)));
+    }
+}
+
+/// A TikTok account name as in its link (letters, digits, "_" and "."), not "TikTok" itself.
+fn tiktok_account(a: &str) -> bool {
+    (2..=32).contains(&a.len()) && !a.eq_ignore_ascii_case("tiktok") && a.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+}
+
+#[cfg(test)]
+mod tiktok_card_tests {
+    use super::*;
+    #[test]
+    fn a_tiktok_account_gets_its_picture_and_links() {
+        let s = Song { video_url: None, title: "Thế giới ngoài kia đang chờ m mà bro".into(), artist: "thichdiphuotvl".into(), source: "TikTok · Edge".into(), position: 3.0, duration: 0.0 };
+        let a = activity(&s, &Found::default());
+        assert_eq!(a["state"], "TikTok");
+        assert_eq!(a["details_url"], "https://www.tiktok.com/@thichdiphuotvl");
+        assert_eq!(a["assets"]["large_image"], "https://unavatar.io/tiktok/thichdiphuotvl");
+        let v = "https://www.tiktok.com/@thichdiphuotvl/video/7716566590619176210";
+        let a = activity(&s, &Found { video: Some(v.into()), ..Found::default() });
+        assert_eq!(a["details_url"], v);
+        assert_eq!((a["state_url"].as_str(), a["assets"]["large_url"].as_str()), (Some(v), Some(v)));
+        assert!(a["timestamps"].is_null());
+        let a = activity(&Song { duration: 20.0, ..s.clone() }, &Found::default());
+        assert_eq!(a["timestamps"]["end"].as_i64().unwrap() - a["timestamps"]["start"].as_i64().unwrap(), 20_000);
+        // the page's title, no account: as before
+        let a = activity(&Song { artist: String::new(), ..s }, &Found::default());
+        assert!(a["assets"].is_null());
+        assert!(!tiktok_account("TikTok") && !tiktok_account("a b"));
+    }
+}
+
+
+/// Discord's time bar from where it is and how long it is (0: not known, only the time since).
+fn times(position: f64, length: f64) -> Value {
+    let start = now_ms() - (position * 1000.0) as i64;
+    if length > 0.0 && position <= length + 2.0 {
+        json!({ "start": start, "end": start + (length * 1000.0) as i64 })
+    } else {
+        json!({ "start": start })
     }
 }

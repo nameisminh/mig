@@ -447,7 +447,12 @@ fn write_unique(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<Strin
 /// A picture file as straight RGBA, at most 1280 px on its longer side (for a background).
 pub fn load_rgba(path: &str) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    decode(&bytes, 3).or_else(|e| decode_webp(&bytes, 3).ok_or(e))
+    bytes_rgba(&bytes)
+}
+
+/// A picture file's bytes (any kind Windows reads, or WEBP) as straight RGBA.
+pub fn bytes_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    decode(bytes, 3).or_else(|e| decode_webp(bytes, 3).ok_or(e))
 }
 
 /// A picture file's size as shown (rotation applied), without decoding its pixels.

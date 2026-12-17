@@ -155,6 +155,16 @@ pub fn speed_test() -> Option<(f64, u32)> {
     (bytes > 0).then(|| (bytes as f64 * 8.0 / secs / 1e6, ping.as_millis() as u32))
 }
 
+/// The body of `url` as bytes when it answers 200 (None past `max` bytes).
+pub fn get_bytes(url: &str, max: usize) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    let status = fetch(url, &mut |chunk, _| {
+        body.extend_from_slice(chunk);
+        body.len() <= max
+    })?;
+    (status == 200 && body.len() <= max && !body.is_empty()).then_some(body)
+}
+
 /// Percent-encode a query value.
 pub fn enc(s: &str) -> String {
     let mut out = String::new();

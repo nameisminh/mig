@@ -10,7 +10,16 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.13 · Mới nhất
+## Phiên bản 0.27.14 · Mới nhất
+
+**17 tháng 12, 2026**
+
+- **Cải thiện: TikTok trên trình duyệt** — Xem TikTok trên Edge, island và Discord giờ hiện đúng video đang xem: mô tả video, tên tài khoản và ảnh đại diện, thay cho tiêu đề trang "… | TikTok".
+- **Cải thiện: Thẻ TikTok trên Discord** — Bấm vào thẻ (tiêu đề, ảnh hay dòng TikTok) mở đúng video đang xem, có thanh thời gian giây đang xem và độ dài video như bài nhạc.
+
+---
+
+## Phiên bản 0.27.13
 
 **17 tháng 12, 2026**
 

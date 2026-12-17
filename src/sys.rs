@@ -126,6 +126,13 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
         info.media = manager.as_ref().and_then(|m| media(m,&mut watcher).ok().flatten());
         if let (Some(m), Some(md)) = (&manager, info.media.as_mut()) {
             md.cover = cover_for(m, &format!("{}|{}|{}", md.source, md.title, md.artist), &mut cover_cache);
+            // TikTok in a browser: the account's picture, not the page's
+            let account = TIKTOK_ACCOUNT.lock().unwrap().clone();
+            if !account.is_empty() {
+                if let Some(px) = tiktok_avatar(&account) {
+                    md.cover = Some(px);
+                }
+            }
         }
         *shared.lock().unwrap() = info;
         crate::events::thread_cpu("sys");
@@ -440,6 +447,17 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     if (source.starts_with("TikTok") || source=="YouTube" || source.starts_with("YouTube · ")) && MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(None);
     }
+    // TikTok in a browser: the page's title stands for every video; the page tells which one
+    let mut artist = artist;
+    let mut page_link = None;
+    let mut handle = String::new();
+    if source.starts_with("TikTok · ") && tiktok_metadata(&title, "", "") {
+        if let Some((caption, account, link)) = tiktok_video() {
+            handle = account.clone();
+            (title, artist, page_link) = (caption, account, link);
+        }
+    }
+    *TIKTOK_ACCOUNT.lock().unwrap() = handle;
     let ctl = info.Controls()?;
     let shuffle = watcher.read(&id,&title).or_else(||info.IsShuffleActive().and_then(|v|v.Value()).ok());
     let repeat = if ctl.IsRepeatEnabled().unwrap_or(false) {
@@ -449,7 +467,7 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     };
     let players = m.GetSessions().map_or(1, |v| v.into_iter().filter(allowed).count()).min(9) as u8;
     let video_url=if source.starts_with("TikTok") {
-        [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::canonical(s))
+        page_link.or_else(|| [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::canonical(s)))
     } else if source=="YouTube" || source.starts_with("YouTube · "){
         [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::youtube(s))
     } else {None};
@@ -732,3 +750,219 @@ pub fn refresh_motion() -> bool {
     REDUCE.store(if reduce { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
     reduce
 }
+
+
+/// TikTok on the web tells Windows only the page's title ("… | TikTok"), not the video. The page
+/// itself names it: the video is the big picture in the middle (its name is the caption) and the
+/// small picture inside it is the account. Read through UI Automation from the browser window
+/// whose shown tab is TikTok, at most once a second: (caption, account, the video's link when the
+/// address bar shows it: a video opened on its own, not the feed).
+fn tiktok_video() -> Option<(String, String, Option<String>)> {
+    use std::time::Instant;
+    static LAST: Mutex<Option<(Instant, Option<(String, String, Option<String>)>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if let Some((_, v)) = last.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(1)) {
+        return v.clone();
+    }
+    let v = unsafe { read_tiktok_page() };
+    *last = Some((Instant::now(), v.clone()));
+    v
+}
+
+unsafe fn read_tiktok_page() -> Option<(String, String, Option<String>)> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let mut buf = [0u16; 1024];
+        let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
+        // the shown tab's title, then the browser's ("… | TikTok và 3 trang khác - Cá nhân - Microsoft Edge")
+        let t = String::from_utf16_lossy(&buf[..n]).to_lowercase();
+        if unsafe { IsWindowVisible(h) }.as_bool() && (t.contains("| tiktok") || t.starts_with("tiktok - ")) {
+            unsafe { *(l.0 as *mut HWND) = h };
+            return false.into();
+        }
+        true.into()
+    }
+    thread_local!(static UA: Option<IUIAutomation> = unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
+    });
+    unsafe {
+        let mut h = HWND::default();
+        let _ = EnumWindows(Some(each), LPARAM(&mut h as *mut HWND as isize));
+        if h.is_invalid() {
+            return None;
+        }
+        UA.with(|ua| {
+            let ua = ua.as_ref()?;
+            let images = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ImageControlTypeId.0)).ok()?;
+            let found = ua.ElementFromHandle(h).ok()?.FindAll(TreeScope_Descendants, &images).ok()?;
+            let mut shown = Vec::new();
+            for i in 0..found.Length().ok()?.min(300) {
+                let Ok(el) = found.GetElement(i) else { continue };
+                if el.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) {
+                    continue;
+                }
+                let name = el.CurrentName().map(|s| String::from_utf16_lossy(&s)).unwrap_or_default();
+                let r = el.CurrentBoundingRectangle().unwrap_or_default();
+                if !name.trim().is_empty() {
+                    shown.push((name.trim().to_string(), r));
+                }
+            }
+            let (caption, account) = pick_tiktok(&shown)?;
+            // the address bar (an edit box whose value is the page's address): that video's own link
+            let edits = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_EditControlTypeId.0)).ok()?;
+            let found = ua.ElementFromHandle(h).ok()?.FindAll(TreeScope_Descendants, &edits).ok()?;
+            let video = (0..found.Length().ok()?.min(20)).find_map(|i| {
+                let v = found.GetElement(i).ok()?.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?.CurrentValue().ok()?;
+                crate::video_link::canonical(&String::from_utf16_lossy(&v)).filter(|u| u.contains(&format!("/@{account}/")))
+            });
+            Some((caption, account, video))
+        })
+    }
+}
+
+/// From the page's pictures (name, box): the biggest is the video, its name the caption; a
+/// small one inside it the account ("Avatar for x" names it too).
+fn pick_tiktok(shown: &[(String, windows::Win32::Foundation::RECT)]) -> Option<(String, String)> {
+    let size = |r: &windows::Win32::Foundation::RECT| ((r.right - r.left).max(0), (r.bottom - r.top).max(0));
+    let (caption, v) = shown.iter().filter(|(_, r)| size(r).0 >= 200 && size(r).1 >= 200).max_by_key(|(_, r)| size(r).0 * size(r).1)?;
+    let account = shown
+        .iter()
+        .filter(|(_, r)| size(r).0 <= 64 && r.left >= v.left && r.right <= v.right && r.top >= v.top && r.bottom <= v.bottom)
+        .map(|(n, _)| n.strip_prefix("Avatar for ").unwrap_or(n).to_string())
+        .next()
+        .unwrap_or_else(|| "TikTok".into());
+    Some((caption.clone(), account))
+}
+
+#[cfg(test)]
+mod tiktok_page_tests {
+    use windows::Win32::Foundation::RECT;
+    fn r(x: i32, y: i32, w: i32, h: i32) -> RECT {
+        RECT { left: x, top: y, right: x + w, bottom: y + h }
+    }
+    #[test]
+    fn picks_the_video_and_its_account() {
+        // as Edge shows a TikTok video (the left bar's avatars are outside the video)
+        let shown = [
+            ("Avatar for mtrang1003".to_string(), r(24, 322, 32, 32)),
+            ("Bomman ứng xử nơi công cộng".to_string(), r(260, 130, 1240, 882)),
+            ("recap.qu.kh".to_string(), r(280, 876, 24, 24)),
+            ("Avatar for magazellee".to_string(), r(26, 732, 36, 37)),
+        ];
+        assert_eq!(super::pick_tiktok(&shown), Some(("Bomman ứng xử nơi công cộng".into(), "recap.qu.kh".into())));
+        let feed = [("Video".to_string(), r(400, 120, 540, 900)), ("Avatar for abc".to_string(), r(420, 900, 32, 32))];
+        assert_eq!(super::pick_tiktok(&feed), Some(("Video".into(), "abc".into())));
+        assert_eq!(super::pick_tiktok(&[("x".to_string(), r(0, 0, 40, 40))]), None);
+    }
+
+    /// live: a TikTok video playing in a browser. cargo test --release -- --ignored reads_live_tiktok --nocapture
+    #[test]
+    #[ignore]
+    fn reads_live_tiktok() {
+        let t = std::time::Instant::now();
+        println!("{:?} in {:?}", super::tiktok_video(), t.elapsed());
+    }
+}
+
+
+/// The account of the TikTok video read from the page by the last `media` ("" when none).
+static TIKTOK_ACCOUNT: Mutex<String> = Mutex::new(String::new());
+
+/// A TikTok account's picture as a cover (COVER_PX square, premultiplied RGBA), fetched once
+/// on a thread of its own from unavatar.io (it finds the picture from the account's name).
+/// None until it has come, or when there is none.
+fn tiktok_avatar(account: &str) -> Option<Arc<Vec<u8>>> {
+    use std::collections::HashMap;
+    static GOT: Mutex<Option<HashMap<String, Option<Arc<Vec<u8>>>>>> = Mutex::new(None);
+    let mut got = GOT.lock().unwrap();
+    let map = got.get_or_insert_with(HashMap::new);
+    if let Some(v) = map.get(account) {
+        return v.clone();
+    }
+    if map.len() > 64 {
+        map.clear();
+    }
+    map.insert(account.to_string(), None);
+    let account = account.to_string();
+    std::thread::spawn(move || {
+        let px = crate::net::get_bytes(&avatar_url(&account), 4 << 20)
+            .and_then(|b| crate::convert::bytes_rgba(&b).ok())
+            .map(|(w, h, rgba)| Arc::new(square_cover(w, h, &rgba)));
+        if let Some(map) = GOT.lock().unwrap().as_mut() {
+            map.insert(account, px);
+        }
+    });
+    None
+}
+
+/// Where a TikTok account's picture is (Discord shows it from there too).
+pub fn avatar_url(account: &str) -> String {
+    format!("https://unavatar.io/tiktok/{}", crate::net::enc(account))
+}
+
+/// Straight RGBA, center-cropped and scaled (box mean) to COVER_PX square, premultiplied.
+fn square_cover(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let (w, h) = (w as usize, h as usize);
+    let side = w.min(h).max(1);
+    let (x0, y0) = ((w - side.min(w)) / 2, (h - side.min(h)) / 2);
+    let n = COVER_PX as usize;
+    let mut out = vec![0u8; n * n * 4];
+    for ty in 0..n {
+        for tx in 0..n {
+            let (sx0, sx1) = (x0 + tx * side / n, x0 + ((tx + 1) * side / n).max(tx * side / n + 1));
+            let (sy0, sy1) = (y0 + ty * side / n, y0 + ((ty + 1) * side / n).max(ty * side / n + 1));
+            let mut acc = [0u32; 4];
+            let mut cnt = 0;
+            for y in sy0..sy1.min(h) {
+                for x in sx0..sx1.min(w) {
+                    let p = (y * w + x) * 4;
+                    for c in 0..4 {
+                        acc[c] += rgba[p + c] as u32;
+                    }
+                    cnt += 1;
+                }
+            }
+            let cnt = cnt.max(1);
+            let a = acc[3] / cnt;
+            let o = (ty * n + tx) * 4;
+            for c in 0..3 {
+                out[o + c] = (acc[c] / cnt * a / 255) as u8;
+            }
+            out[o + 3] = a as u8;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    #[test]
+    fn square_cover_crops_and_premultiplies() {
+        // 4x2: left half red (opaque), right half half-transparent white
+        let mut px = Vec::new();
+        for _ in 0..2 {
+            px.extend([[255u8, 0, 0, 255], [255, 0, 0, 255], [255, 255, 255, 128], [255, 255, 255, 128]].concat());
+        }
+        let c = super::square_cover(4, 2, &px);
+        let n = super::COVER_PX as usize;
+        assert_eq!(c.len(), n * n * 4);
+        assert_eq!(&c[..4], &[255, 0, 0, 255]); // the middle 2x2: red on the left
+        let r = (n - 1) * 4;
+        assert_eq!(&c[r..r + 4], &[128, 128, 128, 128]); // white at half, premultiplied
+    }
+
+    /// network: cargo test --release -- --ignored fetches_an_avatar --nocapture
+    #[test]
+    #[ignore]
+    fn fetches_an_avatar() {
+        let b = crate::net::get_bytes(&super::avatar_url("tiktok"), 4 << 20).expect("picture");
+        let (w, h, _) = crate::convert::bytes_rgba(&b).expect("decodes");
+        println!("{} bytes, {w}x{h}", b.len());
+    }
+}
+
