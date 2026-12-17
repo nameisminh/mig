@@ -61,6 +61,10 @@ pub enum Event {
     Translated(Result<(String, String, String, String), &'static str>),
     /// the text of a QR code read from the screen and a small RGBA picture of the area (None: none found)
     QrFound(Option<(String, u32, u32, Vec<u8>)>),
+    /// the phone started watching the screen (remote /shot)
+    PhoneWatching,
+    /// text read from a picture just copied, and the picture's preview (clip::THUMB square)
+    ImageText(String, (u32, u32, std::sync::Arc<Vec<u8>>)),
     /// a screen recording ended: the saved file, or None if it failed
     Recorded(Option<String>),
     /// a voice note ended: the file and its length in seconds (None: it failed)

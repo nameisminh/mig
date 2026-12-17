@@ -83,6 +83,10 @@ pub(crate) fn describe(hit: Hit) -> String {
                     "Choose the interval between breaks",
                     "Chọn khoảng thời gian giữa hai lần nhắc nghỉ mắt",
                 ),
+                Hit::Nudge(0, 0) => tr("Stop water reminders", "Tắt nhắc uống nước"),
+                Hit::Nudge(_, 0) => tr("Stop stand-up reminders", "Tắt nhắc đứng dậy"),
+                Hit::Nudge(0, _) => tr("Minutes of use between water reminders (time away counts as a break)", "Số phút dùng máy giữa hai lần nhắc uống nước (rời máy tính là nghỉ)"),
+                Hit::Nudge(..) => tr("Minutes of use between stand-up reminders (time away counts as a break)", "Số phút dùng máy giữa hai lần nhắc đứng dậy (rời máy tính là nghỉ)"),
                 Hit::Phone => tr(
                     "Allow your phone to control mig",
                     "Bật hoặc tắt điều khiển từ điện thoại",

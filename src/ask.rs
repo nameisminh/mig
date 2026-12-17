@@ -35,6 +35,17 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
     if let Some(t) = units(&low) {
         return Reply::Text(t);
     }
+    if is_speed_test(&low) {
+        std::thread::spawn(|| {
+            let r = match crate::net::speed_test() {
+                Some((mbps, ping)) => (format!("↓ {} Mbps  ·  ping {ping} ms", number((mbps * 10.0).round() / 10.0)), false),
+                None => (tr("Could not reach the speed test server", "Không nối được máy chủ đo").to_string(), false),
+            };
+            *RESULT.lock().unwrap() = Some(r);
+            emit(Event::Redraw);
+        });
+        return Reply::Pending(tr("Measuring the connection (about 10 s)…", "Đang đo mạng (khoảng 10 giây)…"));
+    }
     if let Some((amount, from, to)) = currency(&low) {
         std::thread::spawn(move || {
             let text = convert(amount, from, to)
@@ -81,6 +92,13 @@ pub const TRANSLATE_CHARS: usize = 700;
 
 /// "dịch hello", "translate xin chào": the text to translate. "dịch" alone: what is on
 /// the clipboard (handy right after Copy text). None: not a translation request.
+/// "speed test", "tốc độ mạng", "đo mạng"… (the whole question)
+fn is_speed_test(low: &str) -> bool {
+    let q = low.trim().trim_end_matches(['?', '.', '!']).trim();
+    ["speed test", "speedtest", "internet speed", "network speed", "tốc độ mạng", "toc do mang", "đo mạng", "do mang", "đo tốc độ mạng", "do toc do mang", "test mạng", "kiểm tra mạng", "tốc độ wifi", "đo wifi"]
+        .contains(&q)
+}
+
 fn translate_request(q: &str) -> Option<String> {
     let low = q.to_lowercase();
     for p in ["dịch", "dich", "translate"] {
@@ -551,6 +569,16 @@ mod tests {
         assert_eq!(calc("-3 + 5 ="), Some(2.0));
         assert_eq!(calc("42"), None);
         assert_eq!(calc("mấy giờ"), None);
+    }
+
+    #[test]
+    fn speed_test_questions() {
+        for q in ["đo mạng", "tốc độ mạng?", "speed test", " speedtest "] {
+            assert!(super::is_speed_test(q), "{q}");
+        }
+        for q in ["đo mạng lan", "tốc độ", "speed"] {
+            assert!(!super::is_speed_test(q), "{q}");
+        }
     }
 
     #[test]

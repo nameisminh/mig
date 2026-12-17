@@ -120,6 +120,41 @@ unsafe fn request(session: *mut core::ffi::c_void, url: &str, sink: &mut dyn FnM
     }
 }
 
+/// Download speed (Mbit/s) and ping (ms), measured against Cloudflare's speed test server:
+/// ping is the quickest of a few empty requests on a kept-alive connection, speed is 4 downloads
+/// of 25 MB
+/// at once (100 MB at most) for up to 8 s. None when the server cannot be reached.
+pub fn speed_test() -> Option<(f64, u32)> {
+    const SERVER: &str = "https://speed.cloudflare.com/__down?bytes=";
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+    // the first request opens the connection (TCP + TLS), the rest are one round trip each
+    fetch(&format!("{SERVER}0"), &mut |_, _| true)?;
+    let ping = (0..4)
+        .filter_map(|_| {
+            let t = Instant::now();
+            fetch(&format!("{SERVER}0"), &mut |_, _| true).filter(|s| *s == 200)?;
+            Some(t.elapsed())
+        })
+        .min()?;
+    let got = AtomicU64::new(0);
+    let start = Instant::now();
+    let limit = Duration::from_secs(8);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                fetch(&format!("{SERVER}25000000"), &mut |chunk, _| {
+                    got.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                    start.elapsed() < limit
+                })
+            });
+        }
+    });
+    let secs = start.elapsed().as_secs_f64();
+    let bytes = got.load(Ordering::Relaxed);
+    (bytes > 0).then(|| (bytes as f64 * 8.0 / secs / 1e6, ping.as_millis() as u32))
+}
+
 /// Percent-encode a query value.
 pub fn enc(s: &str) -> String {
     let mut out = String::new();
@@ -147,5 +182,15 @@ mod tests {
         assert_eq!(last.0, bytes.len() as u64);
         assert_eq!(last.0, last.1, "the whole file");
         assert_eq!(&bytes[..2], b"MZ");
+    }
+
+    /// network: cargo test --release -- --ignored speed_test_runs --nocapture
+    #[test]
+    #[ignore]
+    fn speed_test_runs() {
+        let t = std::time::Instant::now();
+        let (mbps, ping) = super::speed_test().expect("speed test server");
+        println!("{mbps:.1} Mbps, ping {ping} ms, took {:.1} s", t.elapsed().as_secs_f32());
+        assert!(mbps > 0.0 && ping < 5000);
     }
 }

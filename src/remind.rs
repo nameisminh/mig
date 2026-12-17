@@ -260,6 +260,33 @@ pub fn save_break_every(m: u32) {
     reg::set_dword(reg::SETTINGS, "BreakEvery", m);
 }
 
+/// Minutes between the water and the stand-up reminders (0 = off); NUDGE_KEY names them.
+pub const NUDGES: [u32; 5] = [0, 30, 45, 60, 90];
+const NUDGE_KEY: [&str; 2] = ["WaterEvery", "StandEvery"];
+pub const WATER: usize = 0;
+pub const STAND: usize = 1;
+pub const IC_WATER: char = '\u{EB42}';
+pub const IC_STAND: char = '\u{E805}';
+
+pub fn nudge_every(kind: usize) -> u32 {
+    let v = reg::get_dword(reg::SETTINGS, NUDGE_KEY[kind]).unwrap_or(0);
+    if NUDGES.contains(&v) { v } else { 0 }
+}
+
+pub fn save_nudge_every(kind: usize, m: u32) {
+    reg::set_dword(reg::SETTINGS, NUDGE_KEY[kind], m);
+}
+
+/// What the reminder says: (title, what to do).
+pub fn nudge_text(kind: usize) -> (&'static str, &'static str) {
+    use crate::i18n::tr;
+    if kind == WATER {
+        (tr("Drink some water", "Uống nước nhé"), tr("A few sips", "Vài ngụm thôi"))
+    } else {
+        (tr("Stand up and stretch", "Đứng dậy vận động"), tr("Walk 2 min", "Đi lại 2 phút"))
+    }
+}
+
 /// The to-do list: one item per line, "1\t" (done) or "0\t" before the text, then (newer)
 /// "\t1" when pinned and "\t<when>" to remind of it.
 pub fn todos() -> Vec<Todo> {
@@ -310,7 +337,7 @@ pub fn save_alarm_label(slot: usize, s: &str) {
 }
 
 pub fn break_label() -> &'static str {
-    crate::i18n::tr("Rest your eyes, drink water", "Nghỉ mắt, uống nước")
+    crate::i18n::tr("Rest your eyes", "Nghỉ mắt")
 }
 
 pub fn break_state() -> &'static str {

@@ -638,3 +638,13 @@ pub fn scan_qr(w: u32, h: u32, bgra: &[u8]) -> Option<String> {
     let mut img = rqrr::PreparedImage::prepare_from_greyscale(w as usize * k, h as usize * k, luma);
     img.detect_grids().iter().find_map(|g| g.decode().ok()).map(|(_, text)| text)
 }
+
+/// The text in a straight RGBA picture, on any thread (None: it could not be read).
+pub fn picture_text(w: u32, h: u32, rgba: Vec<u8>) -> Option<String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let t = image_text(w, h, rgba);
+        CoUninitialize();
+        t.ok()
+    }
+}

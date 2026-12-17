@@ -175,6 +175,16 @@ pub fn pixel_at(x: i32, y: i32) -> Option<[u8; 3]> {
 
 /// Grab part of the desktop (desktop pixels) as top-down BGRA.
 pub fn capture_area(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, u32, Vec<u8>)> {
+    grab(x, y, w, h, false)
+}
+
+/// The main screen as top-down BGRA, with the mouse pointer drawn in, for watching it from the
+/// phone: without layered windows (CAPTUREBLT makes the real pointer flicker, many times a second).
+pub fn capture_main_screen() -> Option<(u32, u32, Vec<u8>)> {
+    unsafe { grab(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), true) }
+}
+
+fn grab(x: i32, y: i32, w: i32, h: i32, live: bool) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
         if w <= 0 || h <= 0 {
             return None;
@@ -197,7 +207,10 @@ pub fn capture_area(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, u32, Vec<u8>
         let out = match CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
             Ok(bmp) => {
                 let old = SelectObject(dc, bmp.into());
-                let ok = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY | CAPTUREBLT).is_ok();
+                let ok = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, if live { SRCCOPY } else { SRCCOPY | CAPTUREBLT }).is_ok();
+                if live {
+                    draw_pointer(dc, x, y);
+                }
                 let mut px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
                 SelectObject(dc, old);
                 let _ = DeleteObject(bmp.into());
@@ -255,4 +268,28 @@ pub fn show_in_folder(path: &str) {
     use std::os::windows::process::CommandExt;
     let path = path.replace('/', "\\");
     let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+}
+
+/// The mouse pointer drawn into `dc` (whose top-left is desktop point x, y), at its hot spot.
+unsafe fn draw_pointer(dc: windows::Win32::Graphics::Gdi::HDC, x: i32, y: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, HICON, ICONINFO};
+    unsafe {
+        let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        if GetCursorInfo(&mut ci).is_err() || ci.flags.0 & CURSOR_SHOWING.0 == 0 {
+            return;
+        }
+        let icon = HICON(ci.hCursor.0);
+        let mut ii = ICONINFO::default();
+        let (hx, hy) = if GetIconInfo(icon, &mut ii).is_ok() {
+            // GetIconInfo makes copies of the cursor's bitmaps
+            let _ = DeleteObject(ii.hbmMask.into());
+            if !ii.hbmColor.is_invalid() {
+                let _ = DeleteObject(ii.hbmColor.into());
+            }
+            (ii.xHotspot as i32, ii.yHotspot as i32)
+        } else {
+            (0, 0)
+        };
+        let _ = DrawIconEx(dc, ci.ptScreenPos.x - x - hx, ci.ptScreenPos.y - y - hy, icon, 0, 0, 0, None, DI_NORMAL);
+    }
 }

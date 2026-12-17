@@ -475,7 +475,7 @@ pub const TOOLS: [(char, &str, &str, &str); 14] = [
 ];
 
 /// What the left of the wide Home page can show (Settings: the chips above it).
-const LEFT: [(&str, &str); 4] = [("Music", "Nhạc"), ("Recent copies", "Vừa copy"), ("Sound", "Âm lượng"), ("QR", "QR")];
+const LEFT: [(&str, &str); 4] = [("Music", "Nhạc"), ("Recent copies", "Vừa copy"), ("Sound", "Âm lượng"), ("Saved", "Đã lưu")];
 
 /// The wide Home page: on the left the music (or the latest copies, or the sound), a choice of
 /// which above it; on the right eight tool tiles; along the bottom the pinned apps and a "+".
@@ -834,19 +834,40 @@ fn left_sound(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
     }
 }
 
-/// The QR codes read from the screen (qrlog), newest first: a click shows one again, × deletes it.
+/// The Saved list: the QR field, the codes read from the screen (saved), newest first: a click shows one again, × deletes it.
 fn left_qr(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     // the field on top: type, Enter makes the code
     c.rrect(x + 8.0, y + 8.0, w - 16.0, 28.0, 10.0, WHITE, a * 0.07);
     ic(c, '\u{E710}', "+", x + 24.0, y + 22.0, 11.0, cx.accent, a);
     super::widget::edit_text(c, cx, QR_EDIT, "", tr("Type text or a link · Enter makes a QR", "Nhập chữ hoặc link · Enter để tạo mã QR"), (x + 40.0, y + 22.0, w - 56.0), 11.5, 1.0, a, hits);
-    let items = crate::qrlog::list();
-    let (y, h) = (y + 40.0, h - 40.0);
+    // the colors picked along the bottom: a click copies one, its × deletes it
+    let cy = y + h - 18.0;
+    let colors = crate::saved::colors();
+    if colors.is_empty() {
+        c.text(tr("Colors you pick show here", "Màu đã lấy sẽ hiện ở đây"), x + 16.0, cy, 11.0, 0.0, 0.5, WHITE, a * 0.35);
+    }
+    for (i, rgb) in colors.iter().enumerate() {
+        let sx = x + 22.0 + i as f32 * 29.0;
+        let hit = Hit::ColorSwatch(i);
+        let hv = cx.hv(hit).max(cx.hv(Hit::ColorDel(i)));
+        c.circle(sx, cy, 10.0 + 1.5 * hv, *rgb, a);
+        c.ring(sx, cy, 10.0 + 1.5 * hv, 1.0, WHITE, a * 0.25, 1.0);
+        hits.add(sx - 13.0, cy - 13.0, 26.0, 26.0, hit);
+        if hv > 0.0 {
+            // the little × on the swatch under the pointer
+            let (dx, dy) = (sx + 9.0, cy - 9.0);
+            c.circle(dx, dy, 6.0, [60, 60, 66], a * hv);
+            c.text("×", dx, dy - 0.5, 10.0, 0.5, 0.5, WHITE, a * hv);
+            hits.add(dx - 7.0, dy - 7.0, 14.0, 14.0, Hit::ColorDel(i));
+        }
+    }
+    let items = crate::saved::list();
+    let (y, h) = (y + 40.0, h - 40.0 - 36.0);
     if items.is_empty() {
         c.text(tr("Scanned QR codes show here", "Mã QR đã quét sẽ hiện ở đây"), x + w / 2.0, y + h / 2.0, 11.5, 0.5, 0.5, WHITE, a * 0.4);
         return;
     }
-    let rh = (h - 6.0) / crate::qrlog::MAX as f32;
+    let rh = h / crate::saved::MAX as f32;
     for (i, text) in items.iter().enumerate() {
         let ry = y + i as f32 * rh;
         let hit = Hit::QrLog(i);

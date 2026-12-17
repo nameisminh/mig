@@ -283,9 +283,12 @@ pub enum Hit {
     Offer(bool),
     /// a QR card's button: 0 Open, 1 Copy, 2 Close
     QrBtn(u8),
-    /// a saved QR code on the wide Home page: show it again / delete it (qrlog)
+    /// a saved QR code on the wide Home page: show it again / delete it (saved)
     QrLog(usize),
     QrLogDel(usize),
+    /// a picked color in the Saved list: copy it / delete it (saved::colors)
+    ColorSwatch(usize),
+    ColorDel(usize),
     /// the ringing alarm: snooze (true) or stop (false)
     AlarmBtn(bool),
     /// a notification: stop showing this app's notifications
@@ -387,6 +390,8 @@ pub enum Hit {
     /// the alarm's name: click to rename it
     AlarmLabel,
     Break(u32),
+    /// the water (0) or stand-up (1) reminder: every so many minutes (0 = off)
+    Nudge(u8, u32),
     TodoField,
     TodoToggle(usize),
     TodoDel(usize),
@@ -642,6 +647,8 @@ pub struct Ctx<'a> {
     pub calendar_date: Option<crate::calendar::Date>,
     pub pomodoro: u8,
     pub break_every: u32,
+    /// the water and stand-up reminders' minutes (remind::WATER, STAND; 0 = off)
+    pub nudges: [u32; 2],
     pub todos: &'a [crate::remind::Todo],
     pub todo: (&'a str, bool),
     /// the alarm's name, and whether it is being typed (renamed)
@@ -2660,7 +2667,7 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
 }
 
 /// Questions the Ask tab offers to try (main asks the one tapped).
-pub fn ask_examples() -> [&'static str; 7] {
+pub fn ask_examples() -> [&'static str; 8] {
     [
         tr("what time", "mấy giờ"),
         tr("today", "hôm nay"),
@@ -2669,6 +2676,7 @@ pub fn ask_examples() -> [&'static str; 7] {
         tr("100 usd to vnd", "100 usd sang vnd"),
         tr("5 km to miles", "5 km sang dặm"),
         tr("translate hello", "dịch hello"),
+        tr("speed test", "đo mạng"),
     ]
 }
 

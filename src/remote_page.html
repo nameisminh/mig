@@ -90,6 +90,16 @@ a.f .dl{color:var(--acc);font-size:18px}
 .vwb{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;margin-top:12px}
 .vwb video,.vwb img{max-width:100%;max-height:100%;border-radius:12px;background:#000}.vwb audio{width:100%}
 .vwe{color:var(--mut);font-size:14px;text-align:center;padding:20px}
+/* watching the computer screen */
+.scr{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column}
+.scr[hidden]{display:none}
+.scrh{display:flex;align-items:center;gap:10px;padding:max(10px,env(safe-area-inset-top)) 12px 8px}
+#scrs{flex:1;font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.scrb{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 4px max(8px,env(safe-area-inset-bottom))}
+#scri{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+#scv.rot #scri{max-width:calc(100dvh - 70px);max-height:calc(100vw - 8px);transform:rotate(90deg)}
+.scrc{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:13px;border-radius:18px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:600}
+.scrc svg{width:20px;height:20px}.scrc:active{background:var(--card2)}
 /* ping */
 .st i{font-style:normal;font-variant-numeric:tabular-nums}.st.slow b{background:var(--warn);box-shadow:0 0 10px var(--warn)}.st.bad b{background:#ff453a;box-shadow:0 0 10px #ff453a}
 /* the computer clipboard */
@@ -145,6 +155,7 @@ section[data-p="1"] .play{width:76px;height:76px}
  <button class="round" id="send" aria-label="send"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button>
 </div>
 
+<button class="scrc" id="scr"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span data-t="scr"></span></button>
 <button class="chip" id="syncCopy" hidden></button>
 <button class="chip" id="notifs" hidden></button>
 <div class="keys">
@@ -199,9 +210,10 @@ section[data-p="1"] .play{width:76px;height:76px}
 </nav>
 
 <div class="vw" id="vw" hidden><div class="vwh"><span id="vwn"></span><a class="chip" id="vwd" data-t="save"></a><button class="vwx" id="vwx" aria-label="close">✕</button></div><div class="vwb" id="vwb"></div></div>
+<div class="scr" id="scv" hidden><div class="scrh"><span id="scrs"></span><button class="vwx" id="scr90" aria-label="rotate">⟳</button><button class="vwx" id="scx" aria-label="close">✕</button></div><div class="scrb"><img id="scri" alt=""></div></div>
 <script>
-const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",net:"via internet",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer",pcc:"Computer clipboard",cpy:"Copy",cpd:"Copied to the phone ✓",weak:"Weak network, retrying…",save:"Save",cant:"The phone cannot play this file. Save it instead.",tc:"Mouse",tm:"Music",tf:"Files",npn:"Nothing playing"},
-vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",net:"qua internet",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này",pcc:"Clipboard máy tính",cpy:"Chép",cpd:"Đã chép vào điện thoại ✓",weak:"Mạng yếu, đang thử lại…",save:"Lưu",cant:"Điện thoại không phát được file này, hãy Lưu về máy.",tc:"Chuột",tm:"Nhạc",tf:"File",npn:"Chưa phát nhạc"}}["{{LANG}}"];
+const L={en:{wait:"Waiting for the computer to accept…",no:"The computer declined",got:"From the computer",cp:"Copied to the computer clipboard ✓",cpb:"Copy to the computer clipboard",on:"Connected",off:"Reconnecting…",net:"via internet",pad:"Tap to click · two fingers to scroll",lc:"Left click",rc:"Right click",ph:"Type on the computer…",fh:"On the island shelf",nf:"Drop files on the island to get them here",uh:"Send to computer",up:"Choose files",ups:"Photos, videos, documents · up to 4 GB",sp:"Space",rs:"Scan again",ok:"Sent ✓",okn:"Saved in Downloads\\mig on the computer",fail:"Could not send, try again",big:"Too large (max 4 GB)",app:"Get the mig app for Android",appn:"Share to PC · remembers this computer",pcc:"Computer clipboard",cpy:"Copy",cpd:"Copied to the phone ✓",weak:"Weak network, retrying…",save:"Save",cant:"The phone cannot play this file. Save it instead.",tc:"Mouse",tm:"Music",tf:"Files",npn:"Nothing playing",scr:"Watch the computer screen",scrw:"Only on the same Wi-Fi as the computer",scre:"Could not get the screen, retrying…"},
+vi:{wait:"Chờ máy tính đồng ý…",no:"Máy tính đã từ chối",got:"Máy tính gửi sang",cp:"Đã chép vào clipboard máy ✓",cpb:"Chép vào clipboard máy",on:"Đã kết nối",off:"Đang kết nối lại…",net:"qua internet",pad:"Chạm để click · 2 ngón để cuộn",lc:"Chuột trái",rc:"Chuột phải",ph:"Gõ chữ lên máy tính…",fh:"Trên kệ của island",nf:"Thả file vào island để lấy về đây",uh:"Gửi file lên máy",up:"Chọn file",ups:"Ảnh, video, tài liệu · tối đa 4 GB",sp:"Cách",rs:"Quét lại",ok:"Đã gửi ✓",okn:"Đã lưu vào Downloads\\mig trên máy",fail:"Không gửi được, thử lại",big:"File quá lớn (tối đa 4 GB)",app:"Tải app mig cho Android",appn:"Chia sẻ lên máy · nhớ máy này",pcc:"Clipboard máy tính",cpy:"Chép",cpd:"Đã chép vào điện thoại ✓",weak:"Mạng yếu, đang thử lại…",save:"Lưu",cant:"Điện thoại không phát được file này, hãy Lưu về máy.",tc:"Chuột",tm:"Nhạc",tf:"File",npn:"Chưa phát nhạc",scr:"Xem màn hình máy tính",scrw:"Chỉ xem được khi cùng Wi-Fi với máy tính",scre:"Không lấy được màn hình, đang thử lại…"}}["{{LANG}}"];
 const K=new URLSearchParams(location.search).get("k");const $=id=>document.getElementById(id);
 // "" on the Wi-Fi, "/r/<room>" through the relay: every address below is relative to it
 const B=location.pathname.replace(/\/[^/]*$/,""),NET=location.protocol=="https:";
@@ -217,7 +229,7 @@ function page(p){p=+p||0;tabs.forEach(b=>b.classList.toggle("on",+b.dataset.p==p
 function badge(){const b=$("fb");b.textContent=unseen;b.classList.toggle("on",unseen>0)}
 tabs.forEach(b=>b.onclick=()=>{buzz();page(b.dataset.p)});page(localStorage.migPage||0);
 // the phone's Back button (asked by the app): close the open file, else back to the touchpad
-window.migBack=()=>{if(!$("vw").hidden){$("vwx").click();return true}if(!secs[0].classList.contains("on")){page(0);return true}return false};
+window.migBack=()=>{if(!$("scv").hidden){$("scx").click();return true}if(!$("vw").hidden){$("vwx").click();return true}if(!secs[0].classList.contains("on")){page(0);return true}return false};
 // now playing on the computer
 function np(m){$("nti").textContent=m.ti||L.npn;$("nar").textContent=m.ar||"";
  const so=$("nso"),sl=(m.so||"").toLowerCase();so.hidden=!m.so;so.querySelector("span").textContent=m.so||"";so.querySelector("b").textContent=m.n>1?"⇄":"";so.disabled=!(m.n>1);
@@ -355,6 +367,24 @@ function view(href,name,m){const b=$("vwb");b.innerHTML="";$("vwn").textContent=
  b.append(el);$("vw").hidden=false;history.pushState({vw:1},"")}
 function unview(){if($("vw").hidden)return;$("vwb").innerHTML="";$("vw").hidden=true}
 $("vwx").onclick=()=>{history.state&&history.state.vw?history.back():unview()};addEventListener("popstate",unview);
+// the computer screen, a picture at a time, as fast as the Wi-Fi brings them (on the Wi-Fi only:
+// mig refuses it over the internet, it would eat the data plan)
+let scrOn=false,scrUrl="",scrSeq=0,scrShown=0,scrN=0,scrT0=0,scrBusy=false,scrGen=0;
+// three requests at a time: the computer grabs the next picture while one is on the way; only a
+// picture newer than the one shown is drawn (they can arrive out of order)
+function scrLoop(){const g=++scrGen;scrSeq=scrShown=scrN=0;scrT0=Date.now();for(let i=0;i<3;i++)setTimeout(()=>scrOne(g),i*25)}
+async function scrOne(g){while(scrOn&&g==scrGen){const n=++scrSeq,w=Math.min(1920,Math.round(Math.max(innerWidth,innerHeight)*(devicePixelRatio||1)));
+ try{const r=await fetch(U("/shot","&w="+w+"&n="+n),{cache:"no-store"});if(!r.ok)throw 0;const b=await r.blob();if(!scrOn||g!=scrGen)break;if(n<scrShown||scrBusy)continue;
+  scrBusy=true;const u=URL.createObjectURL(b);await new Promise(ok=>{const i=$("scri");i.onload=i.onerror=ok;i.src=u});scrBusy=false;
+  if(scrUrl)URL.revokeObjectURL(scrUrl);scrUrl=u;scrShown=n;scrN++;
+  const s=(Date.now()-scrT0)/1000;if(s>=1){$("scrs").textContent=Math.round(scrN/s)+" fps";scrN=0;scrT0=Date.now()}}
+ catch(e){scrBusy=false;if(scrOn)$("scrs").textContent=L.scre;await new Promise(ok=>setTimeout(ok,1000))}}}
+function scrOpen(){if(NET){toast(L.scrw);return}buzz();$("scrs").textContent="";$("scv").hidden=false;history.pushState({scr:1},"");if(!scrOn){scrOn=true;scrLoop()}}
+function scrClose(){if($("scv").hidden)return;scrOn=false;$("scv").hidden=true;$("scri").removeAttribute("src");if(scrUrl){URL.revokeObjectURL(scrUrl);scrUrl=""}}
+$("scr90").onclick=()=>{buzz();$("scv").classList.toggle("rot");localStorage.migRot=+$("scv").classList.contains("rot")};if(localStorage.migRot==1)$("scv").classList.add("rot");
+$("scr").onclick=scrOpen;$("scx").onclick=()=>{history.state&&history.state.scr?history.back():scrClose()};addEventListener("popstate",scrClose);
+// paused while the phone screen is off or the app is in the background
+document.addEventListener("visibilitychange",()=>{if(document.hidden)scrOn=false;else if(!$("scv").hidden&&!scrOn){scrOn=true;scrLoop()}});
 let last="";
 async function files(){if(document.hidden)return;try{const r=await fetch(U("/files"));const l=await r.json();const key=JSON.stringify(l);if(key==last)return;last=key;const box=$("files");box.innerHTML="";
  if(!l.length){const d=document.createElement("div");d.className="empty";d.textContent=L.nf;box.appendChild(d)}

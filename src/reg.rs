@@ -403,7 +403,7 @@ fn reset_map(path: &std::path::Path, map: &mut BTreeMap<String, String>) -> std:
     use std::io::Write;
     let (keep, reset): (BTreeMap<_, _>, BTreeMap<_, _>) = map.clone().into_iter().partition(|(k, _)| {
         LOCAL_ONLY.contains(&k.as_str()) || k.starts_with("Alarm") || k.starts_with("CalendarEvent") || matches!(k.as_str(),
-            "Todos" | "WidgetNote" | "ClipPins" |
+            "Todos" | "WidgetNote" | "ClipPins" | "QrHistory" | "ColorHistory" |
             "RemoteOn" | "RelayOn" | "RelayUrl" | "RunAsAdmin" | "LastVersion")
     });
     // Use a separate, importable backup per reset. Never overwrite an earlier backup.

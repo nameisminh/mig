@@ -35,7 +35,7 @@ pub(super) fn page_about(page: u8) -> &'static str {
         5 => tr("Area, frame rate, sound and where videos go", "Vùng quay, khung hình, âm thanh và nơi lưu video"),
         SP_WIDGETS => tr("The Widget tab, pinned widgets and their options", "Tab Widget, widget ghim và tuỳ chọn"),
         SP_PHONE => tr("Music, volume and files from your phone", "Nhạc, âm lượng và file từ điện thoại"),
-        SP_ALARM => tr("Alarms, breaks and Pomodoro", "Báo thức, nhắc nghỉ mắt và Pomodoro"),
+        SP_ALARM => tr("Alarms, breaks, water, standing up and Pomodoro", "Báo thức, nhắc nghỉ, uống nước, đứng dậy và Pomodoro"),
         _ => tr("Language, startup, updates and where the island shows", "Ngôn ngữ, khởi động, cập nhật và vị trí island"),
     }
 }
@@ -641,7 +641,7 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     ry+=41.;
 
     // the break reminder
-    caption(c, tr("Break reminder", "Nhắc nghỉ mắt"), x, ry, a);
+    caption(c, tr("Breaks", "Nghỉ ngơi"), x, ry, a);
     ry += 16.0;
     card(c, x, ry, w, &[44.0], a);
     let mid = ry + 22.0;
@@ -669,6 +669,36 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
         hits.add(sx, mid - 14.0, seg_w, 28.0, Hit::Break(*m));
     }
     ry += 50.0;
+    // drinking water and standing up, each every so many minutes
+    card(c, x, ry, w, &[44.0, 44.0], a);
+    for (k, (icon, label)) in [(crate::remind::IC_WATER, tr("Drink water every", "Nhắc uống nước sau mỗi")), (crate::remind::IC_STAND, tr("Stand up every", "Nhắc đứng dậy sau mỗi"))].into_iter().enumerate() {
+        let mid = ry + 22.0 + k as f32 * 44.0;
+        ic(c, icon, if k == 0 { "W" } else { "S" }, x + IN + 8.0, mid, 15.0, WHITE, a * 0.8);
+        c.text(label, x + IN + 26.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+        let opts = crate::remind::NUDGES;
+        let seg_w = 52.0;
+        let x0 = right + 6.0 - seg_w * opts.len() as f32;
+        c.rrect(x0, mid - 11.0, seg_w * opts.len() as f32, 22.0, 11.0, WHITE, a * 0.07);
+        let now = cx.nudges[k];
+        let (pos, shown) = pill(mkey("nudge", k), opts.iter().position(|m| *m == now));
+        for (i, m) in opts.iter().enumerate() {
+            let hv = cx.hv(Hit::Nudge(k as u8, *m));
+            if now != *m && hv > 0.0 {
+                c.rrect(x0 + seg_w * i as f32 + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.12 * hv);
+            }
+        }
+        if shown > 0.0 {
+            c.rrect(x0 + seg_w * pos + 2.0, mid - 9.0, seg_w - 4.0, 18.0, 9.0, WHITE, a * 0.92 * shown);
+        }
+        for (i, m) in opts.iter().enumerate() {
+            let sx = x0 + seg_w * i as f32;
+            let kk = chosen_k(pos, i, shown);
+            let t = if *m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m} {}", tr("min", "phút")) };
+            c.text(&t, sx + seg_w / 2.0, mid, 11.5, 0.5, 0.5, mix_rgb(WHITE, BLACK, kk), a * mix(0.75, 1.0, kk));
+            hits.add(sx, mid - 14.0, seg_w, 28.0, Hit::Nudge(k as u8, *m));
+        }
+    }
+    ry += 94.0;
     let status=if let (Some((secs,focus)),true)=(cx.timer,cx.pomodoro>0) {
         format!("Pomodoro   ·   {}/4   ·   {}   {:02}:{:02}",cx.pomodoro,
             if focus {tr("Focus","Tập trung")} else {tr("Break","Nghỉ")},secs/60,secs%60)

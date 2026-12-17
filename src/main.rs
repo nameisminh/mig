@@ -17,7 +17,7 @@ mod eyes;
 mod fx;
 mod events;
 mod textbox;
-mod qrlog;
+mod saved;
 mod guard;
 mod greeting;
 mod undo;
@@ -179,6 +179,8 @@ const BLUE: Rgb = [10, 132, 255];
 const IC_VIDEO: char = '\u{E714}';
 /// Translate (Segoe Fluent / MDL2 "Translate")
 const IC_TRANSLATE: char = '\u{F2B7}';
+/// text read from a picture (the Text from screen tool's icon)
+const IC_OCR: char = '\u{E8D2}';
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DEVICECHANGE: u32 = 0x0219;
@@ -231,7 +233,8 @@ enum Act {
     /// lit it is (0..1, the one under the pointer); `t` runs on (s) for the moving parts
     Drop { n: usize, first: String, zones: Vec<(u8, f32)>, t: f32 },
     /// a QR code read from the screen: its text; Open (web links only) / Copy / Close
-    Qr { text: String, link: bool, pic: Option<(u32, u32, Arc<Vec<u8>>)> },
+    /// (`ocr`: the text read from a copied picture instead, Copy / Close)
+    Qr { text: String, link: bool, pic: Option<(u32, u32, Arc<Vec<u8>>)>, ocr: bool },
 }
 
 /// Drop targets the island offers while files are dragged over it.
@@ -302,6 +305,7 @@ impl Act {
             Act::Rec { .. } => 24 * 3600 * 1000,
             Act::Voice { .. } => 24 * 3600 * 1000,
             Act::Offer { .. } => remote::OFFER_SECS * 1000,
+            Act::Qr { ocr: true, .. } => 10_000,
             Act::Qr { .. } => 30_000,
             Act::Progress { done: true, .. } => 4000,
             Act::Progress { .. } => 2500,
@@ -534,6 +538,7 @@ struct App {
     ringing: bool, // the alarm sound is playing
     break_every: u32, // break reminder: minutes of use between them (0 = off)
     break_since: Instant, // last break (or reminder)
+    nudges: [(u32, Instant); 2], // the water and stand-up reminders (remind::WATER, STAND): minutes, last one
     todos: Vec<remind::Todo>,
     todo_text: String, // the to-do being typed
     alarm_text: String, // the alarm's new name being typed
@@ -768,6 +773,7 @@ macro_rules! panel_ctx {
                 alarm_slot: $s.alarm_slot,
                 alarm_count: $s.alarm_count,
                 break_every: $s.break_every,
+                nudges: [$s.nudges[0].0, $s.nudges[1].0],
                 todos: &$s.todos,
                 todo: (&$s.todo_text, $s.ask_focus && !$s.label_edit),
                 fx,
@@ -1728,15 +1734,15 @@ impl App {
                 return;
             }
             // a scanned QR code: only its buttons do anything (a link opens only when asked)
-            if let Some((Act::Qr { text, .. }, _)) = &self.act {
-                let text = text.clone();
+            if let Some((Act::Qr { text, ocr, .. }, _)) = &self.act {
+                let (text, ocr) = (text.clone(), *ocr);
                 if let Some(Hit::QrBtn(b)) = self.hovered().filter(|h| pressed == Some(*h)) {
                     match b {
                         0 => controls::open_url(text.trim()),
                         1 => {
                             let ok = clip::write_text(self.hwnd, &text);
                             self.act = None;
-                            self.show(Act::Info { icon: '\u{ED14}', label: tr("QR code", "Mã QR").into(), state: if ok { tr("Copied", "Đã copy") } else { tr("Not copied", "Chưa copy được") }.into(), on: ok });
+                            self.show(Act::Info { icon: if ocr { IC_OCR } else { '\u{ED14}' }, label: if ocr { tr("Text from the picture", "Chữ trong ảnh") } else { tr("QR code", "Mã QR") }.into(), state: if ok { tr("Copied", "Đã copy") } else { tr("Not copied", "Chưa copy được") }.into(), on: ok });
                             return;
                         }
                         _ => {}
@@ -2230,6 +2236,11 @@ impl App {
                 self.break_since = Instant::now();
                 remind::save_break_every(m);
             }
+            Hit::Nudge(k, m) => {
+                let k = k as usize;
+                self.nudges[k] = (m, Instant::now());
+                remind::save_nudge_every(k, m);
+            }
             Hit::UpdateCheck => update::retry(),
             Hit::Report => {
                 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
@@ -2322,14 +2333,22 @@ impl App {
             Hit::MusicBig(big) => self.music.big = big,
             Hit::QrLog(i) => {
                 // show a saved code again on its card (the panel makes way for it)
-                if let Some(text) = qrlog::list().get(i).cloned() {
+                if let Some(text) = saved::list().get(i).cloned() {
                     let link = text.trim().starts_with("https://") || text.trim().starts_with("http://");
-                    let pic = qrlog::picture(&text).map(|(w, h, px)| (w, h, Arc::new(px)));
+                    let pic = saved::picture(&text).map(|(w, h, px)| (w, h, Arc::new(px)));
                     self.open = false;
-                    self.show(Act::Qr { text, link, pic });
+                    self.show(Act::Qr { text, link, pic, ocr: false });
                 }
             }
-            Hit::QrLogDel(i) => qrlog::remove(i),
+            Hit::QrLogDel(i) => saved::remove(i),
+            Hit::ColorSwatch(i) => {
+                if let Some(&rgb) = saved::colors().get(i) {
+                    let hex = saved::hex(rgb);
+                    let ok = clip::write_text(self.hwnd, &hex);
+                    self.show(Act::Info { icon: '\u{E790}', label: hex, state: if ok { tr("copied", "đã copy") } else { tr("not copied", "chưa copy được") }.into(), on: ok });
+                }
+            }
+            Hit::ColorDel(i) => saved::remove_color(i),
             Hit::HomeLeft(n) => {
                 self.music.home_left = n.min(3);
                 reg::set_dword(reg::SETTINGS, "HomeLeft", self.music.home_left as u32);
@@ -2579,6 +2598,25 @@ impl App {
         // a pinned copy stays where it is
         if self.clips.iter().any(|c| c.pinned && c.same(&item)) {
             return;
+        }
+        // a new picture: read it in the background; if it holds text, offer that (ImageText)
+        if let Some(img) = item.image.as_ref().filter(|_| !self.clips.iter().any(|c| c.same(&item))) {
+            // one at a time: pictures copied in a burst are not all read
+            static READING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !READING.swap(true, Ordering::AcqRel) {
+                let (img, pic) = (img.clone(), (clip::THUMB, clip::THUMB, Arc::new(img.thumb.clone())));
+                std::thread::spawn(move || {
+                    // a few letters at least: a photo often "reads" as a stray mark or two
+                    let text = clip::dib_rgba(&img.dib)
+                        .and_then(|(w, h, rgba)| ocr::picture_text(w, h, rgba))
+                        .map(|t| t.trim().to_string())
+                        .filter(|t| t.chars().filter(|c| c.is_alphanumeric()).count() >= 4);
+                    READING.store(false, Ordering::Release);
+                    if let Some(t) = text {
+                        events::emit(Event::ImageText(t, pic));
+                    }
+                });
+            }
         }
         // A new copy can move a different item under the pressed trash button.
         if matches!(self.press, Some((Hit::ClipDelete(_), _))) {
@@ -3340,6 +3378,21 @@ impl App {
                 }
             }
         }
+        // water and standing up: like the break reminder (time away from the computer counts),
+        // shown only when nothing else is (a later tick shows a missed one)
+        for k in [remind::WATER, remind::STAND] {
+            let (every, since) = self.nudges[k];
+            if every == 0 {
+                continue;
+            }
+            if sys::idle_secs() > 300 {
+                self.nudges[k].1 = Instant::now();
+            } else if since.elapsed() >= Duration::from_secs(every as u64 * 60) && self.act.is_none() && !self.open {
+                self.nudges[k].1 = Instant::now();
+                let (label, state) = remind::nudge_text(k);
+                self.show(Act::Info { icon: if k == remind::WATER { remind::IC_WATER } else { remind::IC_STAND }, label: label.into(), state: state.into(), on: true });
+            }
+        }
         if let Some(v) = update::take_announcement() {
             let state = format!("v{v} · {}", tr("click to update", "bấm để cập nhật"));
             self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(), state, on: true });
@@ -3733,6 +3786,7 @@ impl App {
                 let (label, state, ok) = match col {
                     Some([r, g, b]) => {
                         let hex = format!("#{r:02X}{g:02X}{b:02X}");
+                        saved::add_color([r, g, b]);
                         let ok = clip::write_text(self.hwnd, &hex);
                         (hex, format!("rgb({r}, {g}, {b}) · {}", if ok { tr("copied", "đã copy") } else { tr("not copied", "chưa copy được") }), ok)
                     }
@@ -3775,12 +3829,21 @@ impl App {
                 }
                 _ => {}
             },
+            // offered only while the island is free: a screenshot's own card, the panel open... win
+            Event::ImageText(text, pic) => {
+                // still the newest copy (a later one makes it stale)
+                let newest = self.clips.iter().find(|c| !c.pinned).and_then(|c| c.image.as_ref()).is_some_and(|i| i.thumb == *pic.2);
+                if newest && self.act.is_none() && !self.open {
+                    self.show(Act::Qr { text, link: false, pic: Some(pic), ocr: true });
+                }
+            }
+            Event::PhoneWatching => self.show(Act::Info { icon: '\u{E8EA}', label: tr("Phone", "Điện thoại").into(), state: tr("Watching your screen", "Đang xem màn hình").into(), on: true }),
             Event::QrFound(found) => match found {
                 Some((text, pw, ph, pic)) => {
                     let t = text.trim();
                     let link = t.starts_with("https://") || t.starts_with("http://");
-                    qrlog::add(&text);
-                    self.show(Act::Qr { text: text.clone(), link, pic: Some((pw, ph, Arc::new(pic))) });
+                    saved::add(&text);
+                    self.show(Act::Qr { text: text.clone(), link, pic: Some((pw, ph, Arc::new(pic))), ocr: false });
                 }
                 None => self.show(Act::Info { icon: '\u{ED14}', label: tr("QR code", "Mã QR").into(), state: tr("No QR code found there", "Không thấy mã QR ở đó").into(), on: false }),
             },
@@ -5838,13 +5901,13 @@ impl App {
                             }
                             hits.add(bx - br - 3.0, by - br - 3.0, 2.0 * br + 6.0, 2.0 * br + 6.0, Hit::NotifMute);
                         }
-                        if let Act::Qr { link, .. } = act {
+                        if let Act::Qr { link, ocr, .. } = act {
                             let hov = self.hovered();
                             for (b, (bx, by, bw, bh)) in qr_buttons(r, *link) {
                                 let lit = hov == Some(Hit::QrBtn(b));
                                 let (fill, al) = if b == 0 { (GREEN, if lit { 1.0 } else { 0.85 }) } else { (WHITE, if lit { 0.26 } else { 0.16 }) };
                                 self.canvas.rrect(bx, by, bw, bh, bh / 2.0, fill, a * al);
-                                let label = [tr("Open", "Mở"), tr("Copy", "Copy"), tr("Close", "Đóng")][b as usize];
+                                let label = [tr("Open", "Mở"), if *ocr { tr("Get text", "Lấy chữ") } else { tr("Copy", "Copy") }, tr("Close", "Đóng")][b as usize];
                                 self.canvas.text(label, bx + bw / 2.0, by + bh / 2.0, 12.5, 0.5, 0.5, if b == 0 { BLACK } else { WHITE }, a);
                                 hits.add(bx, by, bw, bh, Hit::QrBtn(b));
                             }
@@ -6950,7 +7013,7 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             let sub = c.fit(&sub, 11.0, room);
             c.text(&sub, x + 50.0, cy + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
         }
-        Act::Qr { text, link, pic } => {
+        Act::Qr { text, link, pic, ocr } => {
             // the area that was read (fit in a square), what it says; the buttons are drawn (and hit) by the caller
             let s = (h - 12.0).min(52.0);
             c.rrect(x + 10.0, cy - s / 2.0, s, s, 8.0, WHITE, a * 0.10);
@@ -6964,7 +7027,7 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             }
             let tx = x + 20.0 + s;
             let room = qr_buttons((x, y, w, h), *link)[0].1.0 - 10.0 - tx;
-            let head = if *link { tr("Link in the QR code", "Link trong mã QR") } else { tr("QR code", "Mã QR") };
+            let head = if *ocr { tr("Text in the copied picture", "Chữ trong ảnh vừa copy") } else if *link { tr("Link in the QR code", "Link trong mã QR") } else { tr("QR code", "Mã QR") };
             c.text(&c.fit(head, 11.0, room), tx, cy - 8.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
             let first = text.trim().lines().next().unwrap_or_default();
             c.text(&c.fit(first, 13.0, room), tx, cy + 8.0, 13.0, 0.0, 0.5, WHITE, a);
@@ -7931,6 +7994,7 @@ fn main() -> windows::core::Result<()> {
             ringing: false,
             break_every: remind::break_every(),
             break_since: Instant::now(),
+            nudges: [remind::WATER, remind::STAND].map(|k| (remind::nudge_every(k), Instant::now())),
             todos: remind::todos(),
             todo_text: String::new(),
             alarm_text: String::new(),
@@ -8399,7 +8463,7 @@ fn main() -> windows::core::Result<()> {
             }
             // Debug: env ISLAND_QR=<text> shows the card of a scanned QR code
             if let Ok(t) = std::env::var("ISLAND_QR") {
-                if let Some((w, h, px)) = qrlog::picture(&t) {
+                if let Some((w, h, px)) = saved::picture(&t) {
                     events::emit(Event::QrFound(Some((t, w, h, px))));
                 }
             }

@@ -532,6 +532,18 @@ fn handle(mut s: TcpStream, key: &str) {
     }
     if path == "/ping" {
         respond(&mut s, "200 OK", "text/plain", b"mig", None);
+    } else if path == "/shot" {
+        // the computer's screen, a picture a request: on the Wi-Fi only (relayed requests come from
+        // this computer itself), never over the internet
+        if s.peer_addr().map_or(true, |a| a.ip().is_loopback()) {
+            respond(&mut s, "403 Forbidden", "text/plain", b"wifi only", None);
+        } else {
+            let max = query(&target, "w").and_then(|w| w.parse::<u32>().ok()).unwrap_or(1280).clamp(320, 1920);
+            match screen_shot(max) {
+                Some(b) => respond(&mut s, "200 OK", "image/webp", &b, None),
+                None => respond(&mut s, "500 Internal Server Error", "text/plain", b"no picture", None),
+            }
+        }
     } else if path == "/ask" {
         // ?n=<first file>&c=<count>&s=<total bytes>: the island asks, the phone waits
         let name = query(&target, "n").map(dec).unwrap_or_default();
@@ -894,6 +906,47 @@ fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u6
     }
 }
 
+
+/// When the phone last asked for the screen: a new watch (after a pause) shows on the island.
+static LAST_SHOT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The main screen at most `max` px wide, as WebP for the phone page.
+fn screen_shot(max: u32) -> Option<Vec<u8>> {
+    {
+        let mut last = LAST_SHOT.lock().unwrap();
+        if last.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            crate::events::emit(crate::events::Event::PhoneWatching);
+        }
+        *last = Some(Instant::now());
+    }
+    let (w, h, px) = crate::controls::capture_main_screen()?;
+    let (pw, ph, rgba) = shrink(w, h, &px, max);
+    // the fastest method: a frame sooner matters more here than a few KB
+    let mut cfg = webp::WebPConfig::new().ok()?;
+    cfg.quality = 62.0;
+    cfg.method = 0;
+    Some(webp::Encoder::from_rgba(&rgba, pw, ph).encode_advanced(&cfg).ok()?.to_vec())
+}
+
+/// A top-down BGRA picture at most `max` px wide, as RGBA: each pixel the mean of 4 samples
+/// (sharp enough for text, much cheaper than a full average).
+fn shrink(w: u32, h: u32, bgra: &[u8], max: u32) -> (u32, u32, Vec<u8>) {
+    let k = (w as f32 / max as f32).max(1.0);
+    let (pw, ph) = (((w as f32 / k) as u32).max(1), ((h as f32 / k) as u32).max(1));
+    let at = |x: f32, y: f32| ((y as u32).min(h - 1) * w + (x as u32).min(w - 1)) as usize * 4;
+    let mut out = Vec::with_capacity((pw * ph * 4) as usize);
+    for y in 0..ph {
+        for x in 0..pw {
+            let (sx, sy, d) = (x as f32 * k, y as f32 * k, k / 2.0);
+            let p = [at(sx, sy), at(sx + d, sy), at(sx, sy + d), at(sx + d, sy + d)];
+            for c in [2, 1, 0] {
+                out.push((p.iter().map(|&i| bgra[i + c] as u32).sum::<u32>() / 4) as u8);
+            }
+            out.push(255);
+        }
+    }
+    (pw, ph, out)
+}
 #[cfg(test)]
 pub(crate) static TEST_DOWNLOADS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
@@ -1040,6 +1093,35 @@ const PAGE: &str = include_str!("remote_page.html");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long each step of a frame takes on this computer.
+    #[test]
+    #[ignore]
+    fn screen_frame_timing() {
+        for _ in 0..5 {
+            let t = Instant::now();
+            let (w, h, px) = crate::controls::capture_main_screen().unwrap();
+            let a = t.elapsed();
+            let (pw, ph, rgba) = shrink(w, h, &px, 1280);
+            let b = t.elapsed();
+            let mut cfg = webp::WebPConfig::new().unwrap();
+            cfg.quality = 62.0;
+            cfg.method = 0;
+            let n = webp::Encoder::from_rgba(&rgba, pw, ph).encode_advanced(&cfg).unwrap().len();
+            println!("{w}x{h} grab {a:?} shrink {:?} encode {:?} ({n} B)", b - a, t.elapsed() - b);
+        }
+    }
+
+    #[test]
+    fn the_screen_is_shrunk_to_rgba() {
+        // 4 x 2 BGRA, blue on the left half, red on the right: halved, then as RGBA
+        let px: Vec<u8> = (0..8).flat_map(|i| if i % 4 < 2 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+        let (w, h, out) = shrink(4, 2, &px, 2);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(out, [0, 0, 255, 255, 255, 0, 0, 255]);
+        // never larger than it is
+        assert_eq!(shrink(4, 2, &px, 1000).0, 4);
+    }
 
     #[test]
     fn names_from_the_phone_are_made_safe() {

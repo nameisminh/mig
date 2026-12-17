@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.11 · Mới nhất
+## Phiên bản 0.27.12 · Mới nhất
+
+**17 tháng 12, 2026**
+
+- **Mới: Nhắc uống nước và đứng dậy** — Trong Cài đặt › Báo thức, chọn nhắc sau mỗi 30, 45, 60 hoặc 90 phút dùng máy. Rời máy tính hơn 5 phút được tính là đã nghỉ.
+- **Mới: Lấy chữ từ ảnh vừa copy** — Copy một ảnh có chữ, island tự đọc chữ và hiện nút Lấy chữ để copy ngay. Chữ được đọc ngay trên máy, không gửi đi đâu.
+- **Mới: Bảng màu đã lấy** — Màu lấy bằng công cụ Lấy màu được lưu ở mục Đã lưu trên Trang chủ (trước là mục QR), cạnh các mã QR đã quét. Bấm để copy, rê chuột hiện nút xoá.
+- **Mới: Đo tốc độ mạng** — Gõ "đo mạng" trong Hỏi nhanh để xem tốc độ tải xuống và ping (dùng máy chủ đo của Cloudflare, tải tối đa 100 MB).
+- **Mới: Xem màn hình máy tính trên điện thoại** — Nút "Xem màn hình máy tính" trong trang Chuột của app điện thoại, chạy khoảng 20 khung hình/giây, xoay ngang được. Chỉ dùng được khi cùng Wi-Fi.
+- **Cải thiện** — Khôi phục cài đặt mặc định giữ lại các mã QR và màu đã lưu.
+
+---
+
+## Phiên bản 0.27.11
 
 **17 tháng 12, 2026**
 
