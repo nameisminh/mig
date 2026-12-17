@@ -46,6 +46,7 @@ pub(crate) fn describe(hit: Hit) -> String {
                     "Kiểm tra phiên bản mig mới",
                 ),
                 Hit::Update => tr("Install the available update", "Cài phiên bản mig mới"),
+                Hit::UpdateManual => tr("Download the installer from GitHub", "Tải bộ cài từ GitHub"),
                 Hit::CtrlChip(_) | Hit::TabChip(_) => tr(
                     "Drag to reorder. Click to hide or show.",
                     "Kéo để đổi vị trí. Bấm để ẩn hoặc hiện.",

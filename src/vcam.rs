@@ -9,8 +9,8 @@
 //! it the same way (`--vcam-remove`).
 //!
 //! Frames travel through shared memory (`vcam/src/proto.rs`, compiled in here too): mig writes
-//! each Mirror frame after its background is applied; the camera marks when an app last took
-//! one, and while that is recent mig keeps its own camera on, Mirror page open or not.
+//! frames only during an explicitly shared Mirror session. Opening a virtual device alone
+//! cannot activate the webcam.
 
 #[path = "../vcam/src/proto.rs"]
 #[allow(dead_code)]
@@ -166,21 +166,9 @@ pub fn push(w: u32, h: u32, rgba: &[u8]) {
     }
 }
 
-/// Is an app taking frames from "mig Camera" right now?
-pub fn in_use() -> bool {
-    enabled() && with_map(|s| s.in_use(now_ms())).unwrap_or(false)
-}
-
-/// At start: watch for apps using the camera, and keep mig's own camera on while they do.
-pub fn start() {
-    std::thread::spawn(|| {
-        loop {
-            std::thread::sleep(Duration::from_millis(500));
-            if in_use() {
-                crate::camera::keep_on();
-            }
-        }
-    });
+/// Replace the last shared frame before ending a sharing session.
+pub fn clear() {
+    with_map(|s| s.write(2, 2, 0, &[0; 16], now_ms()));
 }
 
 // ---------------------------------------------------------------- the switch

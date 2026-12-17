@@ -18,16 +18,31 @@ const SETUP: &str = "mig-Setup.exe";
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
 
-/// A newer release: (version without the "v", page to download it from).
-static NEWER: Mutex<Option<(String, String)>> = Mutex::new(None);
-/// ... and its installer's download link (None: the release has no installer).
-static SETUP_URL: Mutex<Option<String>> = Mutex::new(None);
+// Keep the version, checksum and download URL together across concurrent checks.
+static NEWER: Mutex<Option<(String, Option<Setup>)>> = Mutex::new(None);
 /// An update is downloading or installing: a second click does nothing.
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Set once the newer release has been announced on the island.
 static ANNOUNCED: Mutex<Option<String>> = Mutex::new(None);
-/// An automatic update of this version failed: it is not tried again (a click still can).
-static AUTO_FAILED: Mutex<Option<String>> = Mutex::new(None);
+static AUTO_FAILED: Mutex<Option<(String, std::time::SystemTime)>> = Mutex::new(None);
+static PROBLEM: Mutex<Option<(&'static str, &'static str)>> = Mutex::new(None);
+
+pub fn problem() -> Option<&'static str> {
+    PROBLEM.lock().unwrap().map(|(en, vi)| crate::i18n::tr(en, vi))
+}
+
+fn problem_check(en: &'static str, vi: &'static str) -> bool {
+    *PROBLEM.lock().unwrap() = Some((en, vi));
+    false
+}
+
+pub fn retry() {
+    if NEWER.lock().unwrap().as_ref().is_some_and(|(_, setup)| setup.is_some()) {
+        install(false);
+    } else {
+        check_now();
+    }
+}
 
 /// Install a newer release by itself, when the user is away (Settings → General, on by default).
 pub fn auto_on() -> bool {
@@ -40,8 +55,10 @@ pub fn set_auto(on: bool) {
 
 /// A newer release that may be installed by itself now (not already on its way, not failed).
 pub fn auto_due() -> bool {
-    let Some((v, _)) = available() else { return false };
-    auto_on() && !BUSY.load(Ordering::SeqCst) && SETUP_URL.lock().unwrap().is_some() && AUTO_FAILED.lock().unwrap().as_deref() != Some(v.as_str())
+    let Some((v, Some(_))) = NEWER.lock().unwrap().clone() else { return false };
+    auto_on() && !busy() && !AUTO_FAILED.lock().unwrap().as_ref().is_some_and(|(failed, at)| {
+        *failed == v && at.elapsed().is_ok_and(|t| t < RETRY_AFTER)
+    })
 }
 
 pub fn spawn() {
@@ -50,7 +67,13 @@ pub fn spawn() {
         if let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) {
             for e in dir.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if n.starts_with("mig-Setup-") && n.ends_with(".exe") {
+                let ours = n.strip_prefix("mig-Setup-").and_then(|s| s.strip_suffix(".exe"))
+                    .and_then(|s| s.split_once('-')).is_some_and(|(version, nonce)| {
+                        nonce.len() == 24 && nonce.bytes().all(|c| c.is_ascii_hexdigit())
+                            && version.split('.').count() == 3 && version.split('.').all(|v| v.parse::<u32>().is_ok())
+                    });
+                if ours
+                    && e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|t| t >= Duration::from_secs(3600)) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -111,78 +134,146 @@ pub fn status() -> (bool, Option<(String, bool)>) {
     (CHECKING.load(Ordering::SeqCst), LAST.lock().unwrap().as_ref().map(|(_, ok, at)| (at.clone(), *ok)))
 }
 
-/// Ask GitHub once; false when it could not be reached (or answered something unreadable).
-fn check() -> bool {
-    let Some((200, body)) = crate::net::get(LATEST) else { return false };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else { return false };
-    let Some(tag) = json["tag_name"].as_str() else { return false };
-    let tag = tag.trim_start_matches(['v', 'V']).to_string();
-    // debug: ISLAND_FAKE_VERSION=0.1.0 makes this build count as that version (to try updating)
-    let me = std::env::var("ISLAND_FAKE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
-    if newer(&tag, &me) {
-        let url = json["html_url"].as_str().unwrap_or(RELEASES).to_string();
-        let setup = json["assets"].as_array().and_then(|a| {
-            a.iter().find(|f| f["name"].as_str() == Some(SETUP)).and_then(|f| f["browser_download_url"].as_str()).map(str::to_string)
-        });
-        *SETUP_URL.lock().unwrap() = setup;
-        *NEWER.lock().unwrap() = Some((tag.clone(), url));
-        emit(Event::Redraw);
+/// Only accept the official, version-specific Windows asset.
+#[derive(Clone, Debug)]
+struct Setup {
+    url: String,
+    size: u64,
+    digest: String,
+}
+
+fn release(body: &str) -> Option<(String, Option<Setup>)> {
+    let j: serde_json::Value = serde_json::from_str(body).ok()?;
+    let raw = j["tag_name"].as_str()?;
+    let tag = raw.strip_prefix('v')?;
+    if tag.len() > 32 || tag.split('.').count() != 3 || !tag.split('.').all(|v| v.parse::<u32>().is_ok() && v.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
     }
-    crate::events::log(&format!("update: checked, latest v{tag}, this v{me}"));
+    let setup = j["assets"].as_array()?.iter().find_map(|a| {
+        let url = format!("https://github.com/nameisminh/mig/releases/download/{raw}/{SETUP}");
+        let size = a["size"].as_u64()?;
+        let digest = a["digest"].as_str()?.strip_prefix("sha256:")?;
+        (a["name"] == SETUP && a["browser_download_url"] == url && (1..=128*1024*1024).contains(&size)
+            && digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| Setup { url, size, digest: digest.to_ascii_lowercase() })
+    });
+    Some((tag.to_owned(), setup))
+}
+
+fn check() -> bool {
+    let body = match crate::net::get(LATEST) {
+        Some((200, body)) => body,
+        Some((403 | 429, _)) => return problem_check("GitHub limited requests", "GitHub giới hạn lượt kiểm tra"),
+        Some(_) => return problem_check("GitHub release unavailable", "Không đọc được bản phát hành"),
+        None => return problem_check("Cannot reach GitHub", "Không kết nối được GitHub"),
+    };
+    let Some((tag, setup)) = release(&body) else {
+        return problem_check("Invalid release information", "Thông tin phiên bản không hợp lệ");
+    };
+    let me = std::env::var("ISLAND_FAKE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
+    let pending = newer(&tag, &me).then_some((tag, setup));
+    // GitHub can expose the tag before the installer or its digest is available.
+    let complete = !matches!(pending, Some((_, None)));
+    *NEWER.lock().unwrap() = pending;
+    if !complete { return problem_check("Installer or checksum missing", "Thiếu bộ cài hoặc mã kiểm tra"); }
+    *PROBLEM.lock().unwrap() = None;
     true
 }
 
-/// Download the newer release's installer and run it silently; mig then closes (the island
-/// shows how far the download got through `Event::Updating`). Without an installer, or when the
-/// download fails, the release page opens instead (`auto`: started by itself, it just stops).
+fn verified(path: &std::path::Path, setup: &Setup) -> bool {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    if !path.metadata().is_ok_and(|m| m.len() == setup.size) { return false; }
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    let mut hash = [0u8; 32];
+    bytes.starts_with(b"MZ") && unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &bytes, &mut hash) }.is_ok()
+        && hash.iter().map(|b| format!("{b:02x}")).collect::<String>() == setup.digest
+}
+
+pub fn busy() -> bool { BUSY.load(Ordering::SeqCst) }
+
 pub fn install(auto: bool) {
-    let Some((v, page)) = available() else { return };
-    let Some(url) = SETUP_URL.lock().unwrap().clone() else {
-        crate::controls::open_url(&page);
+    install_with(auto, crate::net::download);
+}
+
+fn install_with(auto: bool, download: impl Fn(&str, &std::path::Path, &mut dyn FnMut(u64, u64)) -> bool + Send + 'static) {
+    let Some((version, setup)) = NEWER.lock().unwrap().clone() else { return };
+    let Some(setup) = setup else {
+        if !auto { crate::controls::open_url(RELEASES); }
         return;
     };
-    if BUSY.swap(true, Ordering::SeqCst) {
-        return;
-    }
+    if BUSY.swap(true, Ordering::SeqCst) { return; }
+    *PROBLEM.lock().unwrap() = None;
     std::thread::spawn(move || {
-        let path = std::env::temp_dir().join(format!("mig-Setup-{v}.exe"));
+        let path = std::env::temp_dir().join(format!("mig-Setup-{version}-{}.exe", crate::remote::token()));
+        let mut shown = Instant::now();
         emit(Event::Updating(Some(0)));
-        let mut shown = (0u8, Instant::now());
-        let ok = crate::net::download(&url, &path, &mut |got, total| {
-            if total == 0 {
-                return;
+        let mut reason = "download";
+        for attempt in 0..3 {
+            if attempt > 0 { std::thread::sleep(Duration::from_secs(attempt * 2)); }
+            let ok = download(&setup.url, &path, &mut |got, _| {
+                if shown.elapsed() > Duration::from_millis(150) {
+                    shown = Instant::now();
+                    emit(Event::Updating(Some((got.saturating_mul(100) / setup.size).min(99) as u8)));
+                }
+            });
+            // Keep the verified file read-only through CreateProcess, including time in the UI queue.
+            if ok {
+                reason = "checksum";
+                use std::os::windows::fs::OpenOptionsExt;
+                let file = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path);
+                if let Some(file) = file.ok().filter(|_| verified(&path, &setup)) {
+                    emit(Event::UpdateReady { path, locked: std::sync::Arc::new(file), auto, version });
+                    return;
+                }
             }
-            let pct = (got * 100 / total).min(99) as u8;
-            // a few times a second is enough for the island
-            if pct != shown.0 && shown.1.elapsed() > Duration::from_millis(150) {
-                shown = (pct, Instant::now());
-                emit(Event::Updating(Some(pct)));
-            }
-        });
-        if ok && run_setup(&path) {
-            emit(Event::Updating(Some(100)));
-        } else {
-            crate::events::log(&format!("update: download or start failed: {url}"));
             let _ = std::fs::remove_file(&path);
-            BUSY.store(false, Ordering::SeqCst);
-            emit(Event::Updating(None));
-            if auto {
-                *AUTO_FAILED.lock().unwrap() = Some(v);
-            } else {
-                crate::controls::open_url(&page);
-            }
         }
+        failed(auto, version, reason);
     });
 }
 
-/// Start the installer with no windows. mig closes itself right after (on `Updating(Some(100))`);
-/// should it still be running, the installer closes it. It installs with the choices of last
-/// time and starts the new mig (setup.iss: the silent-only [Run] line).
-fn run_setup(path: &std::path::Path) -> bool {
-    std::process::Command::new(path)
-        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS"])
-        .spawn()
-        .is_ok()
+fn failed(_auto: bool, version: String, reason: &str) {
+    *PROBLEM.lock().unwrap() = Some(match reason {
+        "checksum" => ("Installer verification failed", "Bộ cài không qua xác minh"),
+        "download" => ("Download failed", "Không tải được bộ cài"),
+        _ if reason.contains("os error 5") => ("Windows denied access", "Windows từ chối quyền chạy"),
+        _ => ("Cannot launch installer", "Không khởi chạy được bộ cài"),
+    });
+    crate::events::log(&format!("update v{version}: {reason}"));
+    *AUTO_FAILED.lock().unwrap() = Some((version, std::time::SystemTime::now()));
+    BUSY.store(false, Ordering::SeqCst);
+    emit(Event::Updating(None));
+}
+
+pub fn finish(path: std::path::PathBuf, locked: std::sync::Arc<std::fs::File>, auto: bool, version: String, allowed: bool) -> bool {
+    if !allowed || (auto && !auto_on()) || available().as_deref() != Some(version.as_str()) {
+        drop(locked);
+        let _ = std::fs::remove_file(path);
+        BUSY.store(false, Ordering::SeqCst);
+        emit(Event::Redraw);
+        return false;
+    }
+    let result = run_setup(&path);
+    drop(locked);
+    match result {
+        Ok(_) => true,
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            failed(auto, version, &format!("installer launch: {e}"));
+            false
+        }
+    }
+}
+
+// The watcher's job terminates all attached children when mig quits. Never start
+// the installer inside that job, or the upgrade dies as soon as it starts.
+fn run_setup(path: &std::path::Path) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new(path);
+    cmd.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]);
+    if let Some(dir) = std::env::current_exe()?.parent().filter(|d| d.join("unins000.exe").is_file()) {
+        cmd.arg(format!("/DIR={}", dir.display()));
+    }
+    crate::guard::start_installer(&mut cmd)
 }
 
 /// This version runs for the first time after an update: the version it came from (once; the
@@ -238,13 +329,13 @@ fn whats_new_in(log: &str, from: &str, now: &str) -> String {
 }
 
 /// The newer release, if there is one.
-pub fn available() -> Option<(String, String)> {
-    NEWER.lock().unwrap().clone()
+pub fn available() -> Option<String> {
+    NEWER.lock().unwrap().as_ref().map(|(v, _)| v.clone())
 }
 
 /// The newer version, the first time it is asked for (to announce it once).
 pub fn take_announcement() -> Option<String> {
-    let v = available()?.0;
+    let v = available()?;
     let mut done = ANNOUNCED.lock().unwrap();
     if done.as_deref() == Some(v.as_str()) {
         return None;
@@ -269,6 +360,150 @@ fn newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_official_setup_assets() {
+        let mut j = serde_json::json!({
+            "tag_name":"v1.2.3", "assets":[{
+                "name":SETUP, "size":123,
+                "digest":format!("sha256:{}", "ab".repeat(32)),
+                "browser_download_url":"https://github.com/nameisminh/mig/releases/download/v1.2.3/mig-Setup.exe"
+            }]
+        });
+        assert!(release(&j.to_string()).unwrap().1.is_some());
+        j["assets"][0]["browser_download_url"] = "https://example.org/mig-Setup.exe".into();
+        assert!(release(&j.to_string()).unwrap().1.is_none());
+        j["tag_name"] = "v1.2.3/other".into();
+        assert!(release(&j.to_string()).is_none());
+    }
+
+    #[test]
+    #[ignore = "downloads the public release without running it"]
+    fn live_update_check() {
+        let (status, body) = crate::net::get(LATEST).unwrap();
+        assert_eq!(status, 200);
+        let (v, setup) = release(&body).unwrap();
+        let setup = setup.unwrap();
+        let path = std::env::temp_dir().join(format!("mig-test-{}.bin", crate::remote::token()));
+        let ok = crate::net::download(&setup.url, &path, &mut |_, _| {});
+        let valid = verified(&path, &setup);
+        let mut changed = setup.clone();
+        changed.digest = "0".repeat(64);
+        let bad_digest = verified(&path, &changed);
+        changed = setup.clone();
+        changed.size += 1;
+        let bad_size = verified(&path, &changed);
+        let _ = std::fs::remove_file(&path);
+        assert!(ok && valid && !bad_digest && !bad_size);
+        println!("Verified setup v{v} ({} bytes)", setup.size);
+    }
+
+    #[test]
+    #[ignore = "run alone with ISLAND_FAKE_VERSION=0.1.0 and isolated ISLAND_SETTINGS; never launches setup"]
+    fn live_update_paths() {
+        assert_eq!(std::env::var("ISLAND_FAKE_VERSION").unwrap(), "0.1.0");
+        assert!(std::env::var_os("ISLAND_SETTINGS").is_some());
+        let rx = crate::events::init();
+        assert!(check());
+        for auto in [false, true] {
+            assert!(auto_due());
+            install(auto);
+            assert!(busy());
+            loop {
+                match rx.recv_timeout(Duration::from_secs(90)).unwrap() {
+                    Event::UpdateReady { path, locked, auto: mode, version } => {
+                        assert_eq!(auto, mode);
+                        assert_eq!(Some(version.clone()), available());
+                        let protected = std::fs::OpenOptions::new().write(true).open(&path).is_err();
+                        assert!(!finish(path.clone(), locked, auto, version, false));
+                        assert!(protected && !busy() && !path.exists());
+                        break;
+                    }
+                    Event::Updating(None) => panic!("download failed"),
+                    _ => {}
+                }
+            }
+        }
+        failed(true, available().unwrap(), "simulated error");
+        assert!(!auto_due());
+    }
+
+    #[test]
+    #[ignore = "isolated Inno launch probe only, run alone"]
+    fn isolated_launch() {
+        assert!(std::env::var_os("ISLAND_SETTINGS").is_some());
+        let dir = std::env::temp_dir().join(format!("mig-probe-{}", crate::remote::token()));
+        std::fs::create_dir(&dir).unwrap();
+        let script = dir.join("probe.iss");
+        std::fs::write(&script, r#"[Setup]
+AppName=mig launch probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+PrivilegesRequired=lowest
+OutputDir=.
+OutputBaseFilename=probe
+CloseApplications=no
+[Code]
+function InitializeSetup(): Boolean;
+begin
+  Sleep(500);
+  if WizardSilent then SaveStringToFile(ExpandConstant('{srcexe}') + '.ok', 'silent', False);
+  Result := True;
+end;
+"#).unwrap();
+        let compiler = std::env::var_os("ISCC").unwrap_or_else(|| "ISCC.exe".into());
+        assert!(std::process::Command::new(compiler).arg("/Q").arg(&script).status().unwrap().success());
+        let probe = dir.join("probe.exe");
+        let bytes = std::fs::read(&probe).unwrap();
+        use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+        let mut hash = [0; 32];
+        unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &bytes, &mut hash) }.ok().unwrap();
+        let rx = crate::events::init();
+        let setup = Setup {
+            url: String::new(), size: probe.metadata().unwrap().len(),
+            digest: hash.iter().map(|b| format!("{b:02x}")).collect(),
+        };
+        *NEWER.lock().unwrap() = Some(("1.2.3".into(), Some(setup)));
+        for auto in [true, false] {
+            assert!(auto_due());
+            let source = probe.clone();
+            let first = AtomicBool::new(true);
+            install_with(auto, move |_, path, _| {
+                if first.swap(false, Ordering::SeqCst) {
+                    return std::fs::write(path, b"MZ incomplete").is_ok();
+                }
+                std::fs::copy(&source, path).is_ok()
+            });
+            loop {
+                match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    Event::UpdateReady { path, locked, auto: mode, version } => {
+                        assert_eq!(mode, auto);
+                        let marker = path.with_extension("exe.ok");
+                        assert!(finish(path.clone(), locked, auto, version, true));
+                        for _ in 0..100 {
+                            if marker.exists() { break; }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "silent");
+                        std::fs::remove_file(marker).unwrap();
+                        for _ in 0..100 {
+                            if std::fs::remove_file(&path).is_ok() { break; }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        assert!(!path.exists());
+                        BUSY.store(false, Ordering::SeqCst);
+                        break;
+                    }
+                    Event::Updating(None) => panic!("probe failed"),
+                    _ => {}
+                }
+            }
+        }
+        std::fs::remove_file(probe).unwrap();
+        std::fs::remove_file(script).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn notes() {

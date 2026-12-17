@@ -96,9 +96,10 @@ class ShareActivity : Activity() {
         status.text = getString(R.string.finding)
         Thread {
             // the computer may have a new address on the Wi-Fi: find it again (Discover)
-            val base = Discover.find(this, saved)
+            val base = Discover.fileRoute(this, saved) { cancel.get() }
+            if (cancel.get()) return@Thread
             if (base == null) {
-                runOnUiThread { stop(getString(R.string.send_failed)) }
+                runOnUiThread { stop(getString(if (Pairing.relay(saved) == null) R.string.need_relay else R.string.send_failed)) }
                 return@Thread
             }
             Pairing.merge(saved, base).let { if (it != saved) Pairing.save(this, it) }
@@ -115,6 +116,14 @@ class ShareActivity : Activity() {
             }
             val token = try {
                 Upload.ask(base, described[0].first, uris.size, described.sumOf { maxOf(it.second, 0L) })
+            } catch (e: Upload.RouteError) {
+                val why = when (e.code) {
+                    403 -> R.string.key_changed
+                    502, 503, 504 -> R.string.pc_offline
+                    else -> R.string.send_failed
+                }
+                if (!cancel.get()) runOnUiThread { stop(getString(why)) }
+                return@Thread
             } catch (e: Upload.Declined) {
                 runOnUiThread { stop(getString(R.string.declined)) }
                 return@Thread

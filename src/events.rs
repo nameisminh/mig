@@ -63,8 +63,8 @@ pub enum Event {
     ClipThumb(String, Vec<u8>),
     /// the ping stayed at or above the warning level (ms; 0: no answer at all)
     PingHigh(u32),
-    /// mig's own update: download percent (100: the installer started, mig should close),
-    /// or None when it failed
+    UpdateReady { path: std::path::PathBuf, locked: std::sync::Arc<std::fs::File>, auto: bool, version: String },
+    /// Download progress, or None on a download or launch error.
     Updating(Option<u8>),
 }
 

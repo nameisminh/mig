@@ -10,7 +10,31 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.8 · Mới nhất
+## Phiên bản 0.27.10 · Mới nhất
+
+**17 tháng 12, 2026**
+
+- **Cập nhật Windows** — Xem nguyên nhân khi cập nhật thất bại, thử lại hoặc mở trang tải thủ công.
+- **Thanh tab và Trang chủ** — Kéo để đổi thứ tự, ẩn từng nút và chọn đến tám tiện ích, gồm CPU, RAM và pin điện thoại. Có thể lưu bố cục theo ứng dụng.
+- **Cá nhân hóa** — Chọn màu theo hình nền và đặt lời chào riêng. Mặc định mig hiện khi chụp hoặc quay màn hình và không giới hạn ở ứng dụng nghe nhạc.
+- **Quyền riêng tư** — Mỗi lần vào Gương, camera chờ bạn bật. Chia sẻ camera ảo và đồng bộ bộ nhớ tạm hai chiều có công tắc riêng.
+- **Kệ và lịch sử sao chép** — Xóa từng mục và hoàn tác trong 5 giây.
+- **Điện thoại** — Xác nhận khi quét mã QR, xem pin và kéo tệp để gửi sang điện thoại.
+
+---
+
+## Phiên bản 0.27.9
+
+**16 tháng 12, 2026**
+
+- **Điện thoại** — Quét mã một lần để lưu PC. Chọn gửi tệp, nhận tệp từ Kệ hoặc điều khiển PC ngay trên màn hình ghép đôi.
+- **Kết nối** — Khi dùng 4G, mig đi thẳng qua Internet nếu mã ghép đôi hỗ trợ. Gửi và nhận tệp hoạt động độc lập với màn hình điều khiển. Bấm mã QR trên PC để phóng to.
+- **Windows** — Sửa lỗi bộ cài có thể bị đóng cùng mig. Kiểm tra tệp tải về, thử lại khi lỗi và hoãn tự cập nhật khi đang ghi hoặc truyền tệp.
+- **Khởi động** — mig viết một trong 13 lời chào ở giữa mép trên màn hình rồi trở về vị trí đã lưu. Bấm để bỏ qua. Khi Windows tắt hiệu ứng chuyển động, mig bỏ qua lời chào.
+
+---
+
+## Phiên bản 0.27.8
 
 **16 tháng 12, 2026**
 

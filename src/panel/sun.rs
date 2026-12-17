@@ -112,6 +112,15 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
     let h = h - 6.0;
     c.rrect(x, y, w, h, 20.0, WHITE, a * 0.06);
     match &cx.mirror {
+        Some(View::Off) | None => {
+            let mid = x + w / 2.;
+            empty_state(c, IC_CAMERA, tr("Camera off", "Camera đang tắt"),
+                tr("Allow a preview until you leave Mirror?", "Cho phép xem trước đến khi rời Gương?"),
+                (mid, y + h / 2. - 32., w), a);
+            button(c, cx, tr("Turn on camera", "Bật camera"), mid - 64., y + h / 2. + 24., 128., 32., Hit::CamStart, true, a, hits);
+            c.text(tr("Virtual camera sharing stays off", "Chia sẻ qua camera ảo vẫn tắt"), mid, y + h / 2. + 76., 11., 0.5, 0.5, WHITE, a * 0.65);
+            return;
+        }
         Some(View::Live(f)) => {
             let (fw, fh, px) = (&f.0, &f.1, &f.2);
             // cut the frame to the page's shape, from its middle
@@ -163,7 +172,8 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
                 let t = tr("Virtual camera", "Camera ảo");
                 let pw = c.text_width(t, 11.0) + 66.0;
                 let px = x + 12.0;
-                c.rrect(px, mid - 14.0, pw, 28.0, 14.0, BLACK, a * 0.5);
+                let mid = y + 56.;
+                c.rrect(px, mid - 14.0, pw, 28.0, 14.0, BLACK, a * 0.7);
                 hits.add(px, mid - 14.0, pw, 28.0, Hit::Set(Setting::VCam));
                 c.text(t, px + 12.0, mid, 11.0, 0.0, 0.5, WHITE, a * 0.85);
                 super::switch(c, cx, px + pw - 6.0, mid, vc, Setting::VCam, a, hits);
@@ -172,9 +182,13 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
             let t = match crate::vcam::status() {
                 Status::Busy => tr("Waiting for Windows to allow it…", "Đang chờ Windows cho phép…"),
                 Status::Failed => tr("Windows didn't allow the virtual camera", "Windows không cho phép camera ảo"),
-                Status::Idle if vc => tr("Pick \"mig Camera\" in Meet, Zoom, Discord…", "Chọn \"mig Camera\" trong Meet, Zoom, Discord…"),
-                Status::Idle => tr("Only on your screen: nothing is saved or sent", "Chỉ hiện trên máy bạn, không lưu, không gửi đi"),
+                Status::Idle if crate::camera::sharing() => tr("Sharing with mig Camera", "Đang chia sẻ qua mig Camera"),
+                Status::Idle => tr("Preview · closes when you leave", "Xem trước · tự tắt khi rời Gương"),
             };
+            if vc {
+                let label = if crate::camera::sharing() { tr("Stop sharing", "Dừng chia sẻ") } else { tr("Share video", "Chia sẻ hình") };
+                button(c, cx, label, x+w-122., y+h-72., 110., 30., Hit::CamShare, true, a, hits);
+            }
             let tw = c.text_width(t, 10.0) + 18.0;
             c.rrect(x + w / 2.0 - tw / 2.0, y + h - 28.0, tw, 20.0, 10.0, BLACK, a * 0.55);
             c.text(t, x + w / 2.0, y + h - 18.0, 10.0, 0.5, 0.5, WHITE, a * 0.85);
@@ -195,9 +209,11 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
             let bw = c.text_width(t, 11.0) + 30.0;
             button(c, cx, t, x + w / 2.0 - bw / 2.0, y + h / 2.0 + 30.0, bw, 30.0, Hit::CamPrivacy, false, a, hits);
         }
-        _ => {
+        Some(View::Starting) => {
             ic(c, IC_CAMERA, "", x + w / 2.0, y + h / 2.0 - 8.0, 22.0, WHITE, a * 0.4);
             c.text(tr("Opening the camera…", "Đang mở camera…"), x + w / 2.0, y + h / 2.0 + 18.0, 12.0, 0.5, 0.5, WHITE, a * 0.5);
         }
     }
+    c.rrect(x+12., y+h-72., 110., 30., 15., [175, 36, 44], a);
+    button(c, cx, tr("Camera off", "Tắt camera"), x+12., y+h-72., 110., 30., Hit::CamStop, false, a, hits);
 }

@@ -3,11 +3,20 @@
     <string name="share_label">Gửi lên máy tính</string>
 
     <string name="pair_title">Ghép với máy tính</string>
-    <string name="pair_steps">Trên máy tính: mở island, vào tab Điện thoại, bấm Bật, rồi quét mã QR hiện ra.\n\nĐiện thoại và máy tính phải chung mạng Wi-Fi.</string>
+    <string name="receive_pc">Nhận tệp từ PC</string>
+    <string name="shelf_empty">Kệ đang trống. Thêm tệp vào Kệ trên PC rồi thử lại.</string>
+    <string name="download_error">Không tải được tệp. Kiểm tra trình tải xuống trên điện thoại.</string>
+    <string name="paired_pc">Máy tính đã ghép</string>
+    <string name="pc_windows">PC Windows</string>
+    <string name="pick_send">Chọn tệp để gửi</string>
+    <string name="open_remote">Điều khiển PC</string>
+    <string name="pc_local">Đã kết nối qua mạng nội bộ</string>
+    <string name="pc_offline">Máy chủ chưa liên lạc được với PC. Bật Qua internet trong mig trên PC rồi thử lại.</string>
+    <string name="same_wifi">Dùng 4G hoặc mạng khác? Bật Qua internet trên PC trước khi quét mã QR.</string>
+    <string name="pair_steps">Trên máy tính: mở island, vào tab Điện thoại, bấm Bật, rồi quét mã QR hiện ra.</string>
     <string name="step1">Trên máy tính, mở island và vào tab Điện thoại</string>
     <string name="step2">Bấm Bật: mã QR sẽ hiện ra</string>
     <string name="step3">Quét mã ở đây một lần, mig sẽ nhớ máy</string>
-    <string name="same_wifi">Chung Wi-Fi, hoặc mạng bất kỳ khi island bật “dùng internet”</string>
     <string name="scan">Quét mã QR</string>
     <string name="scan_prompt">Hướng camera vào mã QR trên island</string>
     <string name="enter_addr">Nhập địa chỉ bằng tay</string>
@@ -18,7 +27,7 @@
     <string name="key_changed">Máy tính đã đổi mã. Hãy quét lại mã QR.</string>
 
     <string name="cant_reach">Không tới được máy tính</string>
-    <string name="cant_reach_hint">Remote điện thoại trên island đã bật chưa? Khác Wi-Fi thì bật “dùng internet” trên island rồi quét lại.</string>
+    <string name="cant_reach_hint">Kiểm tra mục Điện thoại trên PC. Nếu dùng khác mạng, bật Qua internet rồi quét lại mã.</string>
     <string name="retry">Thử lại</string>
     <string name="rescan">Quét lại</string>
 
@@ -28,7 +37,7 @@
     <string name="sending_title">Gửi lên máy tính</string>
     <string name="sending">Đang gửi %1$d / %2$d</string>
     <string name="sent">Đã gửi ✓ (%1$d)</string>
-    <string name="send_failed">Không gửi được. Máy tính có đang bật và chung Wi-Fi không?</string>
+    <string name="send_failed">Không gửi được. Kiểm tra kết nối của PC và điện thoại rồi thử lại.</string>
     <string name="too_big">File quá lớn (tối đa 4 GB)</string>
     <string name="not_paired">mig chưa ghép với máy tính nào.</string>
     <string name="open_app">Mở mig</string>
@@ -50,6 +59,8 @@
     <string name="update_failed">Không cập nhật được. %1$s</string>
     <string name="later">Để sau</string>
     <string name="relay_wait">Đang kết nối qua internet. Mig sẽ thử lại trong tối đa 65 giây…</string>
-    <string name="need_relay">Mã đã lưu chỉ dùng được trong Wi-Fi. Bật Qua internet trên PC rồi quét lại QR.</string>
+    <string name="need_relay">Mã này chỉ dùng trong mạng nội bộ. Để dùng 4G, bật Qua internet trên PC rồi quét lại mã.</string>
     <string name="relay_failed">Kiểm tra PC có mạng và mục Qua internet báo đã kết nối. Nếu mạng trường hạn chế WebSocket, hãy hỏi quản trị viên.</string>
+    <string name="sync_notice">Đồng bộ chữ đã sao chép hai chiều với máy tính này trong phiên hiện tại? Khi quay lại mig, nội dung mới nhất sẽ được gửi sang máy tính. Chữ sao chép trên máy tính có thể ghi đè clipboard điện thoại. Tránh sao chép mật khẩu hoặc mã xác nhận khi đang đồng bộ.</string>
+    <string name="camera_notice">Bật camera để quét mã QR lần này? Bấm Quay lại để tắt camera.</string>
 </resources>

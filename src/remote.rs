@@ -35,6 +35,18 @@ pub struct Info {
 
 static SERVER: Mutex<Option<Arc<Info>>> = Mutex::new(None);
 static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+static PHONE_POWER: Mutex<Vec<(usize, u8)>> = Mutex::new(Vec::new());
+static NEXT_PHONE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn battery() -> Option<u8> {
+    PHONE_POWER.lock().unwrap().last().map(|p| p.1)
+}
+static TRANSFERS: AtomicUsize = AtomicUsize::new(0);
+struct Transfer;
+impl Drop for Transfer {
+    fn drop(&mut self) { TRANSFERS.fetch_sub(1, Ordering::Relaxed); }
+}
+pub fn transferring() -> bool { TRANSFERS.load(Ordering::Relaxed) > 0 }
 /// The key the phone must present (read by every request, so a new one applies at once).
 static KEY: Mutex<String> = Mutex::new(String::new());
 /// Bumped by new_key(): open WebSocket connections see it and drop.
@@ -390,6 +402,7 @@ pub fn clip_changed(text: &str) {
 
 /// The life of one phone page: its commands in, the island's files and clipboard out.
 pub fn session(link: &mut dyn Link) {
+    let phone = NEXT_PHONE.fetch_add(1, Ordering::Relaxed);
     CLIENTS.fetch_add(1, Ordering::Relaxed);
     crate::events::emit(crate::events::Event::Phone(true));
     let generation = GEN.load(Ordering::Relaxed);
@@ -437,13 +450,23 @@ pub fn session(link: &mut dyn Link) {
             Some(Some(t)) if t.starts_with("{\"t\":\"ping\"") => {
                 link.send(&t.replacen("\"ping\"", "\"pong\"", 1));
             }
-            Some(Some(t)) if t.contains("\"clipsub\"") => {
+            Some(Some(t)) if t.starts_with("{\"t\":\"battery\"") => {
+                if let Some(level) = serde_json::from_str::<serde_json::Value>(&t).ok()
+                    .and_then(|v| v["level"].as_u64()).filter(|n| *n <= 100) {
+                    let mut phones = PHONE_POWER.lock().unwrap();
+                    phones.retain(|p| p.0 != phone);
+                    phones.push((phone, level as u8));
+                    crate::events::emit(crate::events::Event::Redraw);
+                }
+            }
+            Some(Some(t)) if t.starts_with("{\"t\":\"clipsub\"") => {
                 // 0 never matches a change number, so the current clipboard goes out at once
                 clip_seen = if t.contains("false") { usize::MAX } else { 0 };
             }
             Some(Some(t)) => command(&t),
         }
     }
+    PHONE_POWER.lock().unwrap().retain(|p| p.0 != phone);
     CLIENTS.fetch_sub(1, Ordering::Relaxed);
     crate::events::emit(crate::events::Event::Phone(false));
 }
@@ -471,6 +494,10 @@ fn handle(mut s: TcpStream, key: &str) {
         let _ = link.0.flush();
         return;
     }
+    let _transfer = (path == "/ask" || path == "/up" || path.starts_with("/f/")).then(|| {
+        TRANSFERS.fetch_add(1, Ordering::Relaxed);
+        Transfer
+    });
     // plain HTTP: drain the headers first
     let mut r = BufReader::new(match s.try_clone() {
         Ok(c) => c,
@@ -835,8 +862,15 @@ fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u6
     }
 }
 
+#[cfg(test)]
+pub(crate) static TEST_DOWNLOADS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 /// Downloads\mig, created if needed.
 pub fn downloads() -> Option<String> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_DOWNLOADS.get() {
+        return Some(dir.to_string_lossy().into_owned());
+    }
     use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_CREATE, SHGetKnownFolderPath};
     let dir = unsafe {
         let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_CREATE, None).ok()?;

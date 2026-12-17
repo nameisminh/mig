@@ -86,6 +86,19 @@ fn kill_with_me() -> Option<HANDLE> {
     }
 }
 
+pub(crate) fn start_installer(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::{JobObjects::IsProcessInJob, Threading::{GetCurrentProcess, CREATE_BREAKAWAY_FROM_JOB}};
+    let mut in_job = windows::core::BOOL::default();
+    unsafe { IsProcessInJob(GetCurrentProcess(), None, &mut in_job) }?;
+    // Only the watcher's --island child needs to break away. An unrelated
+    // launcher can put a standalone mig in a job that forbids breakaway.
+    if in_job.as_bool() && std::env::args().any(|arg| arg == ISLAND_ARG) {
+        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB.0);
+    }
+    cmd.spawn()
+}
+
 /// Append a timestamped line to %APPDATA%\mig\crash.log (next to settings.ini).
 pub fn crash_log(msg: &str) {
     let path = crate::reg::settings_path().with_file_name("crash.log");

@@ -4,11 +4,20 @@
     <string name="share_label">Send to PC</string>
 
     <string name="pair_title">Pair with your computer</string>
-    <string name="pair_steps">On the computer: open the island, go to the Phone tab, press Turn on, then scan the QR code it shows.\n\nThe phone and the computer must be on the same Wi-Fi.</string>
+    <string name="receive_pc">Receive files from PC</string>
+    <string name="shelf_empty">Add a file to the shelf on your PC and retry.</string>
+    <string name="download_error">Could not start the download. Check Download Manager.</string>
+    <string name="paired_pc">Paired computer</string>
+    <string name="pc_windows">Windows PC</string>
+    <string name="pick_send">Choose files to send</string>
+    <string name="open_remote">Control PC</string>
+    <string name="pc_local">Connected over the local network</string>
+    <string name="pc_offline">The relay cannot reach your PC. Turn on Over the internet in mig on the PC and retry.</string>
+    <string name="same_wifi">Using 4G or another network? Enable Over the internet on the PC before scanning.</string>
+    <string name="pair_steps">On the computer: open the island, go to the Phone tab, press Turn on, then scan the QR code it shows.</string>
     <string name="step1">On the computer, open the island and go to the Phone tab</string>
     <string name="step2">Press Turn on: a QR code shows up</string>
     <string name="step3">Scan it here, once. mig remembers the computer</string>
-    <string name="same_wifi">Same Wi-Fi, or any network when “use internet” is on in the island</string>
     <string name="scan">Scan QR code</string>
     <string name="scan_prompt">Point at the QR code on the island</string>
     <string name="enter_addr">Type the address instead</string>
@@ -20,7 +29,7 @@
     <string name="key_changed">The computer made a new code. Scan the QR code again.</string>
 
     <string name="cant_reach">Can\'t reach the computer</string>
-    <string name="cant_reach_hint">Is the phone remote turned on in the island? Not on the same Wi-Fi: turn on “use internet” there and scan again.</string>
+    <string name="cant_reach_hint">Check Phone remote on the PC. For different networks, enable Over the internet and scan again.</string>
     <string name="retry">Try again</string>
     <string name="rescan">Scan again</string>
 
@@ -30,7 +39,7 @@
     <string name="sending_title">Send to computer</string>
     <string name="sending">Sending %1$d of %2$d</string>
     <string name="sent">Sent ✓ (%1$d)</string>
-    <string name="send_failed">Could not send. Is the computer on and the phone on the same Wi-Fi?</string>
+    <string name="send_failed">Could not send. Check the connection on both devices and try again.</string>
     <string name="too_big">Too large (max 4 GB)</string>
     <string name="not_paired">mig is not paired with a computer yet.</string>
     <string name="open_app">Open mig</string>
@@ -52,6 +61,8 @@
     <string name="update_failed">Couldn\'t update. %1$s</string>
     <string name="later">Later</string>
     <string name="relay_wait">Connecting over the internet. Retrying for up to 65 seconds…</string>
-    <string name="need_relay">This QR is Wi-Fi only. Enable Over the internet on the PC and scan the new QR.</string>
+    <string name="need_relay">This QR only works on the local network. Enable Over the internet on the PC and scan the new QR.</string>
     <string name="relay_failed">Check that the PC is online and the phone remote says connected. If this network restricts WebSockets, contact its administrator.</string>
+    <string name="sync_notice">Sync copied text both ways with this computer for this session? Returning to mig sends your latest copy. Text copied on the computer can replace your clipboard. Avoid copying passwords or codes while syncing.</string>
+    <string name="camera_notice">Turn on the camera to scan this QR code? Go back to stop scanning.</string>
 </resources>

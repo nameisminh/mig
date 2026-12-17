@@ -52,7 +52,8 @@ pub const THEMES: [Palette; 9] = [
 
 /// The theme made from the user's colors (Settings → Look → Custom).
 pub const CUSTOM: usize = 9;
-pub const THEME_COUNT: usize = 10;
+pub const WALLPAPER: usize = 10;
+pub const THEME_COUNT: usize = 11;
 
 pub fn theme_names() -> [&'static str; THEME_COUNT] {
     [
@@ -66,12 +67,57 @@ pub fn theme_names() -> [&'static str; THEME_COUNT] {
         tr("Graphite", "Than chì"),
         tr("Sakura", "Anh đào"),
         tr("Custom", "Tự chỉnh"),
+        tr("Wallpaper", "Hình nền"),
     ]
 }
 
 /// Theme `i`'s own colors (before the custom accent and tone).
 pub fn theme_palette(i: usize) -> Palette {
+    if i == WALLPAPER {
+        let rgb = (WALL_COLOR.load(Ordering::Relaxed) as u32).to_be_bytes();
+        let color = [rgb[1],rgb[2],rgb[3]];
+        let tint = |base: u8, strength: u16| color.map(|v| base + (v as u16 * strength / 255) as u8);
+        return Palette { bg: tint(12,38), card: tint(27,52), fg: [245,246,250],
+            accent: tint(118,137), light: false, sides: [tint(8,27),tint(16,54)] };
+    }
     if i == CUSTOM { custom() } else { THEMES[i.min(THEMES.len() - 1)] }
+}
+
+static WALL_COLOR: AtomicUsize = AtomicUsize::new(0x628ac5);
+
+fn dominant(pixels: &[u8]) -> Option<usize> {
+    let mut bins = [[0usize;4];512];
+    for rgb in pixels.chunks_exact(4).step_by((pixels.len()/65536).max(1)) {
+        let [r,g,b] = [rgb[0],rgb[1],rgb[2]].map(usize::from);
+        let bin = &mut bins[(r>>5)*64+(g>>5)*8+(b>>5)];
+        bin[0]+=1; bin[1]+=r; bin[2]+=g; bin[3]+=b;
+    }
+    let [n,r,g,b] = *bins.iter().max_by_key(|bin| bin[0])?;
+    (n > 0).then(|| ((r/n)<<16) | ((g/n)<<8) | (b/n))
+}
+
+fn watch_wallpaper() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        std::thread::spawn(|| {
+            let Some(base) = std::env::var_os("APPDATA") else {return};
+            let path = std::path::PathBuf::from(base).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+            let mut last = None;
+            loop {
+                let changed = path.metadata().ok().and_then(|m| m.modified().ok());
+                if theme() == WALLPAPER && changed != last {
+                    if let Ok((_,_,pixels)) = crate::convert::load_rgba(&path.to_string_lossy()) {
+                        if let Some(color) = dominant(&pixels) {
+                            WALL_COLOR.store(color, Ordering::Relaxed);
+                            last = changed;
+                            crate::events::emit(crate::events::Event::Redraw);
+                        }
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(15));
+            }
+        });
+    });
 }
 
 /// The custom theme's settings: the left and right hue (0..1 around the color wheel) and how
@@ -154,6 +200,7 @@ pub fn theme() -> usize {
 
 pub fn set_theme(i: usize) {
     THEME.store(i.min(THEME_COUNT - 1), Ordering::Relaxed);
+    if i == WALLPAPER { watch_wallpaper(); }
 }
 
 pub fn skin() -> usize {
@@ -299,6 +346,12 @@ pub fn eye_color(c: Rgb) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wallpaper_samples_the_most_frequent_color() {
+        assert_eq!(dominant(&[]), None);
+        assert_eq!(dominant(&[20, 80, 245, 255, 200, 50, 10, 255, 22, 80, 245, 255]), Some(0x1550f5));
+    }
 
     #[test]
     fn maps_only_base_colors() {

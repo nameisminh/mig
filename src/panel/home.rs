@@ -419,8 +419,37 @@ fn skip_icon(c:&mut Canvas,x:f32,y:f32,ahead:bool,a:f32){
     bold(c,"5",x-0.2,y+1.,10.5,0.5,0.5,WHITE,a);
 }
 
-/// The tool tiles of the wide Home page: (icon, fallback, English, Vietnamese).
-pub const TOOLS: [(char, &str, &str, &str); 8] = [
+pub const GREETING: u8 = 90;
+const EMPTY: u8 = 12;
+pub struct Layout {
+    pub slots: [u8; 8],
+    pub edit: Option<usize>,
+    pub drag: Option<(usize, (f32, f32), bool)>,
+    pub key: String,
+}
+
+impl Layout {
+    pub fn load(key: String) -> Self {
+        let saved = crate::reg::get_string(&key).unwrap_or_default();
+        let slots = saved.split(',').filter_map(|v| v.parse::<u8>().ok().filter(|&i| i <= EMPTY))
+            .collect::<Vec<_>>().try_into().unwrap_or([0,1,2,3,4,5,6,7]);
+        Self { slots, edit: None, drag: None, key }
+    }
+    pub fn save(&self) {
+        crate::reg::set_string(&self.key, &self.slots.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
+    }
+    pub fn pick(&mut self, id: u8) {
+        let Some(slot) = self.edit else { return };
+        if let Some(other) = self.slots.iter().position(|&i| i == id && id != EMPTY) {
+            self.slots.swap(slot, other);
+        } else {
+            self.slots[slot] = id;
+        }
+        self.save();
+    }
+}
+
+pub const TOOLS: [(char, &str, &str, &str); 13] = [
     ('\u{E7A8}', "[]", "Region", "Chụp vùng"),
     ('\u{E740}', "F", "Full screen", "Cả màn hình"),
     ('\u{E8D2}', "T", "Text from screen", "Chữ từ màn hình"),
@@ -429,6 +458,11 @@ pub const TOOLS: [(char, &str, &str, &str); 8] = [
     ('\u{E8E9}', "A", "Plain text", "Chữ trơn"),
     (IC_RECORD, "R", "Record screen", "Quay màn hình"),
     ('\u{E756}', ">", "Ask", "Hỏi nhanh"),
+    ('\u{E950}', "C", "CPU", "CPU"),
+    ('\u{E950}', "R", "RAM", "RAM"),
+    ('\u{E83F}', "B", "Battery", "Pin"),
+    (IC_PHONE, "P", "Phone", "Điện thoại"),
+    ('+', "+", "Empty", "Để trống"),
 ];
 
 /// What the left of the wide Home page can show (Settings: the chips above it).
@@ -443,6 +477,19 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
     let top_h = 184.0;
 
     // ---- the left: chips choosing what shows, then a card with it
+    if let Some(slot) = cx.home.edit {
+        let title = format!("{} {} · {}", tr("Slot","Ô"), slot+1, tr("Drag to swap", "Kéo để đổi chỗ"));
+        bold(c, &title, x+4., y+11., 11.5, 0., 0.5, WHITE, a);
+        for (i, &(_,_,en,vi)) in TOOLS.iter().enumerate() {
+            let px = x + (i % 2) as f32 * 127.;
+            let py = y + 28. + (i / 2) as f32 * 22.;
+            let hit = Hit::HomePick(i as u8);
+            let on = cx.home.slots[slot] == i as u8;
+            c.rrect(px,py,123.,20.,7.,if on { acc } else { WHITE },a * if on { 0.32 } else { 0.08+0.09*cx.hv(hit) });
+            c.text(tr(en,vi),px+61.5,py+10.,10.5,0.5,0.5,WHITE,a*0.95);
+            hits.add(px,py,123.,20.,hit);
+        }
+    } else {
     let mut chx = x;
     for (i, (en, vi)) in LEFT.iter().enumerate() {
         let name = tr(en, vi);
@@ -465,16 +512,31 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         },
     }
 
+    }
+    let editing = cx.home.edit.is_some();
+    let edit_x = x + lw - if editing { 50. } else { 24. };
+    let edit_w = x + lw - edit_x;
+    c.rrect(edit_x,y,edit_w,22.,11.,acc,a*(0.18+0.2*cx.hv(Hit::HomeEdit)));
+    if editing {
+        bold(c,tr("Done","Xong"),edit_x+25.,y+11.,11.,0.5,0.5,acc,a);
+    } else {
+        ic(c,'\u{E70F}',"*",edit_x+12.,y+11.,11.,acc,a);
+    }
+    hits.add(edit_x,y,edit_w,22.,Hit::HomeEdit);
     // ---- the right: 2 × 4 tool tiles
     let (tw, th, gap) = ((rw - 8.0) / 2.0, 40.0, 8.0);
-    for (i, (code, fb, en, vi)) in TOOLS.iter().enumerate() {
+    let stats = cx.home.slots.iter().any(|i| matches!(i,8|9)).then(crate::widgets::stats).flatten();
+    for (i, &id) in cx.home.slots.iter().enumerate() {
+        let (code,fb,en,vi) = &TOOLS[id as usize];
+        if id == EMPTY && !editing { continue; }
         let (col, row) = (i % 2, i / 2);
         let (pa, dy) = super::pop(cx, i);
         let a = a * pa;
         let (tx, ty) = (rx + col as f32 * (tw + gap), y + dy + row as f32 * (th + gap));
-        let hit = Hit::Tool(i as u8);
+        let hit = if editing { Hit::HomeSlot(i as u8) } else { Hit::Tool(id) };
         let hv = cx.hv(hit);
         c.rrect(tx, ty, tw, th, 12.0, WHITE, a * mix(0.07, 0.14, hv));
+        if cx.home.edit == Some(i) { c.rrect(tx,ty,tw,th,12.,acc,a*0.25); }
         let (fl, _, _) = super::flash(cx, hit);
         if fl > 0.0 {
             c.rrect(tx, ty, tw, th, 12.0, WHITE, a * fl);
@@ -486,7 +548,16 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         ic(c, *code, fb, tx + 20.0, ty + 20.0, 13.0 * k, WHITE, a * 0.95);
         let name = tr(en, vi);
         let room = tw - 44.0;
-        if c.text_width(name, 11.0) <= room {
+        if (8..=11).contains(&id) {
+            let value = match id {
+                8 | 9 => stats.as_ref().map(|s| format!("{:.0}%",100.*if id == 8 {s.cpu} else {s.ram})),
+                10 => cx.info.battery.as_ref().map(|b| format!("{}%", b.percent)),
+                _ => Some(crate::remote::battery().map(|v| format!("● {v}%"))
+                    .unwrap_or_else(|| if cx.clients > 0 {tr("Online","Đã nối")} else {tr("Offline","Chưa nối")}.to_string())),
+            };
+            c.text(name,tx+40.,ty+12.,10.,0.,0.5,WHITE,a*0.65);
+            bold(c,value.as_deref().unwrap_or("—"),tx+40.,ty+27.,11.5,0.,0.5,WHITE,a);
+        } else if c.text_width(name, 11.0) <= room {
             c.text(name, tx + 40.0, ty + th / 2.0, 11.0, 0.0, 0.5, WHITE, a * 0.9);
         } else {
             // two short lines
@@ -502,6 +573,12 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
     let by = y + top_h + 12.0;
     let bh = 52.0;
     c.rrect(x, by, w, bh, 16.0, WHITE, a * 0.06);
+    if editing {
+        let message = crate::reg::get_string("GreetingText").unwrap_or_default();
+        c.text(tr("Personal greeting · Enter to save, clear for random", "Lời chào riêng · Enter để lưu, để trống cho ngẫu nhiên"),x+14.,by+13.,10.5,0.,0.5,WHITE,a*0.65);
+        super::widget::edit_text(c,cx,GREETING,&message,tr("Type a name or greeting…","Nhập tên hoặc lời chào…"),(x+14.,by+34.,w-28.),12.,1.,a,hits);
+        return;
+    }
     let step = 50.0;
     let mut px = x + 10.0;
     let mid = by + bh / 2.0;
@@ -687,9 +764,10 @@ fn left_clips(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
             Some(img) => format!("{} {}×{}", tr("Image", "Ảnh"), img.w, img.h),
             None => it.text.split_whitespace().collect::<Vec<_>>().join(" "),
         };
-        let label = c.fit(&label, 11.5, x + w - 14.0 - tx);
+        let label = c.fit(&label, 11.5, x + w - 37.0 - tx);
         c.text(&label, tx, mid, 11.5, 0.0, 0.5, WHITE, a * 0.85);
         hits.add(x + 6.0, ry, w - 12.0, rh, hit);
+        delete_button(c, cx, (x + w - 21., mid), Hit::ClipDelete(i), a, hits);
     }
 }
 

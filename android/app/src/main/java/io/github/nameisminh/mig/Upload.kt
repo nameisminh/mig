@@ -18,6 +18,7 @@ object Upload {
 
     class TooBig : IOException("too large")
     class Declined : IOException("declined")
+    class RouteError(val code: Int) : IOException("HTTP $code")
 
     /**
      * Ask the computer first (like LocalSend): the island shows Accept / Decline and this waits
@@ -32,7 +33,27 @@ object Upload {
             return when (c.responseCode) {
                 200 -> JSONObject(c.inputStream.bufferedReader().readText()).getString("t")
                 409 -> throw Declined()
-                else -> throw IOException("HTTP ${c.responseCode}")
+                else -> throw RouteError(c.responseCode)
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    data class ShelfFile(val id: Long, val name: String, val size: Long)
+
+    fun listFiles(base: String): List<ShelfFile> {
+        val c = URL(Pairing.endpoint(base, "/files")).openConnection() as HttpURLConnection
+        c.connectTimeout = 10_000
+        c.readTimeout = 15_000
+        c.useCaches = false
+        c.instanceFollowRedirects = false
+        try {
+            if (c.responseCode != 200) throw RouteError(c.responseCode)
+            val data = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+            return (0 until data.length()).map { index ->
+                val row = data.getJSONObject(index)
+                ShelfFile(row.getLong("id"), row.getString("name"), row.getLong("size"))
             }
         } finally {
             c.disconnect()

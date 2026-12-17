@@ -145,6 +145,7 @@ section[data-p="1"] .play{width:76px;height:76px}
  <button class="round" id="send" aria-label="send"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button>
 </div>
 
+<button class="chip" id="syncCopy" hidden></button>
 <div class="keys">
  <button class="key" data-k="back">⌫</button><button class="key" data-k="enter">⏎</button><button class="key" data-k="esc"><small>Esc</small></button><button class="key" data-k="tab"><small>Tab</small></button><button class="key" data-k="alttab"><small>Alt⇥</small></button>
  <button class="key" data-k="left">◀</button><button class="key" data-k="up">▲</button><button class="key" data-k="down">▼</button><button class="key" data-k="right">▶</button><button class="key" data-k="space"><small data-t="sp"></small></button>
@@ -226,6 +227,7 @@ const st=$("st"),stt=st.querySelector("span");stt.textContent=L.off;
 let ws=null,rx=0,wait=800,retryTimer=0,opening=0,lastPing=0,pings=[];
 function lost(s){
  if(s!==ws)return;
+ if(syncEnabled)syncOff();
  ws=null;clearTimeout(opening);clearTimeout(retryTimer);
  if(s){s.onclose=s.onerror=s.onmessage=s.onopen=null;try{s.close()}catch(e){}}
  st.className="st";stt.textContent=L.off;
@@ -241,6 +243,7 @@ function conn(){
   if(ws!==s)return;
   rx=Date.now();pings=[];ping();
   S({t:"clipsub",on:localStorage.migClip!="0"});
+  sendBattery();
  };
  s.onclose=s.onerror=()=>lost(s);
  s.onmessage=e=>{
@@ -277,7 +280,6 @@ function resumeRemote(){
 }
 window.addEventListener("online",resumeRemote);
 document.addEventListener("visibilitychange",resumeRemote);
-conn();
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{buzz();S({t:"key",k:b.dataset.k})});
 document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{buzz();S({t:"click",b:+b.dataset.c})});
 const sendText=()=>{const v=$("tx").value;if(v&&S({t:"text",s:v}))$("tx").value=""};
@@ -286,8 +288,28 @@ $("clip").onclick=()=>{const v=$("tx").value;if(v){buzz();S({t:"clip",s:v});$("t
 const toast=t=>{const e=$("toast");e.textContent=t;e.className="toast show";clearTimeout(toast.h);toast.h=setTimeout(()=>e.className="toast",2200)};
 $("tx").onkeydown=e=>{if(e.key=="Enter"){sendText();S({t:"key",k:"enter"})}};
 // the computer's clipboard, ready to copy on the phone
-let cliptext="";
-function clip(s){cliptext=s||"";$("cb").style.display=cliptext?"block":"none";$("cbt").textContent=cliptext.length>600?cliptext.slice(0,600)+"…":cliptext}
+let cliptext="",syncEnabled=false,echo="";
+const syncBtn=$("syncCopy"),viSync=document.documentElement.lang==="vi";
+function syncLabel(){
+ syncBtn.textContent=(viSync?"Đồng bộ clipboard":"Clipboard sync")+" · "+(syncEnabled?(viSync?"Bật":"On"):(viSync?"Tắt":"Off"));
+}
+function syncOff(){syncEnabled=false;echo="";MigApp.sync(false);syncLabel()}
+if(window.MigApp&&MigApp.sync){
+ syncBtn.hidden=false;syncLabel();
+ syncBtn.onclick=()=>{if(syncEnabled)syncOff();else if(ws?.readyState===1)MigApp.sync(true)};
+ window.migSyncAllowed=()=>{if(ws?.readyState!==1)return syncOff();syncEnabled=true;syncLabel()};
+ window.migSendCopy=s=>{if(syncEnabled&&S({t:"clip",s}))echo=s};
+}
+function sendBattery(){
+ if(window.MigApp&&MigApp.battery){const level=MigApp.battery();if(level>=0&&level<=100)S({t:"battery",level})}
+}
+setInterval(sendBattery,30000);
+conn();
+function clip(s){
+ cliptext=s||"";$("cb").style.display=cliptext?"block":"none";$("cbt").textContent=cliptext.length>600?cliptext.slice(0,600)+"…":cliptext;
+ if(syncEnabled&&!document.hidden&&cliptext&&cliptext!==echo)MigApp.copy(cliptext);
+ echo="";
+}
 async function copyPhone(s){
  if(window.MigApp&&MigApp.copy){MigApp.copy(s);return true}
  try{await navigator.clipboard.writeText(s);return true}catch(e){}

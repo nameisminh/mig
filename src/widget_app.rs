@@ -52,6 +52,7 @@ impl App {
             0 => self.w_note.clone(),
             1 => name,
             3 => ai::ping_target().1,
+            panel::home::GREETING => reg::get_string("GreetingText").unwrap_or_default(),
             _ => widgets::date_text(date),
         };
         self.label_edit = false;
@@ -172,6 +173,7 @@ impl App {
             }
             1 if !t.trim().is_empty() => reg::set_string("CountName", t.trim()),
             3 => reg::set_string("PingHost", t.trim()),
+            panel::home::GREETING => reg::set_string("GreetingText", &t.trim().chars().take(32).collect::<String>()),
             2 => match widgets::parse_date(&t) {
                 Some(d) => reg::set_string("CountDate", &widgets::date_text(d)),
                 None => self.show(Act::Info { icon: widgets::IC_CAL, label: tr("Countdown", "Đếm ngược").into(), state: tr("Use dd/mm/yyyy", "Nhập dạng dd/mm/yyyy").into(), on: false }),
@@ -190,7 +192,8 @@ impl App {
         // each page reads only what it shows: the load on page 1, the AI use and the ping on page 3
         let page = widgets::shown_page(self.w_page);
         let load_page = tab && (page == widgets::PERF_PAGE || gallery);
-        if load || load_page {
+        let home = self.open && self.tab == panel::T_HOME && self.home_layout.slots.iter().any(|id| matches!(id, 8 | 9));
+        if load || load_page || home {
             widgets::want(load_page || p[widgets::GPU] != widgets::OFF);
             // the apps list: only while the Performance page itself shows
             if tab && page == widgets::PERF_PAGE {

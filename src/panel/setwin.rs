@@ -708,7 +708,7 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let rh = 48.0;
     card(c, x, ry, w, &[rh], a);
     let mid = ry + rh / 2.0;
-    let shown = cx.tabs.1 & (1 << group_of(T_WIDGET)) == 0;
+    let shown = cx.hidden_pages & (1 << T_WIDGET) == 0;
     row_hover(c, x, ry, w, rh, cx.hv(Hit::Set(Setting::WTab)), a);
     c.text(tr("Show the Widget tab", "Hiện tab Widget"), x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
     let sub = c.fit(tr("The widgets you pick, a page each, when the island opens", "Các widget bạn chọn, mở island là thấy"), 11.0, w - 90.0);

@@ -37,13 +37,25 @@ object Discover {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }.getOrDefault(false)
 
+    /** File transfers only need HTTP. Cellular goes straight to the paired relay. */
+    fun fileRoute(ctx: Context, saved: String, cancelled: () -> Boolean): String? {
+        if (cancelled()) return null
+        return if (localNetwork(ctx)) find(ctx, saved, cancelled = cancelled) else Pairing.relay(saved)
+    }
+
+    fun findLan(ctx: Context, saved: String, checkSaved: Boolean = true, cancelled: () -> Boolean): String? {
+        val key = Pairing.key(saved) ?: return null
+        val lan = Pairing.lan(saved) ?: return null
+        if (cancelled() || !localNetwork(ctx)) return null
+        if (checkSaved && ping(Pairing.host(lan), key, 1500)) return lan
+        if (cancelled()) return null
+        return udp(ctx).firstOrNull { !cancelled() && ping(it, key, 1500) }?.let { Pairing.at(lan, it) }
+    }
+
     fun find(ctx: Context, saved: String, checkSaved: Boolean = true, cancelled: () -> Boolean = { false }): String? {
         val key = Pairing.key(saved) ?: return null
         val lan = Pairing.lan(saved)
-        if (lan != null && localNetwork(ctx) && !cancelled()) {
-            if (checkSaved && ping(Pairing.host(lan), key, 1500)) return lan
-            udp(ctx).firstOrNull { ping(it, key, 1500) }?.let { return Pairing.at(lan, it) }
-        }
+        findLan(ctx, saved, checkSaved, cancelled)?.let { return it }
         // the relay: a computer on a weak network may answer slowly, or be reconnecting its line
         // to the relay (it notices a dead one within ~25 s), so wait longer and try again
         Pairing.relay(saved)?.let { base ->
@@ -66,20 +78,25 @@ object Discover {
     fun ping(host: String, key: String, timeout: Int): Boolean = get("http://$host/ping?k=$key", timeout)
 
     /** The relay passes /ping down to the computer: 200 only while it is online. */
-    fun reachable(base: String, timeout: Int): Boolean = get(Pairing.endpoint(base, "/ping"), timeout)
+    fun reachable(base: String, timeout: Int): Boolean = relayStatus(base, timeout) == 200
 
-    private fun get(url: String, timeout: Int): Boolean = runCatching {
+    fun relayStatus(base: String, timeout: Int): Int = probe(Pairing.endpoint(base, "/ping"), timeout)
+
+    private fun get(url: String, timeout: Int): Boolean = probe(url, timeout) == 200
+
+    private fun probe(url: String, timeout: Int): Int = runCatching {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeout
         c.readTimeout = timeout
         c.instanceFollowRedirects = false
         c.useCaches = false
         try {
-            c.responseCode == 200 && c.inputStream.use { stream ->
+            val status = c.responseCode
+            if (status != 200) status else if (c.inputStream.use { stream ->
                 "mig".all { stream.read() == it.code } && stream.read() == -1
-            }
+            }) 200 else 0
         } finally { c.disconnect() }
-    }.getOrDefault(false)
+    }.getOrDefault(0)
 
     /** "ip:port" of every island that answered within ~1.5 s. */
     private fun udp(ctx: Context): List<String> {

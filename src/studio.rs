@@ -158,7 +158,7 @@ impl App {
             .profiles
             .checked
             .is_some_and(|t| t.elapsed().as_millis() < 500)
-            || self.moving.is_some()
+            || self.moving.is_some() || self.home_layout.edit.is_some()
         {
             return;
         }
@@ -194,6 +194,14 @@ impl App {
             self.profiles.original =
                 Some(next.unwrap_or((theme::theme(), self.offset_x, self.music.fx)));
             next = Some((t as usize, x as f32, (f as usize).min(fx::COUNT - 1)));
+        }
+        let key = format!("{}Tiles", profile_key(&exe));
+        let key = if self.profiles.original.is_some() && reg::get_string(&key).is_some_and(|s| !s.is_empty()) {
+            key
+        } else { "HomeSlots".into() };
+        if self.home_layout.key != key {
+            self.home_layout = crate::panel::home::Layout::load(key);
+            self.dirty = true;
         }
         if let Some((t, x, f)) = next {
             theme::set_theme(t);
@@ -244,6 +252,14 @@ impl App {
                         String::new()
                     };
                     reg::set_string(&profile_key(exe), &val);
+                    let key = format!("{}Tiles", profile_key(exe));
+                    if on {
+                        self.home_layout.key = key;
+                        self.home_layout.save();
+                    } else {
+                        reg::set_string(&key, "");
+                        self.home_layout = crate::panel::home::Layout::load("HomeSlots".into());
+                    }
                     if on {
                         self.profiles.original = self.profiles.baseline;
                         if let Some((t, x, f)) = self.profiles.original {

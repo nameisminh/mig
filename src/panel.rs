@@ -8,7 +8,7 @@ use crate::i18n::{self, tr};
 use crate::sys::{MediaCmd, SysInfo};
 use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
-mod home;
+pub(crate) mod home;
 mod hub;
 pub use hub::{set_stats_days, site, stats_clear_click};
 mod sun;
@@ -56,39 +56,63 @@ pub const SIZE_MIN: u32 = 80;
 pub const SIZE_MAX: u32 = 150;
 pub const SIZE_STEP: u32 = 5;
 
-/// Tab-bar buttons. A group holds one page or two (switched at the top of the page); the gear
-/// (settings) always comes last and is not one of these. Users can hide and reorder groups.
+/// Groups control visibility. Each page can move independently, except the fixed settings gear.
 pub const GROUPS: usize = 6;
 pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
-const G_ICONS: [(char, &str); GROUPS] = [(IC_HOME, "H"), (IC_EQ, "C"), (IC_PASTE, "P"), (IC_PHONE, "M"), (IC_SEARCH, "?"), (IC_WIDGETS, "W")];
 const IC_WIDGETS: char = '\u{ECA5}';
 /// The tab bar's order before the user changes it: Widgets third.
 pub const DEFAULT_ORDER: [u8; GROUPS] = [0, 5, 1, 2, 3, 4];
 /// the gear, as a group number
 pub const G_SETTINGS: u8 = GROUPS as u8;
 
-/// The tab-bar group a page belongs to.
-/// Every page of the visible tab-bar groups, in the bar's order (the wheel and ‹ › go through these).
-pub fn page_list(order: &[u8; GROUPS], hidden: u8) -> Vec<(u8, u8)> {
+/// Keep hidden pages in the saved order. Older settings only specify group order.
+pub fn page_order(groups: &[u8; GROUPS], saved: &str) -> Vec<u8> {
+    let defaults: Vec<_> = groups.iter().flat_map(|&g| G_PAGES[g as usize].iter().copied()).collect();
+    let mut order = Vec::with_capacity(defaults.len());
+    for p in saved.split(',').filter_map(|s| s.trim().parse::<u8>().ok()).chain(defaults.iter().copied()) {
+        if defaults.contains(&p) && !order.contains(&p) {
+            order.push(p);
+        }
+    }
     order
-        .iter()
-        .filter(|&&g| (g as usize) < GROUPS && hidden & (1 << g) == 0)
-        .flat_map(|&g| G_PAGES[g as usize].iter().map(move |&p| (g, p)))
-        .collect()
+}
+
+pub fn page_list(order: &[u8], hidden: u16) -> Vec<u8> {
+    order.iter().copied().filter(|&p| hidden & (1 << p) == 0).collect()
+}
+
+pub fn expanded_hidden(groups: u8) -> u16 {
+    G_PAGES.iter().enumerate().filter(|(g, _)| groups & (1 << g) != 0)
+        .flat_map(|(_, pages)| pages.iter()).fold(0, |mask, p| mask | (1 << p))
+}
+
+pub fn move_page(order: &mut [u8], from: u8, to: u8) {
+    let index = |p| order.iter().position(|&v| v == p);
+    if let (Some(i), Some(j)) = (index(from), index(to)) {
+        if i < j { order[i..=j].rotate_left(1); }
+        if i > j { order[j..=i].rotate_right(1); }
+    }
 }
 
 pub fn group_of(page: u8) -> u8 {
     G_PAGES.iter().position(|p| p.contains(&page)).map_or(G_SETTINGS, |g| g as u8)
 }
 
-fn group_name(g: u8) -> &'static str {
-    match g {
-        0 => tr("Home & weather", "Chính & thời tiết"),
-        1 => tr("Controls", "Điều khiển"),
-        2 => tr("Clipboard & files", "Clipboard & kệ file"),
-        3 => tr("Phone", "Điện thoại"),
-        4 => tr("Ask & reminders", "Hỏi & nhắc việc"),
-        _ => tr("Widgets", "Widget"),
+fn page_name(p: u8) -> &'static str {
+    match p {
+        T_HOME => tr("Home","Trang chính"),
+        T_WEATHER => tr("Weather","Thời tiết"),
+        T_CONTROLS => tr("Controls","Điều khiển"),
+        T_LAUNCH => tr("Apps","Ứng dụng"),
+        T_MIRROR => tr("Mirror","Gương"),
+        T_CLIP => tr("Clipboard","Vừa copy"),
+        T_SHELF => tr("Shelf","Kệ tệp"),
+        T_PHONE => tr("Phone","Điện thoại"),
+        T_ASK => tr("Search","Hỏi nhanh"),
+        T_TODO => tr("Reminders","Nhắc việc"),
+        T_WIDGET => tr("Widgets","Tiện ích"),
+        T_STATS => tr("Stats","Thống kê"),
+        _ => "AI",
     }
 }
 
@@ -176,10 +200,16 @@ pub enum Hit {
     MusicBig(bool),
     /// Mirror page: open Windows' camera privacy settings
     CamPrivacy,
+    CamStart,
+    CamStop,
+    CamShare,
     /// the mirror's frost slider
     MirrorFrost,
     /// wide Home: a tool tile (home::TOOLS)
     Tool(u8),
+    HomeEdit,
+    HomeSlot(u8),
+    HomePick(u8),
     /// wide Home: what shows on the left (0 music, 1 recent copies, 2 sound)
     HomeLeft(u8),
     /// wide Home: open a pinned app, take it off, pin a new one
@@ -201,6 +231,8 @@ pub enum Hit {
     Clip(usize),
     /// pin / unpin a clip
     ClipPin(usize),
+    ClipDelete(usize),
+    Undo,
     /// the clipboard search box
     ClipSearch,
     /// the settings window: its search box, its clear button, a result (page, y on the page)
@@ -289,6 +321,7 @@ pub enum Hit {
     Phone,
     /// phone remote: replace the key (unpairs every phone)
     PhoneKey,
+    PhoneZoom,
     PhoneRelay,
     CallMute,
     /// the Ask box: click to type
@@ -322,6 +355,7 @@ pub enum Hit {
     Update,
     /// settings: ask GitHub for a newer release now
     UpdateCheck,
+    UpdateManual,
 }
 
 /// What a control on the settings page changes.
@@ -612,8 +646,11 @@ pub struct Ctx<'a> {
     pub rec: (Option<u64>, crate::record::Prefs),
     /// a voice note running: seconds so far
     pub voice: Option<u64>,
-    /// tab bar: group order, hidden groups (bit per group), the chip being dragged in settings
-    pub tabs: ([u8; GROUPS], u8, Option<u8>),
+    pub hidden_pages: u16,
+    pub dragging_chip: Option<u8>,
+    pub page_order: &'a [u8],
+    pub home: &'a home::Layout,
+    pub dragged_page: Option<u8>,
     /// Controls tab: button order, hidden buttons (bit per button), the chip being dragged
     pub ctrls: ([u8; crate::keys::CONTROLS], u16, Option<u8>),
     /// the hotkeys, the slot waiting for a key press, a slot whose new keys another app holds
@@ -633,10 +670,10 @@ pub struct Ctx<'a> {
     pub menu: Option<u8>,
     pub shelf: Vec<shelf::Item>,
     pub phone: Option<Arc<remote::Info>>,
+    pub phone_zoom: bool,
     pub clients: usize,
     /// settings → widgets: new pins go to the right of the island
     pub w_right: bool,
-    pub scale: f32,
 }
 
 impl Ctx<'_> {
@@ -681,7 +718,7 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
 /// The tab bar: one small icon per page of the shown groups (in the user's order), then the
 /// gear; the page shown is bright with a dot under it that slides to the next one chosen.
 fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
-    let pages: Vec<u8> = page_list(&cx.tabs.0, cx.tabs.1).into_iter().map(|p| p.1).collect();
+    let pages = page_list(cx.page_order, cx.hidden_pages);
     let n = pages.len() as f32 + 1.0;
     let tw = ((w - 2.0 * PAD) / n).min(34.0);
     let bx = x + w / 2.0 - tw * n / 2.0;
@@ -701,6 +738,9 @@ fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &
     for (i, &p) in pages.iter().chain([T_SETTINGS].iter()).enumerate() {
         let tx = bx + tw * i as f32;
         let hit = if p == T_SETTINGS { Hit::Group(G_SETTINGS) } else { Hit::Tab(p) };
+        if cx.dragged_page == Some(p) {
+            c.rrect(tx + 1., cy - 13., tw - 2., 26., 8., cx.accent, a * 0.38);
+        }
         let hov = cx.hv(hit);
         let (code, fb) = page_icon(p);
         // bright on the page shown (as the dot reaches it), a little brighter and higher hovered
@@ -714,8 +754,9 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     tab_bar(c, cx, (x, y, w), a, hits);
     let (from, k) = cx.tab_anim;
     let e = ease_out(k);
-    let dir = (cx.tab as f32 - from as f32).signum();
-    let shift = dir * (1.0 - e) * 22.0;
+    let slot = |p| cx.page_order.iter().position(|&page| page == p).unwrap_or(cx.page_order.len());
+    let dir = (slot(cx.tab) as f32 - slot(from) as f32).signum();
+    let shift = if crate::sys::reduce_motion() { 0. } else { dir * (1.0 - e) * (w * 0.16).min(68.) };
     let a_page = a * (0.15 + 0.85 * e);
     let mut area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
     area.0 += shift;
@@ -1209,6 +1250,15 @@ fn launch_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: 
 
 // ---------------------------------------------------------------- clipboard history
 
+fn delete_button(c: &mut Canvas, cx: &Ctx, (x, y): (f32, f32), hit: Hit, a: f32, hits: &mut Hits) {
+    let hot = cx.hover == Some(hit);
+    if hot {
+        c.circle(x, y, 10., RED, a * 0.23);
+    }
+    ic(c, IC_TRASH, "×", x, y, 11., if hot { [255, 135, 125] } else { WHITE }, a * if hot { 1. } else { 0.6 });
+    hits.add(x - 11., y - 11., 22., 22., hit);
+}
+
 fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     if cx.clips.is_empty() {
         let hint = tr(
@@ -1275,7 +1325,7 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         // a row cut off at an edge takes no clicks (the search box is right above)
         let mut cut = Hits(Vec::new());
         let hits: &mut Hits = if ry >= top - 0.5 && ry + row <= bottom + 0.5 { &mut *hits } else { &mut cut };
-        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) | Some(Hit::ClipConvert(j)) | Some(Hit::ClipView(j)) if j == i);
+        let hov = matches!(cx.hover, Some(Hit::Clip(j)) | Some(Hit::ClipPin(j)) | Some(Hit::ClipDelete(j)) | Some(Hit::ClipConvert(j)) | Some(Hit::ClipView(j)) if j == i);
         c.rrect(x, ry, w, row, 9.0, WHITE, a * mix(0.07, 0.16, cx.hv(Hit::Clip(i)).max(cx.hv(Hit::ClipPin(i)))));
         // held down: the row fills up until it pastes
         if let Some((j, k)) = cx.hold {
@@ -1320,8 +1370,10 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         let tag = if it.pinned { tr(" · Pinned", " · Đã ghim") } else { "" };
         let tag_w = if tag.is_empty() { 0.0 } else { c.text_width(tag, 12.0) };
         // the eye (left of Save on an image, left of the pin otherwise); on hover the text makes room
-        let ex = if it.image.is_some() { x + w - pin_w * 1.5 - 6.0 - 22.0 - 17.0 } else { x + w - pin_w - 18.0 };
-        let room = if hov { ex - 15.0 } else { x + w - pin_w - 6.0 };
+        let pin_x = x + w - 40.;
+        let save_x = pin_x - 37.;
+        let ex = if it.image.is_some() { save_x - 37. } else { pin_x - 28. };
+        let room = if hov { ex - 15. } else if it.pinned { pin_x - 15. } else { x + w - 30. };
         let one = c.fit(&label, 13.0, room - tx - tag_w);
         c.text(&one, tx, ry + row / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.9);
         if !tag.is_empty() {
@@ -1329,9 +1381,10 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             c.text(tag, after, ry + row / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
         }
         hits.add(x, ry, w, row, Hit::Clip(i));
+        delete_button(c, cx, (x + w - 14., ry + row / 2.), Hit::ClipDelete(i), a, hits);
         // pin button: always on a pinned row, on hover otherwise
         if it.pinned || hov {
-            let px = x + w - pin_w / 2.0 - 4.0;
+            let px = pin_x;
             let on = cx.hover == Some(Hit::ClipPin(i));
             if on {
                 c.circle(px, ry + row / 2.0, 11.0, WHITE, a * 0.14);
@@ -1352,14 +1405,16 @@ fn clip_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         }
         // an image: save it as PNG / JPG / WEBP
         if it.image.is_some() && hov {
-            let px = x + w - pin_w * 1.5 - 6.0;
+            let px = save_x;
             let on = cx.hover == Some(Hit::ClipConvert(i));
             c.rrect(px - 21.0, ry + 5.0, 42.0, row - 10.0, (row - 10.0) / 2.0, WHITE, a * if on { 0.3 } else { 0.16 });
             c.text(tr("Save", "Lưu"), px, ry + row / 2.0, 11.0, 0.5, 0.5, WHITE, a);
             hits.add(px - 22.0, ry, 44.0, row, Hit::ClipConvert(i));
         }
     });
-    if cx.clips.len() > 1 && cx.hold.is_none() {
+    if matches!(cx.hover, Some(Hit::ClipDelete(_))) {
+        c.text(tr("Remove from history only", "Chỉ xoá khỏi lịch sử"), x + w / 2., y + h - 6., 11., 0.5, 0.5, WHITE, a * 0.75);
+    } else if cx.clips.len() > 1 && cx.hold.is_none() {
         let hint = tr("Hold to paste right away, or drag it out", "Nhấn giữ để dán ngay, hoặc kéo ra ngoài");
         c.text(hint, x + w / 2.0, y + h - 6.0, 11.0, 0.5, 0.5, WHITE, a * 0.35);
     }
@@ -1812,7 +1867,9 @@ fn shelf_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
         hits.add(bx, bar - 11.0, bw, 22.0, Hit::ShelfClear);
         end = bx - 8.0;
     }
-    let s = if matches!(cx.hover, Some(Hit::ShelfFolder(_))) {
+    let s = if matches!(cx.hover, Some(Hit::ShelfDel(_))) {
+        tr("Review before deleting", "Xác nhận trước khi xoá")
+    } else if matches!(cx.hover, Some(Hit::ShelfFolder(_))) {
         tr("Show in File Explorer", "Mở thư mục chứa tệp")
     } else if matches!(cx.hover, Some(Hit::ShelfOpen(_))) {
         tr("Open in the default app", "Mở bằng ứng dụng mặc định")
@@ -1934,15 +1991,10 @@ fn shelf_item(c: &mut Canvas, cx: &Ctx, it: &shelf::Item, (tx, ty, col): (f32, f
     c.rrect(fx-11.,mid-10.,22.,20.,7.,WHITE,a*mix(0.09,0.21,cx.hv(folder)));
     ic(c, IC_FOLDER, "F", fx, mid, 11., WHITE, a*0.9);
     hits.add(fx-11.,mid-11.,22.,22.,folder);
+    delete_button(c, cx, (cx0 + cw - 12., cy0 + 12.), Hit::ShelfDel(id), a, hits);
     if !hov {
         return;
     }
-    // remove it: a small × in the tile's corner (a copy goes to the Recycle Bin)
-    let (qx, qy) = (cx0 + cw - 11.0, cy0 + 11.0);
-    let qh = cx.hover == Some(Hit::ShelfDel(id));
-    c.circle(qx, qy, 8.5, [70, 70, 76], a * if qh { 1.0 } else { 0.85 });
-    ic(c, IC_X, "x", qx, qy, 7.5, WHITE, a);
-    hits.add(qx - 10.0, qy - 10.0, 20.0, 20.0, Hit::ShelfDel(id));
     // send it to the phone, top-left (none connected yet: the Phone tab shows how)
     let (px, py) = (cx0 + 11.0, cy0 + 11.0);
     let ph = cx.hover == Some(Hit::ShelfPhone(id));
@@ -2041,37 +2093,86 @@ fn phone_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f3
     phone_on(c, cx, info, (x, y, w, h), a, hits);
 }
 
-fn phone_on(c: &mut Canvas, cx: &Ctx, info: &remote::Info, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
-    // QR on a white card; snap module size to whole device pixels so it stays crisp
-    let card = 150.0;
-    c.rrect(x, y + 2.0, card, card, 14.0, QR_LIGHT, a);
-    if info.qr_size > 0 {
-        let n = info.qr_size as f32;
-        let m = ((card - 20.0) * cx.scale / n).floor().max(1.0) / cx.scale;
-        let off = (card - m * n) / 2.0;
-        for (i, dark) in info.qr.iter().enumerate() {
-            if *dark {
-                let (qx, qy) = ((i % info.qr_size) as f32, (i / info.qr_size) as f32);
-                c.rect(x + off + qx * m, y + 2.0 + off + qy * m, m, m, QR_DARK, a);
-            }
+// Snap the origin as well as each module to device pixels, with four clear modules on each edge.
+fn pairing_code(c: &mut Canvas, bits: &[bool], n: usize, x: f32, y: f32, side: f32, a: f32) {
+    if n == 0 || side <= 0. { return; }
+    let scale = c.scale;
+    let cell = (side * scale / (n + 8) as f32).floor().max(1.);
+    let offset = (side * scale - n as f32 * cell) / 2.;
+    let left = (x * scale + offset).round();
+    let top = (y * scale + offset).round();
+    c.rrect(x, y, side, side, 8., QR_LIGHT, a);
+    for (i, &dark) in bits.iter().enumerate() {
+        if dark {
+            let px = left + (i % n) as f32 * cell;
+            let py = top + (i / n) as f32 * cell;
+            c.rect(px / scale, py / scale, cell / scale, cell / scale, QR_DARK, a);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pairing_code_preview() {
+    let Some(dir) = std::env::var_os("MIG_QR_TEST_DIR") else { return };
+    let url = format!("{}/r/{}/?k={}&l=192.168.100.100:8765", crate::relay::SHARED, "a".repeat(24), "b".repeat(24));
+    let (bits, n) = remote::qr(&url);
+    assert!(n > 0);
+    for scale in [1., 1.15, 1.25, 1.5, 1.75, 2.] {
+        for side in [150., 268.] {
+            let mut c = Canvas::new(side + 24., side + 24., scale);
+            c.rect(0., 0., side + 24., side + 24., BLACK, 1.);
+            pairing_code(&mut c, &bits, n, 11.37, 12.65, side, 1.);
+            c.pm.save_png(std::path::Path::new(&dir).join(format!("qr-{side}-{scale}.png"))).unwrap();
+        }
+    }
+}
+
+fn phone_on(c: &mut Canvas, cx: &Ctx, info: &remote::Info, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    if cx.phone_zoom {
+        let side = (h - 26.).min(w).max(1.);
+        let left = x + (w - side) / 2.;
+        pairing_code(c, &info.qr, info.qr_size, left, y, side, a);
+        let hint = if crate::relay::enabled() {
+            tr("Scan with mig on 4G · Click to shrink", "Dùng mig quét qua 4G · Bấm để thu nhỏ")
+        } else {
+            tr("LAN only · Click to shrink", "Chỉ cùng mạng nội bộ · Bấm để thu nhỏ")
+        };
+        c.text(hint, x + w / 2., y + side + 13., 11.5, 0.5, 0.5, WHITE, a * 0.84);
+        hits.add(x, y, w, h, Hit::PhoneZoom);
+        return;
+    }
+    let card = 150.0;
+    pairing_code(c, &info.qr, info.qr_size, x, y + 2., card, a);
+    hits.add(x, y, card, card + 2., Hit::PhoneZoom);
     // beside the code: what to do, and whether a phone is there
     let tx = x + card + 16.0;
     let tw = w - card - 16.0;
     let title = c.fit(tr("Scan to connect", "Quét để kết nối"), 15.0, tw);
     c.text(&title, tx, y + 14.0, 15.0, 0.0, 0.5, WHITE, a);
-    let how = c.fit(tr("with the phone camera", "bằng camera điện thoại"), 12.0, tw);
+    let how = c.fit(tr("Click QR to enlarge", "Bấm QR để phóng to"), 12.0, tw);
+    hits.add(tx, y + 20., tw, 26., Hit::PhoneZoom);
     c.text(&how, tx, y + 33.0, 12.0, 0.0, 0.5, WHITE, a * 0.55);
-    let (dot, txt) = if cx.clients > 0 { (GREEN, tr("Phone connected", "Đã kết nối")) } else { (MIC_ORANGE, tr("Waiting for a phone", "Chờ điện thoại")) };
+    let (dot, txt) = if cx.clients > 0 {
+        (GREEN, tr("Remote connected", "Đã kết nối điều khiển"))
+    } else if crate::relay::online() {
+        (GREEN, tr("Ready for files", "Sẵn sàng gửi nhận tệp"))
+    } else if !info.lan.starts_with("127.") {
+        (GREEN, tr("LAN ready", "Sẵn sàng trong mạng nội bộ"))
+    } else {
+        (MIC_ORANGE, tr("Waiting for network", "Đang chờ mạng"))
+    };
     let (sy, sh) = (y + 52.0, 26.0);
-    let txt = c.fit(txt, 12.0, tw - 30.0);
+    let status = if let Some(level) = remote::battery().filter(|_| cx.clients > 0) {
+        format!("{} · {level}%", tr("Connected","Đã nối"))
+    } else { txt.to_owned() };
+    let txt = c.fit(&status, 12.0, tw - 30.0);
     let sw = c.text_width(&txt, 12.0) + 32.0;
     c.rrect(tx, sy, sw.min(tw), sh, sh / 2.0, WHITE, a * 0.07);
     c.circle(tx + 13.0, sy + sh / 2.0, 4.0, dot, a);
     c.text(&txt, tx + 23.0, sy + sh / 2.0, 12.0, 0.0, 0.5, WHITE, a * 0.9);
     // no Wi-Fi address found: only "Over the internet" can reach this computer
-    let lan = if info.lan.starts_with("127.") { tr("No Wi-Fi address · use Over the internet", "Không thấy Wi-Fi · dùng Qua internet") } else { info.lan.as_str() };
+    let lan = if info.lan.starts_with("127.") { tr("No local address", "Chưa có địa chỉ mạng nội bộ") } else { info.lan.as_str() };
     let host = c.fit(lan, 11.0, tw);
     c.text(&host, tx, y + 92.0, 11.0, 0.0, 0.5, WHITE, a * 0.42);
     let _ = CAM_GREEN;
@@ -2091,7 +2192,7 @@ fn phone_prefs(c: &mut Canvas, cx: &Ctx, (x, top, w): (f32, f32, f32), a: f32, h
     // over the internet, through the shared relay (or your own)
     let (on, online) = (crate::relay::enabled(), crate::relay::online());
     let (state, scol) = match (on, online) {
-        (false, _) => (tr("off · same Wi-Fi only", "tắt · chỉ chung Wi-Fi"), None),
+        (false, _) => (tr("off · local network only", "tắt · chỉ dùng mạng nội bộ"), None),
         (true, _) if cx.phone.is_none() => (tr("Enable Phone remote first", "Bật điều khiển điện thoại trước"), Some(MIC_ORANGE)),
         (true, true) => (tr("Connected · 4G ready", "Đã kết nối · sẵn sàng cho 4G"), Some(GREEN)),
         (true, false) => (tr("Connecting to relay…", "Đang kết nối máy chủ…"), Some(MIC_ORANGE)),
@@ -3124,8 +3225,16 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     let right = x + w - IN;
     let mut menu = None;
 
-    // a newer mig: said first, with its button
-    if let Some(v) = &cx.update {
+    if let Some(reason) = crate::update::problem() {
+        card(c,x,ry,w,&[ROW_H],a);
+        let mid = ry + ROW_H/2.;
+        let busy = crate::update::status().0 || crate::update::busy();
+        let label = if busy { tr("Checking…", "Đang kiểm tra…") } else { reason };
+        c.text(&c.fit(label,12.,w-260.),x+IN,mid,12.,0.,0.5,[255,160,145],a);
+        button(c,cx,tr("Manual download","Tải thủ công"),right-218.,mid-15.,120.,30.,Hit::UpdateManual,false,a,hits);
+        if !busy { button(c,cx,tr("Retry","Thử lại"),right-90.,mid-15.,90.,30.,Hit::UpdateCheck,true,a,hits); }
+        ry += ROW_H+GAP;
+    } else if let Some(v) = &cx.update {
         let h = 64.0;
         let mid = ry + h / 2.0;
         c.rrect(x, ry, w, h, 14.0, GREEN, a * 0.16);
@@ -3136,13 +3245,14 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         let tx = x + IN + 42.0;
         home::bold(c, &format!("{} v{v}", tr("New version", "Có bản mới")), tx, mid - 9.0, 14.0, 0.0, 0.5, WHITE, a);
         let sub = if crate::update::auto_on() {
-            tr("Installs by itself when you step away, or now with the button", "Tự cài lúc bạn không dùng máy, hoặc bấm nút để cài ngay")
+            tr("After 3 idle minutes with Settings closed", "Tự cài sau 3 phút không dùng máy khi đã đóng Cài đặt")
         } else {
             tr("You are on", "Bạn đang dùng")
         };
         let sub = if crate::update::auto_on() { sub.to_string() } else { format!("{sub} v{}", env!("CARGO_PKG_VERSION")) };
         let hit = Hit::Update;
-        let t = tr("Update now", "Cập nhật ngay");
+        let busy = crate::update::busy();
+        let t = if busy { tr("Downloading…", "Đang tải…") } else { tr("Update now", "Cập nhật ngay") };
         let k = 1.0 + (bump(cx, hit) - 1.0) * 0.3;
         let (bw, bh) = ((c.text_width(t, 12.5) + 32.0) * k, 32.0 * k);
         let bx = x + w - IN - bw;
@@ -3151,7 +3261,7 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         let hov = cx.hv(hit);
         c.rrect(bx, mid - bh / 2.0, bw, bh, bh / 2.0, GREEN, a * mix(0.88, 1.0, hov));
         home::bold(c, t, bx + bw / 2.0, mid, 12.5 * k, 0.5, 0.5, BLACK, a);
-        hits.add(bx - 4.0, mid - 20.0, bw + 8.0, 40.0, hit);
+        if !busy { hits.add(bx - 4.0, mid - 20.0, bw + 8.0, 40.0, hit); }
         ry += h + GAP;
     } else {
         // no newer one known: this version, when GitHub was last asked, and a button to ask now
@@ -3696,23 +3806,17 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     ry += ROW_H + GAP;
 
     // ---- the tab bar: tap a button to hide / show it, drag it to move it
-    let (order, hidden, dragging) = cx.tabs;
     card(c, x, ry, w, &[40.0], a);
     let label = match cx.hover {
-        Some(Hit::TabChip(g)) => group_name(g),
+        Some(Hit::TabChip(p)) => page_name(p),
         _ => tr("Tab bar", "Thanh tab"),
     };
-    c.text(label, x + IN + 4.0, ry + 20.0, 13.5, 0.0, 0.5, WHITE, a * 0.95);
-    let chips: Vec<(char, &str, u16, Hit)> = order
-        .iter()
-        .map(|g| {
-            let (code, fb) = G_ICONS[*g as usize];
-            (code, fb, (hidden & (1 << g)) as u16, Hit::TabChip(*g))
-        })
-        .collect();
-    let cw = 40.0 * chips.len() as f32 + 2.0 * IN;
-    chip_row(c, cx, (x + w - cw, ry, cw), &chips, dragging.map(Hit::TabChip), a, hits);
-    // (no room left for a "tap to hide, drag to move" line: the label names the hovered tab)
+    c.text(label, x + IN + 4.0, ry + 20.0, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    let chips: Vec<_> = cx.page_order.iter().map(|&p| {
+        let (code, fb) = page_icon(p);
+        (code, fb, cx.hidden_pages & (1 << p), Hit::TabChip(p))
+    }).collect();
+    chip_row(c, cx, (x+98., ry, w-98.), &chips, cx.dragging_chip.map(Hit::TabChip), a, hits);
     ry += 40.0 + GAP;
     // ---- the island with music: wave, effect, color, background pictures
     menu = music_look(c, cx, (x, ry, w), a, hits).or(menu);

@@ -210,10 +210,6 @@ impl Selection {
     }
 }
 
-pub fn remove(id: u32) {
-    remove_many(&[id].into_iter().collect());
-}
-
 // Resolve by stable ID, never by the tile's position. Keep failed operations on the shelf.
 pub fn remove_many(ids: &std::collections::BTreeSet<u32>) -> usize {
     let pending = items();

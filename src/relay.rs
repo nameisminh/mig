@@ -535,6 +535,99 @@ impl Drop for Ws {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "connects to the public relay; run alone in a separate test process"]
+    fn public_relay_without_lan() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("mig-internet-{}", crate::remote::token()));
+        std::fs::create_dir(&dir).unwrap();
+        let ini = dir.join("settings.ini");
+        std::fs::File::create_new(&ini).unwrap();
+        unsafe { std::env::set_var("ISLAND_SETTINGS", &ini) };
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                crate::remote::stop();
+                if self.0.parent() == Some(std::env::temp_dir().as_path())
+                    && self.0.file_name().is_some_and(|n| n.to_string_lossy().starts_with("mig-internet-")) {
+                    let _ = std::fs::remove_dir_all(&self.0);
+                }
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        crate::remote::TEST_DOWNLOADS.set(dir).unwrap();
+        assert!(crate::remote::start());
+        let url = crate::remote::info().unwrap().url.clone();
+        let (base, key) = url.split_once("/?k=").unwrap();
+        let key = key.split('&').next().unwrap();
+        assert!(base.starts_with(&format!("{SHARED}/r/")));
+        let start = Instant::now();
+        while !online() && start.elapsed() < Duration::from_secs(35) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(online(), "PC did not reach the public relay");
+        println!("PC connected after {:?}", start.elapsed());
+        let ping = crate::net::get(&format!("{base}/ping?k={key}")).expect("ping network error");
+        assert_eq!(ping.0, 200);
+        assert_eq!(ping.1, "mig");
+        let bad = crate::net::get(&format!("{base}/ping?k=wrong")).unwrap();
+        assert_eq!(bad.0, 403);
+        let page = crate::net::get(&format!("{base}/?k={key}")).unwrap();
+        assert_eq!(page.0, 200);
+        assert!(page.1.contains("const B="));
+        println!("Phone HTTP: ping, invalid key, page OK");
+        // Exercise the phone's HTTP-only file path before opening any control socket.
+        let dir = &_cleanup.0;
+        let input = dir.join("outgoing.bin");
+        let bytes: Vec<u8> = (0..1_048_576).map(|n| (n % 251) as u8).collect();
+        std::fs::write(&input, &bytes).unwrap();
+        let events = crate::events::init();
+        let accept = std::thread::spawn(move || {
+            while let Ok(event) = events.recv_timeout(Duration::from_secs(18)) {
+                if let crate::events::Event::Offer { id, name, .. } = event {
+                    crate::remote::answer(id, name == "incoming.bin");
+                    return;
+                }
+            }
+        });
+        let (status, body) = crate::net::get(&format!("{base}/ask?k={key}&c=1&s={}&n=incoming.bin", bytes.len())).unwrap();
+        accept.join().unwrap();
+        assert_eq!(status, 200);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let token = json["t"].as_str().unwrap();
+        use std::process::{Command, Stdio};
+        let mut curl = Command::new("curl.exe")
+            .current_dir(dir)
+            .args(["-q", "--silent", "--max-time", "35", "--data-binary", "@outgoing.bin", "--config", "-"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        writeln!(curl.stdin.take().unwrap(), "url = \"{base}/up?k={key}&u=probe123&o=0&z={}&n=incoming.bin&t={token}\"", bytes.len()).unwrap();
+        let res = curl.wait_with_output().unwrap();
+        assert!(res.status.success() && String::from_utf8_lossy(&res.stdout).contains("\"ok\":true"));
+        assert!(std::fs::read(dir.join("incoming.bin")).unwrap() == bytes);
+        let (status, list) = crate::net::get(&format!("{base}/files?k={key}")).unwrap();
+        assert_eq!(status, 200);
+        let list: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
+        let file = list.iter().find(|item| item["name"] == "incoming.bin").unwrap();
+        assert_eq!(file["size"], bytes.len());
+        let id = file["id"].as_u64().unwrap();
+        let down = dir.join("download.bin");
+        assert!(crate::net::download(&format!("{base}/f/{id}?k={key}"), &down, &mut |_, _| {}));
+        assert!(std::fs::read(down).unwrap() == bytes);
+        println!("1 MiB accepted, uploaded and downloaded byte-for-byte");
+
+        let phone = Arc::new(unsafe { Ws::connect(&format!("{base}/ws?k={key}")) }.expect("phone WS handshake"));
+        let timeout = phone.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(15));
+            timeout.close();
+        });
+        // Plain ping is answered by Cloudflare. This JSON ping must reach mig.
+        assert!(phone.send(br#"{"t":"ping","n":12345}"#, false));
+        assert!(phone.recv().is_some_and(|m| m == br#"{"t":"pong","n":12345}"#));
+        phone.close();
+        println!("Phone -> relay -> PC -> relay -> phone OK");
+    }
+
     /// Through a relay running on this computer: `npx wrangler dev --port 8787` in relay/.
     /// RELAY=http://127.0.0.1:8787 cargo test --release relay_end_to_end -- --ignored
     #[test]

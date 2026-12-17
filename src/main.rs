@@ -17,6 +17,8 @@ mod eyes;
 mod fx;
 mod events;
 mod guard;
+mod greeting;
+mod undo;
 mod i18n;
 mod input;
 mod keys;
@@ -389,6 +391,18 @@ enum ConvSrc {
     Clip(Arc<clip::Image>),
 }
 
+#[derive(Clone, Copy)]
+enum DockSwitch {
+    Set(bool),
+    PullUp,
+}
+
+impl DockSwitch {
+    fn taskbar(self) -> bool {
+        matches!(self, Self::Set(true))
+    }
+}
+
 struct App {
     hwnd: HWND,
     info: sys::Shared,
@@ -412,6 +426,7 @@ struct App {
     /// how the frame loop waited before the coming frame (set by the loop)
     waited: vsync::Wait,
     start: Instant,
+    greeting: Option<greeting::Greeting>,
     open: bool,
     tab: u8,
     was_down: bool,
@@ -462,7 +477,7 @@ struct App {
     taskbar: bool, // taskbar mode: the island lives in the taskbar and opens upward
     lift: Spring,  // taskbar mode: how far the island has risen off the taskbar
     drop: Spring,  // mode switch: how far the island has slid out through its screen edge
-    switch: Option<bool>, // mode switch in progress: Some(taskbar?) until it has slid out
+    switch: Option<DockSwitch>, // pending until the old island has slid out
     nudge: Spring, // taskbar mode: sideways shift (logical px) that keeps a wide activity off the taskbar buttons
     nudge_px: i32, // the shift applied to the window, physical px
     /// Where the window starts inside the canvas (physical px): present() trims the window to
@@ -487,9 +502,11 @@ struct App {
     minimal: bool, // minimal notch: only the eyes while idle
     drag_lock: bool, // the island can't be dragged sideways (pull-down to open still works)
     settings_page: u8, // settings: 0 = general, 1 = look
-    tab_order: [u8; panel::GROUPS], // tab-bar groups in the user's order
-    tab_hidden: u8, // hidden groups, a bit each
-    chip_drag: Option<(Hit, f32, bool)>, // settings: dragging a tab / Controls chip (chip, start x, moved)
+    page_order: Vec<u8>, // individual icons, including temporarily hidden groups
+    home_layout: panel::home::Layout,
+    undo: undo::History,
+    tab_hidden: u16, // one bit per page
+    chip_drag: Option<(Hit, f32, bool)>, // page icon or settings chip (hit, start x, moved)
     ctrl_order: [u8; keys::CONTROLS],   // Controls tab buttons in the user's order
     ctrl_hidden: u16,                   // hidden Controls buttons, a bit each
     hk_edit: Option<usize>,             // settings: the hotkey slot waiting for a new key press
@@ -509,6 +526,7 @@ struct App {
     hover_fx: Vec<(Hit, f32)>, // hover highlights fading in / out, 0..1
     label_edit: bool,   // typing goes to the alarm's name
     capture: bool, // shown in screenshots, recordings and screen sharing (off: excluded)
+    mirror_private: bool,
     tb_row: Vec<Rgb>, // taskbar pixels below its top edge, across the monitor (physical)
     tb_row_x0: i32,
     eye_look: (f32, f32), // idle eyes: where they look, eased toward the cursor
@@ -547,6 +565,7 @@ struct App {
     peek_anchor: Option<((f32, f32), (f32, f32))>,
     peek_geom: std::cell::Cell<[f32; 6]>, // ... where the panel drew it: x, y, w, h, fitted w, fitted h
     peek_drag: Option<((f32, f32), (f32, f32), bool)>, // dragging it: press point, pan then, moved
+    phone_zoom: bool,
     peek_qr: Option<(Vec<bool>, usize)>, // the QR code of a clip, shown instead of its text
     clip_query: String,                   // the clipboard search
     clip_scroll: usize,                   // the first clipboard entry shown
@@ -721,7 +740,7 @@ macro_rules! panel_ctx {
                 todo: (&$s.todo_text, $s.ask_focus && !$s.label_edit),
                 fx,
                 alarm_name: if $s.label_edit { ($s.alarm_text.clone(), $s.ask_focus) } else { (remind::alarm_label(), false) },
-                update: if tab == panel::T_SETTINGS { update::available().map(|u| u.0) } else { None },
+                update: if tab == panel::T_SETTINGS { update::available() } else { None },
                 bt: if tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                 dark: $s.dark,
                 radios: if tab == panel::T_CONTROLS { quick::radios() } else { (None, None) },
@@ -759,10 +778,14 @@ macro_rules! panel_ctx {
                 hover_mode: $s.hover_mode,
                 rec: (record::since().map(|t| t.elapsed().as_secs()), $s.rec_prefs),
                 voice: voice::since().map(|t| t.elapsed().as_secs()),
-                tabs: ($s.tab_order, $s.tab_hidden, $s.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
+                page_order: &$s.page_order,
+                home: &$s.home_layout,
+                dragged_page: match $s.chip_drag { Some((Hit::Tab(p), _, true)) => Some(p), _ => None },
+                hidden_pages: $s.tab_hidden,
+                dragging_chip: $s.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
                     Hit::TabChip(g) => Some(g),
                     _ => None,
-                })),
+                }),
                 ctrls: ($s.ctrl_order, $s.ctrl_hidden, $s.chip_drag.filter(|d| d.2).and_then(|d| match d.0 {
                     Hit::CtrlChip(g) => Some(g),
                     _ => None,
@@ -777,11 +800,11 @@ macro_rules! panel_ctx {
                     // Debug: env ISLAND_DEMO_SHELF=1 shows made-up files on the shelf (for screenshots)
                     shelf::demo_items()
                 } else {
-                    shelf::items()
+                    $s.undo.visible(shelf::items())
                 },
                 phone: remote::info(),
+                phone_zoom: $s.phone_zoom,
                 clients: remote::clients(),
-                scale: $s.canvas.scale,
                 w_right: $s.w_right,
         }
     }};
@@ -825,7 +848,7 @@ impl App {
     }
 
     fn contains(&self, p: (f32, f32), pad: f32) -> bool {
-        let (x, y, w, h) = self.shape();
+        let (x, y, w, h) = self.greeting_bounds().unwrap_or_else(|| self.shape());
         p.0 >= x - pad && p.0 <= x + w + pad && p.1 >= y - pad && p.1 <= y + h + pad
     }
 
@@ -834,6 +857,15 @@ impl App {
     }
 
     fn on_down(&mut self) {
+        // Moving back to the taskbar can put the release outside our window.
+        self.nap_swallow = false;
+        if greeting::skip(&mut self.greeting, self.in_sw) {
+            self.nap_swallow = true;
+            self.was_down = true;
+            self.dirty = true;
+            self.appear = 0.;
+            return;
+        }
         // the settings are open over the island: a press on the island folds them back into it
         // (onto the tab they came from), and does nothing else
         if !self.in_sw && self.sw.as_ref().is_some_and(|sw| !sw.closing) {
@@ -888,6 +920,13 @@ impl App {
             return;
         };
         self.press = Some((r.hit, m));
+        if self.w_edit == Some(panel::home::GREETING) && r.hit != Hit::WEdit(panel::home::GREETING) {
+            self.ask_blur();
+        }
+        if let Hit::HomeSlot(i) = r.hit {
+            self.home_layout.drag = Some((i as usize, m, false));
+            unsafe { SetCapture(self.cap_hwnd()) };
+        }
         self.press_at = Instant::now();
         // a click inside an island opened by hovering keeps it open after the cursor leaves
         if self.open {
@@ -902,7 +941,7 @@ impl App {
             self.peek_drag = Some((m, self.peek_pan, false));
             unsafe { SetCapture(self.cap_hwnd()) };
         }
-        if matches!(r.hit, Hit::TabChip(_) | Hit::CtrlChip(_)) {
+        if matches!(r.hit, Hit::Tab(_) | Hit::TabChip(_) | Hit::CtrlChip(_)) {
             self.chip_drag = Some((r.hit, m.0, false));
             unsafe { SetCapture(self.cap_hwnd()) };
         }
@@ -1376,8 +1415,18 @@ impl App {
             self.peek_clamp_pan();
             return;
         }
-        // dragging a chip in settings (tab bar or Controls buttons): it swaps places with the
-        // chip of its row it is moved onto
+        if let Some((slot, start, moved)) = self.home_layout.drag {
+            if moved || (m.0-start.0).hypot(m.1-start.1) > 5. {
+                if let Some(Hit::HomeSlot(to)) = self.hovered() {
+                    let to = to as usize;
+                    self.home_layout.slots.swap(slot, to);
+                    self.home_layout.edit = Some(to);
+                    self.home_layout.drag = Some((to, start, true));
+                }
+            }
+            return;
+        }
+        // Insert a page at the hovered slot. Settings chips swap whole groups or controls.
         if let Some((chip, x0, moved)) = self.chip_drag {
             if !moved && (m.0 - x0).abs() < 6.0 {
                 return;
@@ -1393,7 +1442,8 @@ impl App {
                 }
             };
             match (chip, over) {
-                (Hit::TabChip(g), Some(Hit::TabChip(o))) => swap(&mut self.tab_order, g, o),
+                (Hit::Tab(p), Some(Hit::Tab(o))) => panel::move_page(&mut self.page_order, p, o),
+                (Hit::TabChip(p), Some(Hit::TabChip(o))) => panel::move_page(&mut self.page_order, p, o),
                 (Hit::CtrlChip(g), Some(Hit::CtrlChip(o))) => swap(&mut self.ctrl_order, g, o),
                 _ => {}
             }
@@ -1448,7 +1498,7 @@ impl App {
             if pull > 0.0 {
                 self.dirty = true;
                 if pull >= DOCK_PULL {
-                    self.set_taskbar(!self.taskbar);
+                    self.switch_dock(if self.taskbar { DockSwitch::PullUp } else { DockSwitch::Set(true) });
                 } else if pull > 16.0 {
                     self.open = true;
                     self.act = None;
@@ -1460,17 +1510,23 @@ impl App {
                 return; // a drag, not a click: don't open
             }
         }
+        if let Some((_, _, moved)) = self.home_layout.drag.take() {
+            unsafe { let _ = ReleaseCapture(); }
+            if moved {
+                self.home_layout.save();
+                self.press = None;
+                self.dirty = true;
+                return;
+            }
+        }
         if let Some((chip, _, moved)) = self.chip_drag.take() {
             unsafe {
                 let _ = ReleaseCapture();
             }
             match chip {
-                Hit::TabChip(_) if moved => save_tab_order(&self.tab_order),
-                Hit::TabChip(g) => {
-                    // a tap hides or shows that tab
-                    self.tab_hidden ^= 1 << g;
-                    reg::set_dword(reg::SETTINGS, "TabHidden", self.tab_hidden as u32);
-                }
+                Hit::Tab(_) if moved => save_page_order(&self.page_order),
+                Hit::TabChip(_) if moved => save_page_order(&self.page_order),
+                Hit::TabChip(p) => self.toggle_page(p),
                 Hit::CtrlChip(_) if moved => keys::save_control_order(&self.ctrl_order),
                 Hit::CtrlChip(g) => {
                     self.ctrl_hidden ^= 1 << g;
@@ -1478,9 +1534,11 @@ impl App {
                 }
                 _ => {}
             }
-            self.press = None;
-            self.dirty = true;
-            return;
+            if moved || !matches!(chip, Hit::Tab(_)) {
+                self.press = None;
+                self.dirty = true;
+                return;
+            }
         }
         if let Some((m0, _, moved)) = self.peek_drag.take() {
             unsafe {
@@ -1732,7 +1790,7 @@ impl App {
                 }
             }
             Hit::Skip(ahead) => self.skip_five(ahead),
-            Hit::Dock => self.set_taskbar(!self.taskbar),
+            Hit::Dock => self.switch_dock(DockSwitch::Set(!self.taskbar)),
             Hit::Hint(_) => {},
             Hit::Set(s) => self.apply_setting(s),
             Hit::ShelfSelect => {
@@ -1761,14 +1819,10 @@ impl App {
                     sel.prepare(&list, self.shelf_filter, now);
                 }
             }
+            Hit::Undo => self.undo.restore(&mut self.clips),
             Hit::ShelfConfirm => {
                 if let Some(sel) = self.shelf_selection.take().filter(|s| s.confirm) {
-                    let failed = shelf::remove_many(&sel.ids);
-                    self.refresh_shelf_selection();
-                    if failed > 0 {
-                        self.show(Act::Info { icon: '\u{E7BA}', label: tr("Could not delete", "Không xóa được").into(),
-                            state: format!("{failed} file"), on: false });
-                    }
+                    self.undo.shelf(sel.ids);
                     self.shelf_scroll = 0.0;
                     self.shelf_shown = 0.0;
                 }
@@ -1913,7 +1967,8 @@ impl App {
                 self.break_since = Instant::now();
                 remind::save_break_every(m);
             }
-            Hit::UpdateCheck => update::check_now(),
+            Hit::UpdateCheck => update::retry(),
+            Hit::UpdateManual => controls::open_url(update::RELEASES),
             Hit::Update => {
                 self.open = false; // the island shows how the download goes
                 update::install(false);
@@ -1959,6 +2014,18 @@ impl App {
             Hit::RecFolder => record::open_folder(),
             Hit::Ocr => self.pick_region(select::Purpose::Text),
             Hit::Tool(t) => self.home_tool(t),
+            Hit::HomeEdit => self.home_layout.edit = if self.home_layout.edit.is_some() { None } else { Some(0) },
+            Hit::HomeSlot(i) => self.home_layout.edit = Some(i as usize),
+            Hit::HomePick(i) => self.home_layout.pick(i),
+            Hit::CamStart => {
+                if self.open && self.tab == panel::T_MIRROR && !self.in_sw {
+                    set_capture(self.hwnd, false);
+                    self.mirror_private = true;
+                    camera::start();
+                }
+            }
+            Hit::CamStop => camera::stop(),
+            Hit::CamShare => camera::toggle_share(),
             Hit::CamPrivacy => {
                 self.open = false;
                 controls::open_url("ms-settings:privacy-webcam");
@@ -1985,6 +2052,14 @@ impl App {
             Hit::LyricsHide(hide) => self.hide_lyrics(hide),
             Hit::RecVol(_) | Hit::ThemeTune(_) | Hit::EyeTune(_) | Hit::EyeShape(_) => {}
             Hit::ClipPin(i) => self.toggle_pin(i),
+            Hit::ClipDelete(i) => {
+                if i < self.clips.len() {
+                    let item = self.clips.remove(i);
+                    if item.pinned { clip::save_pins(&self.clips); }
+                    self.undo.copies(vec![(i, item)]);
+                    self.clip_scroll = self.clip_scroll.min(self.clips.len().saturating_sub(1));
+                }
+            }
             Hit::Clip(i) => {
                 if self.copy_clip(i) {
                     self.show(Act::Info {
@@ -1996,7 +2071,12 @@ impl App {
                     self.open = false;
                 }
             }
-            Hit::ClipClear => self.clips.retain(|c| c.pinned),
+            Hit::ClipClear => {
+                let items = self.clips.iter().enumerate().filter(|(_,c)| !c.pinned)
+                    .map(|(i,c)| (i,c.clone())).collect();
+                self.undo.copies(items);
+                self.clips.retain(|c| c.pinned);
+            }
             Hit::ClipSearch => self.ask_focus_on(),
             Hit::SetSearch => self.set_search_on(),
             Hit::SetSearchClear => {
@@ -2101,8 +2181,10 @@ impl App {
                 }
             }
             Hit::ShelfDel(id) => {
-                shelf::remove(id);
-                self.refresh_shelf_selection();
+                let mut sel = shelf::Selection::default();
+                sel.toggle(id);
+                sel.prepare(&shelf::items(), self.shelf_filter, shelf::now());
+                self.shelf_selection = sel.confirm.then_some(sel);
             }
             Hit::ShelfPhone(id) => {
                 shelf::mark_used(id);
@@ -2176,6 +2258,11 @@ impl App {
                     self.open = false;
                 }
             }
+            Hit::PhoneZoom => {
+                self.phone_zoom = !self.phone_zoom;
+                self.last_key.clear();
+                self.dirty = true;
+            }
             Hit::PhoneKey => remote::new_key(),
             Hit::PhoneRelay => self.toggle_relay(),
             Hit::Volume | Hit::Bright | Hit::Seek | Hit::MirrorFrost => {}
@@ -2193,6 +2280,10 @@ impl App {
         // a pinned copy stays where it is
         if self.clips.iter().any(|c| c.pinned && c.same(&item)) {
             return;
+        }
+        // A new copy can move a different item under the pressed trash button.
+        if matches!(self.press, Some((Hit::ClipDelete(_), _))) {
+            self.press = None;
         }
         self.clips.retain(|c| !c.same(&item));
         let pins = self.clips.iter().filter(|c| c.pinned).count();
@@ -2360,11 +2451,11 @@ impl App {
 
     /// "Update automatically": a newer mig is installed by itself once the user has stepped away
     /// for a while and nothing would be cut short (a call, a recording, a timer, a game).
-    fn step_auto_update(&mut self) {
+    fn auto_update_window(&self) -> bool {
         let away = sys::idle_secs() >= AUTO_UPDATE_IDLE || std::env::var_os("ISLAND_AUTO_UPDATE_NOW").is_some();
         let quiet = !self.open
             && self.sw.is_none()
-            && self.act.is_none()
+            && (self.act.is_none() || (update::busy() && matches!(self.act, Some((Act::Info { icon: remind::IC_UPDATE, .. }, _)))))
             && !self.fs_hidden
             && !self.fs_line
             && !self.ringing
@@ -2373,7 +2464,11 @@ impl App {
             && self.shutdown_at.is_none()
             && record::since().is_none()
             && voice::since().is_none();
-        if away && quiet && update::auto_due() {
+        away && quiet && self.rec_at.is_none() && !select::active() && remote::clients() == 0 && !remote::transferring()
+    }
+
+    fn step_auto_update(&mut self) {
+        if self.auto_update_window() && update::auto_due() {
             update::install(true);
         }
     }
@@ -2490,14 +2585,24 @@ impl App {
 
     /// The next (1) or previous (-1) page through every visible tab, round and round.
     fn step_page(&mut self, step: i32) {
-        let pages = panel::page_list(&self.tab_order, self.tab_hidden);
+        let pages = panel::page_list(&self.page_order, self.tab_hidden);
         if pages.is_empty() {
             return;
         }
-        let i = pages.iter().position(|&(_, p)| p == self.tab).unwrap_or(0) as i32;
-        let (g, p) = pages[(i + step).rem_euclid(pages.len() as i32) as usize];
+        let i = pages.iter().position(|&p| p == self.tab).unwrap_or(0) as i32;
+        let p = pages[(i + step).rem_euclid(pages.len() as i32) as usize];
+        let g = panel::group_of(p);
         self.tab = p;
         self.last_page[g as usize] = p;
+        self.dirty = true;
+    }
+
+    fn toggle_page(&mut self, page: u8) {
+        self.tab_hidden ^= 1 << page;
+        reg::set_dword(reg::SETTINGS, "PageHidden", self.tab_hidden as u32);
+        if self.tab == page && self.tab_hidden & (1 << page) != 0 {
+            self.tab = panel::page_list(&self.page_order, self.tab_hidden).first().copied().unwrap_or(panel::T_HOME);
+        }
         self.dirty = true;
     }
 
@@ -2581,6 +2686,8 @@ impl App {
                 self.show(Act::Info { icon: '', label: tr("Plain text", "Chữ trơn").into(), state: state.into(), on: true });
             }
             6 => self.toggle_recording(false),
+            8..=10 => self.tab = panel::T_WIDGET,
+            11 => self.tab = panel::T_PHONE,
             _ => {
                 self.tab = panel::T_ASK;
                 self.ask_focus_on();
@@ -2607,6 +2714,7 @@ impl App {
 
     fn island_action(&mut self, act: keys::Action) {
         use keys::Action;
+        self.greeting = None;
         self.dirty = true;
         match act {
             Action::Open => {
@@ -2715,6 +2823,13 @@ impl App {
                     return;
                 }
                 if drag.is_none() || self.open {
+                    let (ox,oy) = self.origin();
+                    let pos = ((at.0-ox) as f32 / self.canvas.scale, (at.1-oy) as f32 / self.canvas.scale);
+                    if self.open && matches!(self.hits.at(pos).map(|r| r.hit),
+                        Some(Hit::Tab(panel::T_PHONE) | Hit::ShelfToPhone | Hit::Tool(11))) {
+                        self.send_to_phone(files);
+                        return;
+                    }
                     // the open panel: on the shelf, and pictures / media go to the converter
                     for f in files.iter().rev() {
                         shelf::add(f.clone());
@@ -2893,7 +3008,7 @@ impl App {
             }
         }
         // just updated: say so once the island has settled
-        if self.updated_from.is_some() && self.start.elapsed() > Duration::from_secs(3) && self.act.is_none() && !self.open {
+        if self.updated_from.is_some() && self.greeting.is_none() && self.start.elapsed() > Duration::from_secs(3) && self.act.is_none() && !self.open {
             let from = self.updated_from.take().unwrap_or_default();
             let state = format!("v{} · {}", env!("CARGO_PKG_VERSION"), tr("see what's new", "xem có gì mới"));
             self.show(Act::Info { icon: remind::IC_UPDATE, label: tr("mig updated", "Đã cập nhật mig").into(), state, on: true });
@@ -2959,7 +3074,7 @@ impl App {
     fn field(&mut self) -> &mut String {
         if self.set_find && self.sw_typing {
             &mut self.set_query
-        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
+        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
@@ -3254,16 +3369,26 @@ impl App {
                     state,
                 });
             }
+            Event::UpdateReady { path, locked, auto, version } => {
+                let allowed = if auto { self.auto_update_window() } else {
+                    record::since().is_none() && voice::since().is_none() && self.rec_at.is_none() && !select::active()
+                };
+                if update::finish(path, locked, auto, version, allowed) {
+                    self.quit();
+                } else if !allowed && !auto {
+                    self.show(Act::Info { icon: remind::IC_UPDATE, label: remind::update_label().into(),
+                        state: tr("Stop recording first", "Dừng ghi trước khi cập nhật").into(), on: false });
+                }
+            }
             Event::Updating(p) => {
+                if let Some(sw) = self.sw.as_mut() { sw.dirty = true; }
                 let label = tr("Updating mig", "Đang cập nhật mig");
                 match p {
-                    // the installer is running: get out of its way (it starts the new mig)
-                    Some(100) => self.quit(),
                     Some(p) => self.show(Act::Info { icon: remind::IC_UPDATE, label: label.into(), state: format!("{p}%"), on: true }),
                     None => self.show(Act::Info {
                         icon: remind::IC_UPDATE,
                         label: label.into(),
-                        state: tr("Couldn't download", "Không tải được").into(),
+                        state: update::problem().unwrap_or(tr("Update failed", "Cập nhật thất bại")).into(),
                         on: false,
                     }),
                 }
@@ -3476,16 +3601,17 @@ impl App {
     /// Switch between the island at the top edge and the island inside the taskbar.
     /// Starts the switch animation: the island shrinks to a dot and slides out through its
     /// edge; `finish_switch` then moves it to the other edge, where it slides back in.
-    fn set_taskbar(&mut self, on: bool) {
-        if on == self.taskbar || self.switch.is_some() {
+    fn switch_dock(&mut self, change: DockSwitch) {
+        if change.taskbar() == self.taskbar || self.switch.is_some() {
             return;
         }
-        self.switch = Some(on);
+        self.switch = Some(change);
         self.open = false;
         self.act = None;
     }
 
-    fn finish_switch(&mut self, on: bool) {
+    fn finish_switch(&mut self, change: DockSwitch) {
+        let on = change.taskbar();
         self.save_offset();
         self.taskbar = on;
         reg::set_bool("Taskbar", on);
@@ -3496,6 +3622,9 @@ impl App {
         self.tb_sampled = Instant::now() - Duration::from_secs(10);
         // start just outside the new edge and spring back in
         self.drop.snap(self.hide_dist());
+        if matches!(change, DockSwitch::PullUp) && !sys::reduce_motion() {
+            self.greeting = Some(greeting::Greeting::pull_up());
+        }
     }
 
     /// Taskbars win the z-order when clicked; put the island back on top of it.
@@ -4073,6 +4202,10 @@ impl App {
     }
 
     fn origin(&self) -> (i32, i32) {
+        if self.greeting.is_some() {
+            let r = self.mon_rect;
+            return (r.left + (r.right - r.left - self.canvas.pm.width() as i32) / 2, r.top);
+        }
         (self.home.0 + self.nudge_px, self.home.1)
     }
 
@@ -4080,7 +4213,7 @@ impl App {
     fn island_screen(&self) -> RECT {
         let (ox, oy) = self.origin();
         let s = self.canvas.scale;
-        let (x, y, w, h) = self.shape();
+        let (x, y, w, h) = self.greeting_bounds().unwrap_or_else(|| self.shape());
         let px = |v: f32| (v * s).round() as i32;
         RECT { left: ox + px(x), top: oy + px(y), right: ox + px(x + w), bottom: oy + px(y + h) }
     }
@@ -4205,6 +4338,17 @@ impl App {
 
     /// Advance + redraw. Tells the frame loop how fast it needs to run.
     fn tick(&mut self) -> Motion {
+        if let Some(failed) = self.undo.expire() {
+            self.dirty = true;
+            if failed > 0 {
+                self.show(Act::Info { icon: '\u{E7BA}', label: tr("Could not delete", "Không xoá được").into(),
+                    state: format!("{failed} file"), on: false });
+            }
+        }
+        if !self.open || self.tab != panel::T_MIRROR || self.user_hidden || self.quitting
+            || self.fs_hidden || self.sw.is_some() || self.sheet.is_some() {
+            camera::stop();
+        }
         self.check_profile();
         // dt: the eyes, the liquid edge (they kept moving on a timer); adt: springs and fades
         let (dt, adt) = self.clock.next(self.waited);
@@ -4273,6 +4417,7 @@ impl App {
         let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. }, _)));
         self.set_click_through(self.peek || (self.fs_popup && !answer));
         if !self.shown {
+            self.greeting = None;
             self.open = false;
             self.act = None;
             return Motion::Still;
@@ -4289,7 +4434,12 @@ impl App {
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
         // (waiting for a new hotkey on the settings page holds the keyboard too)
+        if !self.open || self.tab != panel::T_HOME {
+            self.home_layout.edit = None;
+            if self.w_edit == Some(panel::home::GREETING) { self.ask_blur(); }
+        }
         let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET)
+            || self.w_edit == Some(panel::home::GREETING)
             || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some())
             // a number field (volume, size, the timer...) can be on any page
             || self.w_edit.is_some_and(|k| k >= panel::N_VOL);
@@ -4589,9 +4739,9 @@ impl App {
             }
             left -= s;
         }
-        if let Some(on) = self.switch {
+        if let Some(change) = self.switch {
             if self.drop.pos >= drop_to - 1.0 {
-                self.finish_switch(on);
+                self.finish_switch(change);
             }
         }
         let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
@@ -4691,6 +4841,9 @@ impl App {
             }
             false
         };
+        if !self.open || self.tab != panel::T_PHONE {
+            self.phone_zoom = false;
+        }
         if !self.open || self.tab != panel::T_SHELF {
             self.shelf_selection = None;
         }
@@ -4746,6 +4899,9 @@ impl App {
         // a lyric line rolling in: full frame rate, like the other animations
         let lyric_rolling = playing && self.lyr_at.0 != usize::MAX && self.clock.at.saturating_duration_since(self.lyr_at.2).as_secs_f32() < LYRIC_ROLL + 0.05;
 
+        if let Some(motion) = self.draw_greeting() {
+            return motion;
+        }
         // Only redraw when something visible changed. The open panel and the small live views
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
         let live = matches!(self.view, View::Square | View::Call);
@@ -4785,6 +4941,11 @@ impl App {
             self.render(&info);
             let t1 = Instant::now();
             self.present();
+            // Only restore the capture preference once the last live image has been replaced.
+            if self.mirror_private && matches!(camera::view(), camera::View::Off) {
+                self.mirror_private = false;
+                set_capture(self.hwnd, self.capture);
+            }
             prof(t1 - t0, t1.elapsed(), if self.open { self.tab as i32 } else { -1 });
             snap(&self.canvas);
             self.last_key = key;
@@ -5123,6 +5284,14 @@ impl App {
                         draw_dots(&mut self.canvas, &SysInfo { mic: false, ..info.clone() }, x + w - 16.0, y + h / 2.0, a);
                     } else {
                         panel::draw(&mut self.canvas, &ctx, (x, y + slide, w, h), a, &mut hits);
+                        if self.undo.pending() && self.sheet.is_none() {
+                            let (mx,my) = (x+w/2., y+slide+h-30.);
+                            self.canvas.rrect(mx-88.,my-16.,176.,32.,16.,[42,43,51],a);
+                            self.canvas.text(tr("Removed","Đã xoá"),mx-74.,my,11.,0.,0.5,WHITE,a);
+                            self.canvas.rrect(mx-3.,my-12.,86.,24.,12.,[179,211,255],a);
+                            self.canvas.text(tr("Undo","Hoàn tác"),mx+40.,my,12.,0.5,0.5,BLACK,a);
+                            hits.add(mx-88.,my-16.,176.,32.,Hit::Undo);
+                        }
                     }
                 }
                 View::Act(_) => {
@@ -5242,7 +5411,7 @@ impl App {
         let e = 1.0 - (1.0 - a).powi(3);
         // slide toward the edge it lives on: down into the taskbar, up into the screen's top
         let slide = ((1.0 - e) * APPEAR_SLIDE * self.canvas.scale).round() as i32;
-        let oy = if self.taskbar { oy + slide } else { oy - slide };
+        let oy = if self.taskbar && self.greeting.is_none() { oy + slide } else { oy - slide };
         let peek = 255.0 + (40.0 - 255.0) * self.peek_k;
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -5303,7 +5472,7 @@ impl App {
                 reg::register_convert_menu(tr("Convert with mig", "Đổi định dạng với mig"));
                 self.last_key.clear();
             }
-            Setting::Dock(on) => self.set_taskbar(on),
+            Setting::Dock(on) => self.switch_dock(DockSwitch::Set(on)),
             Setting::Notif => {
                 let on = !self.notif_on.load(Ordering::Relaxed);
                 studio::HISTORY.with_borrow_mut(|q| q.clear());
@@ -5355,7 +5524,7 @@ impl App {
             Setting::Capture => {
                 self.capture = !self.capture;
                 reg::set_bool("ShowInCapture", self.capture);
-                set_capture(self.hwnd, self.capture);
+                set_capture(self.hwnd, self.capture && !self.mirror_private);
             }
             Setting::EyeStyle(i) => {
                 eyes::set_style(i);
@@ -5520,10 +5689,7 @@ impl App {
                 widgets::save_pins(&self.w_pins);
                 self.w_pinned_at -= Duration::from_secs(1);
             }
-            Setting::WTab => {
-                self.tab_hidden ^= 1 << panel::group_of(panel::T_WIDGET);
-                reg::set_dword(reg::SETTINGS, "TabHidden", self.tab_hidden as u32);
-            }
+            Setting::WTab => self.toggle_page(panel::T_WIDGET),
             Setting::WaterGoal(n) => {
                 reg::set_string("WaterGoal", &n.clamp(1, widgets::WATER_MAX).to_string());
                 self.w_pinned_at -= Duration::from_secs(1);
@@ -5614,7 +5780,10 @@ impl App {
                     fs_line_toggle(exe);
                 }
             }
-            Setting::VCam => vcam::toggle(),
+            Setting::VCam => {
+                if camera::sharing() { camera::toggle_share(); }
+                vcam::toggle();
+            }
             Setting::RunAsAdmin => {
                 // on: Windows asks (UAC), the elevated mig takes over; off: back to a normal app
                 let restart = if admin::wanted() { admin::turn_off() } else { admin::turn_on() };
@@ -6626,9 +6795,8 @@ fn load_tab_order() -> [u8; panel::GROUPS] {
     order
 }
 
-fn save_tab_order(order: &[u8; panel::GROUPS]) {
-    let s: Vec<String> = order.iter().map(|g| g.to_string()).collect();
-    reg::set_string("TabOrder", &s.join(","));
+fn save_page_order(order: &[u8]) {
+    reg::set_string("PageOrder", &order.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
 }
 
 /// Debug: with env ISLAND_SNAP=<file.png>, save what the island shows after every redraw
@@ -6812,6 +6980,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_LBUTTONDOWN => with_app(|a| a.on_down()),
         WM_LBUTTONUP => with_app(|a| a.on_up()),
         WM_CAPTURECHANGED => with_app(|a| {
+            if let Some((_, _, moved)) = a.home_layout.drag.take() {
+                if moved { a.home_layout.save(); }
+                a.press = None;
+            }
+            if let Some((Hit::Tab(_), _, moved)) = a.chip_drag {
+                if moved { save_page_order(&a.page_order); }
+                a.chip_drag = None;
+                a.press = None;
+                a.dirty = true;
+            }
             // our own ReleaseCapture in on_up comes here too, after `moving` was taken
             if a.moving.take().is_some_and(|m| m.3) {
                 a.save_offset();
@@ -7028,8 +7206,8 @@ fn main() -> windows::core::Result<()> {
         // run as admin, the island would hear nothing from normal programs: let through what they
         // send on purpose (files to convert from Explorer's menu, `mig --quit`)
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
-        // keep the island out of screenshots, recordings and screen sharing (Windows 10 2004+)
-        set_capture(hwnd, reg::get_bool("ShowInCapture", false));
+        let capture = reg::get_bool("ShowInCapture", true);
+        set_capture(hwnd, capture);
         let dib_dc = CreateCompatibleDC(None);
         let (dib_bmp, dib_bits) = make_dib(dib_dc, &canvas).ok_or_else(windows::core::Error::from_thread)?;
         SelectObject(dib_dc, dib_bmp.into());
@@ -7043,8 +7221,6 @@ fn main() -> windows::core::Result<()> {
             (sys::Shared::default(),std::sync::mpsc::channel().0,lyrics::Shared::default(),
              std::sync::mpsc::channel().0,weather::Shared::default())
         } else {
-            // apps using "mig Camera" keep the camera on, Mirror page open or not
-            vcam::start();
             let (info, cmd) = sys::spawn();
             audio::spawn();
             spectrum::spawn();
@@ -7061,6 +7237,12 @@ fn main() -> windows::core::Result<()> {
             (info,cmd,lyrics,lyrics_tx,weather)
         };
 
+        let tab_order = load_tab_order();
+        let page_order = panel::page_order(&tab_order, &reg::get_string("PageOrder").unwrap_or_default());
+        let tab_hidden = reg::get_dword(reg::SETTINGS, "PageHidden").map(|m| m as u16)
+            .unwrap_or_else(|| panel::expanded_hidden(reg::get_dword(reg::SETTINGS, "TabHidden").unwrap_or(0) as u8));
+        let first_tab = if tab_hidden & (1 << panel::T_HOME) == 0 { panel::T_HOME }
+            else { panel::page_list(&page_order, tab_hidden).first().copied().unwrap_or(panel::T_HOME) };
         let app = App {
             hwnd,
             info,
@@ -7080,8 +7262,9 @@ fn main() -> windows::core::Result<()> {
             clock: vsync::Clock::new(),
             waited: vsync::Wait::Idle,
             start: Instant::now(),
+            greeting: None,
             open: false,
-            tab: panel::T_HOME,
+            tab: first_tab,
             was_down: false,
             mouse: None,
             hits: Hits(Vec::new()),
@@ -7143,13 +7326,16 @@ fn main() -> windows::core::Result<()> {
             tb_clear: false,
             tb_ttb: (false, None),
             tb_sampled: Instant::now() - Duration::from_secs(10),
-            capture: reg::get_bool("ShowInCapture", false),
+            capture,
+            mirror_private: false,
             ui_scale: reg::get_dword(reg::SETTINGS, "UiScale").unwrap_or(115).clamp(panel::SIZE_MIN, panel::SIZE_MAX) as f32 / 100.0,
             minimal: reg::get_bool("Minimal", false),
             drag_lock: reg::get_bool("DragLock", false),
             settings_page: 0,
-            tab_order: load_tab_order(),
-            tab_hidden: reg::get_dword(reg::SETTINGS, "TabHidden").unwrap_or(0) as u8,
+            page_order,
+            home_layout: panel::home::Layout::load("HomeSlots".into()),
+            undo: undo::History::default(),
+            tab_hidden,
             chip_drag: None,
             ctrl_order: keys::control_order(),
             ctrl_hidden: keys::control_hidden(),
@@ -7187,7 +7373,7 @@ fn main() -> windows::core::Result<()> {
             liquid_touch: None,
             music: {
                 let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
-                let only = reg::get_bool("MusicOnly", true);
+                let only = reg::get_bool("MusicOnly", false);
                 sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
                 panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), files: backdrop::own_files(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: true }
             },
@@ -7215,6 +7401,7 @@ fn main() -> windows::core::Result<()> {
             peek_anchor: None,
             peek_geom: std::cell::Cell::new([0.0; 6]),
             peek_drag: None,
+            phone_zoom: false,
             peek_qr: None,
             clip_query: String::new(),
             clip_scroll: 0,
@@ -7310,7 +7497,7 @@ fn main() -> windows::core::Result<()> {
             conv: None,
             press_at: Instant::now(),
             tab_shown: 0,
-            tab_from: 0,
+            tab_from: first_tab,
             tab_at: Instant::now(),
             pop_at: Instant::now(),
             hop: None,
@@ -7321,6 +7508,78 @@ fn main() -> windows::core::Result<()> {
         };
         if offscreen {
             let mut app=app;
+            #[cfg(debug_assertions)]
+            if let Ok(mode) = std::env::var("ISLAND_LAYOUT_PREVIEW") {
+                let mirror = mode == "mirror";
+                let page = if mirror { panel::T_MIRROR } else { panel::T_HOME };
+                let (w,h) = if mirror { SQUARE } else { HOME_WIDE };
+                app.open = true;
+                app.tab = page;
+                app.music.home_wide = true;
+                if !mirror { app.home_layout.edit = Some(2); }
+                let mut canvas = Canvas::new(w,h,1.5);
+                canvas.rrect(0.,0.,w,h,22.,[22,22,26],1.);
+                let mut hits = Hits(Vec::new());
+                let info = SysInfo::default();
+                let mut ctx = panel_ctx!(app,&info,&[],None,None,[192,175,255],&[],page);
+                ctx.tab_anim=(page,1.);
+                ctx.pop_t = 1.;
+                panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
+                assert!(matches!(camera::view(), camera::View::Off));
+                let required = if mirror { vec![Hit::CamStart] } else {
+                    vec![Hit::HomeEdit, Hit::HomePick(12), Hit::HomeSlot(7), Hit::WEdit(panel::home::GREETING)]
+                };
+                for hit in required {
+                    let r=hits.0.iter().find(|r| r.hit==hit).expect("missing button");
+                    assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit,hit);
+                }
+                canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
+                return Ok(());
+            }
+            #[cfg(debug_assertions)]
+            if let Ok(mode) = std::env::var("ISLAND_CLIP_PREVIEW") {
+                assert_eq!(app.capture, reg::get_bool("ShowInCapture", true));
+                assert_eq!(app.music.only, reg::get_bool("MusicOnly", false));
+                let (w, h) = if mode == "home" { HOME_WIDE } else { SQUARE };
+                let page = if mode == "home" { panel::T_HOME } else { panel::T_CLIP };
+                app.open = true;
+                app.tab = page;
+                app.music.home_left = 1;
+                app.clips = ["Ghi chú đã ghim", "Nội dung cần xoá", "Mục giữ lại"].map(|s| clip::Item::text(s.into())).to_vec();
+                app.clips[0].pinned = true;
+                let mut canvas = Canvas::new(w, h, 1.6);
+                canvas.rrect(0., 0., w, h, 22., [23, 23, 27], 1.);
+                let info = SysInfo::default();
+                let mut hits = Hits(Vec::new());
+                let mut ctx = panel_ctx!(app,&info,&[],Some(Hit::ClipDelete(1)),None,[159,219,240],&[],page);
+                ctx.tab_anim = (page, 1.);
+                panel::draw(&mut canvas, &ctx, (0.,0.,w,h), 1., &mut hits);
+                let center = |hit| {
+                    let r = hits.0.iter().find(|r| r.hit == hit).expect("button");
+                    let p = (r.x + r.w/2., r.y + r.h/2.);
+                    assert_eq!(hits.at(p).unwrap().hit, hit);
+                    p
+                };
+                let trash = center(Hit::ClipDelete(1));
+                let start = center(Hit::Tab(panel::T_HOME));
+                let end = center(Hit::Tab(panel::T_PHONE));
+                app.hits = hits;
+                app.mouse = Some(trash);
+                app.press = Some((Hit::ClipDelete(1), trash));
+                app.on_up();
+                assert_eq!(app.clips.len(), 2);
+                assert!(app.clips[0].pinned);
+                assert_eq!(app.clips[1].text, "Mục giữ lại");
+                let destination = app.page_order.iter().position(|&p| p == panel::T_PHONE).unwrap();
+                app.chip_drag = Some((Hit::Tab(panel::T_HOME), start.0, false));
+                app.on_move(end);
+                app.on_up();
+                assert_eq!(page, app.tab);
+                assert_eq!(app.page_order[destination], panel::T_HOME);
+                assert_eq!(app.page_order, panel::page_order(&tab_order, &reg::get_string("PageOrder").unwrap()));
+                canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
+                return Ok(());
+            }
             if let Ok(mode)=std::env::var("ISLAND_PLAYER_PREVIEW"){
                 let compact=mode.contains("compact");
                 let mini=mode.contains("mini");
@@ -7384,6 +7643,7 @@ fn main() -> windows::core::Result<()> {
                 } else {
                     check(Hit::ShelfOpen(9000));
                     check(Hit::ShelfFolder(9000));
+                    check(Hit::ShelfDel(9000));
                 }
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).expect("save shelf preview");
                 return Ok(());
@@ -7402,6 +7662,13 @@ fn main() -> windows::core::Result<()> {
                 let mut hits=Hits(Vec::new());
                 let ctx=panel_ctx!(app,&info,&[],hover,None,GREEN,&fx,panel::T_SETTINGS);
                 panel::settings_window(&mut canvas,&ctx,scroll,(panel::SW_W,panel::SW_H),&mut hits);
+                #[cfg(debug_assertions)]
+                if std::env::var_os("ISLAND_CHECK_TABS").is_some() {
+                    for p in &app.page_order {
+                        let r = hits.0.iter().find(|r| r.hit == Hit::TabChip(*p)).expect("missing page toggle");
+                        assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit, r.hit);
+                    }
+                }
                 for r in &hits.0 {
                     if !matches!(r.hit,Hit::Set(panel::Setting::MenuClose)) && panel::hover_help::describe(r.hit).is_empty(){
                         eprintln!("Missing help: {:?}",r.hit);
@@ -7538,6 +7805,11 @@ fn main() -> windows::core::Result<()> {
         // when still, sleep until input arrives or 60 ms pass (for clock / outside-click polling).
         let mut msg = MSG::default();
         let mut last_frame = Instant::now();
+        // Only on a normal launch. Settings restarts and offscreen captures keep their own view.
+        let preview = std::env::var_os("ISLAND_SNAP").is_some() || std::env::var_os("ISLAND_OPEN").is_some();
+        if greeting::enabled(sys::reduce_motion(), &args, preview) {
+            with_app(|a| a.greeting = Some(greeting::Greeting::startup(last_frame)));
+        }
         let mut shell_glass=setwin::ShellGlass::default();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -7599,6 +7871,24 @@ fn main() -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn individual_tab_order_preserves_hidden_pages_and_legacy_settings() {
+        use panel::*;
+        let groups = [2, 0, 1, 3, 4, 5];
+        let mut order = page_order(&groups, "");
+        assert_eq!(&order[..4], &[T_CLIP, T_SHELF, T_HOME, T_WEATHER]);
+        move_page(&mut order, T_WEATHER, T_CLIP);
+        assert_eq!(&order[..4], &[T_WEATHER, T_CLIP, T_SHELF, T_HOME]);
+        let hidden = expanded_hidden(1 << group_of(T_CLIP));
+        assert!(page_list(&order, 1 << T_CLIP).contains(&T_SHELF));
+        assert!(!page_list(&order, 1 << T_CLIP).contains(&T_CLIP));
+        assert_eq!(&page_list(&order, hidden)[..2], &[T_WEATHER, T_HOME]);
+        move_page(&mut order, T_WEATHER, T_HOME);
+        assert_eq!(order, page_order(&groups, "3,3,4,8,255,bad"));
+        assert_eq!(page_list(&order, 0), order);
+        assert!(!order.contains(&T_SETTINGS));
+    }
 
     fn test_wave() -> wave::Liquid {
         let mut liquid = wave::Liquid::default();
@@ -7853,7 +8143,7 @@ mod tests {
     #[test]
     fn shape_moves_like_a_notch() {
         let mut sp = Spring::new(0.0);
-        let mut at = |ms: u32| {
+        let at = |ms: u32| {
             let mut sp2 = Spring::new(0.0);
             sp2.aim(100.0);
             for _ in 0..ms * 480 / 1000 {
