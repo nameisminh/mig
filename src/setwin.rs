@@ -250,6 +250,79 @@ pub struct Win {
     pub sized: u8,
     /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
     pub dim: f32,
+    /// a switch of language or light / dark playing: the frame before it, when it began, how
+    pub trans: Option<(tiny_skia::Pixmap, std::time::Instant, Trans)>,
+}
+
+/// How the window changes over to a new language or light / dark (like the author's site):
+/// a line sweeping across (to the right into English, back to the left into Vietnamese), or
+/// the new look spreading as a circle from the switch at (x, y) (logical px).
+#[derive(Clone, Copy)]
+pub enum Trans {
+    Sweep { back: bool },
+    Circle { x: f32, y: f32 },
+}
+
+impl Trans {
+    pub fn secs(self) -> f32 {
+        match self {
+            Trans::Sweep { .. } => 0.75,
+            Trans::Circle { .. } => 0.62,
+        }
+    }
+}
+
+/// Lay the old frame over the new one where the change has not reached yet (`p` 0..1, eased),
+/// and draw the sweeping line.
+pub fn draw_trans(c: &mut Canvas, old: &tiny_skia::Pixmap, t: Trans, p: f32, accent: crate::draw::Rgb) {
+    let (w, h) = (c.pm.width() as usize, c.pm.height() as usize);
+    if old.width() as usize != w || old.height() as usize != h {
+        return;
+    }
+    let s = c.scale;
+    let (src, dst) = (old.data(), c.pm.data_mut());
+    // per row: the new frame shows over [a, b); the old one stays outside it
+    let span = |y: usize| -> (usize, usize) {
+        match t {
+            Trans::Sweep { back: false } => (0, (p * w as f32) as usize),
+            Trans::Sweep { back: true } => (((1.0 - p) * w as f32) as usize, w),
+            Trans::Circle { x, y: cy } => {
+                let (cx, cy) = (x * s, cy * s);
+                let far = (cx.max(w as f32 - cx)).hypot(cy.max(h as f32 - cy));
+                let r = p * far;
+                let dy = y as f32 + 0.5 - cy;
+                if dy.abs() >= r {
+                    return (0, 0);
+                }
+                let half = (r * r - dy * dy).sqrt();
+                ((cx - half).max(0.0) as usize, ((cx + half).max(0.0) as usize).min(w))
+            }
+        }
+    };
+    for y in 0..h {
+        let (a, b) = span(y);
+        let (a, b) = (a.min(w), b.min(w).max(a.min(w)));
+        let row = y * w * 4;
+        dst[row..row + a * 4].copy_from_slice(&src[row..row + a * 4]);
+        dst[row + b * 4..row + w * 4].copy_from_slice(&src[row + b * 4..row + w * 4]);
+    }
+    // the line, with a faint glow trailing behind it
+    if let Trans::Sweep { back } = t {
+        let (lw, lh) = (w as f32 / s, h as f32 / s);
+        let x = if back { (1.0 - p) * lw } else { p * lw };
+        let dir = if back { 1.0 } else { -1.0 };
+        for i in 0..12 {
+            let k = 1.0 - i as f32 / 12.0;
+            c.rect(x + dir * (i as f32 * 5.0) - if back { 0.0 } else { 5.0 }, 0.0, 5.0, lh, accent, 0.16 * k * k);
+        }
+        c.rect(x - 1.0, 0.0, 2.0, lh, accent, 1.0);
+    }
+}
+
+/// The ease of the site's switches: slow off, quick through the middle, soft landing.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
 
 /// How see-through the panel's background gets while the cursor is off it (its opacity then).
@@ -311,6 +384,7 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             sized: 0,
             dim: 0.0,
             ticked: std::time::Instant::now(),
+            trans: None,
         };
         win.place();
         Some(win)
@@ -520,5 +594,31 @@ impl Drop for Win {
             let _ = DeleteDC(self.dc);
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_sweep_shows_the_new_frame_behind_the_line_only() {
+        // old frame red, new frame blue; halfway into English the left half is new, the right old
+        let mut old = tiny_skia::Pixmap::new(100, 10).unwrap();
+        old.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        let mut c = Canvas::new(100.0, 10.0, 1.0);
+        c.pm.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        draw_trans(&mut c, &old, Trans::Sweep { back: false }, 0.5, [0, 255, 0]);
+        let px = |c: &Canvas, x: u32| c.pm.pixel(x, 5).unwrap();
+        // (the line's faint glow trails over the new side)
+        assert!(px(&c, 10).red() == 0 && px(&c, 10).blue() > 200);
+        assert_eq!((px(&c, 90).red(), px(&c, 90).blue()), (255, 0));
+        // back into Vietnamese: the new frame comes in from the right
+        let mut c = Canvas::new(100.0, 10.0, 1.0);
+        c.pm.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        draw_trans(&mut c, &old, Trans::Sweep { back: true }, 0.2, [0, 255, 0]);
+        assert_eq!(px(&c, 10).red(), 255);
+        assert!(px(&c, 95).red() == 0 && px(&c, 95).blue() > 200);
+        assert_eq!((ease(0.0), ease(1.0)), (0.0, 1.0));
     }
 }

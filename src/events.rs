@@ -30,6 +30,8 @@ pub enum Event {
     OfferClosed(u32),
     /// text or a link shared from the phone, for the clipboard
     PhoneText(String),
+    /// a notification on the phone; `reply`: it can be answered (remote::reply with `id`)
+    PhoneNotif { id: u32, app: String, title: String, body: String, reply: bool },
     /// the phone's play / next / prev buttons (sent to the media session)
     PhoneMedia(String),
     /// images converted (convert.rs): the new files, how many failed, the format
@@ -55,6 +57,10 @@ pub enum Event {
     RegionPicked(crate::select::Purpose, Option<(i32, i32, i32, i32)>),
     /// the text read from a picked region (None: reading failed)
     TextFound(Option<String>),
+    /// a picked region read and translated: Ok((text read, translation, from, to)); Err(what went wrong)
+    Translated(Result<(String, String, String, String), &'static str>),
+    /// the text of a QR code read from the screen and a small RGBA picture of the area (None: none found)
+    QrFound(Option<(String, u32, u32, Vec<u8>)>),
     /// a screen recording ended: the saved file, or None if it failed
     Recorded(Option<String>),
     /// a voice note ended: the file and its length in seconds (None: it failed)

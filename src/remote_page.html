@@ -146,6 +146,7 @@ section[data-p="1"] .play{width:76px;height:76px}
 </div>
 
 <button class="chip" id="syncCopy" hidden></button>
+<button class="chip" id="notifs" hidden></button>
 <div class="keys">
  <button class="key" data-k="back">⌫</button><button class="key" data-k="enter">⏎</button><button class="key" data-k="esc"><small>Esc</small></button><button class="key" data-k="tab"><small>Tab</small></button><button class="key" data-k="alttab"><small>Alt⇥</small></button>
  <button class="key" data-k="left">◀</button><button class="key" data-k="up">▲</button><button class="key" data-k="down">▼</button><button class="key" data-k="right">▶</button><button class="key" data-k="space"><small data-t="sp"></small></button>
@@ -299,6 +300,12 @@ if(window.MigApp&&MigApp.sync){
  syncBtn.onclick=()=>{if(syncEnabled)syncOff();else if(ws?.readyState===1)MigApp.sync(true)};
  window.migSyncAllowed=()=>{if(ws?.readyState!==1)return syncOff();syncEnabled=true;syncLabel()};
  window.migSendCopy=s=>{if(syncEnabled&&S({t:"clip",s}))echo=s};
+}
+// the phone's notifications on the island (Android's notification access turns it on or off)
+if(window.MigApp&&MigApp.notifs){
+ const nb=$("notifs"),nl=()=>nb.textContent=(viSync?"Thông báo lên island":"Notifications on the island")+" · "+(MigApp.notifsOn()?(viSync?"Bật":"On"):(viSync?"Tắt":"Off"));
+ nb.hidden=false;nl();nb.onclick=()=>MigApp.notifs();
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)nl()});
 }
 function sendBattery(){
  if(window.MigApp&&MigApp.battery){const level=MigApp.battery();if(level>=0&&level<=100)S({t:"battery",level})}

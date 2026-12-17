@@ -32,6 +32,9 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
         return Reply::Text(String::new());
     }
     let low = q.to_lowercase();
+    if let Some(t) = units(&low) {
+        return Reply::Text(t);
+    }
     if let Some((amount, from, to)) = currency(&low) {
         std::thread::spawn(move || {
             let text = convert(amount, from, to)
@@ -47,7 +50,7 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
         }
         std::thread::spawn(move || {
             let r = match translate(&text) {
-                Some(t) => (t, true),
+                Some((t, _, _)) => (t, true),
                 None => (tr("Could not translate", "Không dịch được").to_string(), false),
             };
             *RESULT.lock().unwrap() = Some(r);
@@ -70,8 +73,11 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
 
 // ---------------------------------------------------------------- translation
 
-/// Longest text sent for translation (it travels in the URL).
-const TRANSLATE_MAX: usize = 480;
+/// Longest text sent for translation (bytes). shortcut: it travels in a GET URL (~3x when encoded), so a
+/// longer screen of text is cut here; send it in parts (or POST) if that gets in the way.
+const TRANSLATE_MAX: usize = 1800;
+/// What the translator box takes (characters; Vietnamese letters take 2-3 bytes each).
+pub const TRANSLATE_CHARS: usize = 700;
 
 /// "dịch hello", "translate xin chào": the text to translate. "dịch" alone: what is on
 /// the clipboard (handy right after Copy text). None: not a translation request.
@@ -100,38 +106,108 @@ fn looks_vietnamese(s: &str) -> bool {
 }
 
 /// Vietnamese -> English or anything else -> Vietnamese, with Google Translate's public
-/// endpoint (free, no key; the source language is detected).
-fn translate(text: &str) -> Option<String> {
+/// endpoint (free, no key; the source language is detected): (translation, from, to).
+/// Line breaks (paragraphs, list items) are kept.
+pub fn translate(text: &str) -> Option<(String, String, String)> {
     let mut cut = text.len().min(TRANSLATE_MAX);
     while !text.is_char_boundary(cut) {
         cut -= 1;
     }
-    let text = text[..cut].replace(['\r', '\n'], " ");
+    let text = text[..cut].replace('\r', "");
     let first = if looks_vietnamese(&text) { "en" } else { "vi" };
-    let (out, detected) = google(&text, first)?;
+    let (out, detected) = google(&text, "auto", first)?;
     // Vietnamese typed without accents is detected as such: then it goes to English
     if detected == first {
-        return google(&text, if first == "vi" { "en" } else { "vi" }).map(|r| r.0);
+        let to = if first == "vi" { "en" } else { "vi" };
+        return google(&text, "auto", to).map(|r| (r.0, r.1, to.to_string()));
     }
-    Some(out)
+    Some((out, detected, first.to_string()))
 }
 
+/// The translator's: `sl` ("auto" to detect) into `tl`; (translation, from, to). Detected text
+/// already in `tl` goes to English (or from English, to Vietnamese) instead, like `translate`.
+pub fn translate_between(text: &str, sl: &str, tl: &str) -> Option<(String, String, String)> {
+    let mut cut = text.len().min(TRANSLATE_MAX);
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let text = text[..cut].replace('\r', "");
+    // translated before (typing back, an undo, a swap back): at once, no network
+    type Entry = ((String, String, String), (String, String, String));
+    static CACHE: std::sync::Mutex<Vec<Entry>> = std::sync::Mutex::new(Vec::new());
+    let key = (text.clone(), sl.to_string(), tl.to_string());
+    if let Some((_, r)) = CACHE.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        return Some(r.clone());
+    }
+    let (out, detected) = google(&text, sl, tl)?;
+    let from = if sl == "auto" { detected } else { sl.to_string() };
+    let r = if sl == "auto" && from == tl {
+        let to = if tl == "en" { "vi" } else { "en" };
+        google(&text, "auto", to).map(|r| (r.0, from, to.to_string()))?
+    } else {
+        (out, from, tl.to_string())
+    };
+    let mut cache = CACHE.lock().unwrap();
+    if cache.len() >= 64 {
+        cache.remove(0);
+    }
+    cache.push((key, r.clone()));
+    Some(r)
+}
+
+/// Until when Google's main endpoint is left alone: it turned mig away ("429 Too many
+/// requests"), so asking it first would only add a round trip to every translation.
+static MAIN_OFF_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
 /// (translation into `to`, detected source language)
-fn google(text: &str, to: &str) -> Option<(String, String)> {
+fn google(text: &str, sl: &str, to: &str) -> Option<(String, String)> {
+    let off = MAIN_OFF_UNTIL.lock().unwrap().is_some_and(|t| std::time::Instant::now() < t);
+    if off {
+        // the other one first; if that fails too, the main one may be back
+        if let Some(r) = google_dict(text, sl, to) {
+            return Some(r);
+        }
+    }
     let url = format!(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={to}&dt=t&q={}",
+        "https://translate.googleapis.com/translate_a/single?client=gtx&sl={sl}&tl={to}&dt=t&q={}",
         url_encode(text)
     );
     let (status, body) = crate::net::get(&url)?;
     if status != 200 {
-        return None;
+        // limited or gone: Google's other free endpoint, and that one first for a while
+        *MAIN_OFF_UNTIL.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_secs(15 * 60));
+        return if off { None } else { google_dict(text, sl, to) };
     }
+    *MAIN_OFF_UNTIL.lock().unwrap() = None;
     // [[["translated part", "source part", ...], ...], null, "en", ...]
     let v: serde_json::Value = serde_json::from_str(&body).ok()?;
     let out: String = v.get(0)?.as_array()?.iter().filter_map(|p| p.get(0)?.as_str()).collect();
     let detected = v.get(2).and_then(|d| d.as_str()).unwrap_or("").to_string();
     let out = out.trim().to_string();
     (!out.is_empty()).then_some((out, detected))
+}
+
+/// The same through the endpoint of Google's dictionary extension (free, no key), when the
+/// first one turns mig away.
+fn google_dict(text: &str, sl: &str, to: &str) -> Option<(String, String)> {
+    let url = format!("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={sl}&tl={to}&q={}", url_encode(text));
+    let (status, body) = crate::net::get(&url)?;
+    if status != 200 {
+        return None;
+    }
+    dict_answer(&body)
+}
+
+/// `[["translation", "en"]]` (source detected) or `["translation"]`.
+fn dict_answer(body: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let first = v.get(0)?;
+    let (out, from) = match first.as_str() {
+        Some(s) => (s, ""),
+        None => (first.get(0)?.as_str()?, first.get(1).and_then(|d| d.as_str()).unwrap_or("")),
+    };
+    let out = out.trim().to_string();
+    (!out.is_empty()).then_some((out, from.to_string()))
 }
 
 fn url_encode(s: &str) -> String {
@@ -288,6 +364,112 @@ const CURRENCIES: &[(&str, &[&str])] = &[
     ("TWD", &["twd", "đài tệ"]),
 ];
 
+
+// ---------------------------------------------------------------- units
+
+/// The units "5 km sang dặm" knows: kind, how many of the kind's base unit one is, the label
+/// shown, and the names it goes by (lower case). Temperatures are worked out apart.
+const UNITS: &[(u8, f64, &str, &[&str])] = &[
+    // length (m)
+    (0, 0.001, "mm", &["mm", "milimet", "millimeter", "millimeters"]),
+    (0, 0.01, "cm", &["cm", "centimet", "centimeter", "centimeters"]),
+    (0, 1.0, "m", &["m", "mét", "met", "meter", "meters", "metre"]),
+    (0, 1000.0, "km", &["km", "kilomet", "kilometer", "kilometers", "cây số"]),
+    (0, 0.0254, "inch", &["inch", "inches"]),
+    (0, 0.3048, "ft", &["ft", "feet", "foot"]),
+    (0, 0.9144, "yd", &["yd", "yard", "yards"]),
+    (0, 1609.344, "mi", &["mi", "mile", "miles", "dặm"]),
+    // mass (kg)
+    (1, 0.000_001, "mg", &["mg", "miligam", "milligram", "milligrams"]),
+    (1, 0.001, "g", &["g", "gam", "gram", "grams"]),
+    (1, 0.1, "lạng", &["lạng"]),
+    (1, 1.0, "kg", &["kg", "ký", "kí", "kilogram", "kilograms", "kilo"]),
+    (1, 1000.0, "tấn", &["tấn", "tonne", "tonnes", "ton", "tons"]),
+    (1, 0.453_592_37, "lb", &["lb", "lbs", "pound", "pounds", "pao"]),
+    (1, 0.028_349_523_125, "oz", &["oz", "ounce", "ounces"]),
+    // volume (l)
+    (2, 0.001, "ml", &["ml", "mililit", "milliliter", "milliliters"]),
+    (2, 1.0, "l", &["l", "lít", "lit", "liter", "liters", "litre"]),
+    (2, 3.785_411_784, "gal", &["gal", "gallon", "gallons"]),
+    (2, 0.236_588_236_5, "cup", &["cup", "cups"]),
+    // speed (m/s)
+    (3, 1.0 / 3.6, "km/h", &["km/h", "kmh", "kph", "km/giờ"]),
+    (3, 0.447_04, "mph", &["mph"]),
+    (3, 1.0, "m/s", &["m/s"]),
+    (3, 0.514_444, "knot", &["knot", "knots", "hải lý/giờ"]),
+    // area (m²)
+    (4, 1.0, "m²", &["m2", "m²", "mét vuông"]),
+    (4, 1_000_000.0, "km²", &["km2", "km²"]),
+    (4, 10_000.0, "ha", &["ha", "hecta", "hectare", "hectares"]),
+    (4, 4_046.856_422_4, "acre", &["acre", "acres", "mẫu anh"]),
+    (4, 0.092_903_04, "ft²", &["ft2", "ft²"]),
+    // data (bytes, 1024 a step as Windows counts)
+    (5, 1.0, "byte", &["byte", "bytes"]),
+    (5, 1024.0, "KB", &["kb"]),
+    (5, 1_048_576.0, "MB", &["mb"]),
+    (5, 1_073_741_824.0, "GB", &["gb"]),
+    (5, 1_099_511_627_776.0, "TB", &["tb"]),
+    // temperature (worked out in temperature())
+    (6, 0.0, "°C", &["°c", "độ c", "c", "celsius"]),
+    (6, 1.0, "°F", &["°f", "độ f", "f", "fahrenheit"]),
+    (6, 2.0, "K", &["kelvin"]),
+];
+
+/// "5 km sang dặm", "30 độ c to f", "2,5 kg in lb": the answer, "5 km = 3,11 mi".
+fn units(s: &str) -> Option<String> {
+    // the amount: the first number (a comma before 1-2 digits is a decimal one), maybe negative
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = s[start..].chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
+    let digits = digits.trim_end_matches(['.', ',']);
+    let decimal_comma = !digits.contains('.') && digits.rsplit_once(',').is_some_and(|(_, b)| b.len() != 3);
+    // in Vietnamese "1.000" is a thousand (dots between groups of 3)
+    let dot_groups = is_vi() && !digits.contains(',') && digits.contains('.') && digits.split('.').skip(1).all(|g| g.len() == 3);
+    let clean = if dot_groups { digits.replace('.', "") } else if decimal_comma { digits.replace(',', ".") } else { digits.replace(',', "") };
+    let mut amount: f64 = clean.parse().ok()?;
+    if s[..start].trim_end().ends_with('-') {
+        amount = -amount;
+    }
+    // every unit named, in order; a longer name wins over one inside it ("km/h" over "km")
+    let mut hits: Vec<(usize, usize, usize)> = Vec::new();
+    for (u, (_, _, _, names)) in UNITS.iter().enumerate() {
+        for n in *names {
+            let mut from = 0;
+            while let Some(i) = find_word(&s[from..], n).map(|i| i + from) {
+                hits.push((i, i + n.len(), u));
+                from = i + n.len();
+            }
+        }
+    }
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut taken: Vec<usize> = Vec::new();
+    let mut end = 0;
+    for (i, e, u) in hits {
+        if i >= end && i >= start + digits.len() {
+            taken.push(u);
+            end = e;
+        }
+    }
+    let from = *taken.first()?;
+    let kind = UNITS[from].0;
+    let to = *taken.iter().skip(1).find(|&&u| UNITS[u].0 == kind && u != from)?;
+    let out = if kind == 6 {
+        let c = match UNITS[from].1 as u8 {
+            0 => amount,
+            1 => (amount - 32.0) * 5.0 / 9.0,
+            _ => amount - 273.15,
+        };
+        match UNITS[to].1 as u8 {
+            0 => c,
+            1 => c * 9.0 / 5.0 + 32.0,
+            _ => c + 273.15,
+        }
+    } else {
+        amount * UNITS[from].1 / UNITS[to].1
+    };
+    // a few significant digits are plenty
+    let round = |v: f64| if v == 0.0 { 0.0 } else { let p = 10f64.powi(4 - v.abs().log10().floor() as i32); (v * p).round() / p };
+    Some(format!("{} {} = {} {}", number(amount), UNITS[from].2, number(round(out)), UNITS[to].2))
+}
 /// "100 usd", "50k vnd sang usd", "20 euro to yen" -> (amount, from, to)
 fn currency(s: &str) -> Option<(f64, &'static str, &'static str)> {
     // find the amount: the first number, "k" = thousand, "tr"/"m" = million
@@ -372,6 +554,27 @@ mod tests {
     }
 
     #[test]
+    fn unit_conversions() {
+        let vi = crate::i18n::is_vi();
+        crate::i18n::set_vi(false);
+        assert_eq!(units("5 km to miles").as_deref(), Some("5 km = 3.11 mi"));
+        assert_eq!(units("100 c sang f").as_deref(), Some("100 °C = 212 °F"));
+        assert_eq!(units("-40 độ f sang độ c").as_deref(), Some("-40 °F = -40 °C"));
+        assert_eq!(units("2,5 kg in lb").as_deref(), Some("2.5 kg = 5.51 lb"));
+        assert_eq!(units("100 km/h to mph").as_deref(), Some("100 km/h = 62.14 mph"));
+        assert_eq!(units("1 gb sang mb").as_deref(), Some("1 GB = 1,024 MB"));
+        // not conversions: one unit, two kinds, no number, money
+        assert_eq!(units("5 km"), None);
+        assert_eq!(units("vitamin c 500 mg"), None);
+        assert_eq!(units("km sang dặm"), None);
+        assert_eq!(units("100 usd to vnd"), None);
+        crate::i18n::set_vi(true);
+        assert_eq!(units("1.000 m sang km").as_deref(), Some("1.000 m = 1 km"));
+        assert_eq!(units("1,5 km sang m").as_deref(), Some("1,5 km = 1.500 m"));
+        crate::i18n::set_vi(vi);
+    }
+
+    #[test]
     fn currencies() {
         assert_eq!(currency("100 usd"), Some((100.0, "USD", "VND")));
         assert_eq!(currency("50k vnd sang usd"), Some((50_000.0, "VND", "USD")));
@@ -379,6 +582,13 @@ mod tests {
         assert_eq!(currency("2tr đồng"), Some((2_000_000.0, "VND", "USD")));
         assert_eq!(currency("12*7"), None);
         assert_eq!(currency("100 dollars"), Some((100.0, "USD", "VND")));
+    }
+
+    #[test]
+    fn dictionary_answers() {
+        assert_eq!(dict_answer(r#"[["Chào buổi sáng","en"]]"#), Some(("Chào buổi sáng".into(), "en".into())));
+        assert_eq!(dict_answer(r#"["Xin chào"]"#), Some(("Xin chào".into(), String::new())));
+        assert_eq!(dict_answer("<html>Sorry"), None);
     }
 
     #[test]
@@ -398,11 +608,14 @@ mod tests {
     #[test]
     #[ignore]
     fn translates_online() {
-        let vi = translate("Good morning").expect("en -> vi");
-        assert!(looks_vietnamese(&vi), "{vi}");
-        let en = translate("Chúc ngủ ngon").expect("vi -> en");
+        let (vi, from, to) = translate("Good morning").expect("en -> vi");
+        assert!(looks_vietnamese(&vi) && from == "en" && to == "vi", "{vi} {from} {to}");
+        // line breaks survive
+        let (two, _, _) = translate("Good morning\nGood night").expect("two lines");
+        assert_eq!(two.lines().count(), 2, "{two}");
+        let (en, _, _) = translate("Chúc ngủ ngon").expect("vi -> en");
         assert!(!looks_vietnamese(&en), "{en}");
-        let plain = translate("chuc ngu ngon").expect("unaccented vi -> en");
+        let (plain, _, _) = translate("chuc ngu ngon").expect("unaccented vi -> en");
         assert!(plain.to_lowercase().contains("night"), "{plain}");
     }
 }

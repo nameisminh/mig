@@ -14,13 +14,13 @@ pub use hub::{set_stats_days, site, stats_clear_click};
 mod sun;
 mod setwin;
 mod widget;
-pub use setwin::{TOP as SW_TOP, WIN_H as SW_H, WIN_W as SW_W, drag_zone as sw_drag_zone, settings_window};
+pub use setwin::{TOP as SW_TOP, WIN_H as SW_H, WIN_W as SW_W, dark_switch as sw_dark_switch, drag_zone as sw_drag_zone, settings_window};
 pub use home::weather_icon;
 use home::{bold, home_tab};
 pub use widget::WidgetView;
 use widget::widget_tab;
 
-pub const TABS: u8 = 15;
+pub const TABS: u8 = 16;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -50,6 +50,8 @@ pub const T_MIRROR: u8 = 12;
 pub const T_STATS: u8 = 13;
 /// AI chat sites, a tile each (beside Ask)
 pub const T_AI: u8 = 14;
+/// a translator like Google Translate (beside Ask)
+pub const T_TRANSLATE: u8 = 15;
 /// size setting choices, percent
 /// The island's size range and step (Settings → Look), percent.
 pub const SIZE_MIN: u32 = 80;
@@ -58,7 +60,7 @@ pub const SIZE_STEP: u32 = 5;
 
 /// Groups control visibility. Each page can move independently, except the fixed settings gear.
 pub const GROUPS: usize = 6;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TRANSLATE, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
 const IC_WIDGETS: char = '\u{ECA5}';
 /// The tab bar's order before the user changes it: Widgets third.
 pub const DEFAULT_ORDER: [u8; GROUPS] = [0, 5, 1, 2, 3, 4];
@@ -69,9 +71,16 @@ pub const G_SETTINGS: u8 = GROUPS as u8;
 pub fn page_order(groups: &[u8; GROUPS], saved: &str) -> Vec<u8> {
     let defaults: Vec<_> = groups.iter().flat_map(|&g| G_PAGES[g as usize].iter().copied()).collect();
     let mut order = Vec::with_capacity(defaults.len());
-    for p in saved.split(',').filter_map(|s| s.trim().parse::<u8>().ok()).chain(defaults.iter().copied()) {
+    for p in saved.split(',').filter_map(|s| s.trim().parse::<u8>().ok()) {
         if defaults.contains(&p) && !order.contains(&p) {
             order.push(p);
+        }
+    }
+    // a page the saved order has not heard of (a new one) goes after the page before it
+    for (i, &p) in defaults.iter().enumerate() {
+        if !order.contains(&p) {
+            let at = i.checked_sub(1).and_then(|j| order.iter().position(|&o| o == defaults[j])).map_or(order.len(), |k| k + 1);
+            order.insert(at, p);
         }
     }
     order
@@ -101,7 +110,7 @@ pub fn group_of(page: u8) -> u8 {
 fn page_name(p: u8) -> &'static str {
     match p {
         T_HOME => tr("Home","Trang chính"),
-        T_WEATHER => tr("Weather","Thời tiết"),
+        T_WEATHER => tr("Weather & calendar","Thời tiết và lịch"),
         T_CONTROLS => tr("Controls","Điều khiển"),
         T_LAUNCH => tr("Apps","Ứng dụng"),
         T_MIRROR => tr("Mirror","Gương"),
@@ -112,6 +121,7 @@ fn page_name(p: u8) -> &'static str {
         T_TODO => tr("Reminders","Nhắc việc"),
         T_WIDGET => tr("Widgets","Tiện ích"),
         T_STATS => tr("Stats","Thống kê"),
+        T_TRANSLATE => tr("Translate","Dịch"),
         _ => "AI",
     }
 }
@@ -207,7 +217,10 @@ pub enum Hit {
     MirrorFrost,
     /// wide Home: a tool tile (home::TOOLS)
     Tool(u8),
+    /// the QR tile, opened: scan a code on screen (true) or make one (false)
+    QrTool(bool),
     HomeEdit,
+    GreetingReplay,
     HomeSlot(u8),
     HomePick(u8),
     /// wide Home: what shows on the left (0 music, 1 recent copies, 2 sound)
@@ -268,6 +281,11 @@ pub enum Hit {
     ShelfPhone(u32),
     /// the phone question on the island: Accept (true) or Decline
     Offer(bool),
+    /// a QR card's button: 0 Open, 1 Copy, 2 Close
+    QrBtn(u8),
+    /// a saved QR code on the wide Home page: show it again / delete it (qrlog)
+    QrLog(usize),
+    QrLogDel(usize),
     /// the ringing alarm: snooze (true) or stop (false)
     AlarmBtn(bool),
     /// a notification: stop showing this app's notifications
@@ -326,6 +344,20 @@ pub enum Hit {
     CallMute,
     /// the Ask box: click to type
     AskField,
+    /// the translator: open the list of source (true) or target languages
+    TrLang(bool),
+    /// the translator: a language chosen in the list (index into TR_LANGS), the list closed by a
+    /// click beside it, a click on the list between the languages (nothing)
+    TrPick(usize),
+    TrPickClose,
+    TrPickNone,
+    /// the translator's field: put the caret before this character
+    TrAt(usize),
+    /// the translator: swap the languages (and the texts)
+    TrSwap,
+    /// the translator: copy the translation / clear the typed text
+    TrCopy,
+    TrClear,
     /// the Ask tab: try one of the examples (index into ask_examples)
     AskTry(usize),
     /// Ask: a setting found by the search (index into SETTINGS_INDEX): open its page
@@ -340,6 +372,16 @@ pub enum Hit {
     Hint(Setting),
     /// reminders tab: the alarm switch, its time - / +, a break interval, the to-do box,
     /// ticking / deleting a to-do
+    Calendar(Option<crate::calendar::Date>),
+    CalendarPin(crate::calendar::Date),
+    AlarmDay(u8),
+    AlarmTone(usize),
+    AlarmDelay(u32),
+    Pomodoro,
+    AlarmAdd,
+    /// remove the selected alarm (the only one left is reset instead)
+    AlarmDel,
+    AlarmSlot(usize),
     AlarmToggle,
     AlarmStep(bool),
     /// the alarm's name: click to rename it
@@ -356,6 +398,8 @@ pub enum Hit {
     /// settings: ask GitHub for a newer release now
     UpdateCheck,
     UpdateManual,
+    /// copy a bug report and open GitHub's new-issue page
+    Report,
 }
 
 /// What a control on the settings page changes.
@@ -364,6 +408,8 @@ pub enum Setting {
     Studio(crate::studio::Action),
     /// true = Vietnamese
     Lang(bool),
+    /// the header switch: a light theme for a dark one, or back (the last of each kind)
+    DarkLight,
     /// true = in the taskbar
     Dock(bool),
     Notif,
@@ -570,6 +616,8 @@ pub struct Ctx<'a> {
     pub timer: Option<(u64, bool)>,
     /// Ask box: typed text, answer, focused (typing)
     pub ask: (&'a str, &'a str, bool),
+    /// the translator tab
+    pub tr: TrView<'a>,
     pub taskbar: bool,
     /// settings page: notifications on, start with Windows, shown in captures
     pub settings: (bool, bool, bool),
@@ -588,7 +636,11 @@ pub struct Ctx<'a> {
     /// settings page: a newer release of mig, if any
     pub update: Option<String>,
     /// reminders: the alarm (on, minutes), break interval, to-dos, the to-do being typed + focus
-    pub alarm: (bool, u32),
+    pub alarms: &'a [crate::remind::Alarm; crate::remind::ALARM_COUNT],
+    pub alarm_slot: usize,
+    pub alarm_count: usize,
+    pub calendar_date: Option<crate::calendar::Date>,
+    pub pomodoro: u8,
     pub break_every: u32,
     pub todos: &'a [crate::remind::Todo],
     pub todo: (&'a str, bool),
@@ -711,6 +763,7 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
         T_WIDGET => (IC_WIDGETS, "W"),
         T_STATS => ('\u{E9D9}', "S"),
         T_AI => ('\u{E99A}', "A"),
+        T_TRANSLATE => ('\u{F2B7}', "T"),
         _ => (IC_GEAR, "*"),
     }
 }
@@ -762,7 +815,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     area.0 += shift;
     let a = a_page;
     match cx.tab {
-        T_WEATHER => weather_tab(c, cx, area, a),
+        T_WEATHER => weather_tab(c, cx, area, a, hits),
         T_CONTROLS => controls_tab(c, cx, area, a, hits),
         T_LAUNCH => launch_tab(c, cx, area, a, hits),
         T_SUN => sun::sun_tab(c, cx, area, a),
@@ -775,6 +828,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_WIDGET => widget_tab(c, cx, area, a, hits),
         T_STATS => hub::stats_tab(c, cx, area, a, hits),
         T_AI => hub::ai_tab(c, cx, area, a, hits),
+        T_TRANSLATE => translator(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
     if let Some(cv) = &cx.conv {
@@ -787,7 +841,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
 
 // ---------------------------------------------------------------- weather + calendar
 
-fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32) {
+fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     // the weather on a card
     let (ch, mid) = (58.0, y + 29.0);
     c.rrect(x, y, w, ch, 16.0, WHITE, a * 0.06);
@@ -811,41 +865,60 @@ fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a:
         }
     }
 
-    // month grid, Monday first
-    let (yy, mm, dd, dow) = cx.info.ymd;
-    if yy == 0 {
-        return;
+    use crate::calendar as cal;
+    let (year,month,day,_) = cx.info.ymd;
+    if year==0 { return; }
+    let today=(year,month,day);
+    let selected=cx.calendar_date.unwrap_or(today);
+    let (yy,mm,dd)=selected;
+    let (sat,sun)=cal::weekends(yy,mm);
+    let mid=y+76.;
+    for (pos,label,date) in [(x+10.,"‹",Some(cal::month(selected,-1))),
+        (x+w-10.,"›",Some(cal::month(selected,1))), (x+w*0.5,&*i18n::month_title(mm,yy),None)] {
+        let hit=Hit::Calendar(date);
+        let width=if date.is_none(){ w-60. }else{26.};
+        c.text(label,pos,mid,if date.is_none(){14.}else{22.},0.5,0.5,WHITE,a*(0.85+0.15*cx.hv(hit)));
+        hits.add(pos-width/2.,mid-12.,width,24.,hit);
     }
-    c.text(&i18n::month_title(mm, yy), x + 4.0, y + 84.0, 14.0, 0.0, 0.5, WHITE, a);
-    let col = w / 7.0;
-    for (i, hd) in i18n::weekday_heads().iter().enumerate() {
-        let weekend = i >= 5;
-        c.text(hd, x + col * (i as f32 + 0.5), y + 110.0, 11.5, 0.5, 0.5, if weekend { RED } else { WHITE }, a * 0.5);
+    let weekends=format!("{sat} {}   ·   {sun} {}",tr("Saturdays","thứ Bảy"),tr("Sundays","Chủ nhật"));
+    c.text(&weekends,x+w/2.,y+95.,11.5,0.5,0.5,WHITE,a*0.65);
+    let col=w/7.;
+    for (i,hd) in i18n::weekday_heads().iter().enumerate() {
+        c.text(hd,x+col*(i as f32+0.5),y+114.,11.,0.5,0.5,if i>=5 {RED}else{WHITE},a*0.65);
     }
-    let first_dow = (dow as i32 - (dd as i32 - 1)).rem_euclid(7); // 0 = Sunday
-    let offset = (first_dow + 6) % 7; // column of day 1 when Monday is first
-    let days = days_in_month(yy, mm);
-    for d in 1..=days {
-        let i = offset + d as i32 - 1;
-        let (r, k) = (i / 7, i % 7);
-        let px = x + col * (k as f32 + 0.5);
-        let py = y + 134.0 + r as f32 * 25.0;
-        let today = d == dd;
-        if today {
-            c.circle(px, py, 12.0, GREEN, a);
+    let offset=cal::weekday((yy,mm,1));
+    let step=(h-170.)/6.;
+    for d in 1..=cal::days(yy,mm) {
+        let date=(yy,mm,d);
+        let i=offset+d-1;
+        let px=x+col*((i%7) as f32+0.5);
+        let py=y+123.+step*((i/7) as f32+0.5);
+        let hit=Hit::Calendar(Some(date));
+        if date==selected || date==today || cx.hv(hit)>0. {
+            c.circle(px,py,step*0.46,if date==today {GREEN}else{WHITE},
+                a*if date==today {1.}else if date==selected {0.26}else{0.12});
         }
-        let past = d < dd;
-        let colr = if today { BLACK } else { WHITE };
-        c.text(&d.to_string(), px, py, 12.5, 0.5, 0.5, colr, a * if today { 1.0 } else if past { 0.45 } else { 0.88 });
+        let fg=if date==today {BLACK}else if i%7>=5 {RED}else{WHITE};
+        c.text(&d.to_string(),px,py,12.,0.5,0.5,fg,a);
+        if !cal::note(date).is_empty() || cal::holiday(date).is_some() {
+            c.circle(px+12.,py-4.,2.,crate::TIMER_FOCUS,a);
+        }
+        hits.add(px-col/2.,py-step/2.,col,step,hit);
     }
-}
-
-fn days_in_month(y: u16, m: u16) -> u16 {
-    match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        _ if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
-        _ => 28,
+    let title=cal::title(selected);
+    let name=cal::note(selected);
+    let label=cal::holiday(selected).unwrap_or(tr("Personal event","Sự kiện cá nhân"));
+    let line=c.fit(&format!("{dd:02}/{mm:02} · {label}"),11.5,w-4.);
+    c.text(&line,x+2.,y+h-34.,11.5,0.,0.5,WHITE,a*0.78);
+    let mid=y+h-11.;
+    let pin=!title.is_empty() || cx.typing.as_ref().is_some_and(|(id,t)| *id==cal::EDIT && !t.trim().is_empty());
+    let field=if pin {w-92.}else{w};
+    c.rrect(x,mid-11.,field,22.,7.,WHITE,a*0.08);
+    widget::edit_text(c,cx,cal::EDIT,&name,tr("Name this day","Đặt tên cho ngày này"),(x+7.,mid,field-14.),11.5,1.,a,hits);
+    if pin {
+        c.rrect(x+w-86.,mid-11.,86.,22.,7.,GREEN,a*0.16);
+        c.text(tr("Countdown","Đếm ngược"),x+w-43.,mid,11.5,0.5,0.5,GREEN,a);
+        hits.add(x+w-86.,mid-11.,86.,22.,Hit::CalendarPin(selected));
     }
 }
 
@@ -2267,6 +2340,238 @@ fn dock_icon(c: &mut Canvas, cx: f32, cy: f32, to_taskbar: bool, a: f32) {
 
 // ---------------------------------------------------------------- ask
 
+/// The translator's languages: Google's code, English and Vietnamese names. The first,
+/// detecting, is only a source.
+pub const TR_LANGS: [(&str, &str, &str); 9] = [
+    ("auto", "Detect language", "Tự nhận ngôn ngữ"),
+    ("vi", "Vietnamese", "Tiếng Việt"),
+    ("en", "English", "Tiếng Anh"),
+    ("zh-CN", "Chinese", "Tiếng Trung"),
+    ("ja", "Japanese", "Tiếng Nhật"),
+    ("ko", "Korean", "Tiếng Hàn"),
+    ("fr", "French", "Tiếng Pháp"),
+    ("th", "Thai", "Tiếng Thái"),
+    ("de", "German", "Tiếng Đức"),
+];
+
+/// A language's name from its code ("en" -> English), or the code itself.
+fn lang_name(code: &str) -> String {
+    TR_LANGS.iter().find(|l| l.0 == code).map_or_else(|| code.to_uppercase(), |l| tr(l.1, l.2).to_string())
+}
+
+/// `s` wrapped to `w`, its own line breaks kept (blank lines too), at most `max` lines.
+fn wrap_lines(c: &Canvas, s: &str, px: f32, w: f32, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in s.split('\n') {
+        if para.trim().is_empty() {
+            out.push(String::new());
+        } else {
+            out.extend(wrap(c, para, px, w, max));
+        }
+    }
+    if out.len() > max {
+        out.truncate(max);
+        if let Some(last) = out.last_mut() {
+            *last = c.fit(&format!("{last} …"), px, w);
+        }
+    }
+    out
+}
+
+
+/// What the translator shows (main's state).
+pub struct TrView<'a> {
+    pub edit: &'a crate::textbox::TextBox,
+    pub out: &'a str,
+    /// the language detected
+    pub from: &'a str,
+    /// source and target, indices into TR_LANGS
+    pub sl: usize,
+    pub tl: usize,
+    /// translating now
+    pub busy: bool,
+    /// a language list open: the source's (true) or the target's
+    pub pick: Option<bool>,
+}
+
+/// The typed text in lines of width `w`, every character kept where it is: (first character's
+/// index, the line, where each of its carets sits from the line's left: n + 1 of them). A line
+/// break ends a line; a word that does not fit moves down. Each letter is measured once.
+fn edit_lines(c: &Canvas, s: &str, px: f32, w: f32) -> Vec<(usize, String, Vec<f32>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for para in s.split('\n') {
+        let chars: Vec<char> = para.chars().collect();
+        let widths: Vec<f32> = chars.iter().map(|ch| c.text_width(ch.encode_utf8(&mut [0; 4]), px)).collect();
+        let mut i = 0;
+        loop {
+            // as many characters as fit, then back to the last space
+            let (mut j, mut run) = (i, 0.0);
+            while j < chars.len() && run + widths[j] <= w {
+                run += widths[j];
+                j += 1;
+            }
+            if j < chars.len() {
+                if let Some(sp) = (i + 1..j).rev().find(|&k| chars[k] == ' ') {
+                    j = sp + 1;
+                }
+                j = j.max(i + 1);
+            }
+            let mut xs = vec![0.0];
+            for k in i..j {
+                xs.push(xs[xs.len() - 1] + widths[k]);
+            }
+            out.push((at + i, chars[i..j].iter().collect(), xs));
+            i = j;
+            if i >= chars.len() {
+                break;
+            }
+        }
+        at += chars.len() + 1;
+    }
+    out
+}
+
+/// Like Google Translate: the languages (each opens a list to choose from, swapped between),
+/// the typed text on the left (a real field: caret, selection, Ctrl+A/C/X/V/Z; it translates
+/// once typing pauses), the translation on the right.
+fn translator(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let t = &cx.tr;
+    let (text, out, from) = (t.edit.text.as_str(), t.out, t.from);
+    let focus = cx.ask.2;
+    let y = y + 2.0;
+    // languages: source ⇄ target
+    let (lh, gap, sw) = (34.0, 8.0, 34.0);
+    let lw = (w - sw - 2.0 * gap) / 2.0;
+    let chip_x = |src: bool| if src { x } else { x + lw + sw + 2.0 * gap };
+    for src in [true, false] {
+        let lx = chip_x(src);
+        let hit = Hit::TrLang(src);
+        let open = t.pick == Some(src);
+        c.rrect(lx, y, lw, lh, lh / 2.0, WHITE, a * if open { 0.18 } else { mix(0.08, 0.15, cx.hv(hit)) });
+        let idx = (if src { t.sl } else { t.tl }).min(TR_LANGS.len() - 1);
+        let mut name = tr(TR_LANGS[idx].1, TR_LANGS[idx].2).to_string();
+        // detecting: what was found
+        if src && idx == 0 && !from.is_empty() && !out.is_empty() {
+            name = format!("{} · {}", lang_name(from), tr("detected", "tự nhận"));
+        }
+        let name = c.fit(&name, 12.5, lw - 34.0);
+        c.text(&name, lx + lw / 2.0 - 6.0, y + lh / 2.0, 12.5, 0.5, 0.5, WHITE, a * 0.92);
+        ic(c, if open { '\u{E70E}' } else { '\u{E70D}' }, "v", lx + lw - 16.0, y + lh / 2.0, 9.0, WHITE, a * 0.6);
+        hits.add(lx, y, lw, lh, hit);
+    }
+    let sx = x + lw + gap;
+    c.circle(sx + sw / 2.0, y + lh / 2.0, sw / 2.0, cx.accent, a * mix(0.2, 0.36, cx.hv(Hit::TrSwap)));
+    ic(c, '\u{E8AB}', "<>", sx + sw / 2.0, y + lh / 2.0, 13.0, cx.accent, a);
+    hits.add(sx, y, sw, lh, Hit::TrSwap);
+
+    // the two boxes
+    let by = y + lh + 10.0;
+    let bh = (h - (by - y) - 6.0).clamp(90.0, 260.0);
+    let bw = (w - gap) / 2.0;
+    let (px, lead, pad) = (13.5, 19.0, 12.0);
+    let max = ((bh - 2.0 * pad - 22.0) / lead).floor().max(1.0) as usize;
+    // left: the field
+    c.rrect(x, by, bw, bh, 14.0, WHITE, a * if focus { 0.13 } else { mix(0.07, 0.1, cx.hv(Hit::AskField)) });
+    hits.add(x, by, bw, bh, Hit::AskField);
+    if text.is_empty() {
+        c.text(tr("Type or paste text", "Nhập hoặc dán chữ"), x + pad, by + pad + 9.0, px, 0.0, 0.5, WHITE, a * 0.4);
+    }
+    let lines = edit_lines(c, text, px, bw - 2.0 * pad - 18.0);
+    // keep the caret's line in view
+    let caret = t.edit.caret;
+    let cl = lines.iter().rposition(|(s, _, _)| *s <= caret).unwrap_or(0);
+    let first = cl.saturating_sub(max - 1);
+    let sel = t.edit.sel();
+    for (row, (start, line, xs)) in lines.iter().enumerate().skip(first).take(max) {
+        let ly = by + pad + 9.0 + (row - first) as f32 * lead;
+        let n = xs.len() - 1;
+        let x_at = |_: &Canvas, k: usize| x + pad + xs[k.min(n)];
+        if let Some((s0, s1)) = sel {
+            let (a0, a1) = (s0.max(*start), s1.min(start + n));
+            if a0 < a1 || (s0 <= *start && s1 > start + n) {
+                let (l, r) = (x_at(c, a0.saturating_sub(*start)), x_at(c, a1.max(*start) - start));
+                c.rrect(l, ly - 9.0, (r - l).max(4.0), 18.0, 3.0, cx.accent, a * 0.4);
+            }
+        }
+        c.text(line, x + pad, ly, px, 0.0, 0.5, WHITE, a);
+        // a click between two letters puts the caret there
+        let mut prev = x;
+        for k in 0..=n {
+            let here = x_at(c, k);
+            let next = if k < n { (here + x_at(c, k + 1)) / 2.0 } else { x + bw };
+            hits.add(prev, ly - lead / 2.0, next - prev, lead, Hit::TrAt(start + k));
+            prev = next;
+        }
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if focus && blink && row == cl && sel.is_none() {
+            c.rrect(x_at(c, caret - start) + 0.5, ly - 9.0, 1.6, 18.0, 0.8, WHITE, a * 0.9);
+        }
+    }
+    if !text.is_empty() {
+        let (cxp, cyp) = (x + bw - 16.0, by + 16.0);
+        c.circle(cxp, cyp, 10.0, WHITE, a * mix(0.0, 0.14, cx.hv(Hit::TrClear)));
+        c.text("×", cxp, cyp - 0.5, 15.0, 0.5, 0.5, WHITE, a * 0.7);
+        hits.add(cxp - 12.0, cyp - 12.0, 24.0, 24.0, Hit::TrClear);
+    }
+    let count = format!("{} / {}", text.chars().count(), crate::ask::TRANSLATE_CHARS);
+    c.text(&count, x + pad, by + bh - 14.0, 10.5, 0.0, 0.5, WHITE, a * 0.38);
+    // right: the translation
+    let rx = x + bw + gap;
+    c.rrect(rx, by, bw, bh, 14.0, cx.accent, a * 0.1);
+    if t.busy && out.is_empty() {
+        c.text(tr("Translating…", "Đang dịch…"), rx + pad, by + pad + 9.0, px, 0.0, 0.5, WHITE, a * 0.5);
+    } else if out.is_empty() {
+        c.text(tr("Translation", "Bản dịch"), rx + pad, by + pad + 9.0, px, 0.0, 0.5, WHITE, a * 0.3);
+    }
+    for (i, l) in wrap_lines(c, out, px, bw - 2.0 * pad, max).iter().enumerate() {
+        c.text(l, rx + pad, by + pad + 9.0 + i as f32 * lead, px, 0.0, 0.5, WHITE, a * if t.busy { 0.55 } else { 1.0 });
+    }
+    if !out.is_empty() {
+        let hit = Hit::TrCopy;
+        let name = tr("Copy", "Chép");
+        let cw = c.text_width(name, 11.5) + 34.0;
+        let (cxp, cyp) = (rx + bw - cw - 8.0, by + bh - 32.0);
+        c.rrect(cxp, cyp, cw, 24.0, 12.0, cx.accent, a * mix(0.22, 0.4, cx.hv(hit)));
+        ic(c, '\u{E8C8}', "C", cxp + 14.0, cyp + 12.0, 11.0, WHITE, a * 0.9);
+        c.text(name, cxp + 24.0, cyp + 12.0, 11.5, 0.0, 0.5, WHITE, a * 0.95);
+        hits.add(cxp, cyp, cw, 24.0, hit);
+    }
+    c.text("Google", rx + pad, by + bh - 14.0, 10.5, 0.0, 0.5, WHITE, a * 0.32);
+
+    // an open language list, over the boxes: every language in a grid, the chosen one lit
+    if let Some(src) = t.pick {
+        hits.add(-4000.0, -4000.0, 9000.0, 9000.0, Hit::TrPickClose);
+        let langs: Vec<usize> = (if src { 0 } else { 1 }..TR_LANGS.len()).collect();
+        let chosen = if src { t.sl } else { t.tl };
+        let (cols, ih) = (3usize, 32.0);
+        let rows = langs.len().div_ceil(cols);
+        let (mx, my, mw) = (x, by - 4.0, w);
+        let mh = rows as f32 * ih + 12.0;
+        for (grow, al) in [(10.0, 0.05), (6.0, 0.08), (3.0, 0.12)] {
+            c.rrect(mx - grow, my - grow + 4.0, mw + 2.0 * grow, mh + 2.0 * grow, 14.0 + grow, BLACK, a * al);
+        }
+        c.rrect(mx - 1.0, my - 1.0, mw + 2.0, mh + 2.0, 15.0, WHITE, a * 0.14);
+        c.rrect(mx, my, mw, mh, 14.0, crate::theme::BASE_BG, a);
+        c.rrect(mx, my, mw, mh, 14.0, WHITE, a * 0.07);
+        hits.add(mx, my, mw, mh, Hit::TrPickNone);
+        let iw = (mw - 12.0) / cols as f32;
+        for (k, &i) in langs.iter().enumerate() {
+            let (ix, iy) = (mx + 6.0 + (k % cols) as f32 * iw, my + 6.0 + (k / cols) as f32 * ih);
+            let hit = Hit::TrPick(i);
+            let on = i == chosen;
+            let hv = cx.hv(hit);
+            if on || hv > 0.0 {
+                c.rrect(ix + 2.0, iy + 2.0, iw - 4.0, ih - 4.0, 9.0, if on { cx.accent } else { WHITE }, a * if on { 0.3 } else { 0.08 * hv });
+            }
+            c.text(tr(TR_LANGS[i].1, TR_LANGS[i].2), ix + 14.0, iy + ih / 2.0, 12.5, 0.0, 0.5, WHITE, a * if on { 1.0 } else { 0.85 });
+            if on {
+                ic(c, IC_CHECK, "*", ix + iw - 16.0, iy + ih / 2.0, 11.0, WHITE, a * 0.9);
+            }
+            hits.add(ix, iy, iw, ih, hit);
+        }
+    }
+}
 fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let (text, answer, focus) = cx.ask;
     // the input box
@@ -2355,13 +2660,14 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
 }
 
 /// Questions the Ask tab offers to try (main asks the one tapped).
-pub fn ask_examples() -> [&'static str; 6] {
+pub fn ask_examples() -> [&'static str; 7] {
     [
         tr("what time", "mấy giờ"),
         tr("today", "hôm nay"),
         "12*7",
         tr("15% of 200", "15% của 200"),
         tr("100 usd to vnd", "100 usd sang vnd"),
+        tr("5 km to miles", "5 km sang dặm"),
         tr("translate hello", "dịch hello"),
     ]
 }
@@ -2756,6 +3062,7 @@ fn preview_text(s: Setting) -> String {
     use crate::keys;
     let t = |en: &'static str, vi: &'static str| tr(en, vi).to_string();
     match s {
+        Setting::DarkLight => t("Light or dark look", "Giao diện sáng hoặc tối"),
         Setting::Lang(true) => t("Vietnamese everywhere in mig", "Chữ trong mig bằng tiếng Việt"),
         Setting::Lang(false) => t("English everywhere in mig", "Chữ trong mig bằng tiếng Anh"),
         Setting::HoverMode(false) => t("Click the island to open it and to switch tabs", "Bấm vào island để mở bảng và đổi tab"),
@@ -2794,7 +3101,7 @@ fn preview_text(s: Setting) -> String {
             "Over a full-screen game or video the island stays hidden, but drops down for a moment when something happens (a notification, the volume, an alarm), then hides again. Clicks go on to the game",
             "Khi game hoặc video toàn màn hình, island vẫn ẩn, nhưng có gì mới (thông báo, âm lượng, báo thức) thì nó hiện lên một lát rồi tự ẩn lại. Bấm chuột vẫn vào game, không bị island chặn",
         ),
-        Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần"),
+        Setting::RunAsAdmin => t("Works over apps run as admin (Task Manager, some games); Windows asks once. Afterwards mig starts as admin without asking, so only turn it on if you need it", "Dùng được trên app chạy bằng quyền admin (Task Manager, một số game); Windows hỏi một lần. Sau đó mig tự chạy quyền admin không hỏi lại, nên chỉ bật khi cần"),
         Setting::NotifMode(0) => t("App notifications drop down from the island; click one to open its app", "Thông báo hiện trên island, bấm để mở app"),
         Setting::NotifMode(1) => t("Only the app and how many: what they say stays hidden", "Chỉ hiện tên app và số tin, không hiện nội dung"),
         Setting::NotifMode(_) => t("No notifications on the island", "Không hiện thông báo trên island"),
@@ -3285,6 +3592,12 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
         if !checking {
             hits.add(bx - 4.0, mid - 18.0, bw + 8.0, 36.0, hit);
         }
+        let report = tr("Report a problem", "Báo lỗi");
+        let rw = c.text_width(report, 12.5) + 28.0;
+        let rx = bx - 10.0 - rw;
+        c.rrect(rx, mid - bh / 2.0, rw, bh, bh / 2.0, WHITE, a * mix(0.06, 0.14, cx.hv(Hit::Report)));
+        c.text(report, rx + rw / 2.0, mid, 12.5, 0.5, 0.5, WHITE, a * 0.85);
+        hits.add(rx - 4.0, mid - 18.0, rw + 8.0, 36.0, Hit::Report);
         ry += ROW_H + GAP;
     }
 
@@ -4231,6 +4544,45 @@ fn knob_switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hi
 
 // ---------------------------------------------------------------- reminders
 
+fn alarm_slots(c: &mut Canvas, cx: &Ctx, x: f32, mid: f32, width: f32, h: f32, a: f32, hits: &mut Hits) {
+    let count = cx.alarm_count;
+    let more = count < cx.alarms.len();
+    let n = cx.alarms.len() as f32;
+    // the last column deletes the selected alarm (a bin, apart from the time's − / +)
+    let tw = if h > 20. { 40. } else { width / (n + 1.) };
+    let step = (width - tw) / n;
+    let tx = x + width - tw;
+    let hot = cx.hv(Hit::AlarmDel);
+    c.rrect(tx + 1., mid - h * 0.5, tw - 2., h, h * 0.36, WHITE, a * (0.05 + 0.1 * hot));
+    ic(c, IC_TRASH, "×", tx + tw / 2., mid, if h > 20. { 13. } else { 10. },
+        if hot > 0. { [255, 135, 125] } else { WHITE }, a * if hot > 0. { 1. } else { 0.6 });
+    hits.add(tx, mid - h * 0.5, tw, h, Hit::AlarmDel);
+    if more {
+        let left = x + step * count as f32;
+        let bw = if h > 20. { 40. } else { step };
+        c.rrect(left+1.,mid-h*0.5,bw-2.,h,h*0.36,GREEN,a*(0.14+0.14*cx.hv(Hit::AlarmAdd)));
+        let r = h.min(bw)*0.22;
+        c.rrect(left+bw/2.-r,mid-0.9,2.*r,1.8,0.9,GREEN,a);
+        c.rrect(left+bw/2.-0.9,mid-r,1.8,2.*r,0.9,GREEN,a);
+        hits.add(left,mid-h*0.5,bw,h,Hit::AlarmAdd);
+    }
+    for (i, alarm) in cx.alarms[..count].iter().enumerate() {
+        let hit = Hit::AlarmSlot(i);
+        let left = x + i as f32 * step;
+        let selected = i == cx.alarm_slot;
+        let color = if alarm.on { crate::TIMER_FOCUS } else { WHITE };
+        c.rrect(left + 1.0, mid - h * 0.5, step - 2.0, h, h * 0.36, color,
+            a * if selected { 0.25 } else { 0.05 + 0.1 * cx.hv(hit) });
+        let text = if step >= 57.0 { crate::remind::hhmm(alarm.at) } else { (i + 1).to_string() };
+        c.text(&text, left + step * 0.5, mid, if h > 20.0 { 12.5 } else { 11.0 },
+            0.5, 0.5, color, a * if selected || alarm.on { 1.0 } else { 0.6 });
+        if selected {
+            c.rrect(left + step * 0.3, mid + h * 0.5 - 1.5, step * 0.4, 1.5, 0.75, color, a);
+        }
+        hits.add(left, mid - h * 0.5, step, h, hit);
+    }
+}
+
 fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     let right = x + w;
     // the alarm and the break reminder share a card, like the settings rows
@@ -4238,10 +4590,10 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     c.rect(x + 6.0, y + 31.0, w - 12.0, 1.0, WHITE, a * 0.07);
     // the alarm: icon, label, time with - / +, switch
     let mid = y + 14.0;
-    let (on, at) = cx.alarm;
-    let col = if on { crate::TIMER_FOCUS } else { WHITE };
-    ic(c, crate::remind::IC_ALARM, "A", x + 9.0, mid, 15.0, col, a * if on { 1.0 } else { 0.5 });
-    c.text(tr("Alarm", "Báo thức"), x + 26.0, mid - 7.0, 12.5, 0.0, 0.5, WHITE, a * 0.85);
+    let alarm = cx.alarms[cx.alarm_slot];
+    let (on, at) = (alarm.on, alarm.at);
+    alarm_slots(c, cx, x + 22.0, mid - 8.0, (w - 180.0).min(150.0), 17.0, a, hits);
+    ic(c, crate::remind::IC_ALARM, "A", x + 9.0, mid, 15.0, if on { crate::TIMER_FOCUS } else { WHITE }, a);
     // the alarm's name: click to rename it, Enter to keep
     let (name, typing) = &cx.alarm_name;
     let nx = x + 26.0;
@@ -4259,7 +4611,7 @@ fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
             c.rrect(nx + nw + 1.5, mid + 2.5, 1.4, 11.0, 0.7, WHITE, a * 0.9);
         }
     }
-    hits.add(nx - 4.0, mid - 14.0, room + 8.0, 30.0, Hit::AlarmLabel);
+    hits.add(nx - 4.0, mid + 1.0, room + 8.0, 15.0, Hit::AlarmLabel);
     toggle(c, cx, right, mid, on, Hit::AlarmToggle, a, hits);
     let tx = right - 38.0 - 14.0 - 22.0 - 52.0 - 22.0;
     for (up, bx) in [(false, tx + 11.0), (true, tx + 22.0 + 52.0 + 11.0)] {

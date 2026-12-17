@@ -21,7 +21,7 @@ pub const HK_TEXT: usize = 1;
 pub const HK_MIC: usize = 2;
 pub const HK_RECORD: usize = 22;
 pub const HK_VOICE: usize = 23;
-pub const HOTKEYS: usize = 24;
+pub const HOTKEYS: usize = 26;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
@@ -65,6 +65,8 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::Settings,
     Shortcut::ScreenRecording,
     Shortcut::VoiceNote,
+    Shortcut::Island(Action::Translate),
+    Shortcut::Island(Action::ScanQr),
 ];
 
 pub fn shortcut_for_message(id: usize, editing: bool, binding: impl FnOnce(usize) -> Hotkey) -> Option<Shortcut> {
@@ -123,7 +125,7 @@ const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyFiles",
     "HotkeyClipboard",
     "HotkeyControls",
-    "HotkeySettings", "HotkeyRecord", "HotkeyVoice",
+    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
@@ -251,10 +253,15 @@ pub enum Action {
     Screenshot,
     MicMute,
     Nothing,
+    /// read the text in a picked area and translate it
+    Translate,
+    /// read the QR code in a picked area
+    ScanQr,
 }
 
-pub const ACTIONS: [Action; 8] =
-    [Action::Open, Action::PlayPause, Action::NextTrack, Action::Ask, Action::CopyText, Action::Screenshot, Action::MicMute, Action::Nothing];
+// (saved by place: a new action goes at the end)
+pub const ACTIONS: [Action; 10] =
+    [Action::Open, Action::PlayPause, Action::NextTrack, Action::Ask, Action::CopyText, Action::Screenshot, Action::MicMute, Action::Nothing, Action::Translate, Action::ScanQr];
 
 impl Action {
     pub fn name(self) -> &'static str {
@@ -267,6 +274,8 @@ impl Action {
             Action::Screenshot => tr("Screenshot", "Chụp màn hình"),
             Action::MicMute => tr("Mute mic", "Tắt / bật mic"),
             Action::Nothing => tr("Nothing", "Không làm gì"),
+            Action::Translate => tr("Translate text", "Dịch chữ"),
+            Action::ScanQr => tr("Scan QR code", "Quét mã QR"),
         }
     }
 }

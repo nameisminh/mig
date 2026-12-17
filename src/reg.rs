@@ -402,8 +402,8 @@ fn save_map(path: &std::path::Path, m: &BTreeMap<String, String>) -> std::io::Re
 fn reset_map(path: &std::path::Path, map: &mut BTreeMap<String, String>) -> std::io::Result<()> {
     use std::io::Write;
     let (keep, reset): (BTreeMap<_, _>, BTreeMap<_, _>) = map.clone().into_iter().partition(|(k, _)| {
-        LOCAL_ONLY.contains(&k.as_str()) || matches!(k.as_str(),
-            "Todos" | "WidgetNote" | "ClipPins" | "AlarmOn" | "AlarmTime" | "AlarmLabel" |
+        LOCAL_ONLY.contains(&k.as_str()) || k.starts_with("Alarm") || k.starts_with("CalendarEvent") || matches!(k.as_str(),
+            "Todos" | "WidgetNote" | "ClipPins" |
             "RemoteOn" | "RelayOn" | "RelayUrl" | "RunAsAdmin" | "LastVersion")
     });
     // Use a separate, importable backup per reset. Never overwrite an earlier backup.
@@ -436,6 +436,15 @@ pub fn resume_writes() {
 
 fn store_get(name: &str) -> Option<String> {
     with_store(|m| m.get(name).cloned())
+}
+
+/// Change several settings at once, written in one go.
+pub fn edit<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
+    with_store(|m| {
+        let out = f(m);
+        write_file(m);
+        out
+    })
 }
 
 pub fn set_numbers(pairs: &[(&str,u32)]) {
@@ -532,7 +541,8 @@ mod tests {
 }
 
 /// Settings that belong to this PC only (the phone's pairing key): never written out or read in.
-const LOCAL_ONLY: [&str; 3] = ["RemoteKey", "RelayRoom", "RelaySecret"];
+// never brought in from (or sent to) another PC: who reaches this one, and with what rights
+const LOCAL_ONLY: [&str; 6] = ["RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
 
 /// Save every setting (but the phone's key) to `path`, to bring them to another PC.
 pub fn export_to(path: &std::path::Path) -> std::io::Result<()> {

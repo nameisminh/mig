@@ -60,6 +60,17 @@ pub const DISCOVERY_PORT: u16 = 8765;
 static ASK: AtomicU8 = AtomicU8::new(2);
 /// Offers waiting for a yes / no on the island.
 static OFFERS: Mutex<Vec<(u32, Sender<bool>)>> = Mutex::new(Vec::new());
+/// Phone notifications that can be answered: the phone's request waits here for the reply typed
+/// on the island (like /ask), at most this long.
+static REPLIES: Mutex<Vec<(u32, Sender<String>)>> = Mutex::new(Vec::new());
+// under the relay's own 90 s limit for one request, so a late reply still gets through
+const REPLY_SECS: u64 = 75;
+
+/// Send the reply typed on the island back to the phone (false: it stopped waiting).
+pub fn reply(id: u32, text: String) -> bool {
+    let tx = REPLIES.lock().unwrap().iter().find(|r| r.0 == id).map(|r| r.1.clone());
+    tx.is_some_and(|tx| tx.send(text).is_ok())
+}
 static OFFER_ID: AtomicU32 = AtomicU32::new(0);
 /// Accepted offers: (token, files still allowed, until).
 static GRANTS: Mutex<Vec<(String, usize, Instant)>> = Mutex::new(Vec::new());
@@ -541,6 +552,27 @@ fn handle(mut s: TcpStream, key: &str) {
         } else {
             crate::events::emit(crate::events::Event::PhoneText(text));
             respond(&mut s, "200 OK", "application/json", b"{\"ok\":true}", None);
+        }
+    } else if path == "/notif" && head.starts_with("POST ") {
+        // a notification on the phone ({"app","ti","tx","re"}): shown on the island; with "re"
+        // (it has a reply box) the request waits for an answer typed there
+        let mut body = Vec::new();
+        let _ = (&mut r).take(len.unwrap_or(0).min(16 * 1024)).read_to_end(&mut body);
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let s_of = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").chars().take(300).collect::<String>();
+        let can_reply = v.get("re").and_then(|x| x.as_bool()).unwrap_or(false);
+        let id = OFFER_ID.fetch_add(1, Ordering::Relaxed) + 1;
+        let rx = can_reply.then(|| {
+            let (tx, rx) = channel();
+            REPLIES.lock().unwrap().push((id, tx));
+            rx
+        });
+        crate::events::emit(crate::events::Event::PhoneNotif { id, app: s_of("app"), title: s_of("ti"), body: s_of("tx"), reply: can_reply });
+        let answer = rx.and_then(|rx| rx.recv_timeout(Duration::from_secs(REPLY_SECS)).ok());
+        REPLIES.lock().unwrap().retain(|r| r.0 != id);
+        match answer {
+            Some(t) => respond(&mut s, "200 OK", "application/json", serde_json::json!({ "r": t }).to_string().as_bytes(), None),
+            None => respond(&mut s, "200 OK", "application/json", b"{}", None),
         }
     } else if path == "/up" && query(&target, "u").is_some() {
         piece(&mut s, &mut r, &target, head.starts_with("POST "), len.unwrap_or(0));
@@ -1114,6 +1146,41 @@ mod tests {
         stop();
         assert!(!crate::reg::get_bool("RemoteOn", true));
         let _ = std::fs::remove_file(ini);
+    }
+
+    #[test]
+    fn phone_notification_waits_for_the_reply_typed_on_the_island() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                std::thread::spawn(move || handle(s, "abc"));
+            }
+        });
+        let post = |key: &str, body: &str| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let req = format!("POST /notif?k={key} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            s.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert!(post("wrong", "{}").starts_with("HTTP/1.1 403"));
+        // no reply box: answered at once
+        assert!(post("abc", r#"{"app":"Zalo","ti":"Lan","tx":"hi"}"#).ends_with("{}"));
+        // a reply box: the request waits until the island answers
+        std::thread::spawn(|| loop {
+            let id = REPLIES.lock().unwrap().first().map(|r| r.0);
+            if let Some(id) = id {
+                assert!(reply(id, "ok nhé".into()));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        });
+        let out = post("abc", r#"{"app":"Zalo","ti":"Lan","tx":"đi ăn?","re":true}"#);
+        assert!(out.ends_with(r#"{"r":"ok nhé"}"#), "{out}");
+        assert!(REPLIES.lock().unwrap().is_empty());
+        assert!(!reply(999_999, "late".into()));
     }
 
     #[test]

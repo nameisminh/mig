@@ -32,16 +32,21 @@ pub fn download(url: &str, to: &std::path::Path, progress: &mut dyn FnMut(u64, u
 /// GET `url`, handing the body to `sink` piece by piece (with the full length, 0 if unknown);
 /// `sink` returns false to stop. The status code, or None on network failure.
 fn fetch(url: &str, sink: &mut dyn FnMut(&[u8], u64) -> bool) -> Option<u32> {
-    unsafe {
-        let session = WinHttpOpen(w!("mig"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
-        if session.is_null() {
-            return None;
+    // one session for every request, kept open: its connections stay alive between requests, so
+    // the next one to the same server skips the TCP and TLS handshakes (a translation as you
+    // type answers in one round trip). WinHTTP's session handles are safe across threads.
+    static SESSION: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let session = *SESSION.get_or_init(|| unsafe {
+        let s = WinHttpOpen(w!("mig"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        if !s.is_null() {
+            let _ = WinHttpSetTimeouts(s, 5000, 5000, 10000, 15000);
         }
-        let _ = WinHttpSetTimeouts(session, 5000, 5000, 10000, 15000);
-        let out = request(session, url, sink);
-        let _ = WinHttpCloseHandle(session);
-        out
+        s as usize
+    });
+    if session == 0 {
+        return None;
     }
+    unsafe { request(session as *mut core::ffi::c_void, url, sink) }
 }
 
 unsafe fn request(session: *mut core::ffi::c_void, url: &str, sink: &mut dyn FnMut(&[u8], u64) -> bool) -> Option<u32> {

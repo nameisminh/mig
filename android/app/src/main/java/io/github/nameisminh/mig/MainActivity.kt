@@ -527,6 +527,13 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun rescan() = runOnUiThread { scan() }
 
+        /** Phone notifications on the island: on once Android's notification access is given. */
+        @JavascriptInterface
+        fun notifsOn(): Boolean = Notifs.allowed(this@MainActivity)
+
+        @JavascriptInterface
+        fun notifs() = runOnUiThread { Notifs.openSettings(this@MainActivity) }
+
         @JavascriptInterface
         fun host(): String = Pairing.url(this@MainActivity)?.let(Pairing::host) ?: ""
 

@@ -26,6 +26,10 @@ pub enum Purpose {
     #[default]
     Record,
     Text,
+    /// the text in the area, translated (Vietnamese <-> English)
+    Translate,
+    /// the QR code in the area
+    Qr,
     /// a screenshot of the area
     Shot,
     /// one click: the color under it
@@ -119,7 +123,7 @@ fn finish(hwnd: HWND, pick: Option<RECT>) {
     }
     // a recording needs some size; a single word of text can be small
     let min = match purpose {
-        Purpose::Text => 6,
+        Purpose::Text | Purpose::Translate => 6,
         Purpose::Color => 1,
         _ => 16,
     };
@@ -201,8 +205,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                     _ => {
                         let purpose = STATE.with(|s| s.borrow().purpose);
-                        let text_pick = purpose == Purpose::Text;
-                        let hint = if purpose == Purpose::Shot {
+                        let text_pick = matches!(purpose, Purpose::Text | Purpose::Translate);
+                        let hint = if purpose == Purpose::Translate {
+                            tr("Drag around the text to translate · Esc to cancel", "Kéo quanh chữ cần dịch · Esc để huỷ").to_string()
+                        } else if purpose == Purpose::Qr {
+                            tr("Drag around the QR code · Esc to cancel", "Kéo quanh mã QR · Esc để huỷ").to_string()
+                        } else if purpose == Purpose::Shot {
                             tr("Drag to pick the area to capture · Esc to cancel", "Kéo để chọn vùng cần chụp · Esc để huỷ").to_string()
                         } else if purpose == Purpose::Color {
                             tr("Click where the color is · Esc to cancel", "Bấm vào chỗ có màu cần lấy · Esc để huỷ").to_string()

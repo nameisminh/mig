@@ -18,6 +18,14 @@ pub const TIPS: [(char, (&str, &str), (&str, &str), u8); 8] = [
     ('\u{E7E8}', ("Shutdown timer", "Hẹn giờ tắt máy"), ("Click to set", "Bấm để đặt"), 5),
 ];
 
+/// The first-run tour, one card after another on the island: icon, title, what to do.
+pub const TOUR: [(char, (&str, &str), (&str, &str)); 4] = [
+    ('\u{E7C9}', ("Hi, I'm mig", "Chào bạn, mình là mig"), ("Click me to open", "Bấm vào mình để mở bảng")),
+    ('\u{E7C2}', ("Move me", "Dời chỗ"), ("Hold and drag sideways", "Giữ và kéo sang ngang")),
+    ('\u{E713}', ("In the taskbar", "Vào taskbar"), ("Quick controls → Taskbar", "Tab Điều khiển → Taskbar")),
+    ('\u{E8EA}', ("Phone remote", "Điện thoại làm remote"), ("Phone tab → scan the QR", "Tab Điện thoại → quét QR")),
+];
+
 /// In TIPS' last field: an island tab, not a settings page.
 pub const TAB: u8 = 0x80;
 

@@ -119,6 +119,20 @@ pub fn crash_log(msg: &str) {
     crate::events::log(msg);
 }
 
+/// A bug report to paste into a GitHub issue: version, Windows build, screen, the crash log's
+/// last lines. Nothing leaves the PC: it goes to the clipboard, the user reads it and pastes it.
+pub fn report(screen: (i32, i32), scale: f32, taskbar: bool) -> String {
+    let build = crate::vcam::hklm_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").unwrap_or_default();
+    let log = std::fs::read_to_string(crate::reg::settings_path().with_file_name("crash.log")).unwrap_or_default();
+    let lines: Vec<&str> = log.lines().collect();
+    let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+    format!(
+        "**What happened:**\n\n\n**Steps to make it happen again:**\n\n\n---\n- mig v{}\n- Windows build {build}\n- Screen {}×{} at {:.0}%\n- Position: {}\n\n<details><summary>crash.log</summary>\n\n```\n{tail}\n```\n</details>\n",
+        env!("CARGO_PKG_VERSION"), screen.0, screen.1, scale * 100.0,
+        if taskbar { "taskbar" } else { "top edge" },
+    )
+}
+
 /// Start a fresh mig that waits for this island to be gone (`--after <pid>`), outside the
 /// watcher's job so it survives the watcher. The caller then quits normally (exit code 0).
 /// `settings`: the Settings page to open again in the new mig (`--settings <page>`), so a

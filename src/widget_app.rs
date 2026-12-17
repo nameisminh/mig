@@ -49,10 +49,12 @@ impl App {
         self.w_text = match which {
             // a number starts empty: its value shows dimmed until the first digit
             n if n >= panel::N_VOL => String::new(),
+            calendar::EDIT => calendar::note(*self.calendar_date.get_or_insert(today)),
             0 => self.w_note.clone(),
             1 => name,
             3 => ai::ping_target().1,
             panel::home::GREETING => reg::get_string("GreetingText").unwrap_or_default(),
+            panel::home::QR_EDIT => String::new(),
             _ => widgets::date_text(date),
         };
         self.label_edit = false;
@@ -73,9 +75,7 @@ impl App {
                 }
                 return;
             };
-            self.alarm = (true, at);
-            self.alarm_fired = (0, 0, 0);
-            remind::save_alarm(true, at);
+            self.alarms[self.alarm_slot].set(self.alarm_slot, true, at);
             self.dirty = true;
             return;
         }
@@ -172,8 +172,15 @@ impl App {
                 widgets::save_note(&self.w_note);
             }
             1 if !t.trim().is_empty() => reg::set_string("CountName", t.trim()),
+            calendar::EDIT => if let Some(date)=self.calendar_date {
+                let name:String=t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(64).collect();
+                reg::set_string(&calendar::key(date),&name);
+                self.calendar_checked=None;
+            },
             3 => reg::set_string("PingHost", t.trim()),
             panel::home::GREETING => reg::set_string("GreetingText", &t.trim().chars().take(32).collect::<String>()),
+            // the QR field makes its code on Enter only (on_char), not when left
+            panel::home::QR_EDIT => {}
             2 => match widgets::parse_date(&t) {
                 Some(d) => reg::set_string("CountDate", &widgets::date_text(d)),
                 None => self.show(Act::Info { icon: widgets::IC_CAL, label: tr("Countdown", "Đếm ngược").into(), state: tr("Use dd/mm/yyyy", "Nhập dạng dd/mm/yyyy").into(), on: false }),

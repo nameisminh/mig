@@ -51,11 +51,26 @@ struct Ink {
 pub(crate) struct Greeting {
     at: Instant,
     ink: Ink,
+    still: bool,
 }
 
 impl Greeting {
     pub(crate) fn startup(at: Instant) -> Self {
         Self::new(at, &WORDS)
+    }
+
+    pub(crate) fn preview(reduced: bool) -> Self {
+        let mut greeting = Self::startup(Instant::now());
+        greeting.still = reduced;
+        greeting
+    }
+
+    fn time(&self) -> f32 {
+        if self.still {
+            WRITTEN
+        } else {
+            self.at.elapsed().as_secs_f32()
+        }
     }
 
     pub(crate) fn pull_up() -> Self {
@@ -83,11 +98,13 @@ impl Greeting {
             if WORDS.contains(&text.as_str()) {
                 return Self {
                     at,
+                    still: false,
                     ink: trace(&text),
                 };
             }
             return Self {
                 at,
+                still: false,
                 ink: Ink {
                     custom: Some(text),
                     points: vec![],
@@ -98,6 +115,7 @@ impl Greeting {
         }
         Self {
             at,
+            still: false,
             ink: trace(word),
         }
     }
@@ -237,17 +255,37 @@ fn bounds(cx: f32, t: f32) -> (f32, f32, f32, f32) {
     (cx - w / 2., 0., w, HEIGHT * k)
 }
 
+fn frame_bounds(cx: f32, t: f32, bar: Option<(f32, f32)>) -> (f32, f32, f32, f32) {
+    let (x, y, w, h) = bounds(cx, t);
+    if let Some((bottom, height)) = bar {
+        let h = h * (height - 6.).clamp(18., HEIGHT) / HEIGHT;
+        (x, bottom - (height + h) * 0.5, w, h)
+    } else {
+        (x, y, w, h)
+    }
+}
+
+#[cfg(test)]
 fn draw_frame(c: &mut Canvas, cx: f32, t: f32, ink: &Ink) {
-    let (x, _, w, h) = bounds(cx, t);
+    draw_at(c, cx, t, ink, None);
+}
+
+fn draw_at(c: &mut Canvas, cx: f32, t: f32, ink: &Ink, bar: Option<(f32, f32)>) {
+    let (x, top, w, h) = frame_bounds(cx, t, bar);
+    let ratio = h / HEIGHT;
     if h < 0.5 {
         return;
     }
     c.fill_vgrad(
-        draw::hanging_path(x, 0., w, h, 17., h.min(7.)),
-        0.,
+        if bar.is_some() {
+            draw::rrect_path(x, top, w, h, h * 0.5)
+        } else {
+            draw::hanging_path(x, 0., w, h, 17., h.min(7.))
+        },
+        top,
         [30, 34, 44],
         0.98,
-        h,
+        top + h,
         [17, 19, 26],
         0.99,
     );
@@ -258,12 +296,12 @@ fn draw_frame(c: &mut Canvas, cx: f32, t: f32, ink: &Ink) {
     let points = &ink.points;
     let u = ((t - START) / (WRITTEN - START)).min(1.);
     if let Some(text) = &ink.custom {
-        let size = (28. * 174. / c.text_width(text, 28.).max(1.)).clamp(10., 28.);
+        let size = (28. * 174. / c.text_width(text, 28.).max(1.)).clamp(10., 28. * ratio.max(0.36));
         let line = c.fit(text, size, 174.);
         c.text_sweep(
             &line,
             cx,
-            HEIGHT / 2.,
+            top + h / 2.,
             size,
             0.5,
             0.5,
@@ -274,8 +312,13 @@ fn draw_frame(c: &mut Canvas, cx: f32, t: f32, ink: &Ink) {
         return;
     }
     let length = (0.72 * u + 0.28 * smoothstep(0., 1., u)) * points.last().unwrap().1;
-    let scale = (171. / ink.width).min(if ink.descender { 0.79 } else { 0.95 });
-    let pen = |(x, y): Point| (cx + (x - ink.width * 0.5) * scale, 7. + y * scale);
+    let scale = (171. / ink.width).min(if ink.descender { 0.79 } else { 0.95 }) * ratio;
+    let pen = |(x, y): Point| {
+        (
+            cx + (x - ink.width * 0.5) * scale,
+            top + 7. * ratio + y * scale,
+        )
+    };
     let mut pb = PathBuilder::new();
     let (mut x, mut y) = pen(points[0].0);
     let mut prev = 0.;
@@ -299,7 +342,7 @@ fn draw_frame(c: &mut Canvas, cx: f32, t: f32, ink: &Ink) {
     let mut paint = Paint::default();
     paint.set_color_rgba8(248, 249, 255, (255. * fade) as u8);
     let stroke = Stroke {
-        width: 3.8,
+        width: 3.8 * ratio,
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         ..Default::default()
@@ -314,17 +357,22 @@ fn draw_frame(c: &mut Canvas, cx: f32, t: f32, ink: &Ink) {
 }
 
 impl App {
+    fn greeting_bar(&self) -> Option<(f32, f32)> {
+        self.taskbar.then_some((crate::WIN_H, self.tb_h))
+    }
+
     pub(crate) fn greeting_bounds(&self) -> Option<(f32, f32, f32, f32)> {
         self.greeting
             .as_ref()
-            .map(|g| bounds(WIN_W * 0.5, g.at.elapsed().as_secs_f32()))
+            .map(|g| frame_bounds(WIN_W * 0.5, g.time(), self.greeting_bar()))
     }
 
     pub(crate) fn draw_greeting(&mut self) -> Option<Motion> {
         let greeting = self.greeting.as_ref()?;
         let at = greeting.at;
         let now = std::time::Instant::now();
-        let t = now.saturating_duration_since(at).as_secs_f32();
+        let t = greeting.time();
+        let bar = self.greeting_bar();
         let interrupted = self.open
             || self.sw.is_some()
             || self.act.is_some()
@@ -335,10 +383,10 @@ impl App {
             || self.quitting
             || self.drag.is_some()
             || self.switch.is_some()
-            || sys::reduce_motion();
-        if interrupted || t >= END {
+            || (!greeting.still && sys::reduce_motion());
+        if interrupted || t >= END || (greeting.still && at.elapsed().as_secs_f32() >= 2.5) {
             self.greeting = None;
-            if !interrupted {
+            if !interrupted && !sys::reduce_motion() {
                 self.appear = 0.;
             }
             self.dirty = true;
@@ -351,14 +399,18 @@ impl App {
         {
             return Some(Motion::Still);
         }
-        let rows = ((HEIGHT + 2.) * self.canvas.scale).ceil() as usize;
+        let rows = if bar.is_some() {
+            self.canvas.pm.height() as usize
+        } else {
+            ((HEIGHT + 2.) * self.canvas.scale).ceil() as usize
+        };
         self.rows_now = (
             0,
             self.rows.1.max(rows).min(self.canvas.pm.height() as usize),
         );
         self.rows = (0, rows);
         self.canvas.clear_rows(0, self.rows_now.1);
-        draw_frame(&mut self.canvas, WIN_W * 0.5, t, &greeting.ink);
+        draw_at(&mut self.canvas, WIN_W * 0.5, t, &greeting.ink, bar);
         self.present();
         self.last_render = now;
         Some(Motion::Shape)
@@ -393,6 +445,25 @@ mod tests {
             assert!(next.ink.points == hello.points || next.ink.points == xin_chao.points);
             current = Some(next);
             assert!(skip(&mut current, false));
+        }
+    }
+
+    #[test]
+    fn taskbar_preview() {
+        let mut preview = Some(Greeting::preview(true));
+        assert_eq!(preview.as_ref().unwrap().time(), WRITTEN);
+        assert!(skip(&mut preview, false));
+        for height in [24., 40., 48., 64.] {
+            let bar = Some((84., height));
+            let (_, top, _, h) = frame_bounds(150., WRITTEN, bar);
+            assert!(top >= 84. - height && top + h <= 84.);
+            let mut c = Canvas::new(300., 84., 2.);
+            draw_at(&mut c, 150., WRITTEN, &trace("xin chào"), bar);
+            assert!(c.pm.data().chunks_exact(4).filter(|p| p[0] > 190).count() > 100);
+            if let Some(dir) = std::env::var_os("MIG_GREETING_FRAMES") {
+                c.pm.save_png(std::path::PathBuf::from(dir).join(format!("taskbar-{height}.png")))
+                    .unwrap();
+            }
         }
     }
 

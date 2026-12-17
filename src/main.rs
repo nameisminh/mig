@@ -16,6 +16,8 @@ mod draw;
 mod eyes;
 mod fx;
 mod events;
+mod textbox;
+mod qrlog;
 mod guard;
 mod greeting;
 mod undo;
@@ -42,6 +44,7 @@ mod setwin;
 mod voice;
 mod reg;
 mod remind;
+mod calendar;
 mod relay;
 mod remote;
 mod select;
@@ -174,6 +177,8 @@ const RED: Rgb = [255, 69, 58];
 const BLUE: Rgb = [10, 132, 255];
 /// Segoe "video" icon
 const IC_VIDEO: char = '\u{E714}';
+/// Translate (Segoe Fluent / MDL2 "Translate")
+const IC_TRANSLATE: char = '\u{F2B7}';
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DEVICECHANGE: u32 = 0x0219;
@@ -225,6 +230,8 @@ enum Act {
     /// files dragged over the closed island: it opens into drop targets (DROP_*), each with how
     /// lit it is (0..1, the one under the pointer); `t` runs on (s) for the moving parts
     Drop { n: usize, first: String, zones: Vec<(u8, f32)>, t: f32 },
+    /// a QR code read from the screen: its text; Open (web links only) / Copy / Close
+    Qr { text: String, link: bool, pic: Option<(u32, u32, Arc<Vec<u8>>)> },
 }
 
 /// Drop targets the island offers while files are dragged over it.
@@ -281,6 +288,7 @@ impl Act {
             Act::Rec { .. } => (250.0, 40.0),
             Act::Voice { .. } => (260.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
+            Act::Qr { .. } => (440.0, 64.0),
             Act::Progress { .. } => (340.0, 40.0),
             Act::Clip { .. } => (390.0, 84.0),
             Act::Drop { .. } => DROP_SIZE,
@@ -294,6 +302,7 @@ impl Act {
             Act::Rec { .. } => 24 * 3600 * 1000,
             Act::Voice { .. } => 24 * 3600 * 1000,
             Act::Offer { .. } => remote::OFFER_SECS * 1000,
+            Act::Qr { .. } => 30_000,
             Act::Progress { done: true, .. } => 4000,
             Act::Progress { .. } => 2500,
             Act::Clip { .. } => 9000,
@@ -316,6 +325,7 @@ impl Act {
             Act::Clip { .. } => 10,
             Act::Voice { .. } => 11,
             Act::Drop { .. } => 12,
+            Act::Qr { .. } => 13,
         }
     }
 }
@@ -514,9 +524,13 @@ struct App {
     menu: Option<u8>,                   // settings: the choice row whose drop-down list is open
     last_page: [u8; panel::GROUPS], // the page last shown in each group
     line_w: Option<f32>, // pill width that fits the current lyric line
-    alarm: (bool, u32), // daily alarm: on, minutes after midnight
-    alarm_fired: (u16, u16, u16), // the day it last rang
-    alarm_snooze: Option<Instant>, // snoozed: when it rings again
+    alarms: [remind::Alarm; remind::ALARM_COUNT],
+    alarm_slot: usize,
+    alarm_count: usize,
+    ringing_slot: usize,
+    calendar_date: Option<calendar::Date>,
+    calendar_checked: Option<calendar::Date>,
+    pomodoro: u8,
     ringing: bool, // the alarm sound is playing
     break_every: u32, // break reminder: minutes of use between them (0 = off)
     break_since: Instant, // last break (or reminder)
@@ -608,6 +622,9 @@ struct App {
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
+    tour: Option<usize>,               // first run: the next card of the tour (tips::TOUR)
+    reply: Option<(u32, String)>,      // typing an answer to a phone notification (remote::reply)
+    sw_trans: Option<setwin::Trans>,   // a language / light-dark switch to play over the settings window
     update_nudge: bool,
     /// just updated (from the version given): said on the island once it settles; then a click on
     /// the notice opens what is new
@@ -648,6 +665,16 @@ struct App {
     w_right: bool,                         // settings → widgets: new pins go to the right of the island
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
+    // the translator (Ask tab): shown, typed, translation, detected language, source / target
+    // (panel::TR_LANGS), when typing has paused long enough to translate, the translation coming
+    tr_box: textbox::TextBox,
+    tr_pick: Option<bool>, // a language list open: the source's (true) or the target's
+    tr_out: String,
+    tr_from: String,
+    tr_sl: usize,
+    tr_tl: usize,
+    tr_due: Option<Instant>,
+    tr_rx: Option<Receiver<Option<(String, String, String)>>>,
     ask_focus: bool,    // ... and whether it takes the keyboard
     pulled: bool,                      // the island was just pulled open: ignore that release
     wheel_acc: i32,                    // Shift+wheel: delta collected toward one track skip
@@ -722,6 +749,8 @@ macro_rules! panel_ctx {
                 seek: $s.seek_drag,
                 taskbar: $s.taskbar,
                 timer_len: $s.timer_len,
+                calendar_date: $s.calendar_date,
+                pomodoro: $s.pomodoro,
                 shutdown_left: $s.shutdown_at.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().div_ceil(60) as u32),
                 typing: $s.w_edit.map(|k| (k, $s.w_text.clone())),
                 widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && ($s.settings_page == panel::SP_WIDGETS || !$s.set_query.trim().is_empty()))).then(|| $s.widget_view(info)),
@@ -734,12 +763,15 @@ macro_rules! panel_ctx {
                 ui: (($s.ui_scale * 100.0).round() as u32, $s.minimal),
                 timer: $s.timer_left(),
                 ask: (&$s.ask_text, &$s.ask_answer, $s.ask_focus),
-                alarm: $s.alarm,
+                tr: panel::TrView { edit: &$s.tr_box, out: &$s.tr_out, from: &$s.tr_from, sl: $s.tr_sl, tl: $s.tr_tl, busy: $s.tr_rx.is_some(), pick: $s.tr_pick },
+                alarms: &$s.alarms,
+                alarm_slot: $s.alarm_slot,
+                alarm_count: $s.alarm_count,
                 break_every: $s.break_every,
                 todos: &$s.todos,
                 todo: (&$s.todo_text, $s.ask_focus && !$s.label_edit),
                 fx,
-                alarm_name: if $s.label_edit { ($s.alarm_text.clone(), $s.ask_focus) } else { (remind::alarm_label(), false) },
+                alarm_name: if $s.label_edit { ($s.alarm_text.clone(), $s.ask_focus) } else { (remind::alarm_label($s.alarm_slot), false) },
                 update: if tab == panel::T_SETTINGS { update::available() } else { None },
                 bt: if tab == panel::T_HOME { bt::devices() } else { Vec::new() },
                 dark: $s.dark,
@@ -815,6 +847,25 @@ mod settings_app;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+fn pomodoro_step(round:u8,focus:bool) -> Option<(u8,bool,u64)> {
+    match (round,focus) {
+        (1..=3,true)=>Some((round,false,300)),
+        (1..=3,false)=>Some((round+1,true,1500)),
+        _=>None,
+    }
+}
+
+#[test]
+fn pomodoro_rounds() {
+    let mut state=Some((1,true,1500));
+    let mut total=0;
+    while let Some((round,focus,seconds))=state {
+        total+=seconds;
+        state=pomodoro_step(round,focus);
+    }
+    assert_eq!(total,115*60);
 }
 
 impl App {
@@ -920,7 +971,8 @@ impl App {
             return;
         };
         self.press = Some((r.hit, m));
-        if self.w_edit == Some(panel::home::GREETING) && r.hit != Hit::WEdit(panel::home::GREETING) {
+        if let Some(k) = self.w_edit.filter(|&k| matches!(k, panel::home::GREETING | panel::home::QR_EDIT) && r.hit != Hit::WEdit(k)) {
+            let _ = k;
             self.ask_blur();
         }
         if let Hit::HomeSlot(i) = r.hit {
@@ -1038,6 +1090,14 @@ impl App {
         self.ask_focus = false;
         self.sw_typing = false;
         self.set_find = false;
+        // a reply left unsent (Esc, a click elsewhere): its card goes
+        if let Some((id, _)) = self.reply.take() {
+            // the phone stops waiting for it
+            remote::reply(id, String::new());
+            if let Some((Act::Notif { .. }, u)) = self.act.as_mut() {
+                *u = Instant::now();
+            }
+        }
         // waiting for a new hotkey ends with the focus: the hotkeys work again
         if self.hk_edit.take().is_some() {
             for s in 0..keys::HOTKEYS {
@@ -1051,7 +1111,7 @@ impl App {
         self.widget_save();
         // renaming the alarm ends with the focus: keep what was typed (empty keeps the old name)
         if std::mem::take(&mut self.label_edit) && !self.alarm_text.trim().is_empty() {
-            remind::save_alarm_label(&self.alarm_text);
+            remind::save_alarm_label(self.alarm_slot, &self.alarm_text);
         }
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
@@ -1065,9 +1125,61 @@ impl App {
         if !self.ask_focus || self.hk_edit.is_some() {
             return;
         }
+        // the translator's field: a real one (Enter starts a new line, a paste keeps its lines,
+        // Ctrl+A / C / X / V / Z / Y)
+        if self.tr_typing() {
+            let max = ask::TRANSLATE_CHARS;
+            let b = &mut self.tr_box;
+            let before = b.text.clone();
+            match ch {
+                0x01 => b.select_all(),
+                0x03 => {
+                    if let Some(s) = b.selected().map(str::to_string) {
+                        clip::write_text(self.hwnd, &s);
+                    }
+                }
+                0x18 => {
+                    if let Some(s) = b.cut() {
+                        clip::write_text(self.hwnd, &s);
+                    }
+                }
+                0x16 => {
+                    if let Some(s) = clip::read_text(self.hwnd) {
+                        b.insert(&s.replace("\r\n", "\n").replace('\r', "\n"), max);
+                    }
+                }
+                0x1A => b.undo(true),
+                0x19 => b.undo(false),
+                0x0D => b.insert("\n", max),
+                0x08 => b.erase(false),
+                0x1B => {
+                    self.tr_pick = None;
+                    self.ask_blur();
+                }
+                c if c >= 0x20 && c != 0x7F => {
+                    if let Some(c) = char::from_u32(c) {
+                        b.insert(c.encode_utf8(&mut [0; 4]), max);
+                    }
+                }
+                _ => {}
+            }
+            if self.tr_box.text != before {
+                self.tr_changed(ch == 0x16);
+            }
+            self.dirty = true;
+            return;
+        }
         match ch {
             0x08 => {
                 self.field().pop();
+            }
+            0x0D if self.reply.is_some() => {
+                let (id, text) = self.reply.take().unwrap_or_default();
+                // an empty one still lets the phone stop waiting (it sends nothing)
+                let sent = remote::reply(id, text.trim().to_string()) && !text.trim().is_empty();
+                self.ask_blur();
+                let state = if sent { tr("Reply sent", "Đã gửi trả lời") } else { tr("Not sent", "Chưa gửi được") };
+                self.show(Act::Info { icon: '\u{E8BD}', label: tr("Phone", "Điện thoại").into(), state: state.into(), on: sent });
             }
             0x0D => {
                 if self.set_find {
@@ -1075,6 +1187,13 @@ impl App {
                     match self.set_first.get().filter(|_| !self.set_query.trim().is_empty()) {
                         Some((p, y)) => self.set_go(p, y),
                         None => self.ask_blur(),
+                    }
+                } else if self.w_edit == Some(panel::home::QR_EDIT) {
+                    // only Enter makes the code (leaving the field drops it)
+                    let t = std::mem::take(&mut self.w_text);
+                    self.ask_blur();
+                    if !t.trim().is_empty() {
+                        self.qr_sheet(t.trim());
                     }
                 } else if self.label_edit || self.tab == panel::T_CLIP || self.w_edit.is_some() {
                     self.ask_blur(); // saves the alarm's new name
@@ -1115,7 +1234,19 @@ impl App {
             }
             _ => {}
         }
+        self.sync_reply();
         self.dirty = true;
+    }
+
+    /// Replying to a phone notification: the card shows what is typed, and stays while typing.
+    fn sync_reply(&mut self) {
+        if let (Some((id, text)), Some((Act::Notif { body, aumid, .. }, until))) = (&self.reply, &mut self.act) {
+            if *aumid == format!("phone:{id}") {
+                *body = format!("› {text}|");
+                *until = Instant::now() + Duration::from_secs(60);
+                self.dirty = true;
+            }
+        }
     }
 
     fn ask_submit(&mut self) {
@@ -1596,6 +1727,24 @@ impl App {
             if !self.contains(m, 0.0) {
                 return;
             }
+            // a scanned QR code: only its buttons do anything (a link opens only when asked)
+            if let Some((Act::Qr { text, .. }, _)) = &self.act {
+                let text = text.clone();
+                if let Some(Hit::QrBtn(b)) = self.hovered().filter(|h| pressed == Some(*h)) {
+                    match b {
+                        0 => controls::open_url(text.trim()),
+                        1 => {
+                            let ok = clip::write_text(self.hwnd, &text);
+                            self.act = None;
+                            self.show(Act::Info { icon: '\u{ED14}', label: tr("QR code", "Mã QR").into(), state: if ok { tr("Copied", "Đã copy") } else { tr("Not copied", "Chưa copy được") }.into(), on: ok });
+                            return;
+                        }
+                        _ => {}
+                    }
+                    self.act = None;
+                }
+                return;
+            }
             // the phone's question: only its two buttons do anything
             if let Some((Act::Offer { id, .. }, _)) = &self.act {
                 let id = *id;
@@ -1621,10 +1770,10 @@ impl App {
             // the ringing alarm: Snooze rings again in a few minutes; anywhere else stops it
             if matches!(self.act, Some((Act::Alarm { .. }, _))) {
                 if self.hovered().filter(|h| pressed == Some(*h)) == Some(Hit::AlarmBtn(true)) {
-                    self.alarm_snooze = Some(Instant::now() + Duration::from_secs(remind::SNOOZE_MIN as u64 * 60));
+                    self.alarms[self.ringing_slot].snooze = Some(Instant::now() + Duration::from_secs(self.alarms[self.ringing_slot].delay as u64 * 60));
                     self.stop_alarm();
-                    let at = format!("{} {}'", tr("Rings again in", "Báo lại sau"), remind::SNOOZE_MIN);
-                    self.show(Act::Info { icon: remind::IC_ALARM, label: remind::alarm_label().into(), state: at, on: true });
+                    let at = format!("{} {}'", tr("Rings again in", "Báo lại sau"), self.alarms[self.ringing_slot].delay);
+                    self.show(Act::Info { icon: remind::IC_ALARM, label: remind::alarm_label(self.ringing_slot).into(), state: at, on: true });
                     return;
                 }
                 self.stop_alarm();
@@ -1712,11 +1861,23 @@ impl App {
                         reg::set_string("NotifMuted", &self.notif_muted.join("\n"));
                     }
                     self.act = None;
+                    // muting the app a reply is being typed to drops the reply
+                    if self.ask_focus { self.ask_blur(); }
                     let state = tr("Notifications off", "Đã tắt thông báo").to_string();
                     self.show(Act::Info { icon: '\u{E7ED}', label: app, state, on: false });
                     return;
                 }
-                if !aumid.is_empty() {
+                // from the phone: answer it here (Enter sends it back to the phone)
+                if let Some(id) = aumid.strip_prefix("phone:").and_then(|i| i.parse().ok()) {
+                    // a second click on the card keeps what is typed
+                    if self.reply.is_none() {
+                        self.reply = Some((id, String::new()));
+                        self.ask_focus_on();
+                        self.sync_reply();
+                    }
+                    return;
+                }
+                if !aumid.is_empty() && !aumid.starts_with("phone") {
                     controls::open_url(&format!("shell:AppsFolder\\{aumid}"));
                 }
                 self.act = None;
@@ -1841,6 +2002,46 @@ impl App {
             }
             Hit::Timer => self.toggle_timer(),
             Hit::AskField => self.ask_focus_on(),
+            Hit::TrLang(src) => {
+                self.tr_pick = if self.tr_pick == Some(src) { None } else { Some(src) };
+            }
+            Hit::TrPick(i) => {
+                if self.tr_pick == Some(true) {
+                    self.tr_sl = i;
+                } else {
+                    self.tr_tl = i.max(1);
+                }
+                self.tr_pick = None;
+                self.tr_changed(true);
+            }
+            Hit::TrPickClose => self.tr_pick = None,
+            Hit::TrPickNone => {}
+            Hit::TrAt(i) => {
+                let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) } < 0;
+                self.tr_box.go(i, shift);
+                self.ask_focus_on();
+            }
+            Hit::TrSwap => {
+                // the source becomes the target; a detected source (or, not yet known, the other
+                // of Vietnamese and English) the new target... and the translation the new text
+                let found = panel::TR_LANGS.iter().skip(1).position(|l| l.0 == self.tr_from).map(|i| i + 1);
+                let src = if self.tr_sl == 0 { found.unwrap_or(if self.tr_tl == 1 { 2 } else { 1 }) } else { self.tr_sl };
+                (self.tr_sl, self.tr_tl) = (self.tr_tl, src);
+                if !self.tr_out.is_empty() && self.tr_rx.is_none() {
+                    let out = std::mem::take(&mut self.tr_out);
+                    self.tr_box.set(out);
+                }
+                self.tr_changed(true);
+            }
+            Hit::TrCopy => {
+                let ok = clip::write_text(self.hwnd, &self.tr_out);
+                self.show(Act::Info { icon: IC_TRANSLATE, label: tr("Translate", "Dịch").into(), state: if ok { tr("Translation copied", "Đã chép bản dịch") } else { tr("Not copied", "Chưa chép được") }.into(), on: ok });
+            }
+            Hit::TrClear => {
+                self.tr_box.set(String::new());
+                self.tr_changed(true);
+                self.ask_focus_on();
+            }
             Hit::SetJump(i) => {
                 if let Some(&(_, _, page, _)) = panel::SETTINGS_INDEX.get(i) {
                     self.ask_blur();
@@ -1915,7 +2116,7 @@ impl App {
                 self.ask_focus_on();
             }
             Hit::AlarmLabel => {
-                self.alarm_text = remind::alarm_label();
+                self.alarm_text = remind::alarm_label(self.alarm_slot);
                 self.label_edit = true;
                 self.ask_focus_on();
             }
@@ -1952,15 +2153,77 @@ impl App {
                     remind::save_todos(&self.todos);
                 }
             }
+            Hit::Calendar(date) => {
+                if self.w_edit==Some(calendar::EDIT) { self.ask_blur(); }
+                self.calendar_date=date;
+                self.dirty=true;
+            }
+            Hit::CalendarPin(date) => {
+                if self.w_edit==Some(calendar::EDIT) { self.ask_blur(); }
+                calendar::pin(date);
+                self.dirty=true;
+            }
+            Hit::AlarmDay(day) => {
+                let alarm=&mut self.alarms[self.alarm_slot];
+                alarm.repeat=match day { 7=>0, 8=>127, _=>alarm.repeat^(1<<day) };
+                alarm.save_options(self.alarm_slot);
+            }
+            Hit::AlarmDelay(delay) => {
+                let alarm=&mut self.alarms[self.alarm_slot];
+                alarm.delay=delay;
+                alarm.save_options(self.alarm_slot);
+            }
+            Hit::AlarmTone(tone) => {
+                let alarm=&mut self.alarms[self.alarm_slot];
+                alarm.tone=tone;
+                alarm.save_options(self.alarm_slot);
+            }
+            Hit::Pomodoro => {
+                if self.pomodoro>0 {
+                    self.pomodoro=0;
+                    self.timer=None;
+                } else if self.timer.is_none() {
+                    self.pomodoro=1;
+                    let len=Duration::from_secs(25*60);
+                    self.timer=Some((Instant::now()+len,len,true));
+                }
+                self.dirty=true;
+            }
+            Hit::AlarmAdd => {
+                if self.ask_focus { self.ask_blur(); }
+                if let Some(slot)=remind::add_slot(&mut self.alarm_count) {
+                    self.alarm_slot=slot;
+                    reg::set_dword(reg::SETTINGS,"AlarmCount",self.alarm_count as u32);
+                    self.dirty=true;
+                }
+            }
+            Hit::AlarmDel => {
+                // keep a name being typed with its own alarm before the others move up
+                if self.ask_focus { self.ask_blur(); }
+                let (slot, count) = (self.alarm_slot, self.alarm_count);
+                if self.ringing && self.ringing_slot == slot { self.stop_alarm(); }
+                // a snooze or a queued ring stays with its alarm
+                self.alarms[slot..count].rotate_left(1);
+                self.alarm_count = remind::remove_slot(slot, count);
+                self.alarms[count - 1] = remind::Alarm::load(count - 1);
+                if self.ringing_slot > slot { self.ringing_slot -= 1; }
+                self.alarm_slot = slot.min(self.alarm_count - 1);
+                self.dirty = true;
+            }
+            Hit::AlarmSlot(slot) => {
+                if self.ask_focus { self.ask_blur(); }
+                self.alarm_slot = slot;
+                self.dirty = true;
+            }
             Hit::AlarmToggle => {
-                self.alarm.0 = !self.alarm.0;
-                remind::save_alarm(self.alarm.0, self.alarm.1);
+                let alarm = &mut self.alarms[self.alarm_slot];
+                alarm.set(self.alarm_slot, !alarm.on, alarm.at);
             }
             Hit::AlarmStep(up) => {
                 let s = remind::ALARM_STEP;
-                self.alarm.1 = if up { (self.alarm.1 + s) % 1440 } else { (self.alarm.1 + 1440 - s) % 1440 };
-                self.alarm_fired = (0, 0, 0);
-                remind::save_alarm(self.alarm.0, self.alarm.1);
+                let alarm = &mut self.alarms[self.alarm_slot];
+                let at = (alarm.at + if up { s } else { 1440 - s }) % 1440;
+                alarm.set(self.alarm_slot, alarm.on, at);
             }
             Hit::Break(m) => {
                 self.break_every = m;
@@ -1968,6 +2231,14 @@ impl App {
                 remind::save_break_every(m);
             }
             Hit::UpdateCheck => update::retry(),
+            Hit::Report => {
+                use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+                let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+                clip::write_text(self.hwnd, &guard::report(screen, self.canvas.scale, self.taskbar));
+                controls::open_url("https://github.com/nameisminh/mig/issues/new");
+                self.show(Act::Info { icon: '\u{EBE8}', label: tr("Report copied", "Đã chép báo lỗi").into(),
+                    state: tr("Paste it on GitHub", "Dán vào trang GitHub").into(), on: true });
+            }
             Hit::UpdateManual => controls::open_url(update::RELEASES),
             Hit::Update => {
                 self.open = false; // the island shows how the download goes
@@ -2013,7 +2284,25 @@ impl App {
             Hit::Voice => self.toggle_voice(),
             Hit::RecFolder => record::open_folder(),
             Hit::Ocr => self.pick_region(select::Purpose::Text),
-            Hit::Tool(t) => self.home_tool(t),
+            Hit::Tool(3) => self.home_layout.qr = !self.home_layout.qr,
+            Hit::Tool(t) => {
+                self.home_layout.qr = false;
+                self.home_tool(t);
+            }
+            Hit::QrTool(scan) => {
+                self.home_layout.qr = false;
+                if scan { self.pick_region(select::Purpose::Qr) } else { self.home_tool(3) }
+            }
+            Hit::GreetingReplay => {
+                if self.ask_focus { self.ask_blur(); }
+                if !self.ringing && !matches!(self.act,Some((Act::Offer {..},_))) {
+                    self.open=false;
+                    self.hover_opened=false;
+                    self.hover_since=None;
+                    self.greeting=Some(greeting::Greeting::preview(sys::reduce_motion()));
+                    self.dirty=true;
+                }
+            }
             Hit::HomeEdit => self.home_layout.edit = if self.home_layout.edit.is_some() { None } else { Some(0) },
             Hit::HomeSlot(i) => self.home_layout.edit = Some(i as usize),
             Hit::HomePick(i) => self.home_layout.pick(i),
@@ -2031,8 +2320,18 @@ impl App {
                 controls::open_url("ms-settings:privacy-webcam");
             }
             Hit::MusicBig(big) => self.music.big = big,
+            Hit::QrLog(i) => {
+                // show a saved code again on its card (the panel makes way for it)
+                if let Some(text) = qrlog::list().get(i).cloned() {
+                    let link = text.trim().starts_with("https://") || text.trim().starts_with("http://");
+                    let pic = qrlog::picture(&text).map(|(w, h, px)| (w, h, Arc::new(px)));
+                    self.open = false;
+                    self.show(Act::Qr { text, link, pic });
+                }
+            }
+            Hit::QrLogDel(i) => qrlog::remove(i),
             Hit::HomeLeft(n) => {
-                self.music.home_left = n.min(2);
+                self.music.home_left = n.min(3);
                 reg::set_dword(reg::SETTINGS, "HomeLeft", self.music.home_left as u32);
             }
             Hit::AppPin(i) => {
@@ -2244,7 +2543,7 @@ impl App {
             }
             Hit::ConvCancel => self.conv = None,
             Hit::ConvBlock => {}
-            Hit::Offer(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::Pin(_) => {}
+            Hit::Offer(_) | Hit::QrBtn(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::Pin(_) => {}
             Hit::Phone => {
                 if remote::info().is_some() {
                     remote::stop();
@@ -2392,7 +2691,7 @@ impl App {
     fn step_hover_open(&mut self, down: bool) {
         // (not while the settings are open: they stand where the island is, and pointing at them
         // would open the island over them)
-        let calm = !self.open && self.sw.is_none() && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
+        let calm = !self.open && self.greeting.is_none() && self.sw.is_none() && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
         if calm && !down && self.cursor_over(0.0) && cursor_free() {
             if self.hover_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(350) {
                 self.open = true;
@@ -2651,6 +2950,20 @@ impl App {
         self.dirty = true;
     }
 
+    /// A QR code of `text`, on the preview sheet (as a copied text shows).
+    fn qr_sheet(&mut self, text: &str) {
+        if text.len() > 1500 {
+            self.show(Act::Info { icon: '\u{ED14}', label: tr("QR code", "Mã QR").into(), state: tr("The text is too long", "Chữ dài quá").into(), on: false });
+            return;
+        }
+        let it = clip::Item { text: text.to_string(), image: None, pinned: false, rich: Vec::new(), files: false };
+        self.peek_qr = Some(remote::qr(text));
+        self.sheet = Some(peek::clip(&it));
+        self.peek_rx = None;
+        self.peek_src = Some(PeekSrc::Clip(it));
+        self.peek_scroll = 0.0;
+    }
+
     /// A tool tile of the wide Home page (panel::home::TOOLS).
     fn home_tool(&mut self, t: u8) {
         match t {
@@ -2660,21 +2973,12 @@ impl App {
                 self.shot_at = Some(Instant::now() + Duration::from_millis(350));
             }
             2 => self.pick_region(select::Purpose::Text),
+            13 => self.pick_region(select::Purpose::Translate),
             3 => {
-                // a QR code of the newest copied text, on the preview sheet
-                let Some(it) = self.clips.iter().find(|c| c.image.is_none() && !c.files && !c.text.trim().is_empty()).cloned() else {
-                    self.show(Act::Info { icon: '', label: tr("QR code", "Mã QR").into(), state: tr("Copy some text first", "Copy một đoạn chữ trước đã").into(), on: false });
-                    return;
-                };
-                if it.text.len() > 1500 {
-                    self.show(Act::Info { icon: '', label: tr("QR code", "Mã QR").into(), state: tr("The text is too long", "Chữ dài quá").into(), on: false });
-                    return;
-                }
-                self.peek_qr = Some(remote::qr(it.text.trim()));
-                self.sheet = Some(peek::clip(&it));
-                self.peek_rx = None;
-                self.peek_src = Some(PeekSrc::Clip(it));
-                self.peek_scroll = 0.0;
+                // make one: the QR list on the left, typing in its field (Enter shows the code)
+                self.music.home_left = 3;
+                reg::set_dword(reg::SETTINGS, "HomeLeft", 3);
+                self.widget_edit(panel::home::QR_EDIT);
             }
             4 => self.pick_region(select::Purpose::Color),
             5 => {
@@ -2729,6 +3033,8 @@ impl App {
             }
             Action::Ask => self.on_hotkey(),
             Action::CopyText => self.pick_text(),
+            Action::Translate => self.pick_region(select::Purpose::Translate),
+            Action::ScanQr => self.pick_region(select::Purpose::Qr),
             Action::Screenshot => self.shot_at = Some(Instant::now() + Duration::from_millis(120)),
             Action::MicMute => audio::send(audio::Cmd::ToggleMicMute),
             Action::Nothing => {}
@@ -2766,6 +3072,28 @@ impl App {
 
     /// A key pressed while the island has the keyboard. True if it was taken (a new hotkey).
     fn on_key(&mut self, vk: u32) -> bool {
+        // the translator's field: arrows (shift selects), Home / End (Ctrl: the whole text), Delete
+        if self.hk_edit.is_none() && self.ask_focus && self.tr_typing() {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+            let (shift, ctrl) = unsafe { (GetKeyState(0x10) < 0, GetKeyState(0x11) < 0) };
+            let b = &mut self.tr_box;
+            match vk {
+                0x25 | 0x27 => b.step(vk == 0x27, shift),
+                0x26 | 0x28 => b.line_step(vk == 0x28, shift),
+                0x24 | 0x23 if ctrl => b.go(if vk == 0x23 { usize::MAX } else { 0 }, shift),
+                0x24 | 0x23 => b.line_edge(vk == 0x23, shift),
+                0x2E => {
+                    let before = b.text.len();
+                    b.erase(true);
+                    if self.tr_box.text.len() != before {
+                        self.tr_changed(false);
+                    }
+                }
+                _ => return false,
+            }
+            self.dirty = true;
+            return true;
+        }
         let Some(slot) = self.hk_edit else { return false };
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_ESCAPE};
         self.dirty = true;
@@ -2971,21 +3299,35 @@ impl App {
         let (y, m, d, _) = info.ymd;
         let hm = |r: std::ops::Range<usize>| info.clock.get(r).and_then(|s| s.parse::<u32>().ok());
         let now_min = hm(0..2).zip(hm(3..5)).map(|(h, m)| h * 60 + m);
-        let snoozed = self.alarm_snooze.is_some_and(|t| Instant::now() >= t);
-        if snoozed || (self.alarm.0 && y > 0 && now_min == Some(self.alarm.1) && self.alarm_fired != (y, m, d)) {
-            self.alarm_snooze = None;
-            if !snoozed {
-                self.alarm_fired = (y, m, d);
-            }
+        if let Some(slot) = remind::next_alarm(&mut self.alarms[..self.alarm_count], (y, m, d), now_min, Instant::now(), self.ringing) {
+            self.ringing_slot = slot;
             self.open = false;
-            self.show(Act::Alarm { label: remind::alarm_label().into(), time: remind::hhmm(self.alarm.1) });
-            remind::ring(true);
+            self.show(Act::Alarm { label: remind::alarm_label(slot).into(), time: remind::hhmm(self.alarms[slot].at) });
+            if !self.alarms[slot].on { reg::set_bool(&remind::key("AlarmOn",slot),false); }
+            remind::ring(true, self.alarms[slot].tone);
             self.ringing = true;
         }
         if self.ringing && !matches!(self.act, Some((Act::Alarm { .. }, _))) {
             self.stop_alarm();
         } else if self.ringing {
-            remind::ring_tick();
+            remind::ring_tick(self.alarms[self.ringing_slot].tone);
+        }
+        let today=(y,m,d);
+        if y>0 && self.calendar_checked!=Some(today) && self.act.is_none() && !self.ringing
+            && self.greeting.is_none() && !self.open && self.shown && !self.fs_line && self.start.elapsed()>Duration::from_secs(6) {
+            let mut done=true;
+            for (date,key,when) in [(today,"CalendarShown",tr("Today","Hôm nay")),
+                (calendar::tomorrow(today),"CalendarAhead",tr("Tomorrow","Ngày mai"))] {
+                let title=calendar::title(date);
+                let stamp=format!("{}:{title}",calendar::key(date));
+                if !title.is_empty() && reg::get_string(key).as_deref()!=Some(stamp.as_str()) {
+                    self.show(Act::Info { icon:widgets::IC_CAL, label:title, state:when.into(), on:true });
+                    reg::set_string(key,&stamp);
+                    done=false;
+                    break;
+                }
+            }
+            if done { self.calendar_checked=Some(today); }
         }
         if self.break_every > 0 {
             if sys::idle_secs() > 300 {
@@ -3006,6 +3348,15 @@ impl App {
             if let Some((_, u)) = self.act.as_mut() {
                 *u = Instant::now() + Duration::from_secs(9);
             }
+        }
+        // first run: the tour, a card at a time while the island is quiet (opening it pauses the tour)
+        if let Some(i) = self.tour.filter(|_| self.greeting.is_none() && self.start.elapsed() > Duration::from_secs(4) && self.act.is_none() && !self.open) {
+            let (icon, (en, vi), (en2, vi2)) = tips::TOUR[i];
+            self.show(Act::Info { icon, label: tr(en, vi).into(), state: tr(en2, vi2).into(), on: true });
+            if let Some((_, u)) = self.act.as_mut() {
+                *u = Instant::now() + Duration::from_secs(6);
+            }
+            self.tour = (i + 1 < tips::TOUR.len()).then_some(i + 1);
         }
         // just updated: say so once the island has settled
         if self.updated_from.is_some() && self.greeting.is_none() && self.start.elapsed() > Duration::from_secs(3) && self.act.is_none() && !self.open {
@@ -3039,7 +3390,7 @@ impl App {
             let on = [
                 self.break_every > 0,
                 self.w_pins.iter().any(|&p| p != widgets::OFF),
-                self.alarm.0,
+                self.alarms.iter().any(|a| a.on),
                 reg::autostart(),
                 guard::enabled(),
                 camera_bg::mode() != 0,
@@ -3063,7 +3414,7 @@ impl App {
     }
 
     fn stop_alarm(&mut self) {
-        remind::ring(false);
+        remind::ring(false, 0);
         self.ringing = false;
         if matches!(self.act, Some((Act::Alarm { .. }, _))) {
             self.act = None;
@@ -3072,9 +3423,12 @@ impl App {
     }
 
     fn field(&mut self) -> &mut String {
+        if self.reply.is_some() {
+            return &mut self.reply.as_mut().unwrap().1;
+        }
         if self.set_find && self.sw_typing {
             &mut self.set_query
-        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
+        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING || k == panel::home::QR_EDIT || k == calendar::EDIT) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
@@ -3086,6 +3440,42 @@ impl App {
         } else {
             &mut self.ask_text
         }
+    }
+
+    /// Typing goes into the translator now.
+    fn tr_typing(&self) -> bool {
+        self.tab == panel::T_TRANSLATE && self.reply.is_none() && !(self.set_find && self.sw_typing) && self.w_edit.is_none() && !self.label_edit
+    }
+
+    /// The translator's text changed: translate it once typing pauses (nothing left: nothing shown).
+    fn tr_changed(&mut self, now: bool) {
+        self.tr_rx = None;
+        if self.tr_box.text.trim().is_empty() {
+            self.tr_out.clear();
+            self.tr_from.clear();
+            self.tr_due = None;
+        } else {
+            let wait = if now { 0 } else { 300 };
+            self.tr_due = Some(Instant::now() + Duration::from_millis(wait));
+            // wake the frame loop when the pause is over (it may be resting)
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(wait + 20));
+                events::emit(Event::Redraw);
+            });
+        }
+        self.dirty = true;
+    }
+
+    /// Translate the translator's text now, on a thread of its own.
+    fn tr_start(&mut self) {
+        self.tr_due = None;
+        let (text, sl, tl) = (self.tr_box.text.clone(), panel::TR_LANGS[self.tr_sl].0, panel::TR_LANGS[self.tr_tl].0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tr_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(ask::translate_between(&text, sl, tl));
+            events::emit(Event::Redraw);
+        });
     }
 
     fn todo_submit(&mut self) {
@@ -3104,6 +3494,10 @@ impl App {
         }
         // ... and a question from the phone waits for its answer (a volume change can't hide it)
         if matches!(self.act, Some((Act::Offer { .. }, _))) && !matches!(act, Act::Alarm { .. } | Act::Offer { .. }) {
+            return;
+        }
+        // ... and so does a reply being typed to a phone notification (only an alarm goes first)
+        if self.reply.is_some() && !matches!(act, Act::Alarm { .. }) {
             return;
         }
         let until = Instant::now() + act.duration();
@@ -3289,6 +3683,22 @@ impl App {
                     on: !done.is_empty(),
                 });
             }
+            Event::PhoneNotif { id, app, title, body, reply } => {
+                if !self.notif_on.load(Ordering::Relaxed) || self.notif_muted.iter().any(|a| *a == app) || self.reply.is_some() {
+                    // not shown: the phone need not wait for an answer
+                    if reply { remote::reply(id, String::new()); }
+                    return;
+                }
+                let (title, body) = if self.notif_private { (app.clone(), tr("New notification", "Thông báo mới").to_string()) } else { (title, body) };
+                // "phone:<id>": a click answers it from here; "phone": nothing to open on the PC
+                let aumid = if reply { format!("phone:{id}") } else { "phone".into() };
+                self.show(Act::Notif { app, title, body, icon: None, aumid, count: 1 });
+                if reply {
+                    if let Some((_, u)) = self.act.as_mut() {
+                        *u = Instant::now() + Duration::from_secs(10);
+                    }
+                }
+            }
             Event::PhoneText(text) => {
                 let ok = clip::write_text(self.hwnd, &text);
                 let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
@@ -3333,9 +3743,22 @@ impl App {
             Event::RegionPicked(purpose, area) => match (purpose, area) {
                 (select::Purpose::Record, Some(a)) => self.rec_at = Some((Instant::now() + Duration::from_millis(120), Some(a))),
                 // the area is in the monitor's pixels; the screen grab wants the desktop's
-                (select::Purpose::Text, Some((x, y, w, h))) => {
+                (select::Purpose::Text | select::Purpose::Translate, Some((x, y, w, h))) => {
                     let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
-                    ocr::start(RECT { left: l, top: t, right: l + w, bottom: t + h });
+                    let tr_ = purpose == select::Purpose::Translate;
+                    if tr_ {
+                        self.show(Act::Info { icon: IC_TRANSLATE, label: tr("Translate", "Dịch").into(), state: tr("Reading and translating…", "Đang đọc và dịch…").into(), on: true });
+                    }
+                    ocr::start(RECT { left: l, top: t, right: l + w, bottom: t + h }, tr_);
+                }
+                (select::Purpose::Qr, Some((x, y, w, h))) => {
+                    let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
+                    std::thread::spawn(move || {
+                        // let the picker's overlay leave the screen first
+                        std::thread::sleep(Duration::from_millis(150));
+                        let found = controls::capture_area(l, t, w, h).and_then(|(w, h, px)| ocr::scan_qr(w, h, &px).map(|t| { let (pw, ph, pic) = thumb(w, h, &px, 112); (t, pw, ph, pic) }));
+                        events::emit(Event::QrFound(found));
+                    });
                 }
                 (select::Purpose::Shot, Some((x, y, w, h))) => {
                     let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
@@ -3351,6 +3774,15 @@ impl App {
                     });
                 }
                 _ => {}
+            },
+            Event::QrFound(found) => match found {
+                Some((text, pw, ph, pic)) => {
+                    let t = text.trim();
+                    let link = t.starts_with("https://") || t.starts_with("http://");
+                    qrlog::add(&text);
+                    self.show(Act::Qr { text: text.clone(), link, pic: Some((pw, ph, Arc::new(pic))) });
+                }
+                None => self.show(Act::Info { icon: '\u{ED14}', label: tr("QR code", "Mã QR").into(), state: tr("No QR code found there", "Không thấy mã QR ở đó").into(), on: false }),
             },
             Event::TextFound(text) => {
                 let state = match &text {
@@ -3368,6 +3800,35 @@ impl App {
                     on: text.as_ref().is_some_and(|t| !t.is_empty()),
                     state,
                 });
+            }
+            Event::Translated(r) => {
+                // the panel opens on the translator with the text read and its translation (which
+                // also goes on the clipboard, ready to paste)
+                let (label, state, on) = match r {
+                    Ok((src, t, from, to)) => {
+                        clip::write_text(self.hwnd, &t);
+                        self.tr_box.set(src.chars().take(ask::TRANSLATE_CHARS).collect());
+                        self.tr_out = t;
+                        self.tr_from = from;
+                        self.tr_sl = 0;
+                        if let Some(i) = panel::TR_LANGS.iter().skip(1).position(|l| l.0 == to) {
+                            self.tr_tl = i + 1;
+                        }
+                        (self.tr_due, self.tr_rx) = (None, None);
+                        self.user_hidden = false;
+                        self.open = true;
+                        self.tab = panel::T_TRANSLATE;
+                        self.act = None;
+                        self.dirty = true;
+                        return;
+                    }
+                    Err(why) => (tr("Translate", "Dịch").into(), match why {
+                        "empty" => tr("No text found", "Không thấy chữ nào"),
+                        "net" => tr("Could not translate (offline?)", "Không dịch được (mất mạng?)"),
+                        _ => tr("Could not read the text", "Không đọc được chữ"),
+                    }.into(), false),
+                };
+                self.show(Act::Info { icon: IC_TRANSLATE, label, state, on });
             }
             Event::UpdateReady { path, locked, auto, version } => {
                 let allowed = if auto { self.auto_update_window() } else {
@@ -3832,6 +4293,7 @@ impl App {
 
     /// The timer button: start a focus round of the chosen length, or stop the one running.
     fn toggle_timer(&mut self) {
+        self.pomodoro=0;
         let len = Duration::from_secs(self.timer_len.0.max(1) as u64 * 60);
         self.timer = match self.timer {
             Some(_) => None,
@@ -3878,6 +4340,22 @@ impl App {
     fn step_timer(&mut self) {
         let Some((end, _, focus)) = self.timer else { return };
         if Instant::now() < end {
+            return;
+        }
+        if self.pomodoro>0 {
+            let next=pomodoro_step(self.pomodoro,focus);
+            self.timer=next.map(|(round,focus,seconds)| {
+                self.pomodoro=round;
+                let len=Duration::from_secs(seconds);
+                (Instant::now()+len,len,focus)
+            });
+            if next.is_none() { self.pomodoro=0; }
+            let state=match next {
+                Some((round,true,_)) => format!("{} {round}/4",tr("Focus","Tập trung")),
+                Some(_) => tr("5 min break","Nghỉ 5 phút").into(),
+                None => tr("4 rounds complete","Xong 4 vòng").into(),
+            };
+            self.show(Act::Info { icon: remind::IC_ALARM, label:"Pomodoro".into(), state, on:true });
             return;
         }
         let rest = self.timer_len.1;
@@ -4202,7 +4680,7 @@ impl App {
     }
 
     fn origin(&self) -> (i32, i32) {
-        if self.greeting.is_some() {
+        if self.greeting.is_some() && !self.taskbar {
             let r = self.mon_rect;
             return (r.left + (r.right - r.left - self.canvas.pm.width() as i32) / 2, r.top);
         }
@@ -4338,6 +4816,10 @@ impl App {
 
     /// Advance + redraw. Tells the frame loop how fast it needs to run.
     fn tick(&mut self) -> Motion {
+        // the QR tile's Scan | Make closes with the panel
+        if !self.open {
+            self.home_layout.qr = false;
+        }
         if let Some(failed) = self.undo.expire() {
             self.dirty = true;
             if failed > 0 {
@@ -4414,7 +4896,7 @@ impl App {
         }
         self.step_hold();
         // popped up over a full-screen game: clicks go on to the game, except on what waits for one
-        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. }, _)));
+        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. } | Act::Qr { .. }, _)));
         self.set_click_through(self.peek || (self.fs_popup && !answer));
         if !self.shown {
             self.greeting = None;
@@ -4436,15 +4918,41 @@ impl App {
         // (waiting for a new hotkey on the settings page holds the keyboard too)
         if !self.open || self.tab != panel::T_HOME {
             self.home_layout.edit = None;
-            if self.w_edit == Some(panel::home::GREETING) { self.ask_blur(); }
+            if matches!(self.w_edit, Some(panel::home::GREETING | panel::home::QR_EDIT)) { self.ask_blur(); }
         }
-        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET)
-            || self.w_edit == Some(panel::home::GREETING)
+        if self.w_edit==Some(calendar::EDIT) && self.tab!=panel::T_WEATHER { self.ask_blur(); }
+        let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TRANSLATE | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET)
+            || matches!(self.w_edit, Some(panel::home::GREETING | panel::home::QR_EDIT))
+            || (self.tab == panel::T_WEATHER && self.w_edit == Some(calendar::EDIT))
             || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some())
             // a number field (volume, size, the timer...) can be on any page
             || self.w_edit.is_some_and(|k| k >= panel::N_VOL);
         if self.ask_focus && !self.sw_typing && (!self.open || !typing_tab) {
             self.ask_blur();
+        }
+        // the translator: typing paused, or its translation came
+        if self.tr_due.is_some_and(|t| Instant::now() >= t) {
+            self.tr_start();
+        }
+        if let Some(r) = self.tr_rx.as_ref().map(|rx| rx.try_recv()) {
+            match r {
+                Ok(Some((out, from, to))) => {
+                    self.tr_out = out;
+                    self.tr_from = from;
+                    if let Some(i) = panel::TR_LANGS.iter().skip(1).position(|l| l.0 == to) {
+                        self.tr_tl = i + 1;
+                    }
+                    self.tr_rx = None;
+                }
+                Ok(None) => {
+                    self.tr_out = tr("Could not translate: check the connection", "Không dịch được: kiểm tra kết nối mạng").into();
+                    self.tr_from.clear();
+                    self.tr_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.tr_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            self.dirty = true;
         }
         if let Some((r, copy)) = ask::take_result() {
             // a translation also goes on the clipboard, ready to paste
@@ -4671,7 +5179,7 @@ impl App {
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
             let (w, h) = a.size();
             // (but the drop targets lift off the taskbar like the panel: they need the room)
-            let tall = matches!(a, Act::Drop { .. });
+            let tall = matches!(a, Act::Drop { .. } | Act::Qr { .. });
             (View::Act(a.kind()), if self.taskbar && !tall { (w, PILL_H) } else { (w, h) })
         } else if self.mic_since.is_some() {
             (View::Call, (PILL_CALL_W + DOT_W * info.cam as u8 as f32, PILL_H))
@@ -4693,7 +5201,7 @@ impl App {
         };
 
         // taskbar mode: the open panel floats above the taskbar
-        let lift_to = if self.taskbar && matches!(target_view, View::Square | View::Act(12)) { self.float_lift() } else { 0.0 };
+        let lift_to = if self.taskbar && matches!(target_view, View::Square | View::Act(12) | View::Act(13)) { self.float_lift() } else { 0.0 };
         let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
         // taskbar mode: a wide activity or the panel slides along the taskbar into free space
         let nudge_to = match target_view {
@@ -5304,7 +5812,7 @@ impl App {
                                 let lit = hov == Some(Hit::AlarmBtn(snooze));
                                 let (fill, al) = if snooze { (WHITE, if lit { 0.26 } else { 0.16 }) } else { (TIMER_FOCUS, if lit { 1.0 } else { 0.9 }) };
                                 self.canvas.rrect(bx, by, bw, bh, bh / 2.0, fill, a * al);
-                                let label = if snooze { format!("{} {}'", tr("Snooze", "Báo lại"), remind::SNOOZE_MIN) } else { tr("Stop", "Tắt").to_string() };
+                                let label = if snooze { format!("{} {}'", tr("Snooze", "Báo lại"), self.alarms[self.ringing_slot].delay) } else { tr("Stop", "Tắt").to_string() };
                                 self.canvas.text(&label, bx + bw / 2.0, by + bh / 2.0, 13.0, 0.5, 0.5, if snooze { WHITE } else { BLACK }, a);
                                 hits.add(bx, by, bw, bh, Hit::AlarmBtn(snooze));
                             }
@@ -5329,6 +5837,17 @@ impl App {
                                 self.canvas.text("×", bx, by, br * 1.2, 0.5, 0.5, WHITE, a * 0.8);
                             }
                             hits.add(bx - br - 3.0, by - br - 3.0, 2.0 * br + 6.0, 2.0 * br + 6.0, Hit::NotifMute);
+                        }
+                        if let Act::Qr { link, .. } = act {
+                            let hov = self.hovered();
+                            for (b, (bx, by, bw, bh)) in qr_buttons(r, *link) {
+                                let lit = hov == Some(Hit::QrBtn(b));
+                                let (fill, al) = if b == 0 { (GREEN, if lit { 1.0 } else { 0.85 }) } else { (WHITE, if lit { 0.26 } else { 0.16 }) };
+                                self.canvas.rrect(bx, by, bw, bh, bh / 2.0, fill, a * al);
+                                let label = [tr("Open", "Mở"), tr("Copy", "Copy"), tr("Close", "Đóng")][b as usize];
+                                self.canvas.text(label, bx + bw / 2.0, by + bh / 2.0, 12.5, 0.5, 0.5, if b == 0 { BLACK } else { WHITE }, a);
+                                hits.add(bx, by, bw, bh, Hit::QrBtn(b));
+                            }
                         }
                         if let Act::Offer { .. } = act {
                             let hov = self.hovered();
@@ -5411,7 +5930,7 @@ impl App {
         let e = 1.0 - (1.0 - a).powi(3);
         // slide toward the edge it lives on: down into the taskbar, up into the screen's top
         let slide = ((1.0 - e) * APPEAR_SLIDE * self.canvas.scale).round() as i32;
-        let oy = if self.taskbar && self.greeting.is_none() { oy + slide } else { oy - slide };
+        let oy = if self.taskbar { oy + slide } else { oy - slide };
         let peek = 255.0 + (40.0 - 255.0) * self.peek_k;
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -5466,7 +5985,23 @@ impl App {
                 self.blink_at = Instant::now() + eyes::blink_gap(7);
                 self.last_key.clear();
             }
+            Setting::DarkLight => {
+                // remember the theme being left, then go to the last one of the other kind
+                let light = theme::palette().light;
+                let (keep, go, fallback) = if light { ("ThemeLight", "ThemeDark", 0) } else { ("ThemeDark", "ThemeLight", 5) };
+                reg::set_dword(reg::SETTINGS, keep, theme::theme() as u32);
+                let next = reg::get_dword(reg::SETTINGS, go).map_or(fallback, |v| v as usize);
+                if self.in_sw {
+                    let (x, y, w, h) = panel::sw_dark_switch();
+                    self.sw_trans = Some(setwin::Trans::Circle { x: x + w / 2.0, y: y + h / 2.0 });
+                }
+                self.apply_setting(Setting::Theme(next));
+            }
             Setting::Lang(vi) => {
+                // the settings window plays the change: a line sweeping across, like the site's
+                if self.in_sw && vi != i18n::is_vi() {
+                    self.sw_trans = Some(setwin::Trans::Sweep { back: vi });
+                }
                 i18n::set_vi(vi);
                 reg::set_dword(reg::SETTINGS, "Language", vi as u32);
                 reg::register_convert_menu(tr("Convert with mig", "Đổi định dạng với mig"));
@@ -6166,6 +6701,29 @@ fn alarm_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, 
     [(true, (stop_x - 8.0 - snooze_w, by, snooze_w, bh)), (false, (stop_x, by, stop_w, bh))]
 }
 
+/// A small copy of a top-down BGRA screen grab, at most `max` px a side, as opaque RGBA (nearest).
+fn thumb(w: u32, h: u32, bgra: &[u8], max: u32) -> (u32, u32, Vec<u8>) {
+    let k = (w.max(h) as f32 / max as f32).max(1.0);
+    let (pw, ph) = (((w as f32 / k) as u32).max(1), ((h as f32 / k) as u32).max(1));
+    let mut out = Vec::with_capacity((pw * ph * 4) as usize);
+    for y in 0..ph {
+        for x in 0..pw {
+            let i = (((y as f32 * k) as u32).min(h - 1) * w + ((x as f32 * k) as u32).min(w - 1)) as usize * 4;
+            out.extend_from_slice(&[bgra[i + 2], bgra[i + 1], bgra[i], 255]);
+        }
+    }
+    (pw, ph, out)
+}
+
+/// A QR card's buttons, right to left: Close, Copy, then Open for a web link (0 Open, 1 Copy, 2 Close).
+fn qr_buttons((x, y, w, h): (f32, f32, f32, f32), link: bool) -> Vec<(u8, (f32, f32, f32, f32))> {
+    let (bh, bw) = (28.0, 54.0);
+    let by = y + (h - bh) / 2.0;
+    let ids: &[u8] = if link { &[0, 1, 2] } else { &[1, 2] };
+    let n = ids.len() as f32;
+    ids.iter().enumerate().map(|(i, &b)| (b, (x + w - 10.0 - (n - i as f32) * (bw + 6.0) + 6.0, by, bw, bh))).collect()
+}
+
 fn offer_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, f32)); 2] {
     let bh = 28.0;
     let by = y + (h - bh) / 2.0;
@@ -6391,6 +6949,25 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             let sub = format!("{} · {}", tr("From your phone", "Từ điện thoại"), panel::size_text(*size));
             let sub = c.fit(&sub, 11.0, room);
             c.text(&sub, x + 50.0, cy + 9.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
+        }
+        Act::Qr { text, link, pic } => {
+            // the area that was read (fit in a square), what it says; the buttons are drawn (and hit) by the caller
+            let s = (h - 12.0).min(52.0);
+            c.rrect(x + 10.0, cy - s / 2.0, s, s, 8.0, WHITE, a * 0.10);
+            match pic {
+                Some((pw, ph, px)) => {
+                    let k = s / (*pw).max(*ph) as f32;
+                    let (dw, dh) = (*pw as f32 * k, *ph as f32 * k);
+                    c.image_wh(px, *pw, *ph, x + 10.0 + (s - dw) / 2.0, cy - dh / 2.0, dw, dh, 6.0, a);
+                }
+                None => { let _ = c.icon('\u{ED14}', x + 10.0 + s / 2.0, cy, s * 0.4, WHITE, a * 0.6); }
+            }
+            let tx = x + 20.0 + s;
+            let room = qr_buttons((x, y, w, h), *link)[0].1.0 - 10.0 - tx;
+            let head = if *link { tr("Link in the QR code", "Link trong mã QR") } else { tr("QR code", "Mã QR") };
+            c.text(&c.fit(head, 11.0, room), tx, cy - 8.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
+            let first = text.trim().lines().next().unwrap_or_default();
+            c.text(&c.fit(first, 13.0, room), tx, cy + 8.0, 13.0, 0.0, 0.5, WHITE, a);
         }
         Act::Drop { n, first, zones, t } => draw_drop(c, *n, first, zones, *t, (x, y, w, h), a),
         Act::Info { icon, label, state, on } => {
@@ -7344,9 +7921,13 @@ fn main() -> windows::core::Result<()> {
             menu: None,
             last_page: panel::G_PAGES.map(|p| p[0]),
             line_w: None,
-            alarm: remind::alarm(),
-            alarm_fired: (0, 0, 0),
-            alarm_snooze: None,
+            alarms: std::array::from_fn(remind::Alarm::load),
+            alarm_slot: 0,
+            alarm_count: remind::load_count(),
+            ringing_slot: 0,
+            calendar_date: None,
+            calendar_checked: None,
+            pomodoro: 0,
             ringing: false,
             break_every: remind::break_every(),
             break_since: Instant::now(),
@@ -7375,7 +7956,7 @@ fn main() -> windows::core::Result<()> {
                 let g = |k: &str, n: usize| (reg::get_dword(reg::SETTINGS, k).unwrap_or(0) as usize).min(n - 1);
                 let only = reg::get_bool("MusicOnly", false);
                 sys::MUSIC_ONLY.store(only, Ordering::Relaxed);
-                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), files: backdrop::own_files(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(2) as u8, big: true }
+                panel::MusicPrefs { only, fx: g("MusicFx", fx::COUNT), color: g("FxColor", 2), backdrop: g("Backdrop", backdrop::COUNT), file: reg::get_string("BackdropFile").unwrap_or_default(), files: backdrop::own_files(), extras: reg::get_dword(reg::SETTINGS, "LyricExtras").unwrap_or(0) as u8 & 7, home_wide: reg::get_bool("HomeWide", true), home_left: reg::get_dword(reg::SETTINGS, "HomeLeft").unwrap_or(0).min(3) as u8, big: true }
             },
             meter: fx::Meter::default(),
             fx_on: false,
@@ -7440,6 +8021,10 @@ fn main() -> windows::core::Result<()> {
             tip_page: None,
             shelf_nudge: None,
             update_nudge: false,
+            // first run (no version saved yet): the tour; read before just_updated saves one
+            tour: (reg::get_string("LastVersion").is_none() || std::env::var_os("ISLAND_FIRST_RUN").is_some()).then_some(0),
+            reply: None,
+            sw_trans: None,
             updated_from: update::just_updated(),
             updated_nudge: None,
             shelf_after: Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3 } else { 180 }),
@@ -7477,6 +8062,14 @@ fn main() -> windows::core::Result<()> {
             pulled: false,
             ask_text: String::new(),
             ask_answer: String::new(),
+            tr_box: textbox::TextBox::default(),
+            tr_pick: None,
+            tr_out: String::new(),
+            tr_from: String::new(),
+            tr_sl: 0,
+            tr_tl: if i18n::is_vi() { 1 } else { 2 },
+            tr_due: None,
+            tr_rx: None,
             ask_focus: false,
             wheel_vol: None,
             tb_h: 48.0,
@@ -7508,7 +8101,29 @@ fn main() -> windows::core::Result<()> {
         };
         if offscreen {
             let mut app=app;
-            #[cfg(debug_assertions)]
+            if std::env::var_os("ISLAND_CALENDAR_PREVIEW").is_some() {
+                let page=panel::T_WEATHER;
+                app.open=true;
+                app.tab=page;
+                let (w,h)=SQUARE;
+                let mut canvas=Canvas::new(w,h,1.5);
+                canvas.rrect(0.,0.,w,h,22.,[22,22,26],1.);
+                let mut hits=Hits(Vec::new());
+                let mut info=SysInfo::default();
+                info.ymd=(2026,3,7,6);
+                app.calendar_date=Some((2026,3,8));
+                let mut ctx=panel_ctx!(app,&info,&[],None,None,GREEN,&[],page);
+                ctx.tab_anim=(page,1.);
+                ctx.pop_t=1.;
+                panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
+                for hit in (1..=31).map(|d|Hit::Calendar(Some((2026,3,d))))
+                    .chain([Hit::CalendarPin((2026,3,8)),Hit::WEdit(calendar::EDIT)]) {
+                    let r=hits.0.iter().find(|r| r.hit==hit).expect("calendar button");
+                    assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit,hit);
+                }
+                canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
+                return Ok(());
+            }
             if let Ok(mode) = std::env::var("ISLAND_LAYOUT_PREVIEW") {
                 let mirror = mode == "mirror";
                 let page = if mirror { panel::T_MIRROR } else { panel::T_HOME };
@@ -7516,7 +8131,7 @@ fn main() -> windows::core::Result<()> {
                 app.open = true;
                 app.tab = page;
                 app.music.home_wide = true;
-                if !mirror { app.home_layout.edit = Some(2); }
+                if !mirror && mode!="home" { app.home_layout.edit = Some(2); }
                 let mut canvas = Canvas::new(w,h,1.5);
                 canvas.rrect(0.,0.,w,h,22.,[22,22,26],1.);
                 let mut hits = Hits(Vec::new());
@@ -7526,8 +8141,8 @@ fn main() -> windows::core::Result<()> {
                 ctx.pop_t = 1.;
                 panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
                 assert!(matches!(camera::view(), camera::View::Off));
-                let required = if mirror { vec![Hit::CamStart] } else {
-                    vec![Hit::HomeEdit, Hit::HomePick(12), Hit::HomeSlot(7), Hit::WEdit(panel::home::GREETING)]
+                let required = if mirror { vec![Hit::CamStart] } else if mode=="home" { vec![Hit::GreetingReplay,Hit::HomeEdit,Hit::HomeLeft(2)] } else {
+                    vec![Hit::HomeEdit, Hit::GreetingReplay, Hit::HomePick(12), Hit::HomeSlot(7), Hit::WEdit(panel::home::GREETING)]
                 };
                 for hit in required {
                     let r=hits.0.iter().find(|r| r.hit==hit).expect("missing button");
@@ -7655,7 +8270,9 @@ fn main() -> windows::core::Result<()> {
             let scroll=std::env::var("ISLAND_SW_SCROLL").ok().and_then(|s|s.parse().ok()).unwrap_or(0.);
             let id=std::env::var("ISLAND_SW_HOVER").unwrap_or_default();
             let mut canvas=Canvas::new(panel::SW_W,panel::SW_H,1.4);
-            let info=SysInfo::default();
+            let mut info=SysInfo::default();
+            info.ymd=(2026,12,17,4);
+            info.clock="06:15".into();
             let mut hover=None;
             for _ in 0..2 {
                 let fx:Vec<_>=hover.into_iter().map(|h|(h,1.)).collect();
@@ -7763,11 +8380,47 @@ fn main() -> windows::core::Result<()> {
                 a.peek_scroll = scroll.parse().unwrap_or(0.0);
             }
             // Debug: env ISLAND_REC=<seconds>[,x,y,w,h] records that long right away (for testing)
+            // Debug: env ISLAND_ASK=<question> asks it in the Ask box (for screenshots)
+            if let Ok(q) = std::env::var("ISLAND_ASK") {
+                a.ask_text = q;
+                a.ask_submit();
+            }
+            // Debug: env ISLAND_HOME=qr opens the QR tile's choice, =edit the tile editor
+            match std::env::var("ISLAND_HOME").as_deref() {
+                Ok("qr") => (a.home_layout.qr, a.music.big) = (true, false),
+                Ok("qrlog") => (a.music.home_left, a.music.big) = (3, false),
+                Ok("qrmake") => {
+                    a.music.big = false;
+                    a.home_tool(3);
+                    a.w_text = "https://ming-dev.id.vn".into();
+                }
+                Ok("edit") => (a.home_layout.edit, a.music.big) = (Some(0), false),
+                _ => {}
+            }
+            // Debug: env ISLAND_QR=<text> shows the card of a scanned QR code
+            if let Ok(t) = std::env::var("ISLAND_QR") {
+                if let Some((w, h, px)) = qrlog::picture(&t) {
+                    events::emit(Event::QrFound(Some((t, w, h, px))));
+                }
+            }
+            // Debug: env ISLAND_TR=<text>|<translation> fills the translator (no network)
+            if let Ok(v) = std::env::var("ISLAND_TR") {
+                let (s, o) = v.split_once('|').unwrap_or((&v, ""));
+                a.tr_box.set(s.replace("\\n", "\n"));
+                (a.tr_out, a.tr_from) = (o.replace("\\n", "\n"), "en".into());
+                // ISLAND_TR_PICK=1 / 2: the source / target language list open; =3: a selection
+                match std::env::var("ISLAND_TR_PICK").as_deref() {
+                    Ok("1") => a.tr_pick = Some(true),
+                    Ok("2") => a.tr_pick = Some(false),
+                    Ok("3") => a.tr_box.go(9, true),
+                    _ => {}
+                }
+            }
             // Debug: env ISLAND_OCR=x,y,w,h copies the text in that screen area right away
             if let Ok(v) = std::env::var("ISLAND_OCR") {
                 let n: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
                 if let [x, y, w, h] = n[..] {
-                    ocr::start(RECT { left: x, top: y, right: x + w, bottom: y + h });
+                    ocr::start(RECT { left: x, top: y, right: x + w, bottom: y + h }, std::env::var_os("ISLAND_OCR_TR").is_some());
                 }
             }
             if std::env::var("ISLAND_REC").is_ok_and(|v| v == "pick") {
@@ -7888,6 +8541,8 @@ mod tests {
         assert_eq!(order, page_order(&groups, "3,3,4,8,255,bad"));
         assert_eq!(page_list(&order, 0), order);
         assert!(!order.contains(&T_SETTINGS));
+        // a new page (saved before it existed) comes in beside its neighbour, not at the end
+        assert_eq!(&page_order(&groups, "6,3")[..2], &[T_ASK, T_TRANSLATE]);
     }
 
     fn test_wave() -> wave::Liquid {

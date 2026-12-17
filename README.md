@@ -1,5 +1,7 @@
 # mig
 
+<p align="right"><b>Tiếng Việt</b> · <a href="README.en.md">English</a></p>
+
 **Một "Dynamic Island" kiểu iPhone cho Windows 11.** Viết bằng Rust, vẽ bằng CPU, file cài chỉ khoảng **4 MB**, khoảng 50 MB RAM và gần như không tốn CPU lúc nghỉ. Giao diện **tiếng Việt và tiếng Anh**.
 
 <p align="center">
@@ -60,7 +62,7 @@
 - 📱 **Điện thoại làm remote:** quét QR là dùng; chuột, bàn phím, nhạc, gửi file hai chiều. Chạy được cả khi khác mạng.
 - 🔎 **Hỏi nhanh:** phép tính, đổi tiền, dịch, tìm kiếm.
 - 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
-- ⏰ **Nhắc việc:** báo thức, nhắc nghỉ mắt, danh sách việc.
+- ⏰ **Nhắc việc:** tới 5 báo thức, Pomodoro, nhắc nghỉ mắt, danh sách việc.
 - 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, app đang chạy kèm icon, đếm ngược, giờ thế giới, uống nước…
 - 📊 **Thống kê:** hôm nay, 7 ngày hoặc 30 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền.
 
@@ -112,6 +114,7 @@ mig không có tài khoản, không theo dõi. Dữ liệu chỉ ra ngoài cho c
 | Tab AI | Tên miền các trang AI và mạng xã hội tới dịch vụ favicon của Google, một lần, để lấy icon |
 | Copy chữ tiếng Việt | Tải gói Tesseract từ GitHub, một lần |
 | Remote qua internet | Lưu lượng remote đi qua relay (xem trên) |
+| Thông báo điện thoại (khi bạn bật trong app mig) | Tên app, người gửi, nội dung thông báo và câu trả lời bạn gõ, đi thẳng từ điện thoại tới máy tính **trong cùng Wi-Fi**; không bao giờ qua relay |
 | Kiểm tra bản mới | Hỏi [api.github.com](https://api.github.com) bản mới nhất, lúc mở app và mỗi 12 giờ |
 | Discord (khi bật) | Tên bài, ca sĩ, ảnh bìa tới Discord trên máy bạn; tên bài và ca sĩ tới [iTunes Search](https://itunes.apple.com) và YouTube để tìm ảnh bìa và video |
 

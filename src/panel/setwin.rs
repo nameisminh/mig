@@ -35,7 +35,7 @@ pub(super) fn page_about(page: u8) -> &'static str {
         5 => tr("Area, frame rate, sound and where videos go", "Vùng quay, khung hình, âm thanh và nơi lưu video"),
         SP_WIDGETS => tr("The Widget tab, pinned widgets and their options", "Tab Widget, widget ghim và tuỳ chọn"),
         SP_PHONE => tr("Music, volume and files from your phone", "Nhạc, âm lượng và file từ điện thoại"),
-        SP_ALARM => tr("A daily alarm and reminders to rest your eyes", "Báo thức hằng ngày và nhắc nghỉ mắt"),
+        SP_ALARM => tr("Alarms, breaks and Pomodoro", "Báo thức, nhắc nghỉ mắt và Pomodoro"),
         _ => tr("Language, startup, updates and where the island shows", "Ngôn ngữ, khởi động, cập nhật và vị trí island"),
     }
 }
@@ -165,11 +165,11 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
 fn shortcut_page(c: &mut Canvas, cx: &Ctx, (x, mut y, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::keys;
     let order: [usize; keys::HOTKEYS] = [
-        keys::HK_RECORD, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, 17, 7, keys::HK_TEXT,
+        keys::HK_RECORD, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, 17, 7, keys::HK_TEXT, 24, 25,
         keys::HK_ASK, 8, 18, 19, 20, 21,
     ];
     let icons: [char; keys::HOTKEYS] = [IC_SEARCH, IC_PASTE, IC_MIC, IC_VOL, '\u{E768}', IC_PREV, IC_NEXT, IC_CAMERA, IC_HOME,
-        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC];
+        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}'];
     let active = |i: usize| cx.hotkeys[i].vk != 0;
     let count = order.iter().filter(|&&i| active(i)).count();
     let adding = cx.menu == Some(210);
@@ -393,6 +393,7 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
         ic(c, icon, fb, bx + bw / 2.0, by + bh / 2.0, 10.0, WHITE, a * mix(0.7, 1.0, hv));
         hits.add(bx, by, bw, bh, hit);
     }
+    lang_and_look(c, cx, a, hits);
     // under the cursor, then the light of the page shown sliding to it
     let row_y = |row: f32| NAV_Y + row * NAV_H;
     let (ix, iw, ih) = (8.0, SIDEBAR - 16.0, NAV_H - 4.0);
@@ -433,6 +434,67 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
     preview_card(c, cx, (12.0,low,SIDEBAR-24.0,wh-low-10.0), a);
 }
 
+/// The light / dark switch in the window's top bar, left of minimize (logical px).
+pub fn dark_switch() -> (f32, f32, f32, f32) {
+    (WIN_W - 158.0, 12.0, 46.0, 24.0)
+}
+
+/// The top bar's VI / EN pill and light / dark switch, as on the author's site: a white pill
+/// slides (squashing on the way) to the language, and the switch's knob rolls from a moon on a
+/// starry night to a sun in a blue sky with clouds.
+fn lang_and_look(c: &mut Canvas, cx: &Ctx, a: f32, hits: &mut Hits) {
+    // fixed colors (not WHITE / BLACK, which a light theme turns around)
+    const PAPER: crate::draw::Rgb = [250, 250, 252];
+    const INK: crate::draw::Rgb = [16, 17, 22];
+    let light = crate::theme::palette().light;
+    let fg = if light { INK } else { PAPER };
+    let (sx, sy, sw, sh) = dark_switch();
+    // VI / EN
+    let vi = i18n::is_vi();
+    let (lw, lx) = (64.0, sx - 8.0 - 64.0);
+    let lang = Hit::Set(Setting::Lang(!vi));
+    c.rrect(lx, sy, lw, sh, sh / 2.0, fg, a * mix(0.10, 0.18, cx.hv(lang)));
+    let (pos, _) = pill(mkey("langpill", 0), Some(!vi as usize));
+    let f = pos.clamp(0.0, 1.0);
+    let squash = 4.0 * f * (1.0 - f);
+    let (pw, ph) = (29.0 * (1.0 + 0.22 * squash), (sh - 4.0) * (1.0 - 0.16 * squash));
+    let pcx = lx + 2.0 + 14.5 + pos * 31.0;
+    c.rrect(pcx - pw / 2.0, sy + sh / 2.0 - ph / 2.0, pw, ph, ph / 2.0, fg, a);
+    for (i, t) in ["VI", "EN"].into_iter().enumerate() {
+        let on = 1.0 - (pos - i as f32).abs().min(1.0);
+        let col = if on > 0.5 { if light { PAPER } else { INK } } else { fg };
+        c.text(t, lx + 2.0 + 14.5 + i as f32 * 31.0, sy + sh / 2.0, 10.5, 0.5, 0.5, col, a * mix(0.6, 1.0, on));
+    }
+    hits.add(lx, sy - 4.0, lw, sh + 8.0, lang);
+    // light / dark
+    let hit = Hit::Set(Setting::DarkLight);
+    let k = glide(mkey("darklight", 0), light as u8 as f32).clamp(0.0, 1.0);
+    let mixc = |p: crate::draw::Rgb, q: crate::draw::Rgb| -> crate::draw::Rgb {
+        [mix(p[0] as f32, q[0] as f32, k) as u8, mix(p[1] as f32, q[1] as f32, k) as u8, mix(p[2] as f32, q[2] as f32, k) as u8]
+    };
+    let r = sh / 2.0;
+    c.rrect(sx - 1.0, sy - 1.0, sw + 2.0, sh + 2.0, r + 1.0, fg, a * mix(0.14, 0.24, cx.hv(hit)));
+    c.rrect(sx, sy, sw, sh, r, mixc([22, 23, 28], [26, 128, 227]), a);
+    // night: stars on the right
+    for (dx, dy, rr) in [(0.62, 0.30, 0.9), (0.74, 0.62, 0.7), (0.86, 0.36, 0.9), (0.55, 0.70, 0.6)] {
+        c.circle(sx + sw * dx, sy + sh * dy, rr, PAPER, a * (1.0 - k) * 0.9);
+    }
+    // day: white clouds drifting in from the left, at the bottom
+    let drift = (1.0 - k) * -10.0;
+    for (dx, rr) in [(8.0, 3.0), (12.5, 4.0), (17.5, 3.0)] {
+        c.circle(sx + dx + drift, sy + sh - 5.0, rr, [235, 245, 255], a * k);
+    }
+    // the knob: a grey moon with craters, rolling over to a yellow sun
+    let kr = r - 3.0;
+    let kx = mix(sx + 3.0 + kr, sx + sw - 3.0 - kr, k);
+    let ky = sy + r;
+    c.circle(kx, ky, kr + 3.0, PAPER, a * 0.06);
+    c.circle(kx, ky, kr, mixc([201, 202, 208], [255, 208, 33]), a);
+    c.circle(kx - kr * 0.3, ky - kr * 0.25, kr * 0.28, [166, 168, 176], a * (1.0 - k));
+    c.circle(kx + kr * 0.3, ky + kr * 0.3, kr * 0.16, [174, 176, 184], a * (1.0 - k));
+    hits.add(sx - 4.0, sy - 4.0, sw + 8.0, sh + 8.0, hit);
+}
+
 /// The window's background over `(x, y, w, h)`: the theme's base lit by soft pools of light
 /// (the accent from the top right, a deep blue from the bottom left) and a faint sheen at the
 /// top. Always the same light at the same place, so a part can be redrawn alone.
@@ -468,12 +530,39 @@ fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), (ww, _): (f32, f
 
 // ---------------------------------------------------------------- alarm
 
-/// The daily alarm (on, time, name) and the break reminder.
+fn alarm_option(c:&mut Canvas, cx:&Ctx, hits:&mut Hits, hit:Hit, label:&str, selected:bool,
+                (x,y,w):(f32,f32,f32), a:f32) {
+    let color=if selected {crate::TIMER_FOCUS}else{WHITE};
+    c.rrect(x,y,w,26.,8.,color,a*if selected {0.18}else{0.07+cx.hv(hit)*0.08});
+    c.text(label,x+w/2.,y+13.,12.,0.5,0.5,color,a*if selected {1.}else{0.75});
+    hits.add(x,y,w,26.,hit);
+}
+
+fn alarm_status(cx:&Ctx,alarm:crate::remind::Alarm)->String {
+    let (y,m,d,_)=cx.info.ymd;
+    let clock=&cx.info.clock;
+    let left=clock.get(..2).and_then(|s|s.parse::<u32>().ok())
+        .zip(clock.get(3..5).and_then(|s|s.parse::<u32>().ok()))
+        .and_then(|(h,min)|alarm.remaining((y,m,d),h*60+min,std::time::Instant::now()));
+    let name=match alarm.repeat {
+        0=>tr("Once","Một lần"),
+        127=>tr("Daily","Mỗi ngày"),
+        _=>tr("Selected days","Ngày đã chọn"),
+    };
+    if let Some(n)=left {
+        let days=if n>=1440 {format!("{} {} ",n/1440,tr("d","ngày"))}else{String::new()};
+        format!("{name}   ·   {} {days}{} {} {} {}",tr("In","Còn"),(n/60)%24,tr("h","giờ"),n%60,tr("min","phút"))
+    } else {name.into()}
+}
+
 fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     let right = x + w - IN;
-    let (on, at) = cx.alarm;
-    caption(c, tr("Daily alarm", "Báo thức hằng ngày"), x, ry, a);
+    let alarm = cx.alarms[cx.alarm_slot];
+    let (on, at) = (alarm.on, alarm.at);
+    caption(c, tr("Alarms", "Báo thức"), x, ry, a);
     ry += 16.0;
+    alarm_slots(c, cx, x, ry + 14.0, w, 28.0, a, hits);
+    ry += 35.0;
     let (r1, r2, r3) = (44.0, 52.0, 40.0);
     card(c, x, ry, w, &[r1, r2, r3], a);
 
@@ -482,7 +571,7 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     row_hover(c, x, ry, w, r1, cx.hv(Hit::AlarmToggle), a);
     let col = if on { crate::TIMER_FOCUS } else { WHITE };
     ic(c, crate::remind::IC_ALARM, "A", x + IN + 8.0, mid, 15.0, col, a * if on { 1.0 } else { 0.55 });
-    c.text(tr("Ring every day", "Kêu mỗi ngày"), x + IN + 26.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    c.text(&alarm_status(cx, alarm), x + IN + 26.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
     toggle(c, cx, right, mid, on, Hit::AlarmToggle, a, hits);
     hits.add(x, ry, w - 60.0, r1, Hit::AlarmToggle);
     ry += r1;
@@ -525,13 +614,31 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     }
     hits.add(fx, mid - 15.0, fw, 30.0, Hit::AlarmLabel);
     ry += r3 + 6.0;
-    let hint = c.fit(
-        tr("At that minute the island rings; click it to stop.", "Đúng giờ island hiện chuông và kêu, bấm vào island để tắt."),
-        11.0,
-        w - 8.0,
-    );
-    c.text(&hint, x + 4.0, ry + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
-    ry += 26.0;
+    let heads=i18n::weekday_heads();
+    let left=x+104.;
+    let space=w-104.;
+    c.text(tr("Repeat","Lặp lại"),x+IN,ry+13.,12.5,0.,0.5,WHITE,a);
+    let day_w=(space-166.)/7.;
+    for (i,t) in heads.iter().enumerate() {
+        alarm_option(c,cx,hits,Hit::AlarmDay(i as u8),t,alarm.repeat&(1<<i)!=0,
+            (left+i as f32*day_w,ry,day_w-4.),a);
+    }
+    alarm_option(c,cx,hits,Hit::AlarmDay(8),tr("Daily","Mỗi ngày"),alarm.repeat==127,(x+w-166.,ry,82.),a);
+    alarm_option(c,cx,hits,Hit::AlarmDay(7),tr("Once","Một lần"),alarm.repeat==0,(x+w-80.,ry,80.),a);
+    ry+=34.;
+    c.text(tr("Snooze","Báo lại"),x+IN,ry+13.,12.5,0.,0.5,WHITE,a);
+    for (i,n) in [5,10,15].into_iter().enumerate() {
+        let bw=(space+4.)/3.;
+        alarm_option(c,cx,hits,Hit::AlarmDelay(n),&format!("{n} {}",tr("min","phút")),alarm.delay==n,
+            (left+i as f32*bw,ry,bw-4.),a);
+    }
+    ry+=34.;
+    c.text(tr("Sound","Chuông"),x+IN,ry+13.,12.5,0.,0.5,WHITE,a);
+    for (i,t) in [tr("Alarm 1","Báo thức 1"),tr("Alarm 4","Báo thức 4"),tr("Chimes","Chuông gió"),tr("Calendar","Lịch")].into_iter().enumerate() {
+        let bw=(space+4.)/4.;
+        alarm_option(c,cx,hits,Hit::AlarmTone(i),t,alarm.tone==i,(left+i as f32*bw,ry,bw-4.),a);
+    }
+    ry+=41.;
 
     // the break reminder
     caption(c, tr("Break reminder", "Nhắc nghỉ mắt"), x, ry, a);
@@ -562,15 +669,17 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
         hits.add(sx, mid - 14.0, seg_w, 28.0, Hit::Break(*m));
     }
     ry += 50.0;
-    let todo = cx.todos.iter().filter(|t| !t.done).count();
-    let line = format!(
-        "{} {} · {}",
-        todo,
-        tr("to-dos left", "việc chưa xong"),
-        tr("the list is in the Reminders tab of the island", "danh sách ở tab Nhắc việc trên island")
-    );
-    let line = c.fit(&line, 11.0, w - 8.0);
-    c.text(&line, x + 4.0, ry + 4.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+    let status=if let (Some((secs,focus)),true)=(cx.timer,cx.pomodoro>0) {
+        format!("Pomodoro   ·   {}/4   ·   {}   {:02}:{:02}",cx.pomodoro,
+            if focus {tr("Focus","Tập trung")} else {tr("Break","Nghỉ")},secs/60,secs%60)
+    } else { tr("Pomodoro   ·   4 × 25 min   ·   5 min breaks","Pomodoro   ·   4 × 25 phút   ·   Nghỉ 5 phút").into() };
+    c.text(&status,x+IN,ry+17.,12.5,0.,0.5,WHITE,a*0.9);
+    if cx.timer.is_none() || cx.pomodoro>0 {
+        let stop=cx.pomodoro>0;
+        alarm_option(c,cx,hits,Hit::Pomodoro,if stop {tr("Stop","Dừng")}else{tr("Start","Bắt đầu")},true,(x+w-110.,ry+4.,110.),a);
+    } else {
+        c.text(tr("Timer running","Đang hẹn giờ"),right,ry+17.,12.,1.,0.5,WHITE,a*0.6);
+    }
     None
 }
 

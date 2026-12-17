@@ -46,14 +46,17 @@ pub(super) fn home_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
     let (yy, mm, dd, dow) = info.ymd;
     let date = i18n::date_line(yy, mm, dd, dow);
     let line = y + 43.0;
-    c.text(&date, x, line, 12.5, 0.0, 0.5, WHITE, a * 0.55);
+    c.rrect(x,line-10.,22.,20.,10.,cx.accent,a*(0.16+0.22*cx.hv(Hit::GreetingReplay)));
+    ic(c,'\u{E768}',">",x+11.,line,10.,cx.accent,a);
+    hits.add(x,line-10.,22.,20.,Hit::GreetingReplay);
+    c.text(&date, x+28., line, 12.5, 0.0, 0.5, WHITE, a * 0.55);
 
     // Bluetooth battery: the weakest device on the date line, "+N" for the others
     if let Some((name, pct)) = cx.bt.first() {
         let col = if *pct < crate::bt::LOW { RED } else { WHITE };
         let more = if cx.bt.len() > 1 { format!("  +{}", cx.bt.len() - 1) } else { String::new() };
         let tail = format!("{pct}%{more}");
-        let room = w - c.text_width(&date, 12.5) - c.text_width(&tail, 12.0) - 40.0;
+        let room = w - c.text_width(&date, 12.5) - c.text_width(&tail, 12.0) - 68.0;
         let name = c.fit(name, 12.0, room.max(30.0));
         let tw = c.text_width(&tail, 12.0);
         c.text(&tail, x + w, line, 12.0, 1.0, 0.5, col, a * 0.8);
@@ -420,20 +423,24 @@ fn skip_icon(c:&mut Canvas,x:f32,y:f32,ahead:bool,a:f32){
 }
 
 pub const GREETING: u8 = 90;
+/// the text field of the QR list: Enter makes a QR code of it
+pub const QR_EDIT: u8 = 92;
 const EMPTY: u8 = 12;
 pub struct Layout {
     pub slots: [u8; 8],
     pub edit: Option<usize>,
     pub drag: Option<(usize, (f32, f32), bool)>,
     pub key: String,
+    /// the QR tile was clicked: it shows Scan | Make
+    pub qr: bool,
 }
 
 impl Layout {
     pub fn load(key: String) -> Self {
         let saved = crate::reg::get_string(&key).unwrap_or_default();
-        let slots = saved.split(',').filter_map(|v| v.parse::<u8>().ok().filter(|&i| i <= EMPTY))
+        let slots = saved.split(',').filter_map(|v| v.parse::<u8>().ok().filter(|&i| (i as usize) < TOOLS.len()))
             .collect::<Vec<_>>().try_into().unwrap_or([0,1,2,3,4,5,6,7]);
-        Self { slots, edit: None, drag: None, key }
+        Self { slots, edit: None, drag: None, key, qr: false }
     }
     pub fn save(&self) {
         crate::reg::set_string(&self.key, &self.slots.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
@@ -449,7 +456,7 @@ impl Layout {
     }
 }
 
-pub const TOOLS: [(char, &str, &str, &str); 13] = [
+pub const TOOLS: [(char, &str, &str, &str); 14] = [
     ('\u{E7A8}', "[]", "Region", "Chụp vùng"),
     ('\u{E740}', "F", "Full screen", "Cả màn hình"),
     ('\u{E8D2}', "T", "Text from screen", "Chữ từ màn hình"),
@@ -463,10 +470,12 @@ pub const TOOLS: [(char, &str, &str, &str); 13] = [
     ('\u{E83F}', "B", "Battery", "Pin"),
     (IC_PHONE, "P", "Phone", "Điện thoại"),
     ('+', "+", "Empty", "Để trống"),
+    // (saved by place: new tools go after Empty)
+    ('\u{F2B7}', "T", "Translate", "Dịch"),
 ];
 
 /// What the left of the wide Home page can show (Settings: the chips above it).
-const LEFT: [(&str, &str); 3] = [("Music", "Nhạc"), ("Recent copies", "Vừa copy"), ("Sound", "Âm lượng")];
+const LEFT: [(&str, &str); 4] = [("Music", "Nhạc"), ("Recent copies", "Vừa copy"), ("Sound", "Âm lượng"), ("QR", "QR")];
 
 /// The wide Home page: on the left the music (or the latest copies, or the sound), a choice of
 /// which above it; on the right eight tool tiles; along the bottom the pinned apps and a "+".
@@ -495,7 +504,7 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         let name = tr(en, vi);
         let on = cx.music.home_left == i as u8;
         let hit = Hit::HomeLeft(i as u8);
-        let cw = c.text_width(name, 11.0) + 20.0;
+        let cw = c.text_width(name, 11.0) + 12.0;
         c.rrect(chx, y, cw, 22.0, 11.0, WHITE, a * if on { 0.92 } else { mix(0.07, 0.15, cx.hv(hit)) });
         c.text(name, chx + cw / 2.0, y + 11.0, 11.0, 0.5, 0.5, if on { BLACK } else { WHITE }, a * if on { 1.0 } else { 0.7 });
         hits.add(chx, y - 4.0, cw, 30.0, hit);
@@ -506,6 +515,7 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
     match cx.music.home_left {
         1 => left_clips(c, cx, (x, cy0, lw, ch), a, hits),
         2 => left_sound(c, cx, (x, cy0, lw, ch), a, hits),
+        3 => left_qr(c, cx, (x, cy0, lw, ch), a, hits),
         _ => match &cx.info.media {
             Some(m) => left_player(c, cx, m, (x, cy0, lw, ch), a, hits),
             _ => left_clock(c, cx, (x, cy0, lw, ch), a),
@@ -523,6 +533,12 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         ic(c,'\u{E70F}',"*",edit_x+12.,y+11.,11.,acc,a);
     }
     hits.add(edit_x,y,edit_w,22.,Hit::HomeEdit);
+    if !editing {
+        let bx=edit_x-28.;
+        c.rrect(bx,y,24.,22.,11.,acc,a*(0.14+0.22*cx.hv(Hit::GreetingReplay)));
+        ic(c,'\u{E768}',">",bx+12.,y+11.,11.,acc,a);
+        hits.add(bx,y,24.,22.,Hit::GreetingReplay);
+    }
     // ---- the right: 2 × 4 tool tiles
     let (tw, th, gap) = ((rw - 8.0) / 2.0, 40.0, 8.0);
     let stats = cx.home.slots.iter().any(|i| matches!(i,8|9)).then(crate::widgets::stats).flatten();
@@ -533,6 +549,18 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         let (pa, dy) = super::pop(cx, i);
         let a = a * pa;
         let (tx, ty) = (rx + col as f32 * (tw + gap), y + dy + row as f32 * (th + gap));
+        if id == 3 && cx.home.qr && !editing {
+            // opened: two halves, scan a code on screen | make one from the last copy
+            let hw = (tw - 6.0) / 2.0;
+            for (k, (scan, icon, en, vi)) in [(true, '\u{E7A8}', "Scan", "Quét"), (false, '\u{ED14}', "Make", "Tạo")].into_iter().enumerate() {
+                let (bx, hit) = (tx + k as f32 * (hw + 6.0), Hit::QrTool(scan));
+                c.rrect(bx, ty, hw, th, 12.0, acc, a * mix(0.2, 0.34, cx.hv(hit)));
+                ic(c, icon, "Q", bx + hw / 2.0, ty + 14.0, 12.0, WHITE, a * 0.95);
+                c.text(tr(en, vi), bx + hw / 2.0, ty + 30.0, 10.5, 0.5, 0.5, WHITE, a * 0.95);
+                hits.add(bx, ty, hw, th, hit);
+            }
+            continue;
+        }
         let hit = if editing { Hit::HomeSlot(i as u8) } else { Hit::Tool(id) };
         let hv = cx.hv(hit);
         c.rrect(tx, ty, tw, th, 12.0, WHITE, a * mix(0.07, 0.14, hv));
@@ -576,7 +604,11 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
     if editing {
         let message = crate::reg::get_string("GreetingText").unwrap_or_default();
         c.text(tr("Personal greeting · Enter to save, clear for random", "Lời chào riêng · Enter để lưu, để trống cho ngẫu nhiên"),x+14.,by+13.,10.5,0.,0.5,WHITE,a*0.65);
-        super::widget::edit_text(c,cx,GREETING,&message,tr("Type a name or greeting…","Nhập tên hoặc lời chào…"),(x+14.,by+34.,w-28.),12.,1.,a,hits);
+        super::widget::edit_text(c,cx,GREETING,&message,tr("Type a name or greeting…","Nhập tên hoặc lời chào…"),(x+14.,by+34.,w-144.),12.,1.,a,hits);
+        let bx=x+w-116.;
+        c.rrect(bx,by+12.,106.,28.,12.,acc,a*(0.18+0.2*cx.hv(Hit::GreetingReplay)));
+        c.text(tr("Play greeting","Xem lời chào"),bx+53.,by+26.,12.,0.5,0.5,acc,a);
+        hits.add(bx,by+12.,106.,28.,Hit::GreetingReplay);
         return;
     }
     let step = 50.0;
@@ -799,5 +831,35 @@ fn left_sound(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
                 c.text(tr("Not on this screen", "Màn này không chỉnh được"), x + 46.0, ry, 11.0, 0.0, 0.5, WHITE, a * 0.4);
             }
         }
+    }
+}
+
+/// The QR codes read from the screen (qrlog), newest first: a click shows one again, × deletes it.
+fn left_qr(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    // the field on top: type, Enter makes the code
+    c.rrect(x + 8.0, y + 8.0, w - 16.0, 28.0, 10.0, WHITE, a * 0.07);
+    ic(c, '\u{E710}', "+", x + 24.0, y + 22.0, 11.0, cx.accent, a);
+    super::widget::edit_text(c, cx, QR_EDIT, "", tr("Type text or a link · Enter makes a QR", "Nhập chữ hoặc link · Enter để tạo mã QR"), (x + 40.0, y + 22.0, w - 56.0), 11.5, 1.0, a, hits);
+    let items = crate::qrlog::list();
+    let (y, h) = (y + 40.0, h - 40.0);
+    if items.is_empty() {
+        c.text(tr("Scanned QR codes show here", "Mã QR đã quét sẽ hiện ở đây"), x + w / 2.0, y + h / 2.0, 11.5, 0.5, 0.5, WHITE, a * 0.4);
+        return;
+    }
+    let rh = (h - 6.0) / crate::qrlog::MAX as f32;
+    for (i, text) in items.iter().enumerate() {
+        let ry = y + i as f32 * rh;
+        let hit = Hit::QrLog(i);
+        let hv = cx.hv(hit);
+        if hv > 0.0 {
+            c.rrect(x + 6.0, ry, w - 12.0, rh, 10.0, WHITE, a * 0.08 * hv);
+        }
+        let mid = ry + rh / 2.0;
+        ic(c, '\u{ED14}', "Q", x + 27.0, mid, 13.0, [120, 170, 255], a * 0.85);
+        let label = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let label = c.fit(&label, 11.5, x + w - 37.0 - (x + 48.0));
+        c.text(&label, x + 48.0, mid, 11.5, 0.0, 0.5, WHITE, a * 0.85);
+        hits.add(x + 6.0, ry, w - 12.0, rh, hit);
+        delete_button(c, cx, (x + w - 21., mid), Hit::QrLogDel(i), a, hits);
     }
 }

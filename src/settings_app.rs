@@ -116,6 +116,10 @@ impl App {
         self.in_sw = true;
         f(self);
         self.in_sw = false;
+        // a switch of language or light / dark: keep the frame from before to play the change over
+        if let Some(t) = self.sw_trans.take() {
+            sw.trans = Some((sw.canvas.pm.clone(), Instant::now(), t));
+        }
         // a new page starts at its top
         if self.settings_page != page || picking != (self.menu == Some(210)) {
             sw.scroll = 0.0;
@@ -152,6 +156,15 @@ impl App {
             sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
             crate::theme::set_neutral(was);
         }
+        // a new language or light / dark still coming over the old frame
+        if let Some((old, at, t)) = sw.trans.as_ref() {
+            let p = at.elapsed().as_secs_f32() / t.secs();
+            if p >= 1.0 || crate::sys::reduce_motion() {
+                sw.trans = None;
+            } else {
+                setwin::draw_trans(&mut sw.canvas, old, *t, setwin::ease(p), crate::theme::palette().accent);
+            }
+        }
         // a search result was picked: once its page is drawn (and its height known), glide to it
         if let Some(y) = self.set_jump.take() {
             let room = (sw.height - (panel::SW_H - panel::SW_TOP)).max(0.0);
@@ -180,7 +193,7 @@ impl App {
             let _ = sw.canvas.pm.save_png(path.replace("{n}", &format!("{n:04}")));
         }
         // a jump just set the page gliding: keep drawing
-        sw.dirty = jumped;
+        sw.dirty = jumped || sw.trans.is_some();
         sw.drawn_at = Instant::now();
         self.sw = Some(sw);
         // debug: ISLAND_SW_ENTER=1 (with ISLAND_SW_FIND) presses Enter in the search once it shows

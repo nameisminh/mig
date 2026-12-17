@@ -76,7 +76,7 @@ pub fn installed() -> bool {
         .is_some_and(|p| std::path::Path::new(&p).exists())
 }
 
-fn hklm_string(key: &str, name: &str) -> Option<String> {
+pub(crate) fn hklm_string(key: &str, name: &str) -> Option<String> {
     let mut buf = vec![0u16; 1024];
     let mut size = (buf.len() * 2) as u32;
     let name = HSTRING::from(name);

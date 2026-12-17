@@ -10,7 +10,23 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.10 · Mới nhất
+## Phiên bản 0.27.11 · Mới nhất
+
+**17 tháng 12, 2026**
+
+- **Dịch** — Tab Dịch riêng như trang dịch: chọn ngôn ngữ từ danh sách, gõ và sửa chữ thoải mái (Ctrl+A, C, V, X, Z), bản dịch hiện gần như ngay khi gõ. Dùng Google Dịch miễn phí.
+- **Dịch chữ trên màn hình** — Kéo khung quanh chữ ở bất kỳ đâu để đọc và dịch. Chữ quét ra giữ đúng đoạn, danh sách, cột và bảng.
+- **Mã QR** — Bấm ô Mã QR để chọn Quét hoặc Tạo. Quét xong hiện ảnh và nội dung mã, bạn chọn Mở, Copy hoặc Đóng. Mục QR ở Trang chủ lưu các mã vừa quét, có nút xoá. Tạo mã từ chữ bạn gõ.
+- **Đổi đơn vị** — Hỏi nhanh hiểu "5 km sang dặm", "100 độ C sang F": độ dài, khối lượng, thể tích, tốc độ, diện tích, dung lượng và nhiệt độ.
+- **Báo thức** — Thêm đến 5 báo thức, mỗi cái có tên, giờ, lặp và chuông riêng; xoá từng cái. Có Pomodoro 4 vòng 25 phút.
+- **Lịch** — Lịch tháng trong tab Thời tiết, đặt tên ngày và được nhắc trước một ngày.
+- **Giao diện Cài đặt** — Nút đổi tiếng Việt / tiếng Anh và sáng / tối ngay trên cùng, có hiệu ứng chuyển.
+- **Điện thoại** — Thông báo từ điện thoại hiện trên island, bấm để trả lời khi cùng Wi-Fi.
+- **Sửa lỗi** — Bố cục Trang chủ không còn quay về mặc định khi có ô Dịch.
+
+---
+
+## Phiên bản 0.27.10
 
 **17 tháng 12, 2026**
 
