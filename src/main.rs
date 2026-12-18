@@ -20,6 +20,11 @@ mod textbox;
 mod saved;
 mod guard;
 mod greeting;
+mod actions;
+mod transfer;
+mod extras;
+mod workbench;
+mod recent;
 mod undo;
 mod i18n;
 mod input;
@@ -126,9 +131,6 @@ const PILL_CTRL_W: f32 = 170.0; // hover: media buttons
 /// hold a clip this long (s) before the fill shows, and until it pastes
 const HOLD_DELAY: f32 = 0.18;
 const HOLD_PASTE: f32 = 0.65;
-/// taskbar mode: how far the open panel reaches over the taskbar's top edge, covering its
-/// light hairline so the two read as one piece
-const TB_SEAM: f32 = 2.0;
 /// seconds a tab change takes (highlight slide + page ease-in)
 const TAB_ANIM: f32 = 0.26;
 /// A pinned app's hop when it is opened (seconds), before the panel folds.
@@ -241,6 +243,7 @@ enum Act {
 const DROP_SHELF: u8 = 0;
 const DROP_PHONE: u8 = 1;
 const DROP_CONVERT: u8 = 2;
+const DROP_ZIP:u8=3;
 const DROP_SIZE: (f32, f32) = (440.0, 136.0);
 
 /// A drag of files over the closed island: what it carries, the targets, how lit each is.
@@ -268,6 +271,7 @@ fn drop_tiles((x, y, w, h): (f32, f32, f32, f32), n: usize) -> Vec<(f32, f32, f3
 fn drop_zones(files: &[String]) -> Vec<u8> {
     let conv = !files.is_empty() && (files.iter().all(|f| convert::is_image(f)) || files.iter().all(|f| convert::is_media(f)) || files.iter().all(|f| convert::is_pdf(f)));
     let mut z = vec![DROP_SHELF, DROP_PHONE];
+    if !files.is_empty() && files.iter().all(|f|std::path::Path::new(f).is_file()){z.push(DROP_ZIP);}
     if conv {
         z.push(DROP_CONVERT);
     }
@@ -292,7 +296,7 @@ impl Act {
             Act::Voice { .. } => (260.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
             Act::Qr { .. } => (440.0, 64.0),
-            Act::Progress { .. } => (340.0, 40.0),
+            Act::Progress { .. } => (360.0, 46.0),
             Act::Clip { .. } => (390.0, 84.0),
             Act::Drop { .. } => DROP_SIZE,
         }
@@ -668,6 +672,8 @@ struct App {
     set_flash: Option<(u8, f32, Instant)>,
     set_jump: Option<f32>,
     w_right: bool,                         // settings → widgets: new pins go to the right of the island
+    progress_from: Option<(f32,Instant)>,
+    desk: workbench::Desk,
     ask_text: String,   // Ask box: what is typed
     ask_answer: String, // ... and the answer to it
     // the translator (Ask tab): shown, typed, translation, detected language, source / target
@@ -682,12 +688,14 @@ struct App {
     tr_rx: Option<Receiver<Option<(String, String, String)>>>,
     ask_focus: bool,    // ... and whether it takes the keyboard
     pulled: bool,                      // the island was just pulled open: ignore that release
+    extras: extras::State,
     wheel_acc: i32,                    // Shift+wheel: delta collected toward one track skip
     /// when the Clipboard list last scrolled: a wheel at its end turns the page only after a pause
     clip_wheel_at: Option<Instant>,
     wheel_vol: Option<(f32, Instant)>, // volume set by the wheel, and when
     tb_h: f32,     // taskbar height (logical px) on the island's monitor
     shown: bool,
+    capture_overlay: bool,
     fs_checked: Instant,
     notif_on: Arc<AtomicBool>,
     notif_private: bool,     // notifications: show the app and a count, not what they say
@@ -767,6 +775,7 @@ macro_rules! panel_ctx {
                 },
                 ui: (($s.ui_scale * 100.0).round() as u32, $s.minimal),
                 timer: $s.timer_left(),
+                desk: &$s.desk,
                 ask: (&$s.ask_text, &$s.ask_answer, $s.ask_focus),
                 tr: panel::TrView { edit: &$s.tr_box, out: &$s.tr_out, from: &$s.tr_from, sl: $s.tr_sl, tl: $s.tr_tl, busy: $s.tr_rx.is_some(), pick: $s.tr_pick },
                 alarms: &$s.alarms,
@@ -788,7 +797,7 @@ macro_rules! panel_ctx {
                 pins: if tab == panel::T_HOME && $s.music.home_wide { pins::list() } else { Vec::new() },
                 mouse: $s.mouse,
                 hop: $s.hop.map(|(i, at)| (i, $s.clock.at.saturating_duration_since(at).as_secs_f32())),
-                pressed: $s.pressed.filter(|_| !sys::reduce_motion()).map(|(h, at)| (h, at.elapsed().as_secs_f32())),
+                pressed: $s.pressed.filter(|_| !sys::reduce_motion()).map(|(h, at)| (h, at.elapsed().as_secs_f32()*extras::speed())),
                 clip_find: (&$s.clip_query, $s.ask_focus && tab == panel::T_CLIP, $s.clip_shown),
                 clip_max: &$s.clip_max,
                 shelf_view: ($s.shelf_filter, $s.shelf_shown),
@@ -810,7 +819,7 @@ macro_rules! panel_ctx {
                 }),
                 hold: $s.clip_hold(),
                 tab_anim: ($s.tab_from, $s.tab_progress()),
-                pop_t: if sys::reduce_motion() { 99.0 } else { $s.clock.at.saturating_duration_since($s.pop_at.max($s.tab_at)).as_secs_f32() },
+                pop_t: if sys::reduce_motion() { 99.0 } else { $s.clock.at.saturating_duration_since($s.pop_at.max($s.tab_at)).as_secs_f32()*extras::speed() },
                 place: ($s.align_index(), $s.drag_lock),
                 settings_page: $s.settings_page,
                 hover_mode: $s.hover_mode,
@@ -999,7 +1008,7 @@ impl App {
             self.peek_drag = Some((m, self.peek_pan, false));
             unsafe { SetCapture(self.cap_hwnd()) };
         }
-        if matches!(r.hit, Hit::Tab(_) | Hit::TabChip(_) | Hit::CtrlChip(_)) {
+        if matches!(r.hit, Hit::Tab(_) | Hit::TabChip(_) | Hit::WidgetChip(_) | Hit::CtrlChip(_)) {
             self.chip_drag = Some((r.hit, m.0, false));
             unsafe { SetCapture(self.cap_hwnd()) };
         }
@@ -1056,6 +1065,7 @@ impl App {
 
     /// Ask box: start typing (the island takes keyboard focus for as long as it is open).
     fn ask_focus_on(&mut self) {
+        if self.tab==panel::T_ASK && !self.in_sw && self.desk.page==0{actions::index();}
         self.ask_focus = true;
         // the settings window is a normal window: it takes the keys itself
         if self.in_sw {
@@ -1066,8 +1076,6 @@ impl App {
             return;
         }
         unsafe {
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
             let _ = SetForegroundWindow(self.hwnd);
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.hwnd));
         }
@@ -1119,10 +1127,6 @@ impl App {
         if std::mem::take(&mut self.label_edit) && !self.alarm_text.trim().is_empty() {
             remind::save_alarm_label(self.alarm_slot, &self.alarm_text);
         }
-        unsafe {
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
-        }
         self.dirty = true;
     }
 
@@ -1134,8 +1138,9 @@ impl App {
         // the translator's field: a real one (Enter starts a new line, a paste keeps its lines,
         // Ctrl+A / C / X / V / Z / Y)
         if self.tr_typing() {
-            let max = ask::TRANSLATE_CHARS;
-            let b = &mut self.tr_box;
+            let local=self.tab==panel::T_ASK;
+            let max = if local {workbench::LIMIT}else{ask::TRANSLATE_CHARS};
+            let b = if self.tab==panel::T_ASK { &mut self.desk.edit }else{ &mut self.tr_box };
             let before = b.text.clone();
             match ch {
                 0x01 => b.select_all(),
@@ -1169,12 +1174,13 @@ impl App {
                 }
                 _ => {}
             }
-            if self.tr_box.text != before {
+            if local {self.desk.reset();} else if self.tr_box.text != before {
                 self.tr_changed(ch == 0x16);
             }
             self.dirty = true;
             return;
         }
+        if self.tab==panel::T_ASK && self.desk.page==0 && !self.sw_typing && self.reply.is_none() && ch!=0x0D {self.ask_answer.clear();}
         match ch {
             0x08 => {
                 self.field().pop();
@@ -1201,7 +1207,7 @@ impl App {
                     if !t.trim().is_empty() {
                         self.qr_sheet(t.trim());
                     }
-                } else if self.label_edit || self.tab == panel::T_CLIP || self.w_edit.is_some() {
+                } else if self.label_edit || self.tab == panel::T_CLIP || (self.tab==panel::T_ASK && self.desk.page==2) || self.w_edit.is_some() {
                     self.ask_blur(); // saves the alarm's new name
                 } else if self.tab == panel::T_TODO {
                     self.todo_submit()
@@ -1221,7 +1227,12 @@ impl App {
                 // Ctrl+V
                 if let Some(s) = clip::read_text(self.hwnd) {
                     let line = s.lines().next().unwrap_or_default().to_string();
-                    self.field().push_str(&line);
+                    if self.tab==panel::T_ASK && !self.sw_typing && self.reply.is_none(){
+                        let f=self.field();let command=f.starts_with("/download ") || line.starts_with("/download ");
+                        let left=(if command{2060usize}else{512}).saturating_sub(f.chars().count());
+                        if command && line.chars().count()>left{self.ask_answer=tr("Link too long","Liên kết quá dài").into();}
+                        else{f.extend(line.chars().take(left));}
+                    }else{self.field().push_str(&line);}
                 }
             }
             c if c >= 0x20 => {
@@ -1256,6 +1267,37 @@ impl App {
     }
 
     fn ask_submit(&mut self) {
+        if let Some(name)=self.ask_text.trim().strip_prefix('>'){
+            if let Some((id,_))=actions::find(name).first(){
+                self.ask_text.clear();self.ask_blur();self.open=false;actions::launch(*id);
+            }else{self.ask_answer=tr("No matching app","Chưa tìm thấy ứng dụng").into();}
+            return
+        }
+        if let Some(url)=self.ask_text.trim().strip_prefix("/download "){
+            match transfer::start(url.trim()){
+                Ok(())=>{self.ask_answer.clear();self.ask_text.clear();}
+                Err(msg)=>self.ask_answer=msg.into()
+            }
+            return
+        }
+        let q=self.ask_text.trim().to_lowercase();
+        let tool=match q.as_str(){
+            "/text"|"/chữ"=>Some((panel::T_ASK,1)),
+            "/history"|"/lịch sử"=>Some((panel::T_ASK,2)),
+            "/shelf"|"/kệ"=>Some((panel::T_SHELF,0)),
+            "/translate"|"/dịch"=>Some((panel::T_TRANSLATE,0)),
+            "/clip"=>Some((panel::T_CLIP,0)),
+            _=>None
+        };
+        if let Some((tab,page))=tool{
+            self.ask_blur();self.ask_text.clear();self.ask_answer.clear();self.tab=tab;self.desk.switch(page);
+            if tab==panel::T_ASK || tab==panel::T_TRANSLATE{self.ask_focus_on();}
+            return
+        }
+        if q.starts_with('/'){
+            self.ask_answer="/text · /history · /shelf · /translate · /clip · /download https://…".into();return
+        }
+        recent::log(0,&self.ask_text);
         let info = self.info.lock().unwrap().clone();
         match ask::reply(&self.ask_text, &info.clock, info.ymd) {
             ask::Reply::Text(t) => self.ask_answer = t,
@@ -1434,6 +1476,25 @@ impl App {
     /// Wheel over the closed island: volume; with Shift: previous / next track.
     /// Over the preview sheet: scroll it (three lines a notch).
     fn on_wheel(&mut self, delta: i16) {
+        if self.open && !self.in_sw && self.peek_src.is_none() && self.menu.is_none() && self.conv.is_none()
+            && self.dragging.is_none() && matches!(self.hovered(), Some(Hit::Tab(_))) {
+            self.wheel_acc += delta as i32;
+            if self.wheel_acc.abs() >= 120 {
+                self.step_page(-self.wheel_acc.signum());
+                self.wheel_acc = 0;
+            }
+            return;
+        }
+        if self.open && !self.in_sw && self.peek_src.is_none() && self.tab==panel::T_ASK && self.desk.page==2 {
+            self.wheel_acc+=delta as i32;
+            if self.wheel_acc.abs()>=120{
+                let (_,total,first)=recent::page(&self.desk.filter,self.desk.offset,self.desk.day,self.desk.kind);
+                self.desk.offset=if self.wheel_acc>0{first.saturating_sub(4)}else if first+4<total{first+4}else{first};
+                self.wheel_acc=0;
+                self.dirty=true;
+            }
+            return;
+        }
         if self.open && self.peek_src.is_none() && self.tab == panel::T_CLIP {
             let up = delta > 0;
             let at_end = if up { self.clip_scroll == 0 } else { self.clip_scroll >= self.clip_max.get() };
@@ -1593,6 +1654,7 @@ impl App {
             };
             match (chip, over) {
                 (Hit::Tab(p), Some(Hit::Tab(o))) => panel::move_page(&mut self.page_order, p, o),
+                (Hit::WidgetChip(p), Some(Hit::WidgetChip(o))) => widgets::move_widget(p,o),
                 (Hit::TabChip(p), Some(Hit::TabChip(o))) => panel::move_page(&mut self.page_order, p, o),
                 (Hit::CtrlChip(g), Some(Hit::CtrlChip(o))) => swap(&mut self.ctrl_order, g, o),
                 _ => {}
@@ -1813,6 +1875,11 @@ impl App {
             }
             // a finished download: show the file in its folder (copied or moved files: open the
             // folder they went to)
+            if let Some((Act::Progress {name,done:false,kind:progress::DOWNLOAD,..},_))=&self.act{
+                if transfer::status().is_some_and(|j|j.name==*name){
+                    self.ask_text.clear();self.ask_answer.clear();self.on_hotkey();return
+                }
+            }
             if let Some((Act::Progress { path, .. }, _)) = &self.act {
                 if let Some(p) = path.clone() {
                     if std::path::Path::new(&p).is_dir() {
@@ -1945,7 +2012,7 @@ impl App {
                 self.tab = t;
             }
             Hit::Group(g) => self.go_group(g),
-            Hit::TabChip(_) | Hit::CtrlChip(_) => {}
+            Hit::TabChip(_) | Hit::WidgetChip(_) | Hit::CtrlChip(_) => {}
             Hit::LyricShift(sooner) => {
                 let key = self.lyrics_key.clone();
                 let v = self.lyr_shifts.get(&key).copied().unwrap_or(0.0) + if sooner { 0.5 } else { -0.5 };
@@ -2002,6 +2069,9 @@ impl App {
             Hit::Undo => self.undo.restore(&mut self.clips),
             Hit::ShelfConfirm => {
                 if let Some(sel) = self.shelf_selection.take().filter(|s| s.confirm) {
+                    for id in &sel.ids {
+                        if let Some(it)=shelf::get(*id){recent::file(&it.path,5)}
+                    }
                     self.undo.shelf(sel.ids);
                     self.shelf_scroll = 0.0;
                     self.shelf_shown = 0.0;
@@ -2020,6 +2090,55 @@ impl App {
                 self.shelf_shown = 0.0;
             }
             Hit::Timer => self.toggle_timer(),
+            Hit::Transfer(cancel)=>transfer::control(cancel),
+            Hit::StartApp(i)=>{self.ask_blur();self.open=false;actions::launch(i);}
+            Hit::Desk(page) => {
+                self.ask_blur();
+                self.desk.switch(page);
+                if page==1{self.ask_focus_on()}
+            }
+            Hit::TextTool(25)=>{
+                let text=self.desk.edit.selected().unwrap_or(&self.desk.edit.text);
+                if !text.trim().is_empty() && !extras::private(){
+                    actions::speak(text,workbench::LANGS[self.desk.pair.1].0);
+                    self.desk.message=tr("Reading aloud…","Đang đọc…");
+                }else{self.desk.message=tr("Empty or private","Văn bản trống hoặc riêng tư");}
+            }
+            Hit::TextTool(26)=>{
+                if let Some(t)=clip::read_text(self.hwnd).filter(|t| !extras::private() && !t.contains('@') && t.len()<=ask::TRANSLATE_MAX && !t.trim().is_empty()){
+                    self.desk.reset();self.desk.edit.set(t);self.desk.translate_auto();self.ask_focus_on();
+                }else{self.desk.message=tr("Clipboard unavailable or too long","Không thể dịch nội dung đã chép");}
+            }
+            Hit::TextTool(0) => {self.desk.translate();self.ask_focus_on();}
+            Hit::TextTool(op @ (21..=23|30..=39))=>{self.desk.languages(op);self.ask_focus_on();}
+            Hit::TextTool(op) => {
+                self.desk.reset();
+                match op {
+                    40=>{self.desk.day=(self.desk.day+1)%4;self.desk.offset=0;}
+                    41=>{self.desk.kind=(self.desk.kind+1)%6;self.desk.offset=0;}
+                    20=>{},
+                    13=>self.desk.edit.undo(true),
+                    14=>{self.desk.message=if clip::write_text(self.hwnd,&self.desk.edit.text){tr("Copied","Đã chép")}else{tr("Copy failed","Không chép được")};}
+                    15=>self.desk.edit.set(String::new()),
+                    16=>if let Some(t)=clip::read_text(self.hwnd){self.desk.edit.insert(&t.replace("\r\n","\n"),workbench::LIMIT)},
+                    17=>self.desk.offset=recent::page(&self.desk.filter,self.desk.offset,self.desk.day,self.desk.kind).2.saturating_sub(4),
+                    18=>self.desk.offset+=4,
+                    19=>reg::set_bool("Recent48",!reg::get_bool("Recent48",true)),
+                    _=>{
+                        self.desk.tool(op);
+                        if self.desk.message.is_empty(){recent::log(3,panel::text_tool_name(op));}
+                    }
+                }
+                if op<=16 || op==24 || op==20 {self.ask_focus_on()}
+            }
+            Hit::PinRecent(id)=>{recent::toggle_pin(id);self.desk.offset=0;}
+            Hit::Recent(id)=>if let Some(r)=recent::get(id){
+                if r.kind==0 {
+                    self.ask_text=r.name;self.ask_answer.clear();self.desk.switch(0);self.ask_focus_on();
+                }else if r.copy{
+                    self.desk.message=if recent::restore(id){tr("Restoring…","Đang khôi phục…")}else{tr("Try again","Thử lại sau")};
+                }
+            },
             Hit::AskField => self.ask_focus_on(),
             Hit::TrLang(src) => {
                 self.tr_pick = if self.tr_pick == Some(src) { None } else { Some(src) };
@@ -2037,7 +2156,7 @@ impl App {
             Hit::TrPickNone => {}
             Hit::TrAt(i) => {
                 let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) } < 0;
-                self.tr_box.go(i, shift);
+                if self.tab==panel::T_ASK{self.desk.reset();self.desk.edit.go(i,shift)}else{self.tr_box.go(i, shift);}
                 self.ask_focus_on();
             }
             Hit::TrSwap => {
@@ -2062,7 +2181,8 @@ impl App {
                 self.ask_focus_on();
             }
             Hit::SetJump(i) => {
-                if let Some(&(_, _, page, _)) = panel::SETTINGS_INDEX.get(i) {
+                if let Some(&(en, vi, page, _)) = panel::SETTINGS_INDEX.get(i) {
+                    recent::log(4,tr(en,vi));
                     self.ask_blur();
                     self.open_settings(Some(page));
                 }
@@ -2070,7 +2190,7 @@ impl App {
             Hit::AskTry(i) => {
                 if let Some(q) = panel::ask_examples().get(i) {
                     self.ask_text = q.to_string();
-                    self.ask_submit();
+                    if *q=="/download"{self.ask_text.push(' ');self.ask_answer.clear();}else{self.ask_submit();}
                     self.ask_focus_on();
                 }
             }
@@ -2263,6 +2383,8 @@ impl App {
                 self.show(Act::Info { icon: '\u{EBE8}', label: tr("Report copied", "Đã chép báo lỗi").into(),
                     state: tr("Paste it on GitHub", "Dán vào trang GitHub").into(), on: true });
             }
+            Hit::Disconnect(id) => remote::disconnect(id),
+            Hit::Extra(id) => self.extra(id),
             Hit::UpdateManual => controls::open_url(update::RELEASES),
             Hit::Update => {
                 self.open = false; // the island shows how the download goes
@@ -2285,7 +2407,8 @@ impl App {
                 controls::open_url("ms-screenclip:");
             }
             Hit::Launch(i) => {
-                let Some(&(_, _, _, _, url)) = panel::LAUNCH.get(i as usize) else { return };
+                let Some(&(en, vi, _, _, url)) = panel::LAUNCH.get(i as usize) else { return };
+                recent::log(6,tr(en,vi));
                 if !url.is_empty() {
                     self.open = false;
                     controls::open_url(url);
@@ -2507,6 +2630,7 @@ impl App {
                 // a click opens it in its app
                 if let Some(it) = shelf::get(id).filter(|i| !i.copying) {
                     shelf::mark_used(id);
+                    recent::log(7,&it.name);
                     controls::open_url(&it.path);
                     self.open = false;
                 }
@@ -2690,7 +2814,7 @@ impl App {
         if sys::reduce_motion() {
             return 1.0;
         }
-        (self.clock.at.saturating_duration_since(self.tab_at).as_secs_f32() / TAB_ANIM).min(1.0)
+        (self.clock.at.saturating_duration_since(self.tab_at).as_secs_f32() * extras::speed() / TAB_ANIM).min(1.0)
     }
 
     /// How far a press on a clip has gone toward "hold to paste" (0..1).
@@ -2740,6 +2864,7 @@ impl App {
     /// it, and it folds back once the cursor has left (unless it was clicked); resting on a tab
     /// icon switches to it.
     fn step_hover_open(&mut self, down: bool) {
+        if self.capture_overlay {return;}
         // (not while the settings are open: they stand where the island is, and pointing at them
         // would open the island over them)
         let calm = !self.open && self.greeting.is_none() && self.sw.is_none() && self.act.is_none() && self.switch.is_none() && self.mic_since.is_none() && self.moving.is_none();
@@ -2804,6 +2929,7 @@ impl App {
     fn auto_update_window(&self) -> bool {
         let away = sys::idle_secs() >= AUTO_UPDATE_IDLE || std::env::var_os("ISLAND_AUTO_UPDATE_NOW").is_some();
         let quiet = !self.open
+            && !transfer::active() && !actions::archiving()
             && self.sw.is_none()
             && (self.act.is_none() || (update::busy() && matches!(self.act, Some((Act::Info { icon: remind::IC_UPDATE, .. }, _)))))
             && !self.fs_hidden
@@ -2924,6 +3050,7 @@ impl App {
         self.user_hidden = false;
         self.open = true;
         self.tab = panel::T_ASK;
+        self.desk.switch(0);
         self.act = None;
         self.ask_focus_on();
     }
@@ -3127,7 +3254,8 @@ impl App {
         if self.hk_edit.is_none() && self.ask_focus && self.tr_typing() {
             use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
             let (shift, ctrl) = unsafe { (GetKeyState(0x10) < 0, GetKeyState(0x11) < 0) };
-            let b = &mut self.tr_box;
+            if self.tab==panel::T_ASK && matches!(vk,0x23..=0x28|0x2E){self.desk.reset();}
+            let b = if self.tab==panel::T_ASK { &mut self.desk.edit }else{ &mut self.tr_box };
             match vk {
                 0x25 | 0x27 => b.step(vk == 0x27, shift),
                 0x26 | 0x28 => b.line_step(vk == 0x28, shift),
@@ -3136,7 +3264,7 @@ impl App {
                 0x2E => {
                     let before = b.text.len();
                     b.erase(true);
-                    if self.tr_box.text.len() != before {
+                    if self.tab==panel::T_ASK {self.desk.reset()} else if self.tr_box.text.len() != before {
                         self.tr_changed(false);
                     }
                 }
@@ -3226,6 +3354,7 @@ impl App {
                 self.act = None;
                 let n = files.len();
                 match zone {
+                    DROP_ZIP => actions::zip(files),
                     DROP_PHONE => self.send_to_phone(files),
                     DROP_CONVERT => {
                         for f in files.iter().rev() {
@@ -3498,6 +3627,9 @@ impl App {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
+        } else if self.tab==panel::T_ASK && self.desk.page==2 {
+            self.desk.offset=0;
+            &mut self.desk.filter
         } else if self.tab == panel::T_CLIP {
             self.clip_scroll = 0;
             &mut self.clip_query
@@ -3510,7 +3642,7 @@ impl App {
 
     /// Typing goes into the translator now.
     fn tr_typing(&self) -> bool {
-        self.tab == panel::T_TRANSLATE && self.reply.is_none() && !(self.set_find && self.sw_typing) && self.w_edit.is_none() && !self.label_edit
+        (self.tab == panel::T_TRANSLATE || (self.tab==panel::T_ASK && self.desk.page==1)) && self.reply.is_none() && !(self.set_find && self.sw_typing) && self.w_edit.is_none() && !self.label_edit
     }
 
     /// The translator's text changed: translate it once typing pauses (nothing left: nothing shown).
@@ -3567,6 +3699,11 @@ impl App {
             return;
         }
         let until = Instant::now() + act.duration();
+        self.progress_from = match (&self.act,&act){
+            (Some((Act::Progress{name:old,pct:Some(p),..},_)),Act::Progress{name,pct:Some(q),..})
+                if name==old && p<q && !sys::reduce_motion()=>Some((*p,Instant::now())),
+            _=>None
+        };
         self.act = Some((act, until));
         self.tip_page = None;
         self.shelf_nudge = None;
@@ -3667,7 +3804,27 @@ impl App {
                 self.show(Act::Device { usb: false, name, state, on: percent >= bt::LOW })
             }
             Event::Power { charging, percent } => self.show(Act::Power { charging, percent }),
+            Event::LocalAction(label,ok)=>{
+                let state=if ok{tr("Done","Hoàn tất")}else{tr("Failed","Thất bại")};
+                if self.open && self.tab==panel::T_ASK && self.desk.page==1{self.desk.message=state;self.dirty=true;}
+                else if self.open && self.tab==panel::T_ASK && self.desk.page==0{self.ask_answer=format!("{label} · {state}");self.dirty=true;}
+                else{self.show(Act::Info{icon:if ok{'✓'}else{'!'},label:label.into(),state:state.into(),on:ok});}
+            }
+            Event::Sharing=>{
+                if extras::hide_notifications(){self.hide_sensitive();}
+            }
+            Event::RecentResult(ok)=>{
+                self.desk.message=if ok{tr("Restored to Shelf","Đã khôi phục vào Kệ")}else{tr("Restore failed","Khôi phục thất bại")};
+                self.dirty=true;
+            }
             Event::Progress { kind, name, pct, detail, done, path } => {
+                self.dirty=true;
+                if done && kind==progress::DOWNLOAD {
+                    if let Some(p)=path.as_deref(){recent::file(p,2)}
+                    if self.open && self.tab==panel::T_ASK && self.desk.page==0 && self.ask_text.is_empty(){
+                        self.ask_answer=format!("{} · {name}",tr("Saved in Downloads","Đã lưu trong Downloads"));
+                    }
+                }
                 // a running download doesn't push a notification (or anything else) off the island
                 let busy = matches!(&self.act, Some((a, until)) if !matches!(a, Act::Progress { .. }) && *until > Instant::now());
                 if self.open || (busy && !done) {
@@ -3676,6 +3833,7 @@ impl App {
                 self.show(Act::Progress { kind, name, pct, detail, done, path });
             }
             Event::Notification { app, title, body, icon, aumid } => {
+                if extras::hide_notifications() { return; }
                 if !self.notif_on.load(Ordering::Relaxed) || self.notif_muted.iter().any(|a| *a == app) {
                     return;
                 }
@@ -3750,6 +3908,7 @@ impl App {
                 });
             }
             Event::PhoneNotif { id, app, title, body, reply } => {
+                if extras::hide_notifications() { return; }
                 if !self.notif_on.load(Ordering::Relaxed) || self.notif_muted.iter().any(|a| *a == app) || self.reply.is_some() {
                     // not shown: the phone need not wait for an answer
                     if reply { remote::reply(id, String::new()); }
@@ -3790,6 +3949,7 @@ impl App {
                 on: false,
             }),
             Event::Redraw => {
+                if self.open {self.dirty=true;}
                 // (the settings window too: an update check, say, came back)
                 if let Some(sw) = self.sw.as_mut() {
                     sw.dirty = true;
@@ -4198,15 +4358,13 @@ impl App {
             let ui = if self.taskbar { self.ui_scale.min(((tb_log - 6.0) / PILL_H).max(1.0)) } else { self.ui_scale };
             let scale = dpi * ui;
             if (scale - self.canvas.scale).abs() > 0.001 {
-                self.canvas.resize(WIN_W, WIN_H, scale);
-                self.rows = (0, usize::MAX); // a fresh canvas: draw it all once
-                if let Some((bmp, bits)) = make_dib(self.dib_dc, &self.canvas) {
-                    let old = self.dib_bmp;
-                    SelectObject(self.dib_dc, bmp.into());
-                    let _ = DeleteObject(old.into());
-                    self.dib_bmp = bmp;
-                    self.dib_bits = bits;
-                }
+                let dc=self.dib_dc;
+                let Some((bmp,bits))=self.canvas.resize_with(WIN_W,WIN_H,scale,|c|make_dib(dc,c)) else{return};
+                self.rows = (0, usize::MAX);
+                SelectObject(dc,bmp.into());
+                let _=DeleteObject(self.dib_bmp.into());
+                (self.dib_bmp,self.dib_bits)=(bmp,bits);
+                self.fresh.set(true);
             }
             let (pw, ph) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
             let r = mi.rcMonitor;
@@ -4228,7 +4386,11 @@ impl App {
             if self.taskbar {
                 taskbar::refresh(r);
             }
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x + self.nudge_px, y, pw, ph, SWP_NOACTIVATE);
+            // Only push() may move or size the HWND. Publishing the entire canvas
+            // here could leave a stale 600x432 capture target on an identical redraw.
+            self.pushed.set(None);
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             self.last_key.clear(); // force a redraw
         }
     }
@@ -4280,13 +4442,18 @@ impl App {
             return;
         }
         self.fs_checked = Instant::now();
+        let exe = foreground_exe().unwrap_or_default();
+        let fullscreen = unsafe { foreground_is_fullscreen(self.hwnd) };
+        self.capture_overlay = fullscreen && is_region_picker(&exe);
+        // A picker covers the monitor. Do not re-raise mig over its overlay,
+        // shrink the island or record the picker in the list of games.
+        if self.capture_overlay { return; }
         self.raise_over_taskbar();
         if self.games_at.elapsed() > Duration::from_secs(60) {
             self.games = reg::game_exes();
             self.games_at = Instant::now();
         }
-        self.fs_hidden = unsafe { foreground_is_fullscreen(self.hwnd) };
-        let exe = foreground_exe().unwrap_or_default();
+        self.fs_hidden = fullscreen;
         // full screen and not a browser / video player, or a known game even in a window (unless
         // "Show over windowed games" is on); a game left with the Win key stays the foreground
         // window though minimised: the desktop shows then
@@ -4558,16 +4725,16 @@ impl App {
     /// Where along the edge the liquid starts and ends: past the bottom corners (the card
     /// lifted off the taskbar has smaller ones than the notch).
     fn liquid_rb(&self, h: f32) -> f32 {
-        if self.taskbar && self.view == View::Square { CARD_RADIUS.min(h / 2.0) - 4.0 } else { liquid_corner(h) }
+        if self.taskbar && self.view == View::Square { extras::radius(CARD_RADIUS).min(h / 2.0) - 4.0 } else { liquid_corner(h) }
     }
 
     /// The island's corner radius where the liquid edge is: the wave runs round those corners too.
     fn liquid_r(&self, h: f32) -> f32 {
         if self.taskbar {
-            if self.view == View::Square { CARD_RADIUS.min(h / 2.0) } else { (h / 2.0).min(SQUARE_RADIUS) }
+            if self.view == View::Square { extras::radius(CARD_RADIUS).min(h / 2.0) } else { (h / 2.0).min(SQUARE_RADIUS) }
         } else {
             match theme::skin() {
-                theme::SKIN_FLOAT => (h / 2.0).min(30.0),
+                theme::SKIN_FLOAT => (h / 2.0).min(extras::radius(30.0)),
                 theme::SKIN_TAB => liquid_corner(h).min(8.0),
                 _ => liquid_corner(h),
             }
@@ -4745,9 +4912,7 @@ impl App {
     /// The canvas' top-left corner on the screen (physical px). Not the window's: the window
     /// is trimmed to what is drawn (see crop).
     /// While the island is dragged sideways: the same picture, put at the new place in one
-    /// UpdateLayeredWindow. (place() would first SetWindowPos the whole window at full size,
-    /// so for a moment Windows showed the cropped picture stretched and shifted: a smeared,
-    /// doubled island.)
+    /// UpdateLayeredWindow, without remeasuring the monitor.
     fn slide_to_offset(&mut self) {
         let r = self.mon_rect;
         let s = self.canvas.scale;
@@ -4915,6 +5080,7 @@ impl App {
         self.check_profile();
         // dt: the eyes, the liquid edge (they kept moving on a timer); adt: springs and fades
         let (dt, adt) = self.clock.next(self.waited);
+        let adt=adt*extras::speed();
 
         while let Ok(e) = self.events.try_recv() {
             self.on_event(e);
@@ -4979,6 +5145,7 @@ impl App {
         // popped up over a full-screen game: clicks go on to the game, except on what waits for one
         let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. } | Act::Qr { .. }, _)));
         self.set_click_through(self.peek || (self.fs_popup && !answer));
+        self.step_extras();
         if !self.shown {
             self.greeting = None;
             self.open = false;
@@ -5011,6 +5178,7 @@ impl App {
         if self.ask_focus && !self.sw_typing && (!self.open || !typing_tab) {
             self.ask_blur();
         }
+        if self.desk.poll(){self.dirty=true;}
         // the translator: typing paused, or its translation came
         if self.tr_due.is_some_and(|t| Instant::now() >= t) {
             self.tr_start();
@@ -5254,9 +5422,13 @@ impl App {
             // every tab the same size: wide like Home, or compact like Controls (Home's compact
             // card with music playing keeps its own wide, short shape)
             // (the same height on every tab: switching tabs never resizes the panel up and down)
-            (View::Square, if self.music.home_wide { HOME_WIDE } else if home && info.media.is_some() && big { (MUSIC_WIDE.0, SQUARE.1) } else { SQUARE })
+            (View::Square, if self.music.home_wide || (self.tab==panel::T_ASK && self.desk.page!=0) { HOME_WIDE } else if home && info.media.is_some() && big { (MUSIC_WIDE.0, SQUARE.1) } else { SQUARE })
         } else if let Some((a, _)) = &self.act {
             self.act_draw = Some(a.clone());
+            if let (Some((start,at)),Some(Act::Progress{pct:Some(p),..}))=(self.progress_from,&mut self.act_draw){
+                let k=(at.elapsed().as_secs_f32()/0.32).min(1.);
+                *p=start+(*p-start)*(1.-(1.-k).powi(3));
+            }
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
             let (w, h) = a.size();
             // (but the drop targets lift off the taskbar like the panel: they need the room)
@@ -5394,8 +5566,8 @@ impl App {
             self.dirty = true;
         }
         let since = self.clock.at.saturating_duration_since(self.pop_at.max(self.tab_at)).as_secs_f32();
-        let pressing = self.pressed.is_some_and(|(_, at)| self.clock.at.saturating_duration_since(at).as_secs_f32() < panel::PRESS_SECS);
-        let tab_moving = self.tab_progress() < 1.0 || (self.view == View::Square && since < panel::POP_SECS) || pressing || panel::motion_busy(panel::NS_ISLAND);
+        let pressing = self.pressed.is_some_and(|(_, at)| self.clock.at.saturating_duration_since(at).as_secs_f32() * extras::speed() < panel::PRESS_SECS);
+        let tab_moving = (self.open && self.tab==panel::T_ASK && !sys::reduce_motion() && self.desk.changed.is_some_and(|t|t.elapsed().as_secs_f32()*extras::speed()<0.32)) || self.tab_progress() < 1.0 || (self.view == View::Square && since * extras::speed() < panel::POP_SECS) || pressing || panel::motion_busy(panel::NS_ISLAND);
         if tab_moving {
             self.dirty = true;
         }
@@ -5484,7 +5656,8 @@ impl App {
         let bars_moving = (playing && self.view == View::Pill)
             || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some())
             // the ringing alarm shakes; a download of unknown size runs a light along its bar
-            || matches!(self.act, Some((Act::Alarm { .. } | Act::Progress { pct: None, .. }, _)));
+            || matches!(self.act,Some((Act::Alarm{..},_)))
+            || (!sys::reduce_motion() && (matches!(self.act,Some((Act::Progress{pct:None,..},_))) || self.progress_from.is_some_and(|(_,at)|at.elapsed().as_millis()<340)));
         // a lyric line rolling in: full frame rate, like the other animations
         let lyric_rolling = playing && self.lyr_at.0 != usize::MAX && self.clock.at.saturating_duration_since(self.lyr_at.2).as_secs_f32() < LYRIC_ROLL + 0.05;
 
@@ -5607,12 +5780,9 @@ impl App {
         }
         let mut hits = Hits(Vec::new());
         let k = self.floating();
-        // taskbar mode: colors of the taskbar under the panel's bottom edge, 2 px columns,
-        // each band as tall as the panel's outline allows there (shorter under the curved feet)
+        // Only the flared panel blends into the solid taskbar below it.
         let mut band: Vec<(f32, f32, Rgb)> = Vec::new();
-        // (a see-through taskbar too: the colors read there are what shows through it, so the
-        // panel melts into it with no edge between them)
-        if self.taskbar && k > 0.0 && self.tb_color.is_some() && !self.tb_card() {
+        if !self.capture && k > 0.0 && self.tb_standing() && !self.tb_clear {
             let f = 14.0 * k;
             let mut bx = x - f;
             while bx < x + w + f {
@@ -5695,14 +5865,20 @@ impl App {
                 // above 0 so it still takes clicks), so the live taskbar shows behind its content;
                 // the panel grows out of the taskbar and meets it in the taskbar's own colors
                 let jy = WIN_H - self.tb_h; // the taskbar's top edge
-                let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
+                let r = pill_r + (extras::radius(CARD_RADIUS).min(h / 2.0) - pill_r) * k;
                 const CLEAR: f32 = 1.5 / 255.0;
                 // see-through taskbar: the wallpaper shows through it, so the panel is dark like the card
                 let col = if self.tb_clear && k > 0.0 { CARD_BG } else { col };
                 if k > 0.0 && y < jy - r {
                     let f = 14.0 * k;
-                    let seam = if self.tb_clear { 0.0 } else { TB_SEAM };
-                    let shape = with_wave(draw::standing_path(x, y, w, jy, jy + seam, r, f, true));
+                    // End at the taskbar edge. Even a nearly invisible hit strip below it
+                    // becomes part of the HWND rectangle selected by region capture tools.
+                    let shape = with_wave(if self.capture {
+                        // Outward feet widen a rectangular selection on both sides.
+                        draw::rrect_path(x, y, w, jy - y, r.min((jy - y) * 0.5))
+                    } else {
+                        draw::standing_path(x, y, w, jy, jy, r, f, true)
+                    });
                     if bd.is_none() && glass.is_none() && !themed {
                         paint_classic_panel(c, shape.clone(), col, y, jy);
                     } else {
@@ -5725,10 +5901,9 @@ impl App {
                     // the last few px take the color of the taskbar right below, column by column
                     // (not over a see-through taskbar: what lies behind it, a light window, would show
                     // as a light band at the panel's feet)
-                    if !self.tb_clear {
-                        c.taskbar_band(&band, 2.0, jy, TB_SEAM);
+                    if !band.is_empty() {
+                        c.taskbar_band(&band, 2.0, jy);
                     }
-                    c.rect(x - f, jy + seam, w + 2.0 * f, WIN_H - jy - seam, BLACK, CLEAR);
                 } else if k > 0.0 {
                     body = with_wave(draw::rrect_path(x, y, w, h, r));
                     c.fill(body.clone(), col, 1.0);
@@ -5737,23 +5912,22 @@ impl App {
                     bd_done = true;
                     let mid = y + h / 2.0;
                     c.rect(x, mid, w, (jy - mid).max(0.0), col, 1.0);
-                    c.rect(x, jy.max(mid), w, WIN_H - jy.max(mid), BLACK, CLEAR);
                 } else {
                     // The taskbar itself supplies the background. Only the wave has a rim.
                     c.rrect(x, y, w, h, pill_r, BLACK, solid.max(CLEAR));
                 }
             } else if k > 0.0 {
                 // taskbar mode: a card lifted off the taskbar (no shadow band or rim: they read as a border)
-                let r = pill_r + (CARD_RADIUS.min(h / 2.0) - pill_r) * k;
+                let r = pill_r + (extras::radius(CARD_RADIUS).min(h / 2.0) - pill_r) * k;
                 body = with_wave(draw::rrect_path(x, y, w, h, r));
                 c.fill(body.clone(), CARD_BG, 1.0);
             } else if !self.taskbar {
                 // top edge: a notch hanging from the screen edge, its sides curving into it;
                 // the bottom corners grow rounder as it opens
-                let r = (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0));
+                let r = liquid_corner(h);
                 match theme::skin() {
                     theme::SKIN_FLOAT => {
-                        body = with_wave(draw::rrect_path(x, y, w, h, (h / 2.0).min(30.0)));
+                        body = with_wave(draw::rrect_path(x, y, w, h, (h / 2.0).min(extras::radius(30.0))));
                         c.fill(body.clone(), BLACK, 1.0);
                     }
                     theme::SKIN_TAB => {
@@ -6023,11 +6197,9 @@ impl App {
         if !self.fresh.get() && self.pushed.get() == Some(put) {
             return;
         }
-        self.fresh.set(false);
-        self.pushed.set(Some(put));
         unsafe {
             let screen = GetDC(None);
-            let _ = UpdateLayeredWindow(
+            let updated = UpdateLayeredWindow(
                 self.hwnd,
                 Some(screen),
                 Some(&POINT { x: ox + x0, y: oy + y0 }),
@@ -6039,6 +6211,8 @@ impl App {
                 ULW_ALPHA,
             );
             ReleaseDC(None, screen);
+            self.fresh.set(updated.is_err());
+            if updated.is_ok() { self.pushed.set(Some(put)); }
         }
     }
 
@@ -6252,6 +6426,7 @@ impl App {
             }
             Setting::Align(i) => self.align_to(i),
             Setting::Theme(i) => {
+                if self.profiles.original.is_none() && extras::on(1) {reg::set_bool("TimedTheme", false);}
                 if self.profiles.original.is_some(){theme::set_theme(i)}else{theme::save_theme(i)}
                 self.last_key.clear();
             }
@@ -6504,6 +6679,7 @@ impl App {
 
 /// Show the island in screenshots, recordings and screen sharing, or keep it out (Windows 10 2004+).
 fn set_capture(hwnd: HWND, show: bool) {
+    let show = show && !extras::private();
     unsafe {
         let _ = SetWindowDisplayAffinity(hwnd, if show { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE });
     }
@@ -6841,6 +7017,7 @@ fn draw_drop(c: &mut Canvas, n: usize, first: &str, zones: &[(u8, f32)], t: f32,
         }
         let (icon, label, col): (char, &str, Rgb) = match zone {
             DROP_PHONE => ('\u{E8EA}', tr("Send to phone", "Gửi điện thoại"), [10, 132, 255]),
+            DROP_ZIP => ('\u{E7B8}', tr("Make ZIP","Nén ZIP"), [70,204,148]),
             DROP_CONVERT => ('\u{E8AB}', tr("Convert", "Đổi định dạng"), [175, 82, 222]),
             _ => ('\u{E8B7}', tr("Keep on shelf", "Cất vào Kệ file"), [255, 159, 10]),
         };
@@ -6996,17 +7173,22 @@ fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, f32), a: f3
             if !c.icon(glyph, ix, cy, 14.0, col, a) {
                 c.circle(ix, cy, 4.0, col, a);
             }
-            let sw = c.text_width(detail, 12.0);
-            let name = c.fit(name, 13.0, right - sw - 12.0 - (x + 50.0));
-            c.text(&name, x + 50.0, cy - 3.0, 13.0, 0.0, 0.5, WHITE, a);
-            c.text(detail, right, cy - 3.0, 12.0, 1.0, 0.5, WHITE, a * 0.6);
-            // the bar under it: how far, or a light running along while the size is unknown
-            let (bx, bw, by) = (x + 50.0, right - (x + 50.0), cy + 10.0);
+            let compact=h<40.;
+            let tx=x+47.;
+            let name=c.fit(name,13.,(right-tx-49.).max(8.));
+            let stats=c.fit(detail,if compact{10.}else{11.5},(right-tx-42.).max(8.));
+            c.text(&name,tx,cy-if compact{7.}else{9.},13.,0.,0.5,WHITE,a);
+            c.text(&stats,tx,cy+if compact{5.}else{7.},if compact{10.}else{11.5},0.,0.5,WHITE,a*0.70);
+            let label=pct.map(|p|format!("{:.0}%",(100.*p).min(if *done{100.}else{99.}))).unwrap_or_else(||"…".into());
+            c.text(&label,right,cy-1.,13.,1.,0.5,WHITE,a*0.88);
+            let (bx,bw,by)=(x+18.,(w-36.).max(1.),y+h-4.);
+            let col=if *done{GREEN}else{[65,217,198]};
             c.rrect(bx, by, bw, 3.0, 1.5, WHITE, a * 0.15);
             match pct {
                 Some(p) => c.rrect(bx, by, (bw * p.clamp(0.0, 1.0)).max(3.0), 3.0, 1.5, col, a),
                 None => {
-                    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f32());
+                    static ORIGIN:std::sync::OnceLock<Instant>=std::sync::OnceLock::new();
+                    let t=if sys::reduce_motion(){0.7}else{ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f32()};
                     let seg = bw * 0.28;
                     let s = (t * 0.7).fract() * (bw + seg) - seg;
                     let (l, r) = (s.max(0.0), (s + seg).min(bw));
@@ -7203,6 +7385,24 @@ fn foreground_exe() -> Option<String> {
         let _ = windows::Win32::Foundation::CloseHandle(h);
         ok.then(|| String::from_utf16_lossy(&buf[..n as usize]).to_lowercase())
     }
+}
+
+fn is_region_picker(path: &str) -> bool {
+    let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    ["ShareX.exe", "ScreenClippingHost.exe", "SnippingTool.exe", "ScreenSketch.exe", "Greenshot.exe"]
+        .iter().any(|p| name.eq_ignore_ascii_case(p))
+}
+
+#[test]
+fn capture_overlay_matching() {
+    assert!(is_region_picker(r"C:\Apps\ShareX.exe"));
+    assert!(is_region_picker("snippingtool.EXE"));
+    assert!(!is_region_picker("other-sharex.exe"));
+    assert!(!is_region_picker("game.exe"));
+    let style = island_window_style();
+    assert!(style.contains(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST));
+    assert!(!style.contains(WS_EX_NOACTIVATE));
+    assert_eq!(wndproc(HWND::default(), WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)).0, MA_NOACTIVATE as isize);
 }
 
 fn is_video_app(path: &str) -> bool {
@@ -7533,7 +7733,8 @@ fn step_fx(fx: &mut Vec<(Hit, f32)>, target: Option<Hit>, dt: f32) -> bool {
 }
 
 fn with_app(f: impl FnOnce(&mut App)) {
-    APP.with(|cell| {
+    // try_with: while the thread ends, windows still get messages after APP is gone
+    let _ = APP.try_with(|cell| {
         if let Ok(mut b) = cell.try_borrow_mut() {
             if let Some(app) = b.as_mut() {
                 f(app);
@@ -7542,8 +7743,16 @@ fn with_app(f: impl FnOnce(&mut App)) {
     });
 }
 
+// ShareX 21 skips top-level windows with both TOOLWINDOW and NOACTIVATE.
+// Keep TOOLWINDOW for Alt+Tab. Show without activation, and reject implicit
+// activation on click. Text fields still request focus explicitly.
+fn island_window_style() -> WINDOW_EX_STYLE {
+    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => with_app(|a| {
             // client coordinates start at the trimmed window's corner, not the canvas'
             let (cx, cy) = a.crop.get();
@@ -7677,6 +7886,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => with_app(|a| {
             // "Animation effects" may have been switched
             sys::refresh_motion();
+            if let Some(sw) = a.sw.as_mut() { sw.place(); sw.dirty = true; }
             a.place()
         }),
         WM_DESTROY => {
@@ -7848,7 +8058,7 @@ fn main() -> windows::core::Result<()> {
 
         let canvas = Canvas::new(WIN_W, WIN_H, 1.0);
         let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            island_window_style(),
             class,
             w!("mig"),
             WS_POPUP,
@@ -7873,16 +8083,19 @@ fn main() -> windows::core::Result<()> {
         let events_rx = events::init();
         events::set_wake_window(hwnd);
         eyes::load();
+        extras::load_motion();
         theme::load();
         let notif_on = Arc::new(AtomicBool::new(reg::get_bool("ShowNotifications", true)));
         let (info,cmd,lyrics,lyrics_tx,weather) = if offscreen {
             (sys::Shared::default(),std::sync::mpsc::channel().0,lyrics::Shared::default(),
              std::sync::mpsc::channel().0,weather::Shared::default())
         } else {
+            extras::watch_sharing();
             let (info, cmd) = sys::spawn();
             audio::spawn();
             spectrum::spawn();
             bt::spawn();
+            recent::start();
             progress::spawn();
             reg::migrate_autostart();
             taskbar::spawn();
@@ -8139,9 +8352,12 @@ fn main() -> windows::core::Result<()> {
             set_flash: None,
             set_jump: None,
             w_right: true,
+            extras: Default::default(),
             wheel_acc: 0,
             clip_wheel_at: None,
             pulled: false,
+            progress_from: None,
+            desk: workbench::Desk::load(),
             ask_text: String::new(),
             ask_answer: String::new(),
             tr_box: textbox::TextBox::default(),
@@ -8158,6 +8374,7 @@ fn main() -> windows::core::Result<()> {
             moving: None,
             pull: 0.0,
             shown: false,
+            capture_overlay: false,
             fs_checked: Instant::now() - Duration::from_secs(1),
             notif_on,
             notif_private: reg::get_bool("NotifPrivate", false),
@@ -8183,6 +8400,118 @@ fn main() -> windows::core::Result<()> {
         };
         if offscreen {
             let mut app=app;
+            if let Some(log)=std::env::var_os("ISLAND_BOUNDS_PROBE") {
+                // Exercise the real layered HWND, never show it or capture the desktop.
+                let mut report=String::new();
+                let style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE) as u32;
+                assert_eq!(style & WS_EX_NOACTIVATE.0,0);
+                assert_ne!(style & WS_EX_TOOLWINDOW.0,0);
+                assert_eq!(SendMessageW(hwnd,WM_MOUSEACTIVATE,Some(WPARAM(0)),Some(LPARAM(0))).0,MA_NOACTIVATE as isize);
+                app.appear=1.;
+                app.greeting=None;
+                app.nudge_px=0;
+                app.home=(-570,30);
+                for (left,top,width,height) in [(210,0,180,34),(50,0,500,362),(130,74,340,358),(210,398,180,34)]{
+                    app.taskbar=top!=0;
+                    app.canvas.clear_rows(0,WIN_H as usize);
+                    app.canvas.rrect(left as f32,top as f32,width as f32,height as f32,16.,[20,20,22],1.);
+                    app.present();
+                    let mut rect=RECT::default();
+                    GetWindowRect(hwnd,&mut rect)?;
+                    assert!(!IsWindowVisible(hwnd).as_bool());
+                    assert_eq!((rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top),(app.home.0+left,app.home.1+top,width,height));
+                    assert_eq!(app.crop.get(),(left,top));
+                    assert!(app.pushed.get().is_some());
+                    app.present();
+                    let mut repeated=RECT::default();
+                    GetWindowRect(hwnd,&mut repeated)?;
+                    assert_eq!(rect,repeated);
+                    report.push_str(&format!("{} {} {} {}\n",rect.left,rect.top,width,height));
+                }
+                // Render the actual docked panel too. A synthetic rounded rectangle
+                // cannot expose transparent hit areas painted by the taskbar renderer.
+                app.open = true;
+                app.view = View::Square;
+                app.content_a = 1.0;
+                app.tab = panel::T_ASK;
+                app.tab_from = app.tab;
+                app.tab_at = app.clock.at - Duration::from_secs(1);
+                app.pop_at = app.tab_at;
+                app.desk.page = 1;
+                app.taskbar = true;
+                app.tb_color = Some([24, 24, 26]);
+                app.tb_light = false;
+                app.capture = true;
+                (app.w.pos, app.h.pos) = HOME_WIDE;
+                for (clear, height) in [(true, 48.0), (false, 40.0)] {
+                    app.tb_clear = clear;
+                    app.tb_h = height;
+                    app.lift.pos = app.float_lift();
+                    app.render(&SysInfo::default());
+                    app.present();
+                    let mut rect = RECT::default();
+                    GetWindowRect(hwnd, &mut rect)?;
+                    assert_eq!(rect.bottom, app.home.1 + (WIN_H - height) as i32);
+                    assert_eq!(rect.bottom - rect.top, HOME_WIDE.1 as i32);
+                    assert_eq!(rect.right - rect.left, HOME_WIDE.0 as i32);
+                    report.push_str(&format!("taskbar {height} clear={clear} {rect:?}\n"));
+                    if clear {
+                        let (x, y) = app.crop.get();
+                        let (w, h) = app.crop_size.get();
+                        let area = tiny_skia::IntRect::from_xywh(x, y, w as u32, h as u32).unwrap();
+                        app.canvas.pm.clone_rect(area).unwrap().save_png(std::path::Path::new(&log).with_extension("png")).unwrap();
+                    }
+                }
+                // Exercise fractional DPI and a monitor left of the primary display.
+                let dc=app.dib_dc;
+                assert!(app.canvas.resize_with(WIN_W,WIN_H,2.,|_|None::<()>).is_none());
+                assert_eq!(app.canvas.scale,1.);
+                for scale in [1.25,1.5,1.75,2.]{
+                    let (bmp,bits)=app.canvas.resize_with(WIN_W,WIN_H,scale,|c|make_dib(dc,c)).unwrap();
+                    SelectObject(dc,bmp.into());
+                    let _=DeleteObject(app.dib_bmp.into());
+                    (app.dib_bmp,app.dib_bits)=(bmp,bits);
+                    app.rows=(0,usize::MAX);
+                    app.home=(-1400,-200);
+                    app.tb_h=48.;
+                    app.lift.pos=app.float_lift();
+                    app.render(&SysInfo::default());
+                    app.present();
+                    let mut rect=RECT::default();
+                    GetWindowRect(hwnd,&mut rect)?;
+                    assert_eq!(rect.bottom,app.home.1+((WIN_H-app.tb_h)*scale).round() as i32);
+                    assert!((rect.right-rect.left-(HOME_WIDE.0*scale).round() as i32).abs()<=1);
+                    report.push_str(&format!("scale {scale} {rect:?}\n"));
+                }
+                std::fs::write(log,report).unwrap();
+                return Ok(());
+            }
+            if let Ok(mode)=std::env::var("ISLAND_DESK_PREVIEW"){
+                let (w,h)=if mode=="download"{(360.,46.)}else{HOME_WIDE};
+                let mut canvas=Canvas::new(w,h,2.);
+                canvas.rrect(0.,0.,w,h,22.,[18,18,21],1.);
+                if mode=="2"{recent::preview();}
+                let qr_demo=mode=="qr";
+                if mode=="download"{
+                    draw_act(&mut canvas,&Act::Progress{kind:progress::DOWNLOAD,name:"mig-demo.zip".into(),pct:Some(0.42),detail:progress::download_detail(42_000_000,3_100_000.,Some(0.42)),done:false,path:None},(0.,0.,w,h),1.);
+                }else{
+                    app.open=true;app.tab=panel::T_ASK;app.desk.page=mode.parse().unwrap_or(1);
+                    app.desk.edit.set("Xin chào mig!\n\nHôm nay bạn muốn làm gì?".into());
+                    if mode=="transfer"{app.desk.page=0;transfer::preview();}
+                    if qr_demo{app.desk.tool(12);}
+                    if mode=="langs"{app.desk.picking=Some(false);}
+                    if mode=="reverse"{app.desk.pair=workbench::Pair(1,0);}
+                    let mut hits=Hits(Vec::new());
+                    let info=SysInfo::default();
+                    let mut ctx=panel_ctx!(app,&info,&[],None,None,GREEN,&[],panel::T_ASK);
+                    ctx.tab_anim=(panel::T_ASK,1.);ctx.pop_t=1.;
+                    panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
+                    if mode=="transfer"{for op in [false,true]{assert!(hits.0.iter().any(|r|r.hit==Hit::Transfer(op)));}}
+                    if mode=="2"{assert_eq!(hits.0.iter().filter(|r|matches!(r.hit,Hit::PinRecent(_))).count(),4);}
+                    if app.desk.page==1 && !qr_demo && mode!="langs"{for op in (0..=16).chain(21..=26){assert!(hits.0.iter().any(|r|r.hit==Hit::TextTool(op)));}}
+                }
+                canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();return Ok(());
+            }
             if std::env::var_os("ISLAND_CALENDAR_PREVIEW").is_some() {
                 let page=panel::T_WEATHER;
                 app.open=true;
@@ -8537,7 +8866,7 @@ fn main() -> windows::core::Result<()> {
         tray::add(hwnd);
         // Explorer's right-click "Convert with mig" on images (kept in the current language)
         reg::register_convert_menu(tr("Convert with mig", "Đổi định dạng với mig"));
-        // Register only shortcuts the user assigned.
+        // Preserve explicit bindings, including a disabled palette shortcut.
         for slot in 0..keys::HOTKEYS {
             let hk = keys::hotkey(slot);
             if !keys::register(hwnd, slot, hk) {
@@ -8548,6 +8877,13 @@ fn main() -> windows::core::Result<()> {
         // the phone remote comes back on if it was on (the mig phone app stays paired)
         remote::resume();
         let _ = AddClipboardFormatListener(hwnd);
+
+        // The silent installer waits for this version's island, not just its watcher.
+        // Windows releases the process-owned handle when the island exits.
+        if std::env::var_os("ISLAND_SNAP").is_none() {
+            let ready = windows::core::HSTRING::from(format!("Local\\mig.ready.{}", env!("CARGO_PKG_VERSION")));
+            let _ = CreateMutexW(None, false, &ready);
+        }
 
         // Frame loop: while moving, render once per display refresh (DwmFlush waits for vsync);
         // when still, sleep until input arrives or 60 ms pass (for clock / outside-click polling).
@@ -8569,7 +8905,8 @@ fn main() -> windows::core::Result<()> {
             }
             shell_glass.sync();
             let mut motion = Motion::Still;
-            with_app(|a| motion = a.tick());
+            let mut hidden=false;
+            with_app(|a| {motion = a.tick();hidden=!a.shown && a.sw.is_none()});
             // the settings window's highlights fade and its page glides at the full frame rate
             with_app(|a| {
                 if a.sw_tick() && matches!(motion, Motion::Still | Motion::Bars) {
@@ -8606,7 +8943,7 @@ fn main() -> windows::core::Result<()> {
                     vsync::Wait::Timer
                 }
                 Motion::Still => {
-                    MsgWaitForMultipleObjects(None, false, if saving { IDLE_MS * 2 } else { IDLE_MS }, QS_ALLINPUT);
+                    MsgWaitForMultipleObjects(None, false, if hidden || extras::eco() { 180 } else if saving { IDLE_MS * 2 } else { IDLE_MS }, QS_ALLINPUT);
                     vsync::Wait::Idle
                 }
             };
@@ -8939,7 +9276,8 @@ mod tests {
 /// The bottom corner radius of the island at height `h` (same as the notch's): the liquid edge
 /// starts and ends where the corners end.
 fn liquid_corner(h: f32) -> f32 {
-    (h / 2.0).min((14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0))
+    let base=(14.0 + (h - 40.0).max(0.0) * 0.06).min(30.0);
+    (h/2.).min(base+(extras::radius(base)-base)*smoothstep(50.,160.,h))
 }
 
 /// Debug: with env ISLAND_PROF set, log every 10 s how many frames each kind of motion asked

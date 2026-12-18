@@ -56,7 +56,7 @@ pub(crate) struct Greeting {
 
 impl Greeting {
     pub(crate) fn startup(at: Instant) -> Self {
-        Self::new(at, &WORDS)
+        Self::new(at, &WORDS, crate::extras::greeting())
     }
 
     pub(crate) fn preview(reduced: bool) -> Self {
@@ -74,10 +74,10 @@ impl Greeting {
     }
 
     pub(crate) fn pull_up() -> Self {
-        Self::new(Instant::now(), &["xin chào", "hello"])
+        Self::new(Instant::now(), &["xin chào", "hello"], None)
     }
 
-    fn new(at: Instant, words: &[&str]) -> Self {
+    fn new(at: Instant, words: &[&str], occasion: Option<&str>) -> Self {
         let mut seed = [0u8; 4];
         unsafe {
             let _ = windows::Win32::Security::Cryptography::BCryptGenRandom(
@@ -86,7 +86,7 @@ impl Greeting {
                 windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG,
             );
         }
-        let custom = crate::reg::get_string("GreetingText").unwrap_or_default();
+        let custom = occasion.map(String::from).unwrap_or_else(||crate::reg::get_string("GreetingText").unwrap_or_default());
         let word = words[u32::from_ne_bytes(seed) as usize % words.len()];
         if !custom.trim().is_empty() {
             let text: String = custom

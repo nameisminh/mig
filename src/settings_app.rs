@@ -54,6 +54,7 @@ impl App {
             self.set_query = q;
         }
         let h = sw.hwnd;
+        set_capture(h, true);
         self.sw_hwnd = Some(h);
         self.sw = Some(sw);
         self.sw_draw();
@@ -114,7 +115,9 @@ impl App {
         let page = self.settings_page;
         let picking = self.menu == Some(210);
         self.in_sw = true;
+        let private = extras::private();
         f(self);
+        if private != extras::private() { set_capture(sw.hwnd, true); }
         self.in_sw = false;
         // a switch of language or light / dark: keep the frame from before to play the change over
         if let Some(t) = self.sw_trans.take() {

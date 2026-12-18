@@ -1,6 +1,6 @@
 [package]
 name = "rust-dynamic-island"
-version = "0.27.14"
+version = "0.27.15"
 edition = "2024"
 
 [workspace]
@@ -13,6 +13,8 @@ name = "mig"
 path = "src/main.rs"
 
 [dependencies]
+flate2 = "1"
+crc32fast = "1"
 ab_glyph = "0.2.32"
 qrcodegen = "1.8.0"
 rqrr = { version = "0.10", default-features = false }

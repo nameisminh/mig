@@ -142,6 +142,8 @@ section[data-p="1"] .play{width:76px;height:76px}
  <div class="brand"><div class="logo"><i></i><i></i></div>mig</div>
  <div style="display:flex;gap:8px"><button class="st" id="rs" style="display:none" data-t="rs"></button><div class="st" id="st"><b></b><span></span></div></div>
 </header>
+<div style="display:flex;justify-content:center;margin:6px">
+<button id="ringOpt" class="st" aria-pressed="false"></button></div>
 
 <section data-p="0">
 <div class="card pad">
@@ -238,15 +240,55 @@ function np(m){$("nti").textContent=m.ti||L.npn;$("nar").textContent=m.ar||"";
 const st=$("st"),stt=st.querySelector("span");stt.textContent=L.off;
 // Single live socket. A relay handshake alone does not prove the PC is reachable.
 let ws=null,rx=0,wait=800,retryTimer=0,opening=0,lastPing=0,pings=[];
+// The user must explicitly allow sound on this page. Never raise system volume.
+const ringOpt=$("ringOpt"),ringVi="{{LANG}}"==="vi";
+let audioCtx=null,tone=null,pausedByPC=false;
+function identifyDevice(){
+ S({t:"device",os:/Android/i.test(navigator.userAgent)?"Android":/iPhone|iPad/i.test(navigator.userAgent)?"iOS":"Web",ring:audioCtx?.state==="running"})
+}
+function ringLabel(){
+ ringOpt.textContent=pausedByPC?(ringVi?"Kết nối lại":"Reconnect"):tone?(ringVi?"Dừng chuông":"Stop ringing"):
+ audioCtx?(ringVi?"Tắt tìm điện thoại":"Disable phone finder"):(ringVi?"Cho phép đổ chuông":"Allow ringing");
+ ringOpt.setAttribute("aria-pressed",String(!!audioCtx));
+}
+function quiet(){
+ const old=tone;tone=null;
+ if(old){old.onended=null;old.stop();old.disconnect()}
+ ringLabel()
+}
+ringOpt.onclick=async()=>{
+ if(pausedByPC){pausedByPC=false;ringLabel();conn();return}
+ if(tone){quiet();return}
+ if(audioCtx){audioCtx.close();audioCtx=null}
+ else try{audioCtx=new AudioContext();await audioCtx.resume()}catch(e){audioCtx=null}
+ if(audioCtx)audioCtx.onstatechange=identifyDevice;
+ ringLabel();identifyDevice()
+};
+function ringPhone(){
+ if(!audioCtx||audioCtx.state!=="running"||tone)return;
+ const a=audioCtx,now=a.currentTime,g=a.createGain();
+ tone=a.createOscillator();tone.frequency.value=740;
+ tone.connect(g);g.connect(a.destination);
+ g.gain.setValueAtTime(0,now);
+ for(let i=0;i<8;i++){
+  g.gain.setValueAtTime(0,now+i);g.gain.linearRampToValueAtTime(.12,now+i+.06);
+  g.gain.linearRampToValueAtTime(0,now+i+.6)
+ }
+ tone.onended=()=>{tone=null;g.disconnect();ringLabel()};tone.start();tone.stop(now+8);ringLabel()
+}
+ringLabel();
 function lost(s){
  if(s!==ws)return;
+ quiet();
  if(syncEnabled)syncOff();
  ws=null;clearTimeout(opening);clearTimeout(retryTimer);
  if(s){s.onclose=s.onerror=s.onmessage=s.onopen=null;try{s.close()}catch(e){}}
  st.className="st";stt.textContent=L.off;
+ if(pausedByPC)return;
  retryTimer=setTimeout(conn,wait);wait=Math.min(wait*1.6,8000);
 }
 function conn(){
+ if(pausedByPC)return;
  if(ws)return;
  clearTimeout(retryTimer);
  let s;
@@ -256,6 +298,7 @@ function conn(){
   if(ws!==s)return;
   rx=Date.now();pings=[];ping();
   S({t:"clipsub",on:localStorage.migClip!="0"});
+  identifyDevice();
   sendBattery();
  };
  s.onclose=s.onerror=()=>lost(s);
@@ -264,6 +307,8 @@ function conn(){
   try{
    const m=JSON.parse(e.data);
    if(m.t==="pong"){clearTimeout(opening);rx=Date.now();wait=800;pong(m.n)}
+   else if(m.t==="ring")ringPhone();
+   else if(m.t==="disconnect"){pausedByPC=true;lost(s)}
    else if(m.t==="file")incoming(m);
    else if(m.t==="clip")clip(m.s);
    else if(m.t==="np")np(m)
@@ -291,7 +336,7 @@ function resumeRemote(){
  if(ws)lost(ws);
  conn();
 }
-window.addEventListener("online",resumeRemote);
+window.addEventListener("online",()=>{wait=800;clearTimeout(retryTimer);if(ws)lost(ws);resumeRemote()});
 document.addEventListener("visibilitychange",resumeRemote);
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{buzz();S({t:"key",k:b.dataset.k})});
 document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{buzz();S({t:"click",b:+b.dataset.c})});

@@ -48,6 +48,32 @@ pub(crate) fn describe(hit: Hit) -> String {
                 Hit::Update => tr("Install the available update", "Cài phiên bản mig mới"),
                 Hit::Report => tr("Copy a bug report (version, Windows, screen, crash log) and open GitHub to paste it",
                     "Chép thông tin lỗi (phiên bản, Windows, màn hình, nhật ký lỗi) rồi mở GitHub để dán vào"),
+                Hit::Desk(1)=>tr("Edit and convert text on this PC","Chỉnh và chuyển đổi văn bản ngay trên máy"),
+                Hit::Desk(2)=>tr("View actions and recover local copies for 48 hours","Xem thao tác và khôi phục bản sao trên máy trong 48 giờ"),
+                Hit::TextTool(0)=>tr("Send the selection or whole text to Google Translate. Ctrl+Z undoes the translation.","Dịch phần đã chọn hoặc cả ô bằng Google Dịch. Nhấn Ctrl+Z để hoàn tác."),
+                Hit::TextTool(21)=>tr("Choose the source language","Chọn ngôn ngữ gốc"),
+                Hit::TextTool(22)=>tr("Choose the target language","Chọn ngôn ngữ muốn dịch sang"),
+                Hit::TextTool(23)=>tr("Swap languages","Đảo chiều dịch"),
+                Hit::TextTool(24)=>tr("Fix text typed with the wrong Russian or English keyboard layout","Sửa chữ gõ nhầm bàn phím Nga hoặc Anh"),
+                Hit::TextTool(1)=>tr("Write Russian letters in Latin script","Phiên âm chữ Nga sang chữ Latin"),
+                Hit::TextTool(19)=>tr("Pause or resume history. Expired copies are still removed.","Tạm dừng hoặc tiếp tục ghi lịch sử. Bản sao hết hạn vẫn được dọn."),
+                Hit::TextTool(20)=>tr("Back to text","Trở về văn bản"),
+                Hit::TextTool(op @ 0..=16)=>super::text_tool_name(op),
+                Hit::WidgetChip(_) => tr("Drag to move this widget page", "Kéo để đổi vị trí trang Widget"),
+                Hit::Extra(0) => tr("Hide mig in supported captures. Pause notifications, phone screenshots and clipboard sharing.", "Ẩn mig khi phần mềm quay hỗ trợ. Tạm ngừng thông báo, ảnh màn hình và gửi clipboard."),
+                Hit::Extra(1) => tr("Uses the local clock. Choosing a theme turns this off.", "Theo giờ máy. Tự tắt khi bạn chọn giao diện."),
+                Hit::Extra(2) => tr("Uses calendar notes containing birthday, Christmas and New Year dates.", "Dùng ghi chú có chữ sinh nhật, ngày Giáng sinh và Tết."),
+                Hit::Extra(3) => tr("Check less often while still and free text caches after one minute", "Giảm lần kiểm tra khi nghỉ, giải phóng bộ nhớ đệm chữ sau một phút"),
+                Hit::Extra(4) => tr("Alert at 20% on supported phones", "Báo khi pin còn 20% trên điện thoại hỗ trợ"),
+                Hit::Extra(10) => tr("Cycle the corner radius of the open island","Bấm để đổi độ bo góc của bảng mig khi mở"),
+                Hit::Extra(11) => tr("Change motion speed. Windows reduced motion takes priority.","Đổi tốc độ hiệu ứng. Ưu tiên tuỳ chọn giảm chuyển động của Windows."),
+                Hit::Extra(12) => tr("Some sharing apps have no detectable indicator. Use manual privacy for sensitive calls.","Có ứng dụng không báo đang chia sẻ. Bật riêng tư thủ công khi cần giữ kín."),
+                Hit::Extra(5) => tr("Save a local text file without crash logs or account details", "Lưu tệp trên máy, bỏ nhật ký lỗi và thông tin tài khoản"),
+                Hit::Extra(6) => tr("Ring connected pages that allowed sound for eight seconds", "Đổ chuông 8 giây trên các máy đang kết nối đã cho phép"),
+                Hit::Extra(7) => tr("Stop phone connections until you turn them back on", "Tắt kết nối điện thoại đến khi bạn bật lại"),
+                Hit::Extra(8) => tr("All phones must scan the new QR code", "Tất cả điện thoại sẽ phải quét lại mã QR"),
+                Hit::Extra(9) => tr("Show or hide the last ten files in this session", "Ẩn hoặc hiện 10 tệp gần nhất trong phiên này"),
+                Hit::Disconnect(_) => tr("End this session without changing the pairing code", "Ngắt phiên này và giữ nguyên mã ghép đôi"),
                 Hit::UpdateManual => tr("Download the installer from GitHub", "Tải bộ cài từ GitHub"),
                 Hit::CtrlChip(_) | Hit::TabChip(_) => tr(
                     "Drag to reorder. Click to hide or show.",
@@ -317,6 +343,13 @@ pub(crate) fn describe(hit: Hit) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_controls_have_help() {
+        for hit in (0..13).map(Hit::Extra).chain([Hit::WidgetChip(0), Hit::Disconnect(0)]) {
+            assert!(!describe(hit).is_empty(), "{hit:?}");
+        }
+    }
 
     #[test]
     fn studio_controls_have_help() {

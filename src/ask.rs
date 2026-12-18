@@ -87,7 +87,7 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
 
 /// Longest text sent for translation (bytes). shortcut: it travels in a GET URL (~3x when encoded), so a
 /// longer screen of text is cut here; send it in parts (or POST) if that gets in the way.
-const TRANSLATE_MAX: usize = 1800;
+pub(crate) const TRANSLATE_MAX: usize = 1800;
 /// What the translator box takes (characters; Vietnamese letters take 2-3 bytes each).
 pub const TRANSLATE_CHARS: usize = 700;
 

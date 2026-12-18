@@ -15,6 +15,7 @@ use crate::i18n::tr;
 mod shell;
 
 pub(crate) fn start_apps() -> std::collections::HashMap<String, String> {
+    let _com=shell::init();
     shell::start_apps()
 }
 

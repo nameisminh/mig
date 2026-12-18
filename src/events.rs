@@ -51,6 +51,9 @@ pub enum Event {
     AlarmStop,
     /// background data changed: just redraw
     Redraw,
+    LocalAction(&'static str,bool),
+    Sharing,
+    RecentResult(bool),
     /// the color picker read a pixel (None: it could not)
     ColorPicked(Option<[u8; 3]>),
     /// the screen-region picker closed: the area (x, y, w, h in the monitor's pixels), or None

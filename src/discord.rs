@@ -306,6 +306,12 @@ pub fn activity(s: &Song, f: &Found) -> Value {
             a["details_url"]=json!(url);
             a["buttons"]=json!([{"label":label,"url":url}]);
         }
+        // a YouTube video: its own picture, and every click on the card opens it
+        if let Some(url)=video.as_ref().filter(|_| platform=="YouTube") {
+            let id=url.rsplit("v=").next().unwrap_or_default();
+            a["state_url"]=json!(url);
+            a["assets"]=json!({"large_image":format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),"large_text":"YouTube","large_url":url});
+        }
         // a TikTok account read from the page: its picture, and its page behind the names
         if let Some(acc)=Some(s.artist.trim()).filter(|_| platform=="TikTok").filter(|a| tiktok_account(a)) {
             // every click on the card opens the video; the account's page only when there is no video link
@@ -600,6 +606,8 @@ mod tests {
         assert_eq!(a["state"],"YouTube");
         assert_eq!(a["details"],clip.title);
         assert_eq!(a["buttons"][0]["url"],"https://www.youtube.com/watch?v=ab_cd-12345");
+        assert_eq!(a["assets"]["large_image"],"https://i.ytimg.com/vi/ab_cd-12345/hqdefault.jpg");
+        assert_eq!((a["assets"]["large_url"].as_str(),a["state_url"].as_str()),(Some("https://www.youtube.com/watch?v=ab_cd-12345"),Some("https://www.youtube.com/watch?v=ab_cd-12345")));
     }
 
     #[test]

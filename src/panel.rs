@@ -14,6 +14,8 @@ pub use hub::{set_stats_days, site, stats_clear_click};
 mod sun;
 mod setwin;
 mod widget;
+mod desk;
+pub use desk::tool_name as text_tool_name;
 pub use setwin::{TOP as SW_TOP, WIN_H as SW_H, WIN_W as SW_W, dark_switch as sw_dark_switch, drag_zone as sw_drag_zone, settings_window};
 pub use home::weather_icon;
 use home::{bold, home_tab};
@@ -179,6 +181,9 @@ pub enum Hit {
     Group(u8),
     /// settings: a tab-bar button in the customize row (tap: hide / show, drag: reorder)
     TabChip(u8),
+    WidgetChip(u8),
+    Extra(u8),
+    Disconnect(usize),
     /// settings: a Controls-tab button in the customize row (by keys::CONTROLS id; tap: hide /
     /// show, drag: reorder)
     CtrlChip(u8),
@@ -346,6 +351,12 @@ pub enum Hit {
     PhoneRelay,
     CallMute,
     /// the Ask box: click to type
+    Desk(u8),
+    Recent(u64),
+    PinRecent(u64),
+    StartApp(usize),
+    Transfer(bool),
+    TextTool(u8),
     AskField,
     /// the translator: open the list of source (true) or target languages
     TrLang(bool),
@@ -620,6 +631,7 @@ pub struct Ctx<'a> {
     /// the timer: seconds left, focus round
     pub timer: Option<(u64, bool)>,
     /// Ask box: typed text, answer, focused (typing)
+    pub desk: &'a crate::workbench::Desk,
     pub ask: (&'a str, &'a str, bool),
     /// the translator tab
     pub tr: TrView<'a>,
@@ -820,6 +832,9 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     let a_page = a * (0.15 + 0.85 * e);
     let mut area = (x + PAD, y + TOP_BAR, w - 2.0 * PAD, h - TOP_BAR - PAD + 4.0);
     area.0 += shift;
+    if k<1.0 && !crate::sys::reduce_motion(){
+        area.1+=8.0*(1.0-e)-2.0*(k*std::f32::consts::PI).sin();
+    }
     let a = a_page;
     match cx.tab {
         T_WEATHER => weather_tab(c, cx, area, a, hits),
@@ -2404,6 +2419,56 @@ pub struct TrView<'a> {
 /// The typed text in lines of width `w`, every character kept where it is: (first character's
 /// index, the line, where each of its carets sits from the line's left: n + 1 of them). A line
 /// break ends a line; a word that does not fit moves down. Each letter is measured once.
+fn editor(c:&mut Canvas,cx:&Ctx,edit:&crate::textbox::TextBox,(x,by,bw):(f32,f32,f32),max:usize,focus:bool,a:f32,hits:&mut Hits){
+    let (px,lead,pad)=(13.5,19.0,12.0);
+    let text=&edit.text;
+    if text.is_empty() {
+        c.text(tr("Type or paste text", "Nhập hoặc dán chữ"), x + pad, by + pad + 9.0, px, 0.0, 0.5, WHITE, a * 0.4);
+    }
+    // Reuse line breaks and caret positions while a tab animates or the cursor blinks.
+    type Layout=std::rc::Rc<Vec<(usize,String,Vec<f32>)>>;
+    thread_local!{static LAST:std::cell::RefCell<Option<(String,f32,f32,Layout)>>=const{std::cell::RefCell::new(None)};}
+    let lines=LAST.with(|cell|{
+        let mut cached=cell.borrow_mut();
+        if let Some((value,width,scale,rows))=&*cached {
+            if value==text && *width==bw && *scale==c.scale{return rows.clone()}
+        }
+        let rows=std::rc::Rc::new(edit_lines(c,text,px,bw-2.0*pad-18.0));
+        *cached=Some((text.clone(),bw,c.scale,rows.clone()));
+        rows
+    });
+    // keep the caret's line in view
+    let caret = edit.caret;
+    let cl = lines.iter().rposition(|(s, _, _)| *s <= caret).unwrap_or(0);
+    let first = cl.saturating_sub(max - 1);
+    let sel = edit.sel();
+    for (row, (start, line, xs)) in lines.iter().enumerate().skip(first).take(max) {
+        let ly = by + pad + 9.0 + (row - first) as f32 * lead;
+        let n = xs.len() - 1;
+        let x_at = |_: &Canvas, k: usize| x + pad + xs[k.min(n)];
+        if let Some((s0, s1)) = sel {
+            let (a0, a1) = (s0.max(*start), s1.min(start + n));
+            if a0 < a1 || (s0 <= *start && s1 > start + n) {
+                let (l, r) = (x_at(c, a0.saturating_sub(*start)), x_at(c, a1.max(*start) - start));
+                c.rrect(l, ly - 9.0, (r - l).max(4.0), 18.0, 3.0, cx.accent, a * 0.4);
+            }
+        }
+        c.text(line, x + pad, ly, px, 0.0, 0.5, WHITE, a);
+        // a click between two letters puts the caret there
+        let mut prev = x;
+        for k in 0..=n {
+            let here = x_at(c, k);
+            let next = if k < n { (here + x_at(c, k + 1)) / 2.0 } else { x + bw };
+            hits.add(prev, ly - lead / 2.0, next - prev, lead, Hit::TrAt(start + k));
+            prev = next;
+        }
+        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
+        if focus && blink && row == cl && sel.is_none() {
+            c.rrect(x_at(c, caret - start) + 0.5, ly - 9.0, 1.6, 18.0, 0.8, WHITE, a * 0.9);
+        }
+    }
+}
+
 fn edit_lines(c: &Canvas, s: &str, px: f32, w: f32) -> Vec<(usize, String, Vec<f32>)> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -2481,40 +2546,7 @@ fn translator(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
     // left: the field
     c.rrect(x, by, bw, bh, 14.0, WHITE, a * if focus { 0.13 } else { mix(0.07, 0.1, cx.hv(Hit::AskField)) });
     hits.add(x, by, bw, bh, Hit::AskField);
-    if text.is_empty() {
-        c.text(tr("Type or paste text", "Nhập hoặc dán chữ"), x + pad, by + pad + 9.0, px, 0.0, 0.5, WHITE, a * 0.4);
-    }
-    let lines = edit_lines(c, text, px, bw - 2.0 * pad - 18.0);
-    // keep the caret's line in view
-    let caret = t.edit.caret;
-    let cl = lines.iter().rposition(|(s, _, _)| *s <= caret).unwrap_or(0);
-    let first = cl.saturating_sub(max - 1);
-    let sel = t.edit.sel();
-    for (row, (start, line, xs)) in lines.iter().enumerate().skip(first).take(max) {
-        let ly = by + pad + 9.0 + (row - first) as f32 * lead;
-        let n = xs.len() - 1;
-        let x_at = |_: &Canvas, k: usize| x + pad + xs[k.min(n)];
-        if let Some((s0, s1)) = sel {
-            let (a0, a1) = (s0.max(*start), s1.min(start + n));
-            if a0 < a1 || (s0 <= *start && s1 > start + n) {
-                let (l, r) = (x_at(c, a0.saturating_sub(*start)), x_at(c, a1.max(*start) - start));
-                c.rrect(l, ly - 9.0, (r - l).max(4.0), 18.0, 3.0, cx.accent, a * 0.4);
-            }
-        }
-        c.text(line, x + pad, ly, px, 0.0, 0.5, WHITE, a);
-        // a click between two letters puts the caret there
-        let mut prev = x;
-        for k in 0..=n {
-            let here = x_at(c, k);
-            let next = if k < n { (here + x_at(c, k + 1)) / 2.0 } else { x + bw };
-            hits.add(prev, ly - lead / 2.0, next - prev, lead, Hit::TrAt(start + k));
-            prev = next;
-        }
-        let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 500 % 2 == 0;
-        if focus && blink && row == cl && sel.is_none() {
-            c.rrect(x_at(c, caret - start) + 0.5, ly - 9.0, 1.6, 18.0, 0.8, WHITE, a * 0.9);
-        }
-    }
+    editor(c,cx,t.edit,(x,by,bw),max,focus,a,hits);
     if !text.is_empty() {
         let (cxp, cyp) = (x + bw - 16.0, by + 16.0);
         c.circle(cxp, cyp, 10.0, WHITE, a * mix(0.0, 0.14, cx.hv(Hit::TrClear)));
@@ -2580,6 +2612,8 @@ fn translator(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
     }
 }
 fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    if desk::draw(c,cx,(x,y,w,_h),a,hits){return}
+    let y=y+34.0;
     let (text, answer, focus) = cx.ask;
     // the input box
     let (fh, fy) = (40.0, y + 2.0);
@@ -2588,7 +2622,7 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
     ic(c, IC_SEARCH, "?", x + 22.0, fy + fh / 2.0, 14.0, WHITE, a * 0.6);
     let tx = x + 42.0;
     if text.is_empty() && !focus {
-        c.text(tr("Ask: time, 12*7, 100 usd…", "Hỏi: mấy giờ, 12*7, 100 usd…"), tx, fy + fh / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.45);
+        c.text(tr("Apps, 12*7, / for tools…", "Tìm app, 12*7, gõ / để xem lệnh…"), tx, fy + fh / 2.0, 13.0, 0.0, 0.5, WHITE, a * 0.45);
     } else {
         // keep the end of a long line in view
         let room = w - 42.0 - 18.0;
@@ -2608,6 +2642,40 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
     }
     hits.add(x, fy, w, fh, Hit::AskField);
 
+    if text.is_empty(){
+        if let Some(job)=crate::transfer::status(){
+            let top=fy+fh+14.;
+            c.rrect(x,top,w,136.,14.,WHITE,a*0.07);
+            let label=c.fit(&job.name,14.,w-94.);
+            c.text(&label,x+14.,top+20.,14.,0.,0.5,WHITE,a);
+            let pct=job.pct.map_or_else(||"…".into(),|v|format!("{:.0}%",v*100.));
+            c.text(&pct,x+w-14.,top+20.,14.,1.,0.5,cx.accent,a);
+            let detail=if job.cancel{tr("Cancelling…","Đang huỷ…")}else if job.confirm{tr("Cancel this download?","Huỷ tải tệp này?")}else if job.paused{tr("Paused","Đã tạm dừng")}else{&job.detail};
+            let detail=c.fit(detail,12.,w-28.);
+            c.text(&detail,x+14.,top+46.,12.,0.,0.5,WHITE,a*0.78);
+            c.rrect(x+14.,top+67.,w-28.,4.,2.,WHITE,0.14*a);
+            if let Some(f)=job.pct{c.rrect(x+14.,top+67.,(w-28.)*f.clamp(0.,1.),4.,2.,cx.accent,a);}
+            let pause=if job.confirm{tr("Back","Quay lại")}else if job.paused{tr("Resume","Tiếp tục")}else{tr("Pause","Tạm dừng")};
+            let stop=if job.confirm{tr("Confirm cancel","Xác nhận huỷ")}else{tr("Cancel","Huỷ tải")};
+            button(c,cx,pause,x+14.,top+87.,w/2.-18.,33.,Hit::Transfer(false),true,a,hits);
+            button(c,cx,stop,x+w/2.+4.,top+87.,w/2.-18.,33.,Hit::Transfer(true),false,a,hits);
+            return
+        }
+    }
+    if answer.is_empty() && !text.starts_with('/') {
+        let apps=crate::actions::find(text.strip_prefix('>').unwrap_or(text));
+        if !apps.is_empty(){
+            let mut top=fy+fh+12.;
+            caption(c,tr("Click to launch · >name + Enter","Bấm để mở · >tên app + Enter"),x,top,a);
+            top+=18.;
+            for (id,name) in apps{
+                let label=c.fit(name,13.,w-24.);
+                button(c,cx,&label,x,top,w,32.,Hit::StartApp(id),false,a,hits);
+                top+=37.;
+            }
+            return
+        }
+    }
     // settings whose name matches what is typed: a tap opens their page
     let found = find_settings(text, 4);
     if answer.is_empty() && !found.is_empty() {
@@ -2658,9 +2726,10 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
         tx += tw + gap;
     }
     let mut ny = ty + ch + 14.0;
+    if ny+12.0>y+_h-34.0{return}
     caption(c, tr("Anything else: Enter searches the web", "Câu khác: Enter để tìm trên web"), x, ny, a);
     let hk = cx.hotkeys[crate::keys::HK_ASK];
-    if hk.vk != 0 {
+    if hk.vk != 0 && ny+31.0 < y+_h-34.0 {
         ny += 18.0;
         caption(c, &format!("{} {}", tr("From anywhere:", "Mở từ bất cứ đâu:"), crate::keys::name(hk)), x, ny, a);
     }
@@ -2670,7 +2739,7 @@ fn ask_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32, f32), a: f32
 pub fn ask_examples() -> [&'static str; 8] {
     [
         tr("what time", "mấy giờ"),
-        tr("today", "hôm nay"),
+        "/download",
         "12*7",
         tr("15% of 200", "15% của 200"),
         tr("100 usd to vnd", "100 usd sang vnd"),
@@ -2736,7 +2805,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Island & settings", "Island và Cài đặt", "Taskbar glass depends on Windows support", "Kính mờ trên taskbar tùy phiên bản Windows"),
         ("Glass strength", "Độ đậm kính mờ", "Low: the desktop glows through. High: the panel's color covers it", "Thấp: màn hình sau lộ ra rực rỡ. Cao: màu bảng phủ kín hơn"),
         ("Settings size", "Cỡ bảng Cài đặt", "How big this window is", "Cỡ của cửa sổ này"),
-        ("Update automatically", "Tự cập nhật", "Installs new versions when you step away", "Tự cài bản mới lúc bạn không dùng máy"),
+        ("Update automatically", "Tự cập nhật", "Installs when idle, then reopens mig", "Cài khi máy rảnh, sau đó mở lại mig"),
         ("Start with Windows", "Mở cùng Windows", "Open mig when you sign in", "Mở mig khi bạn đăng nhập"),
         ("Over windowed games", "Hiện trên game cửa sổ", "Stay on top of games in a window", "Vẫn hiện trên game chạy dạng cửa sổ"),
         ("Dynamic in full screen", "Dynamic khi toàn màn hình", "Still pop up for music and calls in full screen", "Vẫn hiện nhạc, cuộc gọi khi toàn màn hình"),
@@ -3687,6 +3756,37 @@ fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     }
     ry += rows as f32 * ROW_H;
 
+    ry += 12.0;
+    let options = [
+        (tr("Screen sharing privacy", "Riêng tư khi chia sẻ màn hình"),
+         tr("Hide mig in supported apps and pause notifications and clipboard sharing.", "Ẩn mig nếu ứng dụng quay hỗ trợ. Tạm ngừng thông báo và gửi clipboard.")),
+        (tr("Scheduled theme", "Đổi giao diện theo giờ"),
+         tr("Light from 7 am to 7 pm. Choosing a theme manually disables the schedule.", "Dùng nền sáng từ 7h đến 19h. Chọn giao diện thủ công sẽ tắt lịch này.")),
+        (tr("Birthday and holiday greetings", "Chào sinh nhật và ngày lễ"),
+         tr("Add “birthday” to a calendar note. Christmas and New Year are automatic.", "Ghi “sinh nhật” vào lịch để mig chào đúng ngày. Tết và Giáng sinh có sẵn.")),
+        (tr("Save power when idle", "Tiết kiệm điện khi nghỉ"),
+         tr("Check less often and free cached text after a minute with panels closed.", "Giảm tần suất kiểm tra và giải phóng bộ nhớ đệm chữ sau một phút đóng bảng.")),
+        (tr("Low phone battery alert", "Báo pin điện thoại yếu"),
+         tr("Alert at 20% or less if the connected phone shares its battery level.", "Báo khi pin còn 20% trở xuống nếu điện thoại đang kết nối có gửi mức pin.")),
+        (tr("Auto-hide notifications while presenting","Tự ẩn thông báo khi trình chiếu"),
+         tr("Uses presentation mode, mig recordings and known sharing titles.","Nhận diện chế độ trình chiếu, quay bằng mig và một số tiêu đề chia sẻ.")),
+    ];
+    for (id,(label,hint)) in options.iter().enumerate() {
+        let hit=Hit::Extra(if id==5{12}else{id as u8});
+        card(c,x,ry,w,&[ROW_H],a);
+        row_hover(c,x,ry,w,ROW_H,cx.hv(hit),a);
+        let mid = ry + ROW_H / 2.0;
+        c.text(label,x+IN+4.0,mid-8.0,13.5,0.0,0.5,WHITE,a*0.95);
+        let hint = c.fit(hint,11.5,w-118.0);
+        c.text(&hint,x+IN+4.0,mid+9.0,11.5,0.0,0.5,WHITE,a*0.60);
+        toggle(c,cx,right,ry+ROW_H/2.0,crate::extras::on(id as u8),hit,a,hits);
+        hits.add(x,ry,w,ROW_H,hit);
+        ry+=ROW_H;
+    }
+    button(c,cx,tr("Save diagnostic report","Lưu báo cáo chẩn đoán"),x,ry+6.0,205.0,30.0,Hit::Extra(5),false,a,hits);
+    let hint = tr("Saved on this PC. Nothing is sent automatically.", "Chỉ lưu trên máy. Bạn tự quyết định có gửi tệp hay không.");
+    c.text(hint,x+219.0,ry+21.0,11.5,0.0,0.5,WHITE,a*0.6);
+    ry+=46.0;
     // the thin line, app by app (the browsers and players seen lately): lit = line on
     let apps = crate::fs_line_apps();
     if crate::fs_line_on() && !apps.is_empty() {
@@ -4126,6 +4226,22 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     menu = pick_row(c, cx, 22, tr("Panel", "Cỡ bảng"), (x, ry, w), &widths, Setting::PanelWide(cx.music.home_wide), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
+    // The sample uses the actual palette and panel radius, including the taskbar variant.
+    let radius=crate::extras::radius(if cx.taskbar{22.}else{30.});
+    let speed=crate::extras::speed();
+    card(c,x,ry,w,&[70.],a);
+    let base=crate::theme::palette();
+    c.rrect(x+12.,ry+9.,114.,52.,(radius*0.64).min(26.),base.bg,a);
+    c.circle(x+34.,ry+35.,6.,base.accent,a);
+    c.rrect(x+48.,ry+28.,58.,4.,2.,base.fg,a*0.86);
+    c.rrect(x+48.,ry+39.,38.,3.,1.5,base.fg,a*0.42);
+    let bw=(w-156.)/2.;
+    let corner=if radius==12.{tr("Small","Nhỏ")}else if radius==34.{tr("Large","Lớn")}else{tr("Default","Mặc định")};
+    let label=format!("{} · {corner}",tr("Corners","Bo góc"));
+    button(c,cx,&label,x+134.,ry+16.,bw,38.,Hit::Extra(10),false,a,hits);
+    let label=format!("{} · {:.0}%",tr("Motion","Chuyển động"),speed*100.);
+    button(c,cx,&label,x+142.+bw,ry+16.,bw,38.,Hit::Extra(11),false,a,hits);
+    ry+=70.+GAP;
     // ---- the tab bar: tap a button to hide / show it, drag it to move it
     card(c, x, ry, w, &[40.0], a);
     let label = match cx.hover {

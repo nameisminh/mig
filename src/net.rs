@@ -32,24 +32,61 @@ pub fn download(url: &str, to: &std::path::Path, progress: &mut dyn FnMut(u64, u
 /// GET `url`, handing the body to `sink` piece by piece (with the full length, 0 if unknown);
 /// `sink` returns false to stop. The status code, or None on network failure.
 fn fetch(url: &str, sink: &mut dyn FnMut(&[u8], u64) -> bool) -> Option<u32> {
+    fetch_with(url, None, &mut |chunk, total, _| sink(chunk, total))
+}
+
+// Only the updater uses byte ranges. Never append an error page or a different range.
+fn valid_response(status: u32, offset: u64, size: u64, len: u64, range: &str) -> bool {
+    match status {
+        200 => len == 0 || len == size,
+        206 => offset < size && (len == 0 || len == size - offset)
+            && range == format!("bytes {offset}-{}/{size}", size - 1),
+        _ => false,
+    }
+}
+
+fn append_update(bytes: &mut Vec<u8>, size: u64, chunk: &[u8], restart: bool) -> bool {
+    if restart { bytes.clear(); }
+    if (bytes.len() + chunk.len()) as u64 > size {
+        bytes.clear();
+        return false;
+    }
+    bytes.extend_from_slice(chunk);
+    true
+}
+
+pub(crate) fn update_bytes(url: &str, size: u64, bytes: &mut Vec<u8>, progress: &mut dyn FnMut(u64, u64)) -> bool {
+    let offset = bytes.len() as u64;
+    let mut first = true;
+    let response = fetch_with(url, Some((offset, size)), &mut |chunk, _, status| {
+        // Some mirrors ignore Range and return a full body. Replace, never concatenate.
+        if !append_update(bytes, size, chunk, first && status == 200) { return false; }
+        first = false;
+        progress(bytes.len() as u64, size);
+        true
+    });
+    if response == Some(416) { bytes.clear(); }
+    bytes.len() as u64 == size
+}
+
+pub(crate) fn fetch_with(url: &str, range: Option<(u64, u64)>, sink: &mut dyn FnMut(&[u8], u64, u32) -> bool) -> Option<u32> {
     // one session for every request, kept open: its connections stay alive between requests, so
     // the next one to the same server skips the TCP and TLS handshakes (a translation as you
     // type answers in one round trip). WinHTTP's session handles are safe across threads.
     static SESSION: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let session = *SESSION.get_or_init(|| unsafe {
+    // A failed WinHttpOpen must not poison the session for the rest of the day.
+    let session = if let Some(&handle) = SESSION.get() { handle } else { unsafe {
         let s = WinHttpOpen(w!("mig"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
-        if !s.is_null() {
-            let _ = WinHttpSetTimeouts(s, 5000, 5000, 10000, 15000);
-        }
-        s as usize
-    });
-    if session == 0 {
-        return None;
-    }
-    unsafe { request(session as *mut core::ffi::c_void, url, sink) }
+        if s.is_null() { return None; }
+        let _ = WinHttpSetTimeouts(s, 5000, 5000, 10000, 15000);
+        let shared = *SESSION.get_or_init(|| s as usize);
+        if shared != s as usize { let _ = WinHttpCloseHandle(s); }
+        shared
+    }};
+    unsafe { request(session as *mut core::ffi::c_void, url, range, sink) }
 }
 
-unsafe fn request(session: *mut core::ffi::c_void, url: &str, sink: &mut dyn FnMut(&[u8], u64) -> bool) -> Option<u32> {
+unsafe fn request(session: *mut core::ffi::c_void, url: &str, range: Option<(u64,u64)>, sink: &mut dyn FnMut(&[u8], u64, u32) -> bool) -> Option<u32> {
     unsafe {
         let wurl: Vec<u16> = url.encode_utf16().collect();
         let mut host = vec![0u16; 256];
@@ -81,7 +118,13 @@ unsafe fn request(session: *mut core::ffi::c_void, url: &str, sink: &mut dyn FnM
             if req.is_null() {
                 return None;
             }
-            WinHttpSendRequest(req, None, None, 0, 0, 0).ok()?;
+            let headers = range.map(|(offset,_)| {
+                let _ = WinHttpSetTimeouts(req, 15000, 20000, 30000, 60000);
+                let mut headers = String::from("Accept-Encoding: identity\r\n");
+                if offset > 0 { headers.push_str(&format!("Range: bytes={offset}-\r\n")); }
+                headers.encode_utf16().collect::<Vec<_>>()
+            });
+            WinHttpSendRequest(req, headers.as_deref(), None, 0, 0, 0).ok()?;
             WinHttpReceiveResponse(req, std::ptr::null_mut()).ok()?;
             let mut status = 0u32;
             let mut size = 4u32;
@@ -102,11 +145,24 @@ unsafe fn request(session: *mut core::ffi::c_void, url: &str, sink: &mut dyn FnM
             if WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_LENGTH, PCWSTR::null(), Some(len.as_mut_ptr() as *mut _), &mut size, &mut index).is_ok() {
                 total = String::from_utf16_lossy(&len[..size as usize / 2]).trim().parse().unwrap_or(0);
             }
+            if let Some((offset, expected)) = range {
+                let mut raw = [0u16; 96];
+                let (mut size, mut index) = (std::mem::size_of_val(&raw) as u32, 0u32);
+                let content_range = if status == 206 {
+                    WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_RANGE, PCWSTR::null(),
+                        Some(raw.as_mut_ptr() as *mut _), &mut size, &mut index).ok()?;
+                    String::from_utf16_lossy(&raw[..size as usize / 2])
+                } else { String::new() };
+                if !valid_response(status, offset, expected, total, content_range.trim()) {
+                    if status == 206 { return Some(416); }
+                    return Some(status);
+                }
+            }
             let mut buf = vec![0u8; 64 * 1024];
             loop {
                 let mut read = 0u32;
                 WinHttpReadData(req, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).ok()?;
-                if read == 0 || !sink(&buf[..read as usize], total) {
+                if read == 0 || !sink(&buf[..read as usize], total, status) {
                     break;
                 }
             }
@@ -179,6 +235,30 @@ pub fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_resume_or_restart() {
+        use super::append_update;
+        let mut bytes = b"MZ".to_vec();
+        assert!(append_update(&mut bytes, 6, b"12", false));
+        assert!(append_update(&mut bytes, 6, b"34", false));
+        assert_eq!(bytes, b"MZ1234");
+        assert!(append_update(&mut bytes, 6, b"MZnew", true));
+        assert_eq!(bytes, b"MZnew");
+        assert!(!append_update(&mut bytes, 6, b"junk", false));
+        assert!(bytes.is_empty());
+    }
+
+    #[test]
+    fn update_ranges() {
+        use super::valid_response as ok;
+        assert!(ok(206, 40, 100, 60, "bytes 40-99/100"));
+        assert!(ok(200, 40, 100, 100, ""));
+        assert!(!ok(206, 40, 100, 60, "bytes 0-59/100"));
+        assert!(!ok(206, 40, 100, 60, "bytes 40-99/101"));
+        assert!(!ok(200, 40, 100, 60, ""));
+        assert!(!ok(503, 40, 100, 0, ""));
+    }
+
     /// Needs the internet: cargo test --release -- --ignored downloads_the_installer
     #[test]
     #[ignore]

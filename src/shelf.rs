@@ -304,15 +304,17 @@ fn recycle(files: &[&Item]) {
 /// A file on the shelf, kept: one of mig's own files stays where it is, any other is copied into
 /// the shelf's folder (in the background), so moving or deleting the original loses nothing.
 pub fn add(path: String) {
+    crate::recent::file(&path,1);
     put(path, true);
 }
 
 /// A file on the shelf, where it is (no copy): files only passing through, like ones sent to the phone.
 pub fn keep(path: String) {
+    crate::recent::file(&path,1);
     put(path, false);
 }
 
-fn put(path: String, copy: bool) {
+pub(super) fn put(path: String, copy: bool) {
     let size = std::fs::metadata(&path).map_or(0, |m| m.len());
     let copy = copy && !ours(&path);
     let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

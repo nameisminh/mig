@@ -109,7 +109,11 @@ impl Hotkey {
     pub const OFF: Hotkey = Hotkey { mods: 0, vk: 0 };
 }
 
-const DEFAULT: [Hotkey; HOTKEYS] = [Hotkey::OFF; HOTKEYS];
+const DEFAULT: [Hotkey; HOTKEYS] = {
+    let mut defaults=[Hotkey::OFF; HOTKEYS];
+    defaults[HK_ASK]=Hotkey{mods:MOD_ALT.0,vk:0x20};
+    defaults
+};
 const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyAsk", "HotkeyText", "HotkeyMic", "HotkeySound", "HotkeyPlay",
     "HotkeyPrevious", "HotkeyNext", "HotkeyScreenshot", "HotkeyOpen",
@@ -419,7 +423,8 @@ mod tests {
 
     #[test]
     fn hotkey_names() {
-        assert!(DEFAULT.iter().all(|hk| *hk == Hotkey::OFF));
+        assert_eq!(DEFAULT[HK_ASK].vk, 0x20);
+        assert!(DEFAULT[1..].iter().all(|hk| *hk == Hotkey::OFF));
         assert_eq!(SHORTCUTS[HK_RECORD], Shortcut::ScreenRecording);
         assert_eq!(SHORTCUTS[HK_VOICE], Shortcut::VoiceNote);
         assert_eq!(SHORTCUTS[HK_MIC], Shortcut::Island(Action::MicMute));

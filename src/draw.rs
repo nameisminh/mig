@@ -74,6 +74,11 @@ pub struct Canvas {
 const FALLBACK: [&str; 7] = ["seguisym.ttf", "seguiemj.ttf", "malgun.ttf", "YuGothM.ttc", "msyh.ttc", "LeelawUI.ttf", "Nirmala.ttc"];
 
 impl Canvas {
+    pub fn trim_idle(&mut self) {
+        *self.widths.get_mut() = Default::default();
+        *self.glyphs.get_mut() = Default::default();
+    }
+
     pub fn new(w: f32, h: f32, scale: f32) -> Self {
         let pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
         let font = system_font("segoeui.ttf").or_else(|| system_font("arial.ttf")).expect("font");
@@ -85,6 +90,17 @@ impl Canvas {
     pub fn resize(&mut self, w: f32, h: f32, scale: f32) {
         self.scale = scale;
         self.pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
+    }
+
+    /// Publish a new size only when its matching Windows bitmap exists.
+    /// Otherwise the BGRA copy could write a larger frame into the old DIB.
+    pub fn resize_with<T>(&mut self,w:f32,h:f32,scale:f32,allocate:impl FnOnce(&Self)->Option<T>)->Option<T>{
+        let next=Pixmap::new((w*scale).ceil() as u32,(h*scale).ceil() as u32)?;
+        let old=std::mem::replace(&mut self.pm,next);
+        let Some(buffer)=allocate(self) else{self.pm=old;return None};
+        self.scale=scale;
+        self.trim_idle();
+        Some(buffer)
     }
 
     /// Clear only pixel rows r0..r1 (the rest is already clear).
@@ -324,15 +340,15 @@ impl Canvas {
     }
 
     /// Taskbar mode: the panel's last px fade column by column into the taskbar color right
-    /// below them, then cover the taskbar's top edge (its light hairline) down to `jy + seam`.
+    /// below them. Stop before the first taskbar pixel.
     /// `cols`: (x, fade height above `jy`, color), each `cw` wide. Plain pixel writes: one
     /// gradient fill per column costs far more.
-    pub fn taskbar_band(&mut self, cols: &[(f32, f32, Rgb)], cw: f32, jy: f32, seam: f32) {
+    pub fn taskbar_band(&mut self, cols: &[(f32, f32, Rgb)], cw: f32, jy: f32) {
         let s = self.scale;
         let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
         let data = self.pm.data_mut();
         let jy_px = jy * s;
-        let bottom = ((jy + seam) * s).ceil() as i32;
+        let bottom = jy_px.round() as i32;
         for &(x, fade, c) in cols {
             // rounded both ends: columns meet exactly (floor / ceil overlapped a px, blended twice:
             // fine dark stripes)

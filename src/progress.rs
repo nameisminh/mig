@@ -26,6 +26,7 @@ struct Growing {
     at: Instant,
     speed: f64,
     total: Option<f64>,
+    checked:Option<Instant>,
 }
 
 pub fn spawn() {
@@ -49,7 +50,7 @@ pub fn spawn() {
     });
 }
 
-fn downloads_dir() -> Option<PathBuf> {
+pub(crate) fn downloads_dir() -> Option<PathBuf> {
     use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     unsafe {
         let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
@@ -95,6 +96,25 @@ fn download_fraction(ua:&windows::Win32::UI::Accessibility::IUIAutomation, name:
     None
 }
 
+pub(crate) fn download_detail(size:u64,speed:f64,pct:Option<f32>)->String{
+    let mut detail=bytes(size);
+    if let Some(p)=pct.filter(|p|*p>0. && *p<1.) {
+        detail.push_str(&format!(" / ≈{}",bytes((size as f64/p as f64).round() as u64)));
+    }
+    if speed>1.{
+        detail.push_str(&format!(" · {}/s",bytes(speed as u64)));
+        if let Some(seconds)=pct.and_then(|p|eta(size,speed,p)){
+            detail.push_str(&format!(" · {} {}:{:02}",tr("left","còn"),seconds/60,seconds%60));
+        }
+    }
+    detail
+}
+#[test]
+fn detailed_download(){
+    let line=download_detail(42_000_000,3_100_000.,Some(0.42));
+    assert!(line.contains("42.0 MB / ≈100.0 MB")&&line.contains("3.1 MB/s")&&line.ends_with("0:19"));
+    assert_eq!(download_detail(42_000_000,0.,None),"42.0 MB");
+}
 fn eta(size:u64,speed:f64,fraction:f32)->Option<u64>{
     if speed<=1. || !(fraction>0. && fraction<1.) {return None}
     Some((size as f64*(1./fraction as f64-1.)/speed).ceil() as u64)
@@ -119,24 +139,28 @@ fn watch_downloads(dir: &Path, growing: &mut HashMap<PathBuf, Growing>,ua:Option
     }
     // growing ones: how big, how fast
     for (path, size) in &now {
-        let g = growing.entry(path.clone()).or_insert(Growing { size: *size, at: Instant::now(), speed: 0.0, total: None });
+        let g = growing.entry(path.clone()).or_insert(Growing { size: *size, at: Instant::now(), speed: 0.0, total: None, checked:None });
         let dt = g.at.elapsed().as_secs_f64().max(0.2);
+        if *size<g.size {g.total=None;g.speed=0.;g.checked=None;}
         if *size != g.size || dt > 2.5 {
             let v = size.saturating_sub(g.size) as f64 / dt;
-            g.speed = if g.speed == 0.0 { v } else { g.speed * 0.6 + v * 0.4 };
+            g.speed = if v==0. || g.speed == 0.0 { v } else { g.speed * 0.6 + v * 0.4 };
             g.size = *size;
             g.at = Instant::now();
         }
         // a file only just created (an empty placeholder) is not worth a line yet
         if *size > 0 {
             let name=shown_name(path);
-            if let Some(p)=ua.and_then(|u|download_fraction(u,&name)).filter(|p|*p>0. && *p<1.) {
-                g.total=Some(*size as f64/p as f64);
+            // UI Automation walks a browser tree. Once the size is known, sample less often.
+            let interval=if g.total.is_some(){5}else{2};
+            if g.checked.is_none_or(|t|t.elapsed().as_secs()>=interval) {
+                g.checked=Some(Instant::now());
+                if let Some(p)=ua.and_then(|u|download_fraction(u,&name)).filter(|p|*p>0. && *p<1.) {
+                    g.total=Some(*size as f64/p as f64);
+                }
             }
             let pct=g.total.filter(|t|*t>*size as f64).map(|t|(*size as f64/t) as f32);
-            let detail = if let Some(seconds)=pct.and_then(|p|eta(*size,g.speed,p)){
-                format!("{}/s · {} {}:{:02}",bytes(g.speed as u64),tr("left","còn"),seconds/60,seconds%60)
-            } else if g.speed > 1.0 { format!("{} · {}/s", bytes(*size), bytes(g.speed as u64)) } else { bytes(*size) };
+            let detail=download_detail(*size,g.speed,pct);
             emit(Event::Progress { kind: DOWNLOAD, name, pct, detail, done: false, path: None });
         }
     }

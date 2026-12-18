@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
+use windows::Win32::Graphics::{Dwm, Gdi};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC, SelectObject,
@@ -204,6 +205,40 @@ pub fn set_size(s: u8) {
 }
 /// The open panel's corner radius (logical px).
 pub const RADIUS: f32 = 26.0;
+
+// Use the allocated bitmap dimensions, including the last pixel at fractional DPI.
+fn panel_mask(w: u32, h: u32, scale: f32) -> tiny_skia::Mask {
+    let mut mask = tiny_skia::Mask::new(w, h).expect("settings mask");
+    if let Some(path) = crate::draw::rrect_path(0., 0., w as f32, h as f32, RADIUS * scale) {
+        mask.fill_path(&path, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::identity());
+    }
+    mask
+}
+
+// Convert the same coverage used for the layered bitmap into a binary Windows region.
+// Only the top and bottom bands need per-row clipping.
+fn panel_region(mask: &tiny_skia::Mask, scale: f32) -> Option<Gdi::HRGN> {
+    let (w, h) = (mask.width() as i32, mask.height() as i32);
+    let band = ((RADIUS * scale).ceil() as i32 + 1).min(h / 2);
+    unsafe {
+        let region = Gdi::CreateRectRgn(0, band, w, h - band);
+        if region.is_invalid() { return None; }
+        let strip = Gdi::CreateRectRgn(0, 0, 0, 0);
+        let ok = !strip.is_invalid() && (0..band).chain(h - band..h).all(|y| {
+            let row = &mask.data()[(y*w) as usize..((y+1)*w) as usize];
+            let left = row.iter().position(|&a| a >= 128);
+            let right = row.iter().rposition(|&a| a >= 128);
+            let Some((l, r)) = left.zip(right) else { return true };
+            Gdi::SetRectRgn(strip, l as i32, y, r as i32 + 1, y + 1).as_bool()
+                && Gdi::CombineRgn(Some(region), Some(region), Some(strip), Gdi::RGN_OR) != Gdi::RGN_ERROR
+        });
+        if !strip.is_invalid() { let _ = DeleteObject(strip.into()); }
+        if ok { Some(region) } else {
+            let _ = DeleteObject(region.into());
+            None
+        }
+    }
+}
 
 pub struct Win {
     pub hwnd: HWND,
@@ -420,7 +455,7 @@ impl Win {
                 let (x, y) = v.split_once(',')?;
                 Some((x.trim().parse::<i32>().ok()?, y.trim().parse::<i32>().ok()?))
             });
-            let at = kept.map_or(self.anchor, |(x, y)| RECT { left: x, top: y, right: x + 200, bottom: y + 100 });
+            let at = kept.map_or(self.anchor, |(x, y)| RECT { left: x, top: y, right: x.saturating_add(200), bottom: y.saturating_add(100) });
             let mon = MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(mon, &mut mi);
@@ -436,20 +471,17 @@ impl Win {
             let scale = (dpi * size() as f32 / 100.0).min(fit_h).min(fit_w).max(0.5);
             self.sized = size();
             if (scale - self.canvas.scale).abs() > 0.001 {
-                self.canvas.resize(crate::panel::SW_W, crate::panel::SW_H, scale);
-                let _ = DeleteObject(self.bmp.into());
-                if let Some((bmp, bits)) = dib(self.dc, &self.canvas) {
-                    SelectObject(self.dc, bmp.into());
-                    (self.bmp, self.bits) = (bmp, bits);
-                }
+                self.set_blur(false);
+                let dc=self.dc;
+                let Some((bmp,bits))=self.canvas.resize_with(crate::panel::SW_W,crate::panel::SW_H,scale,|c|dib(dc,c)) else{return};
+                // An HBITMAP must be deselected before DeleteObject can release it.
+                SelectObject(dc,bmp.into());
+                let _=DeleteObject(self.bmp.into());
+                (self.bmp,self.bits)=(bmp,bits);
                 self.corners = None;
             }
             let (w, h) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
-            // in the middle of the screen, or where it was left (kept whole on its screen)
-            let (x, y) = kept.unwrap_or(((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2));
-            let x = x.clamp(wa.left, (wa.right - w).max(wa.left));
-            let y = y.clamp(wa.top, (wa.bottom - h).max(wa.top));
-            self.pos = (x, y);
+            self.pos = fit_position(wa, w, h, kept);
             let _ = SetWindowPos(self.hwnd, None, self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
         self.dirty = true;
@@ -478,6 +510,13 @@ impl Win {
         (l(ox, 0.0), l(oy, 0.0), l(ow, fw), l(oh, fh), l((oh / 2.0).min(RADIUS), RADIUS))
     }
 
+    fn ensure_corners(&mut self) {
+        let size = (self.canvas.pm.width(), self.canvas.pm.height());
+        if self.corners.as_ref().is_none_or(|c| c.0 != size) {
+            self.corners = Some((size, panel_mask(size.0, size.1, self.canvas.scale)));
+        }
+    }
+
     /// Cut the drawn canvas to the panel's outline at `k`; while it grows the content comes up
     /// out of the island's black.
     pub fn shape(&mut self, k: f32) {
@@ -488,13 +527,7 @@ impl Win {
         let (pw, ph) = (self.canvas.pm.width(), self.canvas.pm.height());
         if e >= 0.999 {
             // open: only the four corners need cutting, with coverage worked out once
-            if self.corners.as_ref().is_none_or(|c| c.0 != (pw, ph)) {
-                let mut m = tiny_skia::Mask::new(pw, ph).expect("mask");
-                if let Some(p) = crate::draw::rrect_path(0.0, 0.0, crate::panel::SW_W, crate::panel::SW_H, RADIUS) {
-                    m.fill_path(&p, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::from_scale(s, s));
-                }
-                self.corners = Some(((pw, ph), m));
-            }
+            self.ensure_corners();
             let m = &self.corners.as_ref().unwrap().1;
             let band = ((RADIUS * s).ceil() as usize + 1).min(ph as usize / 2);
             let (cov, data) = (m.data(), self.canvas.pm.data_mut());
@@ -569,20 +602,34 @@ impl Win {
             return;
         }
         self.blurred = on;
+        let region = if on {
+            self.ensure_corners();
+            panel_region(&self.corners.as_ref().unwrap().1, self.canvas.scale)
+        } else { None };
         unsafe {
-            if on {
-                let (w, h) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
-                let r = (2.0 * RADIUS * self.canvas.scale).round() as i32;
-                let rgn = windows::Win32::Graphics::Gdi::CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-                // the window keeps the region (and frees it)
-                windows::Win32::Graphics::Gdi::SetWindowRgn(self.hwnd, Some(rgn), true);
-            } else {
-                windows::Win32::Graphics::Gdi::SetWindowRgn(self.hwnd, None, true);
-            }
+            // Give the compositor a blur region as well as the normal window clip.
+            // DWM copies the region. SetWindowRgn takes ownership only on success.
+            let clipped = region.is_some_and(|rgn| {
+                let blur = Dwm::DWM_BLURBEHIND {
+                    dwFlags: Dwm::DWM_BB_ENABLE | Dwm::DWM_BB_BLURREGION,
+                    fEnable: true.into(), hRgnBlur: rgn, ..Default::default()
+                };
+                let applied = Dwm::DwmEnableBlurBehindWindow(self.hwnd, &blur).is_ok();
+                if Gdi::SetWindowRgn(self.hwnd, Some(rgn), true) == 0 {
+                    let _ = DeleteObject(rgn.into());
+                    return false;
+                }
+                applied
+            });
             // acrylic (4) with the faintest tint; 0 turns it off
-            let mut accent = AccentPolicy { state: if on { 4 } else { 0 }, flags: 0, color: 0x0100_0000, anim: 0 };
+            let mut accent = AccentPolicy { state: if clipped { 4 } else { 0 }, flags: 0, color: 0x0100_0000, anim: 0 };
             let mut data = CompAttr { attr: 19, data: &mut accent as *mut _ as *mut _, size: size_of::<AccentPolicy>() };
             set_composition(self.hwnd, &mut data);
+            if !clipped {
+                let off = Dwm::DWM_BLURBEHIND { dwFlags: Dwm::DWM_BB_ENABLE, ..Default::default() };
+                let _ = Dwm::DwmEnableBlurBehindWindow(self.hwnd, &off);
+                Gdi::SetWindowRgn(self.hwnd, None, true);
+            }
         }
     }
 }
@@ -597,9 +644,48 @@ impl Drop for Win {
     }
 }
 
+fn fit_position(wa: RECT, w:i32, h:i32, kept:Option<(i32,i32)>)->(i32,i32) {
+    let (x,y)=kept.unwrap_or((wa.left+(wa.right-wa.left-w)/2,wa.top+(wa.bottom-wa.top-h)/2));
+    (x.clamp(wa.left,(wa.right-w).max(wa.left)),y.clamp(wa.top,(wa.bottom-h).max(wa.top)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_follow_work_area_after_monitor_change(){
+        let left=RECT{left:-1920,top:-180,right:0,bottom:860};
+        let main=RECT{left:0,top:0,right:2560,bottom:1400};
+        for scale in [1.,1.25,1.5,2.] {
+            let (w,h)=((720.*scale) as i32,(480.*scale) as i32);
+            let pos=fit_position(left,w,h,Some((600,1200)));
+            assert_eq!(pos,(-w,860-h));
+            assert_eq!(fit_position(main,w,h,Some(pos)),(0,pos.1.max(0)));
+        }
+    }
+    #[test]
+    fn settings_glass_matches_all_four_corners() {
+        for scale in [0.875, 1., 1.25, 1.3, 1.375, 1.625, 2.] {
+            let w = (crate::panel::SW_W * scale).ceil() as u32;
+            let h = (crate::panel::SW_H * scale).ceil() as u32;
+            let mask = panel_mask(w,h,scale);
+            let region = panel_region(&mask,scale).unwrap();
+            let band = (RADIUS * scale).ceil() as u32 + 2;
+            for y in (0..band).chain(h-band..h) {
+                for x in (0..band).chain(w-band..w) {
+                    let inside = unsafe { Gdi::PtInRegion(region, x as i32, y as i32).as_bool() };
+                    assert_eq!(inside, mask.data()[(y*w+x) as usize] >= 128, "{scale} at {x},{y}");
+                }
+            }
+            unsafe {
+                assert!(!Gdi::PtInRegion(region, w as i32, 100).as_bool());
+                assert!(!Gdi::PtInRegion(region, 100, h as i32).as_bool());
+                assert!(Gdi::PtInRegion(region, 100, 100).as_bool());
+                let _ = DeleteObject(region.into());
+            }
+        }
+    }
 
     #[test]
     fn language_sweep_shows_the_new_frame_behind_the_line_only() {

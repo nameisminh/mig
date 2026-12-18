@@ -340,7 +340,7 @@ fn source_name(id: &str, title: &str, artist: &str, album: &str) -> String {
 }
 
 /// The titles of the visible top-level windows.
-fn window_titles() -> Vec<String> {
+pub(crate) fn window_titles() -> Vec<String> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
@@ -383,7 +383,14 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
         return Ok(());
     }
     let s = session(m)?;
-    if matches!(cmd, MediaCmd::Next | MediaCmd::Prev) {crate::music_motion::skipped(cmd==MediaCmd::Prev);}
+    if matches!(cmd, MediaCmd::Next | MediaCmd::Prev) {
+        crate::music_motion::skipped(cmd==MediaCmd::Prev);
+        // TikTok on the web has no next for Windows: its page's own arrow does it
+        let tiktok = is_browser(&app_id(&s)) && s.TryGetMediaPropertiesAsync()?.join()?.Title().is_ok_and(|t| tiktok_metadata(&t.to_string_lossy(), "", ""));
+        if tiktok && tiktok_skip(cmd == MediaCmd::Prev) {
+            return Ok(());
+        }
+    }
     let ok = match cmd {
         MediaCmd::Toggle => s.TryTogglePlayPauseAsync()?.join()?,
         MediaCmd::Next => s.TrySkipNextAsync()?.join()?,
@@ -769,10 +776,11 @@ fn tiktok_video() -> Option<(String, String, Option<String>)> {
     v
 }
 
-unsafe fn read_tiktok_page() -> Option<(String, String, Option<String>)> {
+/// The browser window whose shown tab is TikTok, as UI Automation sees it: `f` gets the
+/// automation and the window's element (None: no such window).
+unsafe fn tiktok_page<T>(f: impl FnOnce(&windows::Win32::UI::Accessibility::IUIAutomation, &windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<T>) -> Option<T> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
-    use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
@@ -798,8 +806,43 @@ unsafe fn read_tiktok_page() -> Option<(String, String, Option<String>)> {
         }
         UA.with(|ua| {
             let ua = ua.as_ref()?;
+            f(ua, &ua.ElementFromHandle(h).ok()?)
+        })
+    }
+}
+
+/// TikTok's own "next / previous video" button on its page, pressed (TikTok tells Windows no
+/// next or previous): true when there was one.
+fn tiktok_skip(back: bool) -> bool {
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    unsafe {
+        tiktok_page(|ua, page| {
+            let buttons = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+            let found = page.FindAll(TreeScope_Descendants, &buttons).ok()?;
+            let el = (0..found.Length().ok()?).filter_map(|i| found.GetElement(i).ok()).find(|el| {
+                !el.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) && skip_button(&String::from_utf16_lossy(&el.CurrentName().unwrap_or_default()), back)
+            })?;
+            el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok()?.Invoke().ok()
+        })
+        .is_some()
+    }
+}
+
+/// A button's name that moves to the next (or, `back`, the previous) video, in English or Vietnamese.
+fn skip_button(name: &str, back: bool) -> bool {
+    let n = name.to_lowercase();
+    let words: &[&str] = if back { &["previous video", "video trước"] } else { &["next video", "video tiếp theo", "video kế tiếp"] };
+    words.iter().any(|w| n.contains(w))
+}
+
+unsafe fn read_tiktok_page() -> Option<(String, String, Option<String>)> {
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    unsafe {
+        tiktok_page(|ua, page| {
             let images = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ImageControlTypeId.0)).ok()?;
-            let found = ua.ElementFromHandle(h).ok()?.FindAll(TreeScope_Descendants, &images).ok()?;
+            let found = page.FindAll(TreeScope_Descendants, &images).ok()?;
             let mut shown = Vec::new();
             for i in 0..found.Length().ok()?.min(300) {
                 let Ok(el) = found.GetElement(i) else { continue };
@@ -815,7 +858,7 @@ unsafe fn read_tiktok_page() -> Option<(String, String, Option<String>)> {
             let (caption, account) = pick_tiktok(&shown)?;
             // the address bar (an edit box whose value is the page's address): that video's own link
             let edits = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_EditControlTypeId.0)).ok()?;
-            let found = ua.ElementFromHandle(h).ok()?.FindAll(TreeScope_Descendants, &edits).ok()?;
+            let found = page.FindAll(TreeScope_Descendants, &edits).ok()?;
             let video = (0..found.Length().ok()?.min(20)).find_map(|i| {
                 let v = found.GetElement(i).ok()?.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?.CurrentValue().ok()?;
                 crate::video_link::canonical(&String::from_utf16_lossy(&v)).filter(|u| u.contains(&format!("/@{account}/")))
@@ -845,6 +888,13 @@ mod tiktok_page_tests {
     fn r(x: i32, y: i32, w: i32, h: i32) -> RECT {
         RECT { left: x, top: y, right: x + w, bottom: y + h }
     }
+    #[test]
+    fn knows_the_skip_buttons() {
+        assert!(super::skip_button("Go to next video", false) && super::skip_button("Chuyển đến video tiếp theo", false));
+        assert!(super::skip_button("Go to previous video", true) && !super::skip_button("Go to previous video", false));
+        assert!(!super::skip_button("Like video", false));
+    }
+
     #[test]
     fn picks_the_video_and_its_account() {
         // as Edge shows a TikTok video (the left bar's avatars are outside the video)
@@ -965,4 +1015,3 @@ mod avatar_tests {
         println!("{} bytes, {w}x{h}", b.len());
     }
 }
-

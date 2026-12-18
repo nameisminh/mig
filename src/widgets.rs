@@ -873,7 +873,7 @@ pub fn set_left(item: usize, on_left: bool) {
 }
 /// The pages with a card that shows, in order (the first page when none has).
 pub fn pages_on() -> Vec<u8> {
-    let on: Vec<u8> = (0..PAGES.len() as u8).filter(|p| *p == SUN_PAGE || *p == USAGE_PAGE || PAGES[*p as usize].iter().any(|c| shown(*c))).collect();
+    let on: Vec<u8> = order().into_iter().filter(|p| *p == SUN_PAGE || *p == USAGE_PAGE || PAGES[*p as usize].iter().any(|c| shown(*c))).collect();
     if on.is_empty() { vec![0] } else { on }
 }
 /// The next page that is on, going forward or back from `page` (or `page` itself).
@@ -1408,3 +1408,20 @@ pub fn set_apps_by_memory(v: bool) {
 pub fn app_key(exe: &str) -> u32 {
     exe.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
 }
+
+fn parse_order(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in text.split(',').filter_map(|n|n.parse::<u8>().ok()).chain(0..PAGES.len() as u8) {
+        if (p as usize)<PAGES.len() && !out.contains(&p) { out.push(p); }
+    }
+    out
+}
+pub fn order() -> Vec<u8> {parse_order(&crate::reg::get_string("WidgetOrder").unwrap_or_default())}
+pub fn move_widget(p:u8,o:u8) {
+    if p==o {return}
+    let mut v=order();
+    crate::panel::move_page(&mut v,p,o);
+    crate::reg::set_string("WidgetOrder",&v.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
+}
+#[test]
+fn widget_order_recovers_missing_pages(){assert_eq!(parse_order("6,2,2,9,b"), [6,2,0,1,3,4,5]);}

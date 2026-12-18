@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.27.14"
+#define AppVersion "0.27.15"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -86,8 +86,6 @@ Type: files; Name: "{app}\rust-dynamic-island.exe"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
-; mig's own update runs this installer silently: start the new mig when it is done
-Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
@@ -95,6 +93,39 @@ Filename: "taskkill"; Parameters: "/F /IM rust-dynamic-island.exe"; Flags: runhi
 Filename: "reg"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ""{#AppName}"" /f"; Flags: runhidden; RunOnceId: "DelRun"
 
 [Code]
+#include "relaunch.iss"
+
+#include "rollback.iss"
+
+var
+  SavedApp, SavedCamera, SavedApk: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Path, Backup: String;
+  Code: Integer;
+begin
+  if not WizardSilent then Exit;
+  Path := ExpandConstant('{app}\');
+  Backup := ExpandConstant('{tmp}\previous-');
+  if (CurStep = ssInstall) and (StrToIntDef(ExpandConstant('{param:MIGPID|0}'), 0) > 0) then begin
+    SavedApp := BackupMigFile(Path + 'mig.exe', Backup + 'mig.exe');
+    if FileExists(Path + 'mig.exe') and not SavedApp then
+      RaiseException('Could not back up mig.exe');
+    SavedCamera := BackupMigFile(Path + 'mig_vcam.dll', Backup + 'mig_vcam.dll');
+    SavedApk := BackupMigFile(Path + 'mig.apk', Backup + 'mig.apk');
+  end;
+  if CurStep <> ssDone then Exit;
+  if LaunchUpdatedMig(Path + 'mig.exe', 'Local\mig.ready.{#AppVersion}') then Exit;
+  if not SavedApp or (FindWindowByClassName('RustDynamicIsland') <> 0) then Exit;
+  if RestoreMigFile(Path + 'mig.exe', Backup + 'mig.exe') then begin
+    if SavedCamera then RestoreMigFile(Path + 'mig_vcam.dll', Backup + 'mig_vcam.dll');
+    if SavedApk then RestoreMigFile(Path + 'mig.apk', Backup + 'mig.apk');
+    SaveStringToFile(Path + 'mig-rollback.txt', '{#AppVersion}', False);
+    ExecAsOriginalUser(Path + 'mig.exe', '', Path, SW_SHOWNORMAL, ewNoWait, Code);
+  end;
+end;
+
 // "mig Camera" (the Mirror's virtual camera) is registered machine-wide: uninstalling takes it
 // away too, which needs admin rights (Windows asks). Checked here, at uninstall time, since an
 // [UninstallRun] Check would be decided when installing.

@@ -137,7 +137,7 @@ fn page_in(page: u8) -> (f32, f32) {
             return (0.0, 1.0);
         }
     };
-    let p = (now.duration_since(at).as_secs_f32() / 0.3).min(1.0);
+    let p = (now.duration_since(at).as_secs_f32() * crate::extras::speed() / 0.3).min(1.0);
     if p >= 1.0 || crate::sys::reduce_motion() {
         return (0.0, 1.0);
     }
@@ -856,6 +856,15 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     hits.add(x, ry, w - 60.0, rh, Hit::Set(Setting::WTab));
     ry += rh + 22.0;
 
+    caption(c,tr("Page order","Thứ tự trang"),x,ry,a);
+    c.text(tr("Drag a button to change the order in the Widget tab.", "Kéo nút sang trái hoặc phải để đổi thứ tự trong tab Widget."),x+102.0,ry+5.0,11.5,0.0,0.5,WHITE,a*0.65);
+    ry+=18.0;
+    let labels=[tr("System","Máy"),tr("Clock","Giờ"),tr("Tools","Công cụ"),"AI",tr("Today","Hôm nay"),tr("Usage","Sử dụng"),tr("Sun","Mặt trời")];
+    let step=(w+4.0)/labels.len() as f32;
+    for (i,id) in crate::widgets::order().into_iter().enumerate() {
+        button(c,cx,labels[id as usize],x+i as f32*step,ry,step-4.0,30.0,Hit::WidgetChip(id),false,a,hits);
+    }
+    ry+=46.0;
     // ---- the gallery
     let accent = crate::theme::BASE_ACCENT;
     // text on the accent: dark on a bright accent, light on a deep one
@@ -1016,6 +1025,7 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
 /// The phone remote: on or off, over the internet, files from the phone.
 fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     // the switches on the left, a short how-to beside them
+    let full=w;
     let gw = (w * 0.38).clamp(170.0, 260.0);
     phone_guide(c, (x + w - gw, ry + 16.0, gw), a);
     let w = w - gw - 14.0;
@@ -1041,7 +1051,51 @@ fn phone_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     ry += 16.0;
     phone_prefs(c, cx, (x, ry, w), a, hits);
     ry += 2.0 * 44.0 + 16.0;
-    let _ = ry;
+    ry+=48.0;
+    let guide = tr("Allow ringing on the phone and keep the remote open. Tap Stop to silence it.",
+                   "Chọn “Cho phép đổ chuông” trên điện thoại và giữ trang điều khiển mở.");
+    c.text(guide,x,ry,11.5,0.0,0.5,WHITE,a*0.7);
+    ry+=22.0;
+    let devices = crate::remote::devices();
+    caption(c,tr("Connected sessions","Phiên kết nối"),x,ry,a);
+    ry+=18.0;
+    for (i,label) in [tr("Ring phone","Tìm điện thoại"),tr("Disconnect all","Ngắt tất cả"),tr("Reset pairing key","Đổi mã ghép đôi")].iter().enumerate(){
+        button(c,cx,label,x+i as f32*full/3.0,ry,full/3.0-6.0,30.0,Hit::Extra(6+i as u8),false,a,hits);
+    }
+    for (i,hint) in [
+        tr("Ring for 8 seconds", "Đổ chuông trong 8 giây"),
+        tr("Turn off phone control", "Tắt điều khiển từ điện thoại"),
+        tr("All phones must rescan", "Mọi máy phải quét lại mã QR"),
+    ].iter().enumerate() {
+        c.text(hint,x+(i as f32+0.5)*full/3.0-3.0,ry+42.0,11.0,0.5,0.5,WHITE,a*0.65);
+    }
+    ry+=56.0;
+    if devices.is_empty(){ c.text(tr("No connected phones","Chưa có điện thoại kết nối"),x,ry+12.0,12.0,0.0,0.5,WHITE,a*0.65); ry+=30.0; }
+    for (id,name,armed) in devices {
+        let ring=if armed{tr("Ring enabled","Đã cho phép chuông")}else{tr("Ring off","Chuông tắt")};
+        c.text(&format!("{} #{} · {}",name,id+1,ring),x,ry+14.0,13.0,0.0,0.5,WHITE,a);
+        button(c,cx,tr("Disconnect","Ngắt"),x+full-110.0,ry,104.0,28.0,Hit::Disconnect(id),false,a,hits);
+        ry+=34.0;
+    }
+    ry+=14.0;
+    caption(c,tr("Recent transfers","Tệp gửi và nhận gần đây"),x,ry,a);
+    ry+=21.0;
+    let hint=tr("↑ Sent   ↓ Received   ·   Last 10 file names until mig closes", "↑ Đã gửi   ↓ Đã nhận   ·   Giữ 10 tên tệp gần nhất đến khi thoát mig");
+    c.text(hint,x,ry+4.0,11.5,0.0,0.5,WHITE,a*0.65);
+    ry+=17.0;
+    let history=crate::remote::history();
+    if history.is_empty(){
+        let empty=if crate::extras::private(){tr("Hidden in privacy mode","Đang ẩn trong chế độ riêng tư")}else{tr("No files this session","Chưa có tệp trong phiên này")};
+        c.text(empty,x,ry+10.0,12.0,0.0,0.5,WHITE,a*0.65);
+        ry+=26.0;
+    }
+    let collapsed=crate::reg::get_bool("HideTransfers",false);
+    for name in history.into_iter().filter(|_|!collapsed) {
+        let text=c.fit(&name,12.0,full-12.0);
+        c.text(&text,x,ry+10.0,12.0,0.0,0.5,WHITE,a*0.85);
+        ry+=24.0;
+    }
+    button(c,cx,if collapsed {tr("Show history","Hiện lịch sử")}else{tr("Hide history","Ẩn lịch sử")},x,ry,120.0,28.0,Hit::Extra(9),false,a,hits);
     None
 }
 

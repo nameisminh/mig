@@ -38,6 +38,13 @@ static CLIENTS: AtomicUsize = AtomicUsize::new(0);
 static PHONE_POWER: Mutex<Vec<(usize, u8)>> = Mutex::new(Vec::new());
 static NEXT_PHONE: AtomicUsize = AtomicUsize::new(0);
 
+mod sessions;
+pub use sessions::{devices,disconnect,history,ring};
+pub fn clear_clip(){
+    let mut c=CLIP.lock().unwrap();
+    c.0+=1;
+    c.1.clear();
+}
 pub fn battery() -> Option<u8> {
     PHONE_POWER.lock().unwrap().last().map(|p| p.1)
 }
@@ -173,6 +180,9 @@ pub fn stop() {
         i.stop.store(true, Ordering::Relaxed);
     }
     GEN.fetch_add(1, Ordering::Relaxed);
+    KEY.lock().unwrap().clear();
+    sessions::close_all();
+    clear_clip();
     crate::reg::set_bool("RemoteOn", false);
 }
 
@@ -195,6 +205,7 @@ pub fn new_key() {
     crate::reg::set_string("RemoteKey", &k);
     *KEY.lock().unwrap() = k.clone();
     GEN.fetch_add(1, Ordering::Relaxed);
+    sessions::close_all();
     refresh();
 }
 
@@ -262,7 +273,10 @@ pub fn start() -> bool {
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((s, _)) => {
+                    let Ok(guard)=sessions::track(&s) else {continue};
+                    if stop.load(Ordering::Relaxed){break}
                     std::thread::spawn(move || {
+                        let _guard=guard;
                         let _ = s.set_nonblocking(false);
                         let key = KEY.lock().unwrap().clone();
                         handle(s, &key);
@@ -294,7 +308,23 @@ fn discovery(ip: std::net::IpAddr, port: u16, stop: &AtomicBool) {
     }
     let _ = sock.set_read_timeout(Some(Duration::from_secs(1)));
     let mut buf = [0u8; 64];
+    let mut last=Instant::now();
+    let mut current=ip;
     while !stop.load(Ordering::Relaxed) {
+        if last.elapsed()>=Duration::from_secs(5) {
+            last=Instant::now();
+            let next=lan_ip().unwrap_or_else(||std::net::Ipv4Addr::LOCALHOST.into());
+            if current!=next {
+                if let std::net::IpAddr::V4(addr)=current {let _=sock.leave_multicast_v4(&GROUP,&addr);}
+                if let std::net::IpAddr::V4(addr)=next {let _=sock.join_multicast_v4(&GROUP,&addr);}
+                current=next;
+                let mut server=SERVER.lock().unwrap();
+                if let Some(old)=server.clone().filter(|s|std::ptr::eq(s.stop.as_ref(),stop)){
+                    *server=Some(make_info(next,port,old.stop.clone()));
+                    crate::events::emit(crate::events::Event::Redraw);
+                }
+            }
+        }
         if let Ok((n, from)) = sock.recv_from(&mut buf) {
             if buf[..n].starts_with(b"mig?") {
                 let _ = sock.send_to(format!("mig!{port}").as_bytes(), from);
@@ -403,7 +433,7 @@ static CLIP: Mutex<(usize, String)> = Mutex::new((0, String::new()));
 /// The computer's clipboard changed (text only; never what apps mark private, see clip.rs).
 /// Phones that asked for it get it on their page, ready to copy.
 pub fn clip_changed(text: &str) {
-    if text.trim().is_empty() {
+    if crate::extras::private() || text.trim().is_empty() {
         return;
     }
     let mut c = CLIP.lock().unwrap();
@@ -421,7 +451,9 @@ pub fn session(link: &mut dyn Link) {
     // the page asks for the clipboard ({"t":"clipsub"}); usize::MAX: not asked
     let mut clip_seen = usize::MAX;
     let mut now_seen = 0usize;
+    let mut ring_seen = sessions::join(phone);
     while info().is_some() && GEN.load(Ordering::Relaxed) == generation {
+        if !sessions::poll(phone,&mut ring_seen,link){break}
         // files the island sent this way since the last look
         let now = PUSH_SEQ.load(Ordering::Relaxed);
         if now != pushed {
@@ -441,7 +473,7 @@ pub fn session(link: &mut dyn Link) {
                 link.send(&msg);
             }
         }
-        if clip_seen != usize::MAX {
+        if clip_seen != usize::MAX && !crate::extras::private() {
             let c = CLIP.lock().unwrap();
             if c.0 != clip_seen {
                 clip_seen = c.0;
@@ -450,7 +482,9 @@ pub fn session(link: &mut dyn Link) {
                 link.send(&msg);
             }
         }
-        match link.recv() {
+        let received=link.recv();
+        if generation!=GEN.load(Ordering::Relaxed) || !sessions::poll(phone,&mut ring_seen,link){break}
+        match received {
             None => break,
             Some(None) => {}
             // keepalive from the page (on the relay the worker answers it itself)
@@ -461,6 +495,7 @@ pub fn session(link: &mut dyn Link) {
             Some(Some(t)) if t.starts_with("{\"t\":\"ping\"") => {
                 link.send(&t.replacen("\"ping\"", "\"pong\"", 1));
             }
+            Some(Some(t)) if t.starts_with("{\"t\":\"device\"") => sessions::identify(phone,&t),
             Some(Some(t)) if t.starts_with("{\"t\":\"battery\"") => {
                 if let Some(level) = serde_json::from_str::<serde_json::Value>(&t).ok()
                     .and_then(|v| v["level"].as_u64()).filter(|n| *n <= 100) {
@@ -478,6 +513,7 @@ pub fn session(link: &mut dyn Link) {
         }
     }
     PHONE_POWER.lock().unwrap().retain(|p| p.0 != phone);
+    sessions::leave(phone);
     CLIENTS.fetch_sub(1, Ordering::Relaxed);
     crate::events::emit(crate::events::Event::Phone(false));
 }
@@ -490,7 +526,7 @@ fn handle(mut s: TcpStream, key: &str) {
     let head = String::from_utf8_lossy(&peek[..n]).into_owned();
     let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
     let path = target.split('?').next().unwrap_or("/");
-    if query(&target, "k") != Some(key) {
+    if key.is_empty() || query(&target, "k") != Some(key) {
         // take the request off the line first: closing with it unread resets the connection,
         // and the answer can be lost on the way (the relay saw half of it)
         let _ = s.read(&mut peek[..n]);
@@ -535,7 +571,7 @@ fn handle(mut s: TcpStream, key: &str) {
     } else if path == "/shot" {
         // the computer's screen, a picture a request: on the Wi-Fi only (relayed requests come from
         // this computer itself), never over the internet
-        if s.peer_addr().map_or(true, |a| a.ip().is_loopback()) {
+        if crate::extras::private() || s.peer_addr().map_or(true, |a| a.ip().is_loopback()) {
             respond(&mut s, "403 Forbidden", "text/plain", b"wifi only", None);
         } else {
             let max = query(&target, "w").and_then(|w| w.parse::<u32>().ok()).unwrap_or(1280).clamp(320, 1920);
@@ -597,7 +633,7 @@ fn handle(mut s: TcpStream, key: &str) {
             Some(Ok(saved)) => {
                 let shown = std::path::Path::new(&saved).file_name().map(|n| n.to_string_lossy().into_owned());
                 shelf::add(saved);
-                crate::events::emit(crate::events::Event::Received(shown.unwrap_or_default()));
+                if let Some(name)=shown {sessions::finished(&name,true); crate::events::emit(crate::events::Event::Received(name));}
                 respond(&mut s, "200 OK", "application/json", b"{\"ok\":true}", None)
             }
             Some(Err(e)) => {
@@ -675,6 +711,7 @@ fn send_file(s: &mut TcpStream, path: impl AsRef<std::path::Path>, name: &str, c
         return;
     }
     let mut left = to - from;
+    let mut report=Instant::now();
     let mut buf = vec![0u8; 64 * 1024];
     while left > 0 {
         let want = (left as usize).min(buf.len());
@@ -685,9 +722,14 @@ fn send_file(s: &mut TcpStream, path: impl AsRef<std::path::Path>, name: &str, c
                     break;
                 }
                 left -= n as u64;
+                if !inline && to==len && left>0 && report.elapsed()>=Duration::from_millis(350){
+                    sessions::progress(&name,to-left,len,false);
+                    report=Instant::now();
+                }
             }
         }
     }
+    if left==0 && to==len && !inline {sessions::finished(&name,false);}
 }
 
 /// "bytes=a-b", "bytes=a-", "bytes=-n" of a file of `len` bytes: (first, last), inclusive.
@@ -885,6 +927,7 @@ fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u6
     parts[i].at = Instant::now();
     let got = parts[i].got;
     if got < parts[i].total {
+        sessions::progress(&parts[i].name,got,parts[i].total,true);
         drop(parts);
         return json(s, if wrote == len { "200 OK" } else { "500 Internal Server Error" }, got, false);
     }
@@ -895,7 +938,7 @@ fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u6
         Ok(saved) => {
             let shown = std::path::Path::new(&saved).file_name().map(|n| n.to_string_lossy().into_owned());
             shelf::add(saved);
-            crate::events::emit(crate::events::Event::Received(shown.unwrap_or_default()));
+            if let Some(name)=shown {sessions::finished(&name,true); crate::events::emit(crate::events::Event::Received(name));}
             json(s, "200 OK", got, true)
         }
         Err(e) => {

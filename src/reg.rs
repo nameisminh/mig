@@ -542,7 +542,7 @@ mod tests {
 
 /// Settings that belong to this PC only (the phone's pairing key): never written out or read in.
 // never brought in from (or sent to) another PC: who reaches this one, and with what rights
-const LOCAL_ONLY: [&str; 6] = ["RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
+const LOCAL_ONLY: [&str; 7] = ["RecentPins", "RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
 
 /// Save every setting (but the phone's key) to `path`, to bring them to another PC.
 pub fn export_to(path: &std::path::Path) -> std::io::Result<()> {
@@ -572,9 +572,38 @@ pub fn import_from(path: &std::path::Path) -> std::io::Result<usize> {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no settings"));
     }
     let n = pairs.len();
-    with_store(|m| {
-        m.extend(pairs);
-        write_file(m);
-    });
+    with_store(|m| apply_import(&settings_path(),m,pairs))?;
     Ok(n)
+}
+
+// A failed backup or write leaves the active in-memory settings untouched.
+fn apply_import(path:&std::path::Path,current:&mut BTreeMap<String,String>,pairs:Vec<(String,String)>)->std::io::Result<()> {
+    use std::io::Write;
+    let mut next=current.clone();
+    next.extend(pairs);
+    if next==*current{return Ok(())}
+    let backup=path.with_file_name(format!("settings-before-import-{}.ini",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    let mut file=std::fs::File::create_new(backup)?;
+    for (k,v) in current.iter().filter(|(k,_)|!LOCAL_ONLY.contains(&k.as_str())){
+        writeln!(file,"{k}={}",escape(v))?;
+    }
+    file.sync_all()?;
+    save_map(path,&next)?;
+    *current=next;
+    Ok(())
+}
+#[test]
+fn import_backup_without_secrets(){
+    let d=std::env::temp_dir().join(crate::remote::token());
+    let path=d.join("settings.ini");
+    let mut current=BTreeMap::from([("Theme".to_owned(),"1".to_owned()),("RemoteKey".to_owned(),"local".to_owned())]);
+    let changes=vec![("Theme".to_owned(),"2".to_owned())];
+    assert!(apply_import(&path,&mut current,changes.clone()).is_err());
+    assert_eq!(current["Theme"],"1");
+    std::fs::create_dir(&d).unwrap();
+    apply_import(&path,&mut current,changes).unwrap();
+    assert_eq!(current["Theme"],"2");
+    let backup=std::fs::read_dir(&d).unwrap().flatten().map(|e|e.path()).find(|p|p!=&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(),"Theme=1\n");
+    std::fs::remove_file(path).unwrap();std::fs::remove_file(backup).unwrap();std::fs::remove_dir(d).unwrap();
 }

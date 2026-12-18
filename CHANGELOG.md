@@ -10,7 +10,20 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.14 · Mới nhất
+## Phiên bản 0.27.15 · Mới nhất
+
+**18 tháng 12, 2026**
+
+- **Mới** — Mở Hỏi nhanh bằng Alt + Space để tìm ứng dụng, tính toán và chạy lệnh. Bấm /download để tải trực tiếp qua HTTPS, tạm dừng, tiếp tục hoặc huỷ.
+- **Mới** — Chỉnh văn bản, chọn ngôn ngữ, dán để dịch và đọc bằng giọng Windows. Kéo tệp vào mig để nén ZIP, lưu vào Kệ hoặc gửi sang điện thoại.
+- **Mới** — Lọc và ghim lịch sử cục bộ trong 48 giờ. Bản sao giới hạn 64 MB mỗi tệp và 512 MB tổng cộng. Có thể tạm dừng trong Lịch sử.
+- **Cải thiện** — Chỉnh độ bo góc, tốc độ hiệu ứng và thứ tự tab. Tự ẩn thông báo khi nhận diện trình chiếu và sao lưu cấu hình trước khi nhập.
+- **Sửa lỗi** — Tải tiếp bản cập nhật khi mạng chập chờn, kiểm tra tệp cài đặt và mở lại mig. Bộ cài thử khôi phục bản cũ khi khởi chạy thất bại.
+- **Sửa lỗi** — Khung chụp vùng bám sát bảng trên taskbar. Giảm vẽ lại khi ẩn và sửa quản lý bộ nhớ khi chuyển giữa các màn hình có DPI khác nhau.
+
+---
+
+## Phiên bản 0.27.14
 
 **17 tháng 12, 2026**
 
