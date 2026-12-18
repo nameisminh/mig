@@ -234,10 +234,7 @@ pub(crate) fn describe(hit: Hit) -> String {
             ),
         },
         Setting::Page(p) => setwin::page_about(p),
-        Setting::DiscordYouTube | Setting::DiscordTikTok => tr(
-            "Share the video title and link. Turn off Music apps only first.",
-            "Tắt “Chỉ app nghe nhạc” để chia sẻ tiêu đề và link video khi có.",
-        ),
+        Setting::DiscordSrc(i) => crate::discord::SOURCES.get(i as usize).map_or("", |s| tr(s.4, s.5)),
         Setting::SettingsBack => tr("Close settings", "Đóng Cài đặt"),
         Setting::SettingsMin => tr("Minimize settings", "Thu nhỏ cửa sổ Cài đặt"),
         Setting::SetSize(_) => tr(
@@ -378,8 +375,8 @@ mod tests {
             );
         }
         for hit in [
-            Hit::Set(Setting::DiscordYouTube),
-            Hit::Set(Setting::DiscordTikTok),
+            Hit::Set(Setting::DiscordSrc(0)),
+            Hit::Set(Setting::DiscordSrc(6)),
             Hit::EyeShape(3),
             Hit::EyeTune(0),
             Hit::TabChip(0),

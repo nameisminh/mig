@@ -5284,6 +5284,7 @@ impl App {
                 .collect();
             info.media = Some(sys::Media {
                 video_url: None,
+                avatar: None,
                 title: "Demo".into(),
                 artist: "mig".into(),
                 playing: true,
@@ -5351,6 +5352,7 @@ impl App {
         // Discord: the song playing (not paused, not hidden by the user) on your profile
         discord::show(info.media.as_ref().filter(|m| m.playing && !m.title.is_empty()).map(|m| discord::Song {
             video_url: m.video_url.clone(),
+            avatar: m.avatar.clone(),
             title: m.title.clone(),
             artist: m.artist.clone(),
             source: m.source.clone(),
@@ -5739,6 +5741,7 @@ impl App {
             let mut i = info.clone();
             i.media = Some(sys::Media {
                 video_url: None,
+                avatar: None,
                 title: "Evening over the hills".into(),
                 artist: "The Paper Lanterns".into(),
                 playing: true,
@@ -6361,8 +6364,7 @@ impl App {
                 self.menu = None;
             }
             Setting::Discord => discord::set_on(!discord::on()),
-            Setting::DiscordYouTube => discord::set_youtube(!discord::youtube_on()),
-            Setting::DiscordTikTok => discord::set_tiktok(!discord::tiktok_on()),
+            Setting::DiscordSrc(i) => discord::toggle_source(i as usize),
             Setting::MusicOnly => {
                 self.music.only = !self.music.only;
                 sys::MUSIC_ONLY.store(self.music.only, Ordering::Relaxed);
@@ -8618,7 +8620,7 @@ fn main() -> windows::core::Result<()> {
                 canvas.rrect(0.,0.,w,h,22.,[22,22,34],1.);
                 let mut info=SysInfo::default();
                 info.clock="13:08".into();info.ymd=(2026,12,16,3);
-                info.media=Some(sys::Media{title:"Evening over the hills".into(),artist:"The Paper Lanterns".into(),source:"YouTube Music".into(),playing:true,position:84.,duration:212.,sampled:Instant::now(),cover:None,video_url:None,players:1,shuffle:if mode.contains("unknown"){None}else{Some(true)},repeat:Some(0)});
+                info.media=Some(sys::Media{title:"Evening over the hills".into(),artist:"The Paper Lanterns".into(),source:"YouTube Music".into(),playing:true,position:84.,duration:212.,sampled:Instant::now(),cover:None,video_url:None,avatar:None,players:1,shuffle:if mode.contains("unknown"){None}else{Some(true)},repeat:Some(0)});
                 let mut hits=Hits(Vec::new());
                 let lyric=(!app.lyrics_hidden).then(||panel::LyricView{cur:"Dòng lời thứ hai của bài hát đang phát".into(),next:"Dòng lời thứ ba của bài hát đang phát".into(),old:String::new(),p:1.,k:0.5,shift:0.,jump:true});
                 let mut ctx=panel_ctx!(app,&info,&[],None,lyric,[188,144,255],&[],panel::T_HOME);
@@ -9020,7 +9022,7 @@ mod tests {
         let mut info=SysInfo::default();
         let title="Dạo Này — Obito";
         info.media=Some(sys::Media{title:title.into(),artist:"Obito".into(),source:"YouTube Music".into(),
-            position:0.,duration:0.,sampled:Instant::now(),playing:true,cover:None,video_url:None,players:1,shuffle:None,repeat:None});
+            position:0.,duration:0.,sampled:Instant::now(),playing:true,cover:None,video_url:None,avatar:None,players:1,shuffle:None,repeat:None});
         let opts=PillOpts{eyes:None,ctrl:false,hover:None,line:Some(title),roll:None,kara:1.,side:None,accent:Some(accent),
             timer:None,shutdown:None,pins:&[],pins_left:0,minimal:false};
         draw_pill(&mut c,&info,(12.,28.,230.,48.),1.,0.3,&opts,&mut Hits(Vec::new()));

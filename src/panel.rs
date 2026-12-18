@@ -39,7 +39,8 @@ pub const SP_WIDGETS: u8 = 6;
 pub const SP_PHONE: u8 = 7;
 pub const SP_ALARM: u8 = 8;
 pub const SP_SHORTCUTS: u8 = 9;
-pub const SETTINGS_PAGES: u8 = 10;
+pub const SP_DISCORD: u8 = 10;
+pub const SETTINGS_PAGES: u8 = 11;
 /// the computer's load, a countdown, the world clock, a note
 pub const T_WIDGET: u8 = 9;
 /// Controls' second page: capture buttons and app shortcuts
@@ -444,8 +445,8 @@ pub enum Setting {
     MusicOnly,
     /// music: show the song on Discord (discord.rs)
     Discord,
-    DiscordYouTube,
-    DiscordTikTok,
+    /// one player or site on Settings → Discord (discord::SOURCES)
+    DiscordSrc(u8),
     /// music: the effect drawn while a song plays (index into fx::names)
     MusicFx(usize),
     /// music: the wave's and effect's color, 0 = the album art's, 1 = the theme's
@@ -2835,8 +2836,6 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Frame rate", "Khung hình", "Smoother video, bigger files", "Mượt hơn thì file nặng hơn"),
         ("Computer sound", "Tiếng máy", "Record what the computer plays", "Thu âm thanh máy đang phát"),
         ("Microphone", "Mic", "Record your voice too", "Thu cả giọng bạn"),
-        ("Show YouTube on Discord","Hiện YouTube trên Discord","Video title and link when available","Chia sẻ tiêu đề và link video nếu có"),
-        ("Show TikTok on Discord","Hiện TikTok trên Discord","Show video title and link when available","Chia sẻ tiêu đề và link video nếu có"),
         ("Show the song on Discord", "Hiện bài đang nghe lên Discord", "Your Discord status shows what plays", "Trạng thái Discord hiện bài đang phát"),
         ("Music apps only", "Chỉ app nghe nhạc", "Turn off to show TikTok and browser videos", "Tắt để hiện TikTok và video trong trình duyệt"),
         ("Album art", "Ảnh bìa", "The cover of what plays", "Ảnh bìa của bài đang phát"),
@@ -3251,7 +3250,7 @@ fn preview_card(c:&mut Canvas,cx:&Ctx,(x,y,w,h):(f32,f32,f32,f32),a:f32) {
     let set=preview_of(cx,hit);
     let text=hover_help::describe(set.map(Hit::Set).unwrap_or(hit));
     if text.is_empty(){return}
-    let scene=set.filter(|s| !matches!(s,Setting::HomeWide|Setting::PanelWide(_)|Setting::SetSize(_)|Setting::SetGlass(_)|Setting::SetBg(_)|Setting::FsLineApp(_)|Setting::Discord|Setting::DiscordYouTube|Setting::DiscordTikTok|Setting::LyricExtra(_)|Setting::EyeBlink(..)|Setting::EyeBounce|Setting::BackdropOwn(_)|Setting::BackdropDel(_)|Setting::TimerFocus(_)|Setting::TimerBreak(_)|Setting::ShutdownIn(_)|Setting::WCity(..)|Setting::PingTarget(_)|Setting::PingAlert(_)));
+    let scene=set.filter(|s| !matches!(s,Setting::HomeWide|Setting::PanelWide(_)|Setting::SetSize(_)|Setting::SetGlass(_)|Setting::SetBg(_)|Setting::FsLineApp(_)|Setting::Discord|Setting::DiscordSrc(_)|Setting::LyricExtra(_)|Setting::EyeBlink(..)|Setting::EyeBounce|Setting::BackdropOwn(_)|Setting::BackdropDel(_)|Setting::TimerFocus(_)|Setting::TimerBreak(_)|Setting::ShutdownIn(_)|Setting::WCity(..)|Setting::PingTarget(_)|Setting::PingAlert(_)));
     let lines=wrap(c,&text,11.5,w-20.,if scene.is_some(){4}else{6});
     let height=lines.len() as f32*15.;
     let picture=if height+84.<=h {scene}else{None};
@@ -4525,7 +4524,7 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let m = &cx.music;
 
     // while a song plays: what rides beside the lyric, and which players count
-    card(c, x, ry, w, &[ROW_H; 5], a);
+    card(c, x, ry, w, &[ROW_H; 2], a);
     row_label(c, tr("Beside the lyric", "Hiện cạnh lời hát"), x, ry, a);
     hits.add(x,ry,w,ROW_H,Hit::Hint(Setting::LyricExtra(0)));
     let chips = [(tr("Time", "Giờ"), 1u8), (tr("Weather", "Thời tiết"), 2), (tr("Eyes", "Mắt"), 4)];
@@ -4546,32 +4545,7 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::MusicOnly));
     row_label(c, tr("Music apps only", "Chỉ app nghe nhạc"), x, ry, a);
     switch(c, cx, right, ry + ROW_H / 2.0, m.only, Setting::MusicOnly, a, hits);
-    ry += ROW_H;
-    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Discord)), a);
-    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
-    let mid = ry + ROW_H / 2.0;
-    c.text(tr("Show the song on Discord", "Hiện bài đang nghe lên Discord"), x+IN+4., mid-8., 13.5, 0., 0.5, WHITE, a*0.95);
-    let status = c.fit(&crate::discord::status(), 11.5, w - 2.0 * IN - 62.0);
-    c.text(&status, x+IN+4., mid+9., 11.5, 0., 0.5, WHITE, a*0.76);
-    switch(c, cx, right, ry + ROW_H / 2.0, crate::discord::on(), Setting::Discord, a, hits);
-    ry += ROW_H;
-    for (set,label,on) in [
-        (Setting::DiscordYouTube, tr("Show YouTube on Discord","Hiện YouTube trên Discord"),crate::discord::youtube_on()),
-        (Setting::DiscordTikTok, tr("Show TikTok on Discord","Hiện TikTok trên Discord"),crate::discord::tiktok_on()),
-    ] {
-        row_hover(c,x,ry,w,ROW_H,cx.hv(Hit::Set(set)),a);
-        hits.add(x,ry,w,ROW_H,Hit::Set(set));
-        if m.only && on {
-            let mid=ry+ROW_H/2.;
-            c.text(label,x+IN+4.,mid-8.,13.5,0.,0.5,WHITE,a*0.95);
-            c.text(tr("Turn off Music apps only to detect videos","Tắt “Chỉ app nghe nhạc” để nhận video"),x+IN+4.,mid+9.,11.5,0.,0.5,WHITE,a*0.68);
-        }else{
-            row_label(c,label,x,ry,a);
-        }
-        switch(c,cx,right,ry+ROW_H/2.,on,set,a,hits);
-        ry+=ROW_H;
-    }
-    ry+=GAP;
+    ry += ROW_H + GAP;
 
     // the Home page: wide with tools and pinned apps, or the compact card
     card(c, x, ry, w, &[ROW_H], a);
@@ -4581,6 +4555,46 @@ fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     switch(c, cx, right, ry + ROW_H / 2.0, m.home_wide, Setting::HomeWide, a, hits);
 
     menu
+}
+
+/// Settings → Discord: Discord itself (and how it answers), then a switch for each player or site.
+fn discord_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
+    use crate::discord::{SOURCES, on, source_on, status};
+    let right = x + w - IN;
+    // a row's name, and under it a smaller line
+    let two = |c: &mut Canvas, ry: f32, name: &str, sub: &str, k: f32| {
+        let mid = ry + ROW_H / 2.0;
+        c.text(name, x + IN + 4.0, mid - 8.0, 13.5, 0.0, 0.5, WHITE, a * 0.95 * k);
+        let sub = c.fit(sub, 11.5, w - 2.0 * IN - 62.0);
+        c.text(&sub, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.7 * k);
+    };
+    card(c, x, ry, w, &[ROW_H], a);
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Discord)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
+    two(c, ry, tr("Show on Discord", "Hiện lên Discord"), &status(), 1.0);
+    switch(c, cx, right, ry + ROW_H / 2.0, on(), Setting::Discord, a, hits);
+    ry += ROW_H + GAP;
+
+    caption(c, tr("What to show", "Hiện những gì"), x, ry, a);
+    ry += 18.0;
+    card(c, x, ry, w, &[ROW_H; SOURCES.len()], a);
+    // (with Discord off, every source waits for it)
+    let k = if on() { 1.0 } else { 0.5 };
+    for (i, (_, _, en, vi, about_en, about_vi)) in SOURCES.iter().enumerate() {
+        let set = Setting::DiscordSrc(i as u8);
+        row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);
+        hits.add(x, ry, w, ROW_H, Hit::Set(set));
+        // videos are not followed at all with "Music apps only"
+        let sub = if i >= 3 && cx.music.only {
+            tr("Turn off Music apps only (Music) to detect videos", "Tắt “Chỉ app nghe nhạc” (mục Nhạc) để nhận video")
+        } else {
+            tr(about_en, about_vi)
+        };
+        two(c, ry, tr(en, vi), sub, k);
+        switch(c, cx, right, ry + ROW_H / 2.0, source_on(i), set, a, hits);
+        ry += ROW_H;
+    }
+    None
 }
 
 /// A row of choices ending at `right`, each `seg_w` wide; `chosen` is filled.
@@ -5443,8 +5457,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Music apps only", "Chỉ app nghe nhạc", 3, "music browser video nhac tiktok youtube"),
     ("Vinyl record","Đĩa Vinyl",1,"album anh bia dia xoay"),
     ("Slide on track change","Trượt khi chuyển bài",1,"slide anh bia"),
-    ("Show YouTube on Discord","Hiện YouTube trên Discord",3,"youtube discord"),
-    ("Show TikTok on Discord","Hiện TikTok trên Discord",3,"tiktok discord"),
+    ("Discord", "Discord", SP_DISCORD, "discord spotify youtube music soundcloud tiktok reels facebook instagram"),
     ("Music wave", "Sóng nhạc", 1, "wave song"),
     ("Music effect", "Hiệu ứng nhạc", 1, "effect hieu ung aurora eq"),
     ("Island background", "Nền island", 1, "backdrop nen anh hinh"),
@@ -5492,6 +5505,7 @@ pub fn settings_page_name(p: u8) -> &'static str {
         SP_PHONE => tr("Phone", "Điện thoại"),
         SP_ALARM => tr("Alarm", "Báo thức"),
         SP_SHORTCUTS => tr("Shortcuts", "Phím tắt"),
+        SP_DISCORD => tr("Discord", "Discord"),
         _ => tr("General", "Chung"),
     }
 }

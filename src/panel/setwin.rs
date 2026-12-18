@@ -36,6 +36,7 @@ pub(super) fn page_about(page: u8) -> &'static str {
         SP_WIDGETS => tr("The Widget tab, pinned widgets and their options", "Tab Widget, widget ghim và tuỳ chọn"),
         SP_PHONE => tr("Music, volume and files from your phone", "Nhạc, âm lượng và file từ điện thoại"),
         SP_ALARM => tr("Alarms, breaks, water, standing up and Pomodoro", "Báo thức, nhắc nghỉ, uống nước, đứng dậy và Pomodoro"),
+        SP_DISCORD => tr("What your Discord status shows, player by player", "Trạng thái Discord hiện gì, bật tắt từng nguồn"),
         _ => tr("Language, startup, updates and where the island shows", "Ngôn ngữ, khởi động, cập nhật và vị trí island"),
     }
 }
@@ -53,11 +54,12 @@ fn page_list() -> [(&'static str, char, Rgb); SETTINGS_PAGES as usize] {
         (tr("Phone", "Điện thoại"), '\u{E8EA}', [52, 199, 89]),
         (tr("Alarm", "Báo thức"), crate::remind::IC_ALARM, [94, 92, 230]),
         (tr("Shortcuts", "Phím tắt"), '\u{E765}', [90, 145, 255]),
+        (tr("Discord", "Discord"), '\u{E8BD}', [88, 101, 242]),
     ]
 }
 
 /// The pages in the sidebar, top to bottom.
-const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, 4, SP_SHORTCUTS, 5, 6, SP_PHONE];
+const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, SP_DISCORD, 4, SP_SHORTCUTS, 5, 6, SP_PHONE];
 
 /// Draw the whole window. Returns how tall the page is (logical px, for scrolling).
 pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
@@ -158,6 +160,7 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
         SP_WIDGETS => widgets_page(c, cx, (x, top, w), a, hits),
         SP_PHONE => phone_page(c, cx, (x, top, w), a, hits),
         SP_ALARM => alarm_page(c, cx, (x, top, w), a, hits),
+        SP_DISCORD => discord_page(c, cx, (x, top, w), a, hits),
         _ => general_page(c, cx, (x, top, w), a, hits),
     }
 }

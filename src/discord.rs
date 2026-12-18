@@ -17,6 +17,8 @@ const SITE: &str = "https://ming-dev.id.vn/";
 #[derive(Clone, PartialEq, Debug)]
 pub struct Song {
     pub video_url: Option<String>,
+    /// the account's picture link, when read from the page
+    pub avatar: Option<String>,
     pub title: String,
     pub artist: String,
     /// the player ("Spotify", "YouTube Music · Chrome"…)
@@ -28,27 +30,52 @@ pub struct Song {
 
 impl Song {
     fn platform(&self)->&str {self.source.split(" · ").next().unwrap_or_default()}
-    fn video(&self)->bool {matches!(self.platform(),"TikTok"|"YouTube")}
+    fn video(&self)->bool {matches!(self.platform(),"TikTok"|"YouTube"|"Facebook"|"Instagram")}
     fn enabled(&self)->bool {
         if std::env::var_os("ISLAND_SNAP").is_some(){return false}
         self.allowed_by(|key,default|crate::reg::get_bool(key,default))
     }
+    /// Discord on, and this source's own switch on (Settings → Discord).
     fn allowed_by(&self,read:impl Fn(&str,bool)->bool)->bool{
-        match self.platform(){
-            "TikTok"=>read("DiscordTikTok",false),
-            "YouTube"=>read("DiscordYouTube",false),
-            // Avoid treating an unidentified video tab as a song when a site is disabled.
-            "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Web"|"Web app"=>false,
-            _=>read("DiscordOn",true)
-        }
+        // Avoid treating an unidentified video tab as a song.
+        let Some(i)=source_index(self.platform()) else {return false};
+        let (key,default,..)=SOURCES[i];
+        read("DiscordOn",true) && read(key,default)
     }
 }
 
-pub fn youtube_on()->bool {crate::reg::get_bool("DiscordYouTube",false)}
-pub fn set_youtube(enabled:bool){crate::reg::set_bool("DiscordYouTube",enabled);}
-pub fn tiktok_on()->bool {crate::reg::get_bool("DiscordTikTok",false)}
-pub fn set_tiktok(enabled:bool) {
-    crate::reg::set_bool("DiscordTikTok",enabled);
+/// Settings → Discord, one switch each: (its key, on at first, name, Vietnamese name, what it covers).
+pub const SOURCES: [(&str, bool, &str, &str, &str, &str); 7] = [
+    ("DiscordMusic", true, "Music apps", "App nghe nhạc", "Spotify, Apple Music and other players", "Spotify, Apple Music và trình phát khác"),
+    ("DiscordYTMusic", true, "YouTube Music", "YouTube Music", "The app or music.youtube.com", "App hoặc music.youtube.com"),
+    ("DiscordSoundCloud", true, "SoundCloud", "SoundCloud", "soundcloud.com in a browser", "soundcloud.com trên trình duyệt"),
+    ("DiscordYouTube", false, "YouTube", "YouTube", "Videos: title, picture and link", "Video: tiêu đề, ảnh và link"),
+    ("DiscordTikTok", false, "TikTok", "TikTok", "Caption, account picture and link", "Mô tả, ảnh tài khoản và link"),
+    ("DiscordFacebook", false, "Facebook Reels", "Reels Facebook", "Caption, page name and link", "Mô tả, tên trang và link"),
+    ("DiscordInstagram", false, "Instagram Reels", "Reels Instagram", "Reels and their link", "Reels và link"),
+];
+
+/// Which switch a player (the part of its source before " · ") falls under; None: a browser
+/// tab not told apart.
+fn source_index(platform: &str) -> Option<usize> {
+    Some(match platform {
+        "YouTube Music" => 1,
+        "SoundCloud" => 2,
+        "YouTube" => 3,
+        "TikTok" => 4,
+        "Facebook" => 5,
+        "Instagram" => 6,
+        "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Cốc Cốc"|"Web"|"Web app" => return None,
+        _ => 0,
+    })
+}
+
+pub fn source_on(i: usize) -> bool {
+    let (key, default, ..) = SOURCES[i];
+    crate::reg::get_bool(key, default)
+}
+pub fn toggle_source(i: usize) {
+    crate::reg::set_bool(SOURCES[i].0, !source_on(i));
 }
 
 fn tx() -> &'static Mutex<Sender<Option<Song>>> {
@@ -78,7 +105,7 @@ pub fn set_on(v: bool) {
 /// The song now (None: nothing, or paused): sent on only when it changes.
 pub fn show(song: Option<Song>) {
     thread_local!(static LAST: std::cell::RefCell<Option<(Option<Song>, Instant)>> = const { std::cell::RefCell::new(None) });
-    let unknown = song.as_ref().is_some_and(|s| matches!(s.platform(), "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Web"|"Web app"));
+    let unknown = song.as_ref().is_some_and(|s| matches!(s.platform(), "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Cốc Cốc"|"Web"|"Web app"));
     let song=song.filter(Song::enabled);
     if song.is_none() {
         report(if unknown { Delivery::UnknownBrowser } else { Delivery::Idle });
@@ -293,13 +320,17 @@ pub fn activity(s: &Song, f: &Found) -> Value {
     };
     if s.video() {
         let platform=s.platform();
-        let (canonical,label):(fn(&str)->Option<String>,&str)=if platform=="YouTube"{
-            (crate::video_link::youtube,crate::i18n::tr("Watch on YouTube","Xem trên YouTube"))
-        }else{
-            (crate::video_link::canonical,crate::i18n::tr("Watch on TikTok","Xem trên TikTok"))
+        let (canonical,label):(fn(&str)->Option<String>,&str)=match platform{
+            "YouTube"=>(crate::video_link::youtube,crate::i18n::tr("Watch on YouTube","Xem trên YouTube")),
+            "TikTok"=>(crate::video_link::canonical,crate::i18n::tr("Watch on TikTok","Xem trên TikTok")),
+            "Facebook"=>(crate::video_link::reel,crate::i18n::tr("Watch on Facebook","Xem trên Facebook")),
+            _=>(crate::video_link::reel,crate::i18n::tr("Watch on Instagram","Xem trên Instagram")),
         };
         let title=s.title.trim();
-        let details=if title.starts_with("https://") || title.starts_with("http://") || canonical(title).is_some() {platform}else{title};
+        // a reels tab is titled by its site ("Reels | Facebook"): say "Reels"
+        let lower=title.to_lowercase();
+        let site_title=matches!(platform,"Facebook"|"Instagram") && (title.eq_ignore_ascii_case(platform) || lower.ends_with(&format!("| {}",platform.to_lowercase())));
+        let details=if site_title {"Reels"} else if title.starts_with("https://") || title.starts_with("http://") || canonical(title).is_some() {platform}else{title};
         let mut a=json!({"type":3,"details":cut(details),"state":platform,"status_display_type":1,"instance":false});
         let video=f.video.as_deref().and_then(canonical);
         if let Some(url)=&video {
@@ -319,6 +350,14 @@ pub fn activity(s: &Song, f: &Found) -> Value {
             a["state_url"]=json!(link);
             a["details_url"]=json!(link);
             a["assets"]=json!({"large_image":crate::sys::avatar_url(acc),"large_text":cut(&format!("@{acc}")),"large_url":link});
+        }
+        // a Facebook reel read from the page: who posted it beside "Facebook", and a click opens the
+        // reel (no picture: Facebook gives none without signing in)
+        if platform=="Facebook" {
+            let who=s.artist.trim();
+            if !who.is_empty() { a["state"]=json!(cut(&format!("Facebook · {who}"))); }
+            if let Some(url)=&video { a["state_url"]=json!(url); }
+            if let Some(pic)=&s.avatar { a["assets"]=json!({"large_image":pic,"large_text":cut(who)}); }
         }
         // where the video is and how long it is, as Discord draws it for a song
         if s.duration > 0.0 { a["timestamps"] = times(s.position, s.duration); }
@@ -581,8 +620,8 @@ mod tests {
     fn song() -> Song {
         match std::env::var("DISCORD_SONG") {
             // (a player that tells no length, like the one in the bug report)
-            Ok(t) => Song { video_url:None, title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube Music".into(), position: 63.0, duration: 0.0 },
-            Err(_) => Song { video_url:None, title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
+            Ok(t) => Song { video_url:None, avatar:None, title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube Music".into(), position: 63.0, duration: 0.0 },
+            Err(_) => Song { video_url:None, avatar:None, title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
         }
     }
 
@@ -590,11 +629,15 @@ mod tests {
     #[test]
     fn independent_discord_switches(){
         let mut clip=song();
-        for mask in 0..8 {
-            let settings=|key:&str,_:bool|mask & match key{"DiscordOn"=>1,"DiscordYouTube"=>2,"DiscordTikTok"=>4,_=>panic!()} !=0;
-            for (source,bit) in [("YouTube · Chrome",2),("TikTok · Edge",4),("TikTok",4),("YouTube",2),("YouTube Music",1),("Spotify",1),("Chrome",0)]{
+        let keys=["DiscordOn","DiscordMusic","DiscordYTMusic","DiscordSoundCloud","DiscordYouTube","DiscordTikTok","DiscordFacebook","DiscordInstagram"];
+        for mask in 0..256u32 {
+            let settings=|key:&str,_:bool|mask & 1<<keys.iter().position(|k|*k==key).unwrap() !=0;
+            for (source,bit) in [("YouTube · Chrome",4),("TikTok · Edge",5),("TikTok",5),("YouTube",4),("YouTube Music",2),("YouTube Music · Edge",2),("Spotify",1),
+                ("SoundCloud · Cốc Cốc",3),("Facebook · Edge",6),("Instagram · Edge",7),("Chrome",99),("Cốc Cốc",99)]{
                 clip.source=source.into();
-                assert_eq!(clip.allowed_by(settings),mask&bit!=0,"{source} / {mask}");
+                // the source's own switch, and Discord itself
+                let want=bit<99 && mask&1!=0 && mask&1<<bit!=0;
+                assert_eq!(clip.allowed_by(settings),want,"{source} / {mask}");
             }
         }
     }
@@ -648,7 +691,7 @@ mod tests {
         let t = &a["timestamps"];
         assert_eq!(t["end"].as_i64().unwrap() - t["start"].as_i64().unwrap(), 200_000);
         // a one-letter title is padded to Discord's least
-        let short = activity(&Song { video_url:None, title: "A".into(), ..song() }, &Found::default());
+        let short = activity(&Song { video_url:None, avatar:None, title: "A".into(), ..song() }, &Found::default());
         assert_eq!(clean("Lạc Trôi (Official MV) | Sơn Tùng"), "Lạc Trôi Sơn Tùng");
         assert_eq!(clean("Sơn Tùng M-TP | Chúng Ta Của Hiện Tại | Official MV"), "Sơn Tùng M-TP Chúng Ta Của Hiện Tại");
         assert_eq!(short["details"].as_str().unwrap().chars().count(), 3);
@@ -681,11 +724,16 @@ mod tiktok_card_tests {
     use super::*;
     #[test]
     fn a_tiktok_account_gets_its_picture_and_links() {
-        let s = Song { video_url: None, title: "Thế giới ngoài kia đang chờ m mà bro".into(), artist: "thichdiphuotvl".into(), source: "TikTok · Edge".into(), position: 3.0, duration: 0.0 };
+        let s = Song { video_url: None, avatar: None, title: "Thế giới ngoài kia đang chờ m mà bro".into(), artist: "thichdiphuotvl".into(), source: "TikTok · Edge".into(), position: 3.0, duration: 0.0 };
         let a = activity(&s, &Found::default());
         assert_eq!(a["state"], "TikTok");
         assert_eq!(a["details_url"], "https://www.tiktok.com/@thichdiphuotvl");
         assert_eq!(a["assets"]["large_image"], "https://unavatar.io/tiktok/thichdiphuotvl");
+        let reel = Song { avatar: None, title: "Xem Full tại YT".into(), artist: "Hà Nhân Vietsub".into(), source: "Facebook · Edge".into(), ..s.clone() };
+        let link = "https://www.facebook.com/reel/1140989558585661";
+        let a = activity(&reel, &Found { video: Some(link.into()), ..Found::default() });
+        assert_eq!((a["details"].as_str(), a["state"].as_str(), a["state_url"].as_str()), (Some("Xem Full tại YT"), Some("Facebook · Hà Nhân Vietsub"), Some(link)));
+        assert!(a["assets"].is_null());
         let v = "https://www.tiktok.com/@thichdiphuotvl/video/7716566590619176210";
         let a = activity(&s, &Found { video: Some(v.into()), ..Found::default() });
         assert_eq!(a["details_url"], v);

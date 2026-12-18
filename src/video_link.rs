@@ -148,8 +148,38 @@ fn music_page(window: &str, title: &str, browser: &str) -> bool {
     !t.is_empty() && w.contains(&t) && w.contains(" - youtube music") && w.contains(&browser.to_lowercase())
 }
 
+/// A reel's own link: facebook.com/reel/<number>, instagram.com/reel(s)/<code>.
+pub fn reel(text: &str) -> Option<String> {
+    let raw = text.trim();
+    let url = raw.strip_prefix("https://").unwrap_or(raw);
+    let (host, path) = url.split_once('/')?;
+    let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+    let fits = |id: &str, ok: fn(u8) -> bool| (5..=40).contains(&id.len()) && id.bytes().all(ok);
+    match host {
+        "facebook.com" | "www.facebook.com" | "m.facebook.com" | "web.facebook.com" => {
+            let id = path.strip_prefix("reel/")?;
+            fits(id, |b| b.is_ascii_digit()).then(|| format!("https://www.facebook.com/reel/{id}"))
+        }
+        "instagram.com" | "www.instagram.com" => {
+            let id = path.strip_prefix("reel/").or_else(|| path.strip_prefix("reels/"))?;
+            fits(id, |b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')).then(|| format!("https://www.instagram.com/reel/{id}/"))
+        }
+        _ => None,
+    }
+}
+
+/// The site a browser window's shown tab is on, when that tab is the one playing `title`:
+/// Facebook or Instagram (their reels and videos).
+pub fn reels_page(window: &str, title: &str, browser: &str) -> Option<&'static str> {
+    let (w, t) = (window.to_lowercase(), title.trim().to_lowercase());
+    if t.chars().count() < 2 || !w.contains(&t) || !w.contains(&browser.to_lowercase()) {
+        return None;
+    }
+    if w.contains("facebook") { Some("Facebook") } else if w.contains("instagram") { Some("Instagram") } else { None }
+}
+
 /// The playing page's own link, read from the address bar of the browser window whose
-/// shown tab is that page, in front or behind (YouTube, YouTube Music, TikTok).
+/// shown tab is that page, in front or behind (YouTube, YouTube Music, TikTok, reels).
 pub fn current(title: &str, source: &str) -> Option<String> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
@@ -158,6 +188,8 @@ pub fn current(title: &str, source: &str) -> Option<String> {
         "YouTube" => youtube_page,
         "YouTube Music" => music_page,
         "TikTok" => matches_page,
+        "Facebook" => |w, t, b| reels_page(w, t, b) == Some("Facebook"),
+        "Instagram" => |w, t, b| reels_page(w, t, b) == Some("Instagram"),
         _ => return None,
     };
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
@@ -190,7 +222,7 @@ fn caption(hwnd: windows::Win32::Foundation::HWND) -> String {
 
 /// The address bar of a browser window, as a public link of that platform.
 unsafe fn address(hwnd: windows::Win32::Foundation::HWND, platform: &str) -> Option<String> {
-    let yt = platform != "TikTok";
+    let yt = platform.starts_with("YouTube");
     let before = caption(hwnd);
     // Only visible browser chrome. Ignore a focused address bar while the user types.
     unsafe {
@@ -264,8 +296,10 @@ unsafe fn address(hwnd: windows::Win32::Foundation::HWND, platform: &str) -> Opt
                 // YouTube Music's song is a YouTube video: its link opens anywhere
                 youtube(&value.replacen("music.youtube.com/", "www.youtube.com/", 1))
                     .filter(|_| platform == "YouTube Music" || !value.contains("music.youtube.com"))
-            } else {
+            } else if platform == "TikTok" {
                 canonical(&value)
+            } else {
+                reel(&value)
             };
             if let Some(url) = link {
                 if found.as_ref().is_some_and(|s| s != &url) {
@@ -350,6 +384,17 @@ mod tests {
         ] {
             assert_eq!(canonical(bad), None);
         }
+    }
+    #[test]
+    fn reels_links_and_tabs() {
+        assert_eq!(reel("https://www.facebook.com/reel/1234567890123?s=x").as_deref(), Some("https://www.facebook.com/reel/1234567890123"));
+        assert_eq!(reel("instagram.com/reels/C9abc_-XYZ/").as_deref(), Some("https://www.instagram.com/reel/C9abc_-XYZ/"));
+        assert_eq!(reel("https://www.facebook.com/profile.php?id=1"), None);
+        assert_eq!(reel("https://evil.com/reel/1234567"), None);
+        assert_eq!(reels_page("(3) Reels | Facebook - Cốc Cốc", "Reels | Facebook", "Cốc Cốc"), Some("Facebook"));
+        assert_eq!(reels_page("Instagram - Microsoft Edge", "Instagram", "Edge"), Some("Instagram"));
+        assert_eq!(reels_page("Facebook và 4 trang khác - Cá nhân - Microsoft\u{200b} Edge", "Facebook", "Edge"), Some("Facebook"));
+        assert_eq!(reels_page("Song - YouTube - Google Chrome", "Song", "Chrome"), None);
     }
     #[test]
     fn youtube_music_tab() {

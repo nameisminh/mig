@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 #[derive(Clone)]
 pub struct Media {
     pub video_url: Option<String>,
+    /// the account's picture (a link), for a video read from its page (TikTok, a Facebook reel)
+    pub avatar: Option<String>,
     pub title: String,
     pub artist: String,
     pub playing: bool,
@@ -128,10 +130,9 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
         info.media = manager.as_ref().and_then(|m| media(m,&mut watcher).ok().flatten());
         if let (Some(m), Some(md)) = (&manager, info.media.as_mut()) {
             md.cover = cover_for(m, &format!("{}|{}|{}", md.source, md.title, md.artist), &mut cover_cache);
-            // TikTok in a browser: the account's picture, not the page's
-            let account = TIKTOK_ACCOUNT.lock().unwrap().clone();
-            if !account.is_empty() {
-                if let Some(px) = tiktok_avatar(&account) {
+            // a video read from its page: the account's picture, not the page's
+            if let Some(url) = md.avatar.clone() {
+                if let Some(px) = avatar_pixels(&url) {
                     md.cover = Some(px);
                 }
             }
@@ -160,7 +161,7 @@ pub fn is_music_app(id: &str) -> bool {
     if id.contains("_crx_") {
         return true; // a web app installed from Chrome/Edge
     }
-    !["chrome", "msedge", "microsoftedge", "firefox", "opera", "brave", "vivaldi", "thebrowsercompany", "browser.exe", "zen.exe", "308046b0af4a39cb"]
+    !["chrome", "msedge", "microsoftedge", "firefox", "opera", "brave", "vivaldi", "coccoc", "thebrowsercompany", "browser.exe", "zen.exe", "308046b0af4a39cb"]
         .iter()
         .any(|b| id.contains(b))
 }
@@ -303,7 +304,7 @@ fn source_name(id: &str, title: &str, artist: &str, album: &str) -> String {
         return "Web app".into();
     }
     if is_browser(id) {
-        let browser = [("msedge", "Edge"), ("microsoftedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
+        let browser = [("msedge", "Edge"), ("microsoftedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi"), ("coccoc", "Cốc Cốc")]
             .iter()
             .find(|(k, _)| low.contains(k))
             .map_or("Web", |(_, n)| n);
@@ -313,6 +314,13 @@ fn source_name(id: &str, title: &str, artist: &str, album: &str) -> String {
         }
         if youtube || windows.iter().any(|w|crate::video_link::youtube_page(w,title,browser)){
             return format!("YouTube · {browser}");
+        }
+        if let Some(site) = windows.iter().find_map(|w| crate::video_link::reels_page(w, title, browser)) {
+            return format!("{site} · {browser}");
+        }
+        // SoundCloud's tab shows the playing track ("▶ Song by Artist | … SoundCloud")
+        if title.chars().count() >= 2 && windows.iter().any(|w| { let w = w.to_lowercase(); w.contains("soundcloud") && w.contains(&title.to_lowercase()) }) {
+            return format!("SoundCloud · {browser}");
         }
         // only a tab that plays music (it tells the album) can be one of them
         // Spotify's tab reads "Song • Artist", YouTube Music's ends in "YouTube Music"
@@ -422,7 +430,7 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
 // sources, but keep an identified player when the user switches to another tab.
 fn retry_source(source: &str, elapsed: Duration) -> bool {
     elapsed >= Duration::from_secs(2) && matches!(source,
-        "Chrome" | "Edge" | "Firefox" | "Brave" | "Opera" | "Vivaldi" | "Web" | "Web app")
+        "Chrome" | "Edge" | "Firefox" | "Brave" | "Opera" | "Vivaldi" | "Cốc Cốc" | "Web" | "Web app")
 }
 
 fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Option<Media>> {
@@ -453,20 +461,24 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
         }
         c.as_ref().unwrap().1.clone()
     };
-    if (source.starts_with("TikTok") || source=="YouTube" || source.starts_with("YouTube · ")) && MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+    if (source.starts_with("TikTok") || source=="YouTube" || source.starts_with("YouTube · ") || source.starts_with("Facebook · ") || source.starts_with("Instagram · ")) && MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(None);
     }
     // TikTok in a browser: the page's title stands for every video; the page tells which one
     let mut artist = artist;
     let mut page_link = None;
-    let mut handle = String::new();
+    let mut avatar = None;
     if source.starts_with("TikTok · ") && tiktok_metadata(&title, "", "") {
         if let Some((caption, account, link)) = tiktok_video(playing) {
-            handle = account.clone();
+            avatar = Some(avatar_url(&account));
             (title, artist, page_link) = (caption, account, link);
         }
     }
-    *TIKTOK_ACCOUNT.lock().unwrap() = handle;
+    if source.starts_with("Facebook · ") {
+        if let Some((caption, account, link)) = facebook_reel(playing) {
+            (title, artist, page_link) = (caption, account, link);
+        }
+    }
     let ctl = info.Controls()?;
     let shuffle = watcher.read(&id,&title).or_else(||info.IsShuffleActive().and_then(|v|v.Value()).ok());
     let repeat = if ctl.IsRepeatEnabled().unwrap_or(false) {
@@ -479,11 +491,14 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
         page_link.or_else(|| [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::canonical(s)))
     } else if source=="YouTube" || source.starts_with("YouTube · "){
         [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::youtube(s)).or_else(|| page_link_of(&title, &source))
-    } else if source.starts_with("YouTube Music · ") {
+    } else if source.starts_with("Facebook · ") {
+        page_link
+    } else if source.starts_with("YouTube Music · ") || source.starts_with("Instagram · ") {
         page_link_of(&title, &source)
     } else {None};
     Ok(Some(Media {
         video_url,
+        avatar,
         title,
         artist,
         playing,
@@ -776,7 +791,9 @@ fn page_link_of(title: &str, source: &str) -> Option<String> {
     let key = format!("{source}|{title}");
     let mut last = LAST.lock().unwrap();
     if let Some((k, at, v)) = last.as_ref() {
-        if *k == key && (v.is_some() || at.elapsed() < Duration::from_secs(2)) {
+        // a reels tab keeps its title from reel to reel: read its address again each second
+        let reels = source.starts_with("Facebook") || source.starts_with("Instagram");
+        if *k == key && (if reels { at.elapsed() < Duration::from_secs(1) } else { v.is_some() || at.elapsed() < Duration::from_secs(2) }) {
             return v.clone();
         }
     }
@@ -799,20 +816,30 @@ fn tiktok_video(playing: bool) -> Option<(String, String, Option<String>)> {
     v
 }
 
-/// The browser window whose shown tab is TikTok, as UI Automation sees it: `f` gets the
-/// automation and the window's element (None: no such window).
-unsafe fn tiktok_page<T>(f: impl FnOnce(&windows::Win32::UI::Accessibility::IUIAutomation, &windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<T>) -> Option<T> {
+/// A browser window's caption when its shown tab is TikTok ("… | TikTok và 3 trang khác - Cá nhân - Microsoft Edge").
+fn tiktok_caption(t: &str) -> bool {
+    t.contains("| tiktok") || t.starts_with("tiktok - ")
+}
+
+/// … or Facebook ("Facebook", "(3) Facebook", "Reels | Facebook").
+fn facebook_caption(t: &str) -> bool {
+    t.split(" - ").next().is_some_and(|tab| tab.contains("facebook"))
+}
+
+/// The browser window whose shown tab `is` (told by its lowercased caption), as UI Automation
+/// sees it: `f` gets the automation and the window's element (None: no such window).
+unsafe fn browser_page<T>(is: fn(&str) -> bool, f: impl FnOnce(&windows::Win32::UI::Accessibility::IUIAutomation, &windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<T>) -> Option<T> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let want = unsafe { &mut *(l.0 as *mut (fn(&str) -> bool, HWND)) };
         let mut buf = [0u16; 1024];
         let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
-        // the shown tab's title, then the browser's ("… | TikTok và 3 trang khác - Cá nhân - Microsoft Edge")
         let t = String::from_utf16_lossy(&buf[..n]).to_lowercase();
-        if unsafe { IsWindowVisible(h) }.as_bool() && (t.contains("| tiktok") || t.starts_with("tiktok - ")) {
-            unsafe { *(l.0 as *mut HWND) = h };
+        if unsafe { IsWindowVisible(h) }.as_bool() && (want.0)(&t) {
+            want.1 = h;
             return false.into();
         }
         true.into()
@@ -822,8 +849,9 @@ unsafe fn tiktok_page<T>(f: impl FnOnce(&windows::Win32::UI::Accessibility::IUIA
         CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
     });
     unsafe {
-        let mut h = HWND::default();
-        let _ = EnumWindows(Some(each), LPARAM(&mut h as *mut HWND as isize));
+        let mut want = (is, HWND::default());
+        let _ = EnumWindows(Some(each), LPARAM(&mut want as *mut _ as isize));
+        let h = want.1;
         if h.is_invalid() {
             return None;
         }
@@ -840,7 +868,7 @@ fn tiktok_skip(back: bool) -> bool {
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::*;
     unsafe {
-        tiktok_page(|ua, page| {
+        browser_page(tiktok_caption, |ua, page| {
             let buttons = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
             let found = page.FindAll(TreeScope_Descendants, &buttons).ok()?;
             let el = (0..found.Length().ok()?).filter_map(|i| found.GetElement(i).ok()).find(|el| {
@@ -863,7 +891,7 @@ unsafe fn read_tiktok_page() -> Option<(String, String, Option<String>)> {
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::*;
     unsafe {
-        tiktok_page(|ua, page| {
+        browser_page(tiktok_caption, |ua, page| {
             let images = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ImageControlTypeId.0)).ok()?;
             let found = page.FindAll(TreeScope_Descendants, &images).ok()?;
             let mut shown = Vec::new();
@@ -905,8 +933,95 @@ fn pick_tiktok(shown: &[(String, windows::Win32::Foundation::RECT)]) -> Option<(
     Some((caption.clone(), account))
 }
 
+/// A Facebook reel on the page shown in a browser: (caption, account, the reel's link). Read at
+/// most every 0.4 s while playing. (No picture: Facebook gives none without signing in.)
+fn facebook_reel(playing: bool) -> Option<(String, String, Option<String>)> {
+    use std::time::Instant;
+    type Reel = Option<(String, String, Option<String>)>;
+    static LAST: Mutex<Option<(Instant, Reel)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    let fresh = Duration::from_millis(if playing { 400 } else { 3000 });
+    if let Some((_, v)) = last.as_ref().filter(|(at, _)| at.elapsed() < fresh) {
+        return v.clone();
+    }
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    let v = unsafe {
+        browser_page(facebook_caption, |ua, page| {
+            let kind = |t: UIA_CONTROLTYPE_ID| ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(t.0)).ok();
+            let cond = ua.CreateOrCondition(&kind(UIA_HyperlinkControlTypeId)?, &ua.CreateOrCondition(&kind(UIA_TextControlTypeId)?, &kind(UIA_EditControlTypeId)?).ok()?).ok()?;
+            let found = page.FindAll(TreeScope_Descendants, &cond).ok()?;
+            let mut shown = Vec::new();
+            for i in 0..found.Length().ok()?.min(600) {
+                let Ok(el) = found.GetElement(i) else { continue };
+                if el.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) {
+                    continue;
+                }
+                let t = el.CurrentControlType().unwrap_or_default();
+                let name = el.CurrentName().map(|s| String::from_utf16_lossy(&s)).unwrap_or_default();
+                let value = if t == UIA_TextControlTypeId { String::new() } else {
+                    el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok().and_then(|p| p.CurrentValue().ok()).map(|s| String::from_utf16_lossy(&s)).unwrap_or_default()
+                };
+                shown.push((t.0, name, el.CurrentBoundingRectangle().unwrap_or_default(), value));
+            }
+            pick_reel(&shown)
+        })
+    };
+    *last = Some((Instant::now(), v.clone()));
+    v
+}
+
+/// From a Facebook page's links, texts and address bar (type, name, box, value): the reel's
+/// author is the link to their reels tab, its caption the text just under it.
+fn pick_reel(shown: &[(i32, String, windows::Win32::Foundation::RECT, String)]) -> Option<(String, String, Option<String>)> {
+    use windows::Win32::UI::Accessibility::{UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_TextControlTypeId};
+    let (_, account, at, href) = shown.iter().find(|(t, n, _, v)| *t == UIA_HyperlinkControlTypeId.0 && !n.trim().is_empty() && v.contains("sk=reels_tab"))?;
+    facebook_profile(href)?;
+    let caption = shown
+        .iter()
+        .filter(|(t, n, r, _)| *t == UIA_TextControlTypeId.0 && r.top > at.top && r.top <= at.bottom + 80 && n.trim().chars().count() >= 2 && n.trim() != account.trim())
+        .map(|(_, n, _, _)| n.trim().to_string())
+        .next()
+        .unwrap_or_else(|| "Reels".into());
+    let link = shown.iter().filter(|(t, ..)| *t == UIA_EditControlTypeId.0).find_map(|(.., v)| crate::video_link::reel(v));
+    Some((caption, account.trim().to_string(), link))
+}
+
+/// The profile a facebook.com link points to: its number (profile.php?id=) or its name.
+fn facebook_profile(href: &str) -> Option<String> {
+    let url = href.trim().strip_prefix("https://").unwrap_or(href.trim());
+    let path = ["www.facebook.com/", "facebook.com/", "web.facebook.com/", "m.facebook.com/"].iter().find_map(|h| url.strip_prefix(h))?;
+    let who = if let Some(q) = path.strip_prefix("profile.php?") {
+        q.split('&').find_map(|kv| kv.strip_prefix("id="))?
+    } else {
+        path.split(['/', '?', '#']).next()?
+    };
+    let ok = (2..=64).contains(&who.len()) && who.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') && !matches!(who, "reel" | "watch" | "profile.php");
+    ok.then(|| who.to_string())
+}
+
 #[cfg(test)]
 mod tiktok_page_tests {
+    #[test]
+    fn reads_a_facebook_reel() {
+        use windows::Win32::UI::Accessibility::{UIA_EditControlTypeId as E, UIA_HyperlinkControlTypeId as L, UIA_TextControlTypeId as T};
+        let s = |t: i32, n: &str, y: i32, v: &str| (t, n.to_string(), r(300, y, 100, 20), v.to_string());
+        let shown = [
+            s(E.0, "Thanh địa chỉ và tìm kiếm", 48, "https://www.facebook.com/reel/1140989558585661"),
+            s(L.0, "Trang chủ", 114, "https://www.facebook.com/"),
+            s(T.0, "Hà Nhân Vietsub", 938, ""),
+            s(L.0, "Hà Nhân Vietsub", 937, "https://www.facebook.com/profile.php?id=100069466502472&sk=reels_tab&__cft__[0]=x"),
+            s(T.0, " ", 937, ""),
+            s(T.0, "Xem Full tại YT - Hà Nhân", 974, ""),
+        ];
+        assert_eq!(super::pick_reel(&shown), Some((
+            "Xem Full tại YT - Hà Nhân".into(),
+            "Hà Nhân Vietsub".into(),
+            Some("https://www.facebook.com/reel/1140989558585661".into()),
+        )));
+        assert_eq!(super::facebook_profile("https://www.facebook.com/some.page?sk=reels_tab").as_deref(), Some("some.page"));
+        assert!(super::facebook_caption("(3) facebook - cá nhân - microsoft edge") && !super::facebook_caption("song - youtube - facebook fans"));
+    }
     use windows::Win32::Foundation::RECT;
     fn r(x: i32, y: i32, w: i32, h: i32) -> RECT {
         RECT { left: x, top: y, right: x + w, bottom: y + h }
@@ -942,32 +1057,28 @@ mod tiktok_page_tests {
     }
 }
 
-
-/// The account of the TikTok video read from the page by the last `media` ("" when none).
-static TIKTOK_ACCOUNT: Mutex<String> = Mutex::new(String::new());
-
-/// A TikTok account's picture as a cover (COVER_PX square, premultiplied RGBA), fetched once
-/// on a thread of its own from unavatar.io (it finds the picture from the account's name).
+/// An account's picture (its link) as a cover (COVER_PX square, premultiplied RGBA), fetched once
+/// on a thread of its own.
 /// None until it has come, or when there is none.
-fn tiktok_avatar(account: &str) -> Option<Arc<Vec<u8>>> {
+fn avatar_pixels(url: &str) -> Option<Arc<Vec<u8>>> {
     use std::collections::HashMap;
     static GOT: Mutex<Option<HashMap<String, Option<Arc<Vec<u8>>>>>> = Mutex::new(None);
     let mut got = GOT.lock().unwrap();
     let map = got.get_or_insert_with(HashMap::new);
-    if let Some(v) = map.get(account) {
+    if let Some(v) = map.get(url) {
         return v.clone();
     }
     if map.len() > 64 {
         map.clear();
     }
-    map.insert(account.to_string(), None);
-    let account = account.to_string();
+    map.insert(url.to_string(), None);
+    let url = url.to_string();
     std::thread::spawn(move || {
-        let px = crate::net::get_bytes(&avatar_url(&account), 4 << 20)
+        let px = crate::net::get_bytes(&url, 4 << 20)
             .and_then(|b| crate::convert::bytes_rgba(&b).ok())
             .map(|(w, h, rgba)| Arc::new(square_cover(w, h, &rgba)));
         if let Some(map) = GOT.lock().unwrap().as_mut() {
-            map.insert(account, px);
+            map.insert(url, px);
         }
     });
     None

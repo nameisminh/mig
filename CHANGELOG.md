@@ -10,7 +10,15 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.16 · Mới nhất
+## Phiên bản 0.27.17 · Mới nhất
+
+**18 tháng 12, 2026**
+
+- **Mới** — Cài đặt có trang Discord riêng: một công tắc chung và công tắc cho từng nguồn (app nghe nhạc, YouTube Music, SoundCloud, YouTube, TikTok, Reels Facebook, Reels Instagram). Tắt công tắc chung là tắt hết.
+- **Mới** — Nhận diện SoundCloud và Reels Facebook, Instagram trên trình duyệt. Thẻ Reels Facebook hiện mô tả, tên trang và mở đúng reel.
+- **Mới** — Hỗ trợ trình duyệt Cốc Cốc.
+
+## Phiên bản 0.27.16
 
 **18 tháng 12, 2026**
 
