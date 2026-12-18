@@ -10,7 +10,15 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.15 · Mới nhất
+## Phiên bản 0.27.16 · Mới nhất
+
+**18 tháng 12, 2026**
+
+- **Cải thiện** — Discord cập nhật nhanh hơn khi bạn skip hoặc tua: mig gom các thay đổi và gửi một lần, nên không bị Discord làm chậm.
+- **Cải thiện** — Đọc link YouTube và YouTube Music trên web ngay từ thanh địa chỉ, kể cả khi trình duyệt không ở trên cùng. Nút trên Discord mở đúng bài.
+- **Cải thiện** — Lướt TikTok sang video mới được nhận gần như ngay.
+
+## Phiên bản 0.27.15
 
 **18 tháng 12, 2026**
 

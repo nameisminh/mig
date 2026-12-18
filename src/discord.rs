@@ -496,9 +496,13 @@ fn run(rx: Receiver<Option<Song>>) {
                 enriched = None;
                 enrich_at = None;
                 dirty = true;
-                // a burst of changes (skipping songs): only the last one
-                while let Ok(s) = rx.try_recv() {
+                // A skip or a seek arrives in steps (title, then where it is, then its link), half a
+                // second apart. Discord takes only a few updates a minute and lags behind the rest:
+                // send once, when they settle.
+                let settle = Instant::now() + Duration::from_millis(1500);
+                while let Ok(s) = rx.recv_timeout(Duration::from_millis(600)) {
                     want = s;
+                    if Instant::now() >= settle { break; }
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {

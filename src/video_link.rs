@@ -3,7 +3,7 @@
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::{
     Accessibility::*,
-    WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW},
+    WindowsAndMessaging::GetWindowTextW,
 };
 
 pub fn canonical(text: &str) -> Option<String> {
@@ -142,36 +142,56 @@ fn matches_page(window: &str, title: &str, browser: &str) -> bool {
     title != "tiktok" && title.chars().count() >= 4 && clean(page) == title
 }
 
+/// YouTube Music's tab: "Song - YouTube Music - <browser>" (often with the artist too).
+fn music_page(window: &str, title: &str, browser: &str) -> bool {
+    let (w, t) = (window.to_lowercase(), title.trim().to_lowercase());
+    !t.is_empty() && w.contains(&t) && w.contains(" - youtube music") && w.contains(&browser.to_lowercase())
+}
+
+/// The playing page's own link, read from the address bar of the browser window whose
+/// shown tab is that page, in front or behind (YouTube, YouTube Music, TikTok).
 pub fn current(title: &str, source: &str) -> Option<String> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
     let (platform, browser) = source.split_once(" · ")?;
-    let yt = platform == "YouTube";
-    if !yt && platform != "TikTok" {
-        return None;
-    }
-    let hwnd = unsafe { GetForegroundWindow() };
-    let exe = crate::foreground_exe()?;
-    if !crate::is_browser(&exe)
-        || !exe
-            .rsplit('\\')
-            .next()?
-            .contains(&browser.to_ascii_lowercase())
-    {
-        return None;
-    }
-    let caption = || {
-        let mut buf = [0u16; 1024];
-        let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
-        String::from_utf16_lossy(&buf[..n])
+    let fits: fn(&str, &str, &str) -> bool = match platform {
+        "YouTube" => youtube_page,
+        "YouTube Music" => music_page,
+        "TikTok" => matches_page,
+        _ => return None,
     };
-    let before = caption();
-    let matches = if yt {
-        youtube_page(&before, title, browser)
-    } else {
-        matches_page(&before, title, browser)
-    };
-    if !matches {
-        return None;
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        if unsafe { IsWindowVisible(h) }.as_bool() {
+            unsafe { &mut *(l.0 as *mut Vec<HWND>) }.push(h);
+        }
+        true.into()
     }
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    let mut found = None;
+    for hwnd in all.into_iter().filter(|&h| fits(&caption(h), title, browser)) {
+        let link = unsafe { address(hwnd, platform) };
+        // two windows playing the same title with different links: say nothing
+        if found.is_some() && link.is_some() && found != link {
+            return None;
+        }
+        found = found.or(link);
+    }
+    found
+}
+
+fn caption(hwnd: windows::Win32::Foundation::HWND) -> String {
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// The address bar of a browser window, as a public link of that platform.
+unsafe fn address(hwnd: windows::Win32::Foundation::HWND, platform: &str) -> Option<String> {
+    let yt = platform != "TikTok";
+    let before = caption(hwnd);
     // Only visible browser chrome. Ignore a focused address bar while the user types.
     unsafe {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -241,7 +261,9 @@ pub fn current(title: &str, source: &str) -> Option<String> {
             };
             let value = String::from_utf16_lossy(&pattern.CurrentValue().ok()?);
             let link = if yt {
-                youtube(&value)
+                // YouTube Music's song is a YouTube video: its link opens anywhere
+                youtube(&value.replacen("music.youtube.com/", "www.youtube.com/", 1))
+                    .filter(|_| platform == "YouTube Music" || !value.contains("music.youtube.com"))
             } else {
                 canonical(&value)
             };
@@ -252,7 +274,8 @@ pub fn current(title: &str, source: &str) -> Option<String> {
                 found = Some(url);
             }
         }
-        if GetForegroundWindow() != hwnd || caption() != before {
+        // the tab changed while reading: the link may be another page's
+        if caption(hwnd) != before {
             return None;
         }
         found
@@ -327,6 +350,12 @@ mod tests {
         ] {
             assert_eq!(canonical(bad), None);
         }
+    }
+    #[test]
+    fn youtube_music_tab() {
+        assert!(music_page("Hẹn Ước - YouTube Music - Cá nhân - Microsoft Edge", "Hẹn Ước", "Edge"));
+        assert!(!music_page("Hẹn Ước - YouTube - Google Chrome", "Hẹn Ước", "Chrome"));
+        assert!(!music_page("Khác - YouTube Music - Google Chrome", "Hẹn Ước", "Chrome"));
     }
     #[test]
     fn title_matches_only_the_active_clip() {

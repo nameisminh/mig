@@ -100,6 +100,8 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
     let mut last_power: Option<bool> = None;
     let mut cover_cache = CoverCache::default();
     let mut watcher=shuffle::Watch::default();
+    // UI Automation (a page's own link) needs COM on this thread
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
     loop {
         if manager.is_none() && std::time::Instant::now() >= retry_manager {
             manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
@@ -459,7 +461,7 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     let mut page_link = None;
     let mut handle = String::new();
     if source.starts_with("TikTok · ") && tiktok_metadata(&title, "", "") {
-        if let Some((caption, account, link)) = tiktok_video() {
+        if let Some((caption, account, link)) = tiktok_video(playing) {
             handle = account.clone();
             (title, artist, page_link) = (caption, account, link);
         }
@@ -476,7 +478,9 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     let video_url=if source.starts_with("TikTok") {
         page_link.or_else(|| [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::canonical(s)))
     } else if source=="YouTube" || source.starts_with("YouTube · "){
-        [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::youtube(s))
+        [&album,&title,&artist].into_iter().find_map(|s|crate::video_link::youtube(s)).or_else(|| page_link_of(&title, &source))
+    } else if source.starts_with("YouTube Music · ") {
+        page_link_of(&title, &source)
     } else {None};
     Ok(Some(Media {
         video_url,
@@ -764,11 +768,30 @@ pub fn refresh_motion() -> bool {
 /// small picture inside it is the account. Read through UI Automation from the browser window
 /// whose shown tab is TikTok, at most once a second: (caption, account, the video's link when the
 /// address bar shows it: a video opened on its own, not the feed).
-fn tiktok_video() -> Option<(String, String, Option<String>)> {
+/// A YouTube (Music) tab's own link, read from its window's address bar: once per title, and
+/// again every 2 s while not found (the page may still be loading).
+fn page_link_of(title: &str, source: &str) -> Option<String> {
+    use std::time::Instant;
+    static LAST: Mutex<Option<(String, Instant, Option<String>)>> = Mutex::new(None);
+    let key = format!("{source}|{title}");
+    let mut last = LAST.lock().unwrap();
+    if let Some((k, at, v)) = last.as_ref() {
+        if *k == key && (v.is_some() || at.elapsed() < Duration::from_secs(2)) {
+            return v.clone();
+        }
+    }
+    let v = crate::video_link::current(title, source);
+    *last = Some((key, Instant::now(), v.clone()));
+    v
+}
+
+fn tiktok_video(playing: bool) -> Option<(String, String, Option<String>)> {
     use std::time::Instant;
     static LAST: Mutex<Option<(Instant, Option<(String, String, Option<String>)>)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap();
-    if let Some((_, v)) = last.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(1)) {
+    // playing: every poll (a scroll to the next video shows at once); paused: now and then
+    let fresh = Duration::from_millis(if playing { 400 } else { 3000 });
+    if let Some((_, v)) = last.as_ref().filter(|(at, _)| at.elapsed() < fresh) {
         return v.clone();
     }
     let v = unsafe { read_tiktok_page() };
@@ -915,7 +938,7 @@ mod tiktok_page_tests {
     #[ignore]
     fn reads_live_tiktok() {
         let t = std::time::Instant::now();
-        println!("{:?} in {:?}", super::tiktok_video(), t.elapsed());
+        println!("{:?} in {:?}", super::tiktok_video(true), t.elapsed());
     }
 }
 
