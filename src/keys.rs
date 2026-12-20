@@ -21,7 +21,9 @@ pub const HK_TEXT: usize = 1;
 pub const HK_MIC: usize = 2;
 pub const HK_RECORD: usize = 22;
 pub const HK_VOICE: usize = 23;
-pub const HOTKEYS: usize = 26;
+pub const HK_SNAP: usize = 26;
+pub const HK_COLOR: usize = 27;
+pub const HOTKEYS: usize = 28;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
@@ -43,6 +45,8 @@ pub enum Shortcut {
     Settings,
     ScreenRecording,
     VoiceNote,
+    Annotate,
+    PickColor,
 }
 
 pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
@@ -67,6 +71,8 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::VoiceNote,
     Shortcut::Island(Action::Translate),
     Shortcut::Island(Action::ScanQr),
+    Shortcut::Annotate,
+    Shortcut::PickColor,
 ];
 
 pub fn shortcut_for_message(id: usize, editing: bool, binding: impl FnOnce(usize) -> Hotkey) -> Option<Shortcut> {
@@ -92,6 +98,8 @@ pub fn shortcut_name(slot: usize) -> &'static str {
         Shortcut::Controls => tr("Controls", "Điều khiển"),
         Shortcut::ScreenRecording => tr("Record screen", "Quay màn hình"),
         Shortcut::VoiceNote => tr("Record voice", "Ghi âm"),
+        Shortcut::Annotate => tr("Capture & annotate", "Chụp & chú thích"),
+        Shortcut::PickColor => tr("Pick a color", "Hút màu"),
         Shortcut::Settings => tr("Open settings", "Mở cài đặt mig"),
         Shortcut::Previous => tr("Previous track", "Bài trước"),
         Shortcut::Speaker => tr("Mute / unmute sound", "Tắt / bật loa"),
@@ -112,6 +120,8 @@ impl Hotkey {
 const DEFAULT: [Hotkey; HOTKEYS] = {
     let mut defaults=[Hotkey::OFF; HOTKEYS];
     defaults[HK_ASK]=Hotkey{mods:MOD_ALT.0,vk:0x20};
+    defaults[HK_SNAP]=Hotkey{mods:MOD_ALT.0|MOD_SHIFT.0,vk:0x41};
+    defaults[HK_COLOR]=Hotkey{mods:MOD_ALT.0|MOD_SHIFT.0,vk:0x43};
     defaults
 };
 const KEY_NAME: [&str; HOTKEYS] = [
@@ -129,7 +139,7 @@ const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyFiles",
     "HotkeyClipboard",
     "HotkeyControls",
-    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr",
+    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
@@ -424,7 +434,9 @@ mod tests {
     #[test]
     fn hotkey_names() {
         assert_eq!(DEFAULT[HK_ASK].vk, 0x20);
-        assert!(DEFAULT[1..].iter().all(|hk| *hk == Hotkey::OFF));
+        assert!(DEFAULT[1..HK_SNAP].iter().all(|hk| *hk == Hotkey::OFF));
+        assert_eq!(name(DEFAULT[HK_SNAP]), "Alt + Shift + A");
+        assert_eq!(SHORTCUTS[HK_COLOR], Shortcut::PickColor);
         assert_eq!(SHORTCUTS[HK_RECORD], Shortcut::ScreenRecording);
         assert_eq!(SHORTCUTS[HK_VOICE], Shortcut::VoiceNote);
         assert_eq!(SHORTCUTS[HK_MIC], Shortcut::Island(Action::MicMute));

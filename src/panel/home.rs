@@ -474,6 +474,15 @@ pub const TOOLS: [(char, &str, &str, &str); 14] = [
     ('\u{F2B7}', "T", "Translate", "Dịch"),
 ];
 
+/// Each tool's own color (its icon and the square behind it), by its place in TOOLS.
+fn tool_color(id: u8) -> Rgb {
+    const C: [Rgb; 14] = [
+        [10, 132, 255], [90, 200, 250], [48, 209, 88], [255, 214, 10], [191, 90, 242], [102, 212, 207], [255, 69, 58],
+        [94, 92, 230], [255, 159, 10], [255, 55, 95], [52, 199, 89], [48, 176, 199], [152, 152, 162], [138, 180, 248],
+    ];
+    C.get(id as usize).copied().unwrap_or(WHITE)
+}
+
 /// What the left of the wide Home page can show (Settings: the chips above it).
 const LEFT: [(&str, &str); 4] = [("Music", "Nhạc"), ("Recent copies", "Vừa copy"), ("Sound", "Âm lượng"), ("Saved", "Đã lưu")];
 
@@ -572,8 +581,9 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         // the icon in a small tinted square (it bumps when clicked)
         let k = super::bump(cx, hit);
         let q = 26.0 * k;
-        c.rrect(tx + 20.0 - q / 2.0, ty + 20.0 - q / 2.0, q, q, 8.0 * k, acc, a * mix(0.22, 0.34, hv));
-        ic(c, *code, fb, tx + 20.0, ty + 20.0, 13.0 * k, WHITE, a * 0.95);
+        let tc = tool_color(id);
+        c.rrect(tx + 20.0 - q / 2.0, ty + 20.0 - q / 2.0, q, q, 8.0 * k, tc, a * mix(0.2, 0.32, hv));
+        ic(c, *code, fb, tx + 20.0, ty + 20.0, 13.0 * k, tc, a);
         let name = tr(en, vi);
         let room = tw - 44.0;
         if (8..=11).contains(&id) {

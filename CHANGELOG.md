@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.17 · Mới nhất
+## Phiên bản 0.27.18 · Mới nhất
+
+**20 tháng 12, 2026**
+
+- **Mới** — Chụp & chú thích (Alt+Shift+A): kéo chọn vùng (có kính lúp và kích thước), rồi vẽ mũi tên, số bước, khung, làm mờ, làm nổi bật. Enter để sao chép và lưu; có thể ghim ảnh lên màn hình hoặc đọc chữ trong ảnh.
+- **Mới** — Hút màu (Alt+Shift+C): kính lúp 11 × 11 điểm ảnh, bấm để sao chép mã HEX, kèm lớp Tailwind gần nhất và độ tương phản WCAG.
+- **Mới** — Icon màu: mỗi icon ở thanh tab và mỗi ô công cụ ở Home có màu riêng. Cài đặt → Giao diện → Thanh tab có công tắc bật tắt, nút Mặc định và chấm màu để đổi màu từng icon.
+- **Sửa lỗi** — Bảng Cài đặt ở chế độ kính mờ bo đủ 4 góc: mig tự vẽ kính mờ thay cho kính của Windows (vốn phủ kín cả khung chữ nhật).
+- **Sửa lỗi** — Thẻ TikTok trên Discord lại có ảnh đại diện: mig thử lần lượt nhiều nguồn ảnh, nguồn này hết lượt thì dùng nguồn sau.
+- **Sửa lỗi** — Nhạc nền của Riot Client và Liên Minh Huyền Thoại không còn bị coi là bài đang phát.
+
+## Phiên bản 0.27.17
 
 **18 tháng 12, 2026**
 

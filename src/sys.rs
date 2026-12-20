@@ -137,6 +137,13 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
                 }
             }
         }
+        // Edge often tells Windows nothing about a Facebook reel: read it from the page then
+        let from_page = info.media.as_ref().is_none_or(|m| !m.playing) && !MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed);
+        let page = from_page.then(|| facebook_reel(false)).flatten().filter(|r| r.playing);
+        PAGE_REEL.store(page.is_some(), std::sync::atomic::Ordering::Relaxed);
+        if let Some(r) = page {
+            info.media = Some(r.media());
+        }
         *shared.lock().unwrap() = info;
         crate::events::thread_cpu("sys");
 
@@ -175,6 +182,11 @@ fn app_id(s: &Session) -> String {
     s.SourceAppUserModelId().map(|id| id.to_string_lossy()).unwrap_or_default()
 }
 
+fn ignored_player(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id.contains("riot") || id.contains("leagueclient")
+}
+
 fn is_browser(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
     !id.contains("tiktok") && !id.contains("_crx_") && !is_music_app(&id)
@@ -183,6 +195,10 @@ fn is_browser(id: &str) -> bool {
 /// A player the island may follow. With MUSIC_ONLY a browser tab counts only when it plays
 /// music: Spotify and YouTube Music on the web tell the album, a video or a feed does not.
 fn allowed(s: &Session) -> bool {
+    // a game launcher's own background video and music (Riot Client) is not something played
+    if ignored_player(&app_id(s)) {
+        return false;
+    }
     if !MUSIC_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
         return true;
     }
@@ -371,7 +387,16 @@ pub(crate) fn window_titles() -> Vec<String> {
     out
 }
 
+/// The island shows a Facebook reel read from its page (no Windows player): its commands go there.
+static PAGE_REEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn dispatch(manager:Option<&Manager>,cmd:MediaCmd){
+    if PAGE_REEL.load(std::sync::atomic::Ordering::Relaxed) {
+        if cmd == MediaCmd::Toggle {
+            facebook_toggle();
+        }
+        return;
+    }
     if cmd!=MediaCmd::Shuffle {
         if let Some(m)=manager{let _=send_cmd(m,cmd);}
         return;
@@ -475,8 +500,8 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
         }
     }
     if source.starts_with("Facebook · ") {
-        if let Some((caption, account, link)) = facebook_reel(playing) {
-            (title, artist, page_link) = (caption, account, link);
+        if let Some(r) = facebook_reel(playing) {
+            (title, artist, page_link) = (r.caption, r.account, r.link);
         }
     }
     let ctl = info.Controls()?;
@@ -933,14 +958,47 @@ fn pick_tiktok(shown: &[(String, windows::Win32::Foundation::RECT)]) -> Option<(
     Some((caption.clone(), account))
 }
 
-/// A Facebook reel on the page shown in a browser: (caption, account, the reel's link). Read at
-/// most every 0.4 s while playing. (No picture: Facebook gives none without signing in.)
-fn facebook_reel(playing: bool) -> Option<(String, String, Option<String>)> {
+/// A Facebook reel on the page shown in a browser.
+#[derive(Clone)]
+struct Reel {
+    caption: String,
+    account: String,
+    link: Option<String>,
+    /// the video's position and length (s), from its seek bar
+    clock: Option<(f64, f64)>,
+    playing: bool,
+    browser: String,
+}
+
+impl Reel {
+    fn media(self) -> Media {
+        let (position, duration) = self.clock.unwrap_or((0.0, 0.0));
+        Media {
+            video_url: self.link,
+            avatar: None,
+            title: self.caption,
+            artist: self.account,
+            playing: self.playing,
+            position,
+            duration,
+            sampled: std::time::Instant::now(),
+            cover: None,
+            source: format!("Facebook · {}", self.browser),
+            players: 1,
+            shuffle: None,
+            repeat: None,
+        }
+    }
+}
+
+/// Read at most every 0.4 s while playing (else 1.5 s). (No picture: Facebook gives none
+/// without signing in.) Playing: its pause button shows, or else its seek bar moved.
+fn facebook_reel(playing: bool) -> Option<Reel> {
     use std::time::Instant;
-    type Reel = Option<(String, String, Option<String>)>;
-    static LAST: Mutex<Option<(Instant, Reel)>> = Mutex::new(None);
+    static LAST: Mutex<Option<(Instant, Option<Reel>)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap();
-    let fresh = Duration::from_millis(if playing { 400 } else { 3000 });
+    let was = last.as_ref().and_then(|(_, v)| v.clone());
+    let fresh = Duration::from_millis(if playing || was.as_ref().is_some_and(|r| r.playing) { 400 } else { 1500 });
     if let Some((_, v)) = last.as_ref().filter(|(at, _)| at.elapsed() < fresh) {
         return v.clone();
     }
@@ -949,26 +1007,85 @@ fn facebook_reel(playing: bool) -> Option<(String, String, Option<String>)> {
     let v = unsafe {
         browser_page(facebook_caption, |ua, page| {
             let kind = |t: UIA_CONTROLTYPE_ID| ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(t.0)).ok();
-            let cond = ua.CreateOrCondition(&kind(UIA_HyperlinkControlTypeId)?, &ua.CreateOrCondition(&kind(UIA_TextControlTypeId)?, &kind(UIA_EditControlTypeId)?).ok()?).ok()?;
+            let or = |a: IUIAutomationCondition, b: IUIAutomationCondition| ua.CreateOrCondition(&a, &b).ok();
+            let cond = or(kind(UIA_HyperlinkControlTypeId)?, or(kind(UIA_TextControlTypeId)?, or(kind(UIA_EditControlTypeId)?, or(kind(UIA_SliderControlTypeId)?, kind(UIA_ButtonControlTypeId)?)?)?)?)?;
             let found = page.FindAll(TreeScope_Descendants, &cond).ok()?;
             let mut shown = Vec::new();
-            for i in 0..found.Length().ok()?.min(600) {
+            for i in 0..found.Length().ok()?.min(800) {
                 let Ok(el) = found.GetElement(i) else { continue };
                 if el.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) {
                     continue;
                 }
                 let t = el.CurrentControlType().unwrap_or_default();
                 let name = el.CurrentName().map(|s| String::from_utf16_lossy(&s)).unwrap_or_default();
-                let value = if t == UIA_TextControlTypeId { String::new() } else {
+                let value = if t == UIA_TextControlTypeId || t == UIA_ButtonControlTypeId { String::new() } else {
                     el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok().and_then(|p| p.CurrentValue().ok()).map(|s| String::from_utf16_lossy(&s)).unwrap_or_default()
                 };
                 shown.push((t.0, name, el.CurrentBoundingRectangle().unwrap_or_default(), value));
             }
-            pick_reel(&shown)
+            let (caption, account, link) = pick_reel(&shown)?;
+            let clock = shown.iter().filter(|(t, ..)| *t == UIA_SliderControlTypeId.0).find_map(|(.., v)| reel_clock(v));
+            let button = shown.iter().filter(|(t, ..)| *t == UIA_ButtonControlTypeId.0).find_map(|(_, n, ..)| play_button(n));
+            let window = String::from_utf16_lossy(&page.CurrentName().unwrap_or_default());
+            Some(Reel { caption, account, link, clock, playing: button.unwrap_or(false), browser: browser_of(&window) })
         })
     };
+    let v = v.map(|mut r| {
+        // no pause button to tell: playing when the seek bar moved since the last read of this reel
+        if !r.playing {
+            let before = was.filter(|w| w.link == r.link).and_then(|w| w.clock);
+            r.playing = matches!((before, r.clock), (Some((a, _)), Some((b, _))) if b > a);
+        }
+        r
+    });
     *last = Some((Instant::now(), v.clone()));
     v
+}
+
+/// A video player's play/pause button: Some(true) when it offers to pause (so it plays).
+fn play_button(name: &str) -> Option<bool> {
+    match name.trim().to_lowercase().as_str() {
+        "pause" | "tạm dừng" => Some(true),
+        "play" | "phát" => Some(false),
+        _ => None,
+    }
+}
+
+/// Press the reel's own play/pause button on its page.
+fn facebook_toggle() {
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    unsafe {
+        browser_page(facebook_caption, |ua, page| {
+            let buttons = ua.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+            let found = page.FindAll(TreeScope_Descendants, &buttons).ok()?;
+            let el = (0..found.Length().ok()?).filter_map(|i| found.GetElement(i).ok()).find(|el| {
+                !el.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) && play_button(&String::from_utf16_lossy(&el.CurrentName().unwrap_or_default())).is_some()
+            })?;
+            el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok()?.Invoke().ok()
+        });
+    }
+}
+
+/// A seek bar's value ("0:03 trên 1:45:21", "0:03 of 1:45", "0:03 / 1:45"): (position, length) in seconds.
+fn reel_clock(v: &str) -> Option<(f64, f64)> {
+    let secs = |t: &str| t.split(':').try_fold(0.0, |s, p| p.parse::<u32>().ok().map(|n| s * 60.0 + n as f64)).filter(|_| t.contains(':'));
+    let times: Vec<f64> = v.split_whitespace().filter_map(secs).collect();
+    match times[..] {
+        [p, d] if d > 0.0 => Some((p.min(d), d)),
+        _ => None,
+    }
+}
+
+/// The browser, from its window's caption ("… - Cá nhân - Microsoft Edge").
+fn browser_of(caption: &str) -> String {
+    let c = caption.to_lowercase();
+    let tail = c.rsplit(" - ").next().unwrap_or("");
+    [("edge", "Edge"), ("chrome", "Chrome"), ("cốc cốc", "Cốc Cốc"), ("firefox", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
+        .iter()
+        .find(|(k, _)| tail.contains(k))
+        .map_or("Web", |(_, n)| n)
+        .to_string()
 }
 
 /// From a Facebook page's links, texts and address bar (type, name, box, value): the reel's
@@ -1021,6 +1138,14 @@ mod tiktok_page_tests {
         )));
         assert_eq!(super::facebook_profile("https://www.facebook.com/some.page?sk=reels_tab").as_deref(), Some("some.page"));
         assert!(super::facebook_caption("(3) facebook - cá nhân - microsoft edge") && !super::facebook_caption("song - youtube - facebook fans"));
+        assert!(super::ignored_player("Riot Client.exe") && super::ignored_player("RiotClientServices.exe") && super::ignored_player("LeagueClientUx.exe"));
+        assert!(!super::ignored_player("Spotify.exe") && !super::ignored_player("MSEdge"));
+        assert_eq!(super::reel_clock("0:03 trên 1:45:21"), Some((3.0, 6321.0)));
+        assert_eq!(super::reel_clock("1:02 of 2:00"), Some((62.0, 120.0)));
+        assert_eq!(super::reel_clock("Change Position"), None);
+        assert_eq!(super::browser_of("Facebook - Cá nhân - Microsoft Edge"), "Edge");
+        assert_eq!(super::browser_of("Reels | Facebook - Cốc Cốc"), "Cốc Cốc");
+        assert_eq!((super::play_button("Tạm dừng"), super::play_button("Play"), super::play_button("Thích")), (Some(true), Some(false), None));
     }
     use windows::Win32::Foundation::RECT;
     fn r(x: i32, y: i32, w: i32, h: i32) -> RECT {
@@ -1074,7 +1199,9 @@ fn avatar_pixels(url: &str) -> Option<Arc<Vec<u8>>> {
     map.insert(url.to_string(), None);
     let url = url.to_string();
     std::thread::spawn(move || {
-        let px = crate::net::get_bytes(&url, 4 << 20)
+        // TikTok's own link first: the avatar service allows only a few pictures a day
+        let from = url.strip_prefix("https://unavatar.io/tiktok/").and_then(tiktok_avatar).unwrap_or_else(|| url.clone());
+        let px = crate::net::get_bytes(&from, 4 << 20)
             .and_then(|b| crate::convert::bytes_rgba(&b).ok())
             .map(|(w, h, rgba)| Arc::new(square_cover(w, h, &rgba)));
         if let Some(map) = GOT.lock().unwrap().as_mut() {
@@ -1087,6 +1214,50 @@ fn avatar_pixels(url: &str) -> Option<Arc<Vec<u8>>> {
 /// Where a TikTok account's picture is (Discord shows it from there too).
 pub fn avatar_url(account: &str) -> String {
     format!("https://unavatar.io/tiktok/{}", crate::net::enc(account))
+}
+
+/// A TikTok account's picture on TikTok's own image servers (Discord loads it from there).
+/// Each source in turn, the next when one fails:
+/// 1. the avatar service asked from this computer for the original link (large; a few a day),
+/// 2. TikTok's public profile embed (100 x 100, no daily limit).
+/// None leaves the avatar service's own link. Blocking; kept 6 hours per account (the
+/// links expire after a few days).
+pub fn tiktok_avatar(account: &str) -> Option<String> {
+    use std::time::Instant;
+    static GOT: Mutex<Vec<(String, Instant, Option<String>)>> = Mutex::new(Vec::new());
+    let mut got = GOT.lock().unwrap();
+    got.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(6 * 3600));
+    if let Some((_, _, v)) = got.iter().find(|(a, ..)| a == account) {
+        return v.clone();
+    }
+    drop(got);
+    let page = |url: String| crate::net::get(&url).filter(|(status, _)| *status == 200).map(|(_, body)| body);
+    let found = page(format!("{}?json", avatar_url(account)))
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .and_then(|v| v["url"].as_str().and_then(short_cdn))
+        .or_else(|| page(format!("https://www.tiktok.com/embed/@{}", crate::net::enc(account))).and_then(|p| embed_avatar(&p)));
+    let mut got = GOT.lock().unwrap();
+    if got.len() > 50 {
+        got.remove(0);
+    }
+    got.push((account.to_string(), Instant::now(), found.clone()));
+    found
+}
+
+/// The picture link in a profile embed page.
+fn embed_avatar(page: &str) -> Option<String> {
+    let at = page.find("\"avatarThumbUrl\":\"")? + 18;
+    let raw = &page[at..at + page[at..].find('"')?];
+    short_cdn(&raw.replace("\\u0026", "&").replace("\\u002F", "/").replace("\\/", "/"))
+}
+
+/// A link on TikTok's image servers cut to what it needs (its expiry and signature): in full
+/// it is too long for Discord (256 characters at most).
+fn short_cdn(url: &str) -> Option<String> {
+    let (base, query) = url.split_once('?')?;
+    let keep: Vec<&str> = query.split('&').filter(|p| p.starts_with("x-expires=") || p.starts_with("x-signature=")).collect();
+    let short = format!("{base}?{}", keep.join("&"));
+    (base.starts_with("https://") && base.contains(".tiktokcdn") && keep.len() == 2 && short.len() <= 256).then_some(short)
 }
 
 /// Straight RGBA, center-cropped and scaled (box mean) to COVER_PX square, premultiplied.
@@ -1142,9 +1313,19 @@ mod avatar_tests {
 
     /// network: cargo test --release -- --ignored fetches_an_avatar --nocapture
     #[test]
+    fn reads_the_avatar_from_a_profile_embed() {
+        let page = r#"x"avatarThumbUrl":"https://p19-common-sign.tiktokcdn.com/tos-maliva-avt-0068/ba67~tplv-tiktokx-cropcenter:100:100.jpeg?dr=14579\u0026refresh_token=6cd\u0026x-expires=1797865200\u0026x-signature=b6Hs%3D\u0026t=4d5b\u0026idc=my2","x"#;
+        assert_eq!(super::embed_avatar(page).as_deref(), Some("https://p19-common-sign.tiktokcdn.com/tos-maliva-avt-0068/ba67~tplv-tiktokx-cropcenter:100:100.jpeg?x-expires=1797865200&x-signature=b6Hs%3D"));
+        assert_eq!(super::embed_avatar(r#""avatarThumbUrl":"https://evil.example/a.jpg?x-expires=1&x-signature=2""#), None);
+        assert_eq!(super::embed_avatar("no picture"), None);
+    }
+
+    #[test]
     #[ignore]
     fn fetches_an_avatar() {
-        let b = crate::net::get_bytes(&super::avatar_url("tiktok"), 4 << 20).expect("picture");
+        let url = super::tiktok_avatar("tiktok").expect("link");
+        println!("{} chars", url.len());
+        let b = crate::net::get_bytes(&url, 4 << 20).expect("picture");
         let (w, h, _) = crate::convert::bytes_rgba(&b).expect("decodes");
         println!("{} bytes, {w}x{h}", b.len());
     }

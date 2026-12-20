@@ -53,6 +53,7 @@ mod calendar;
 mod relay;
 mod remote;
 mod select;
+mod snap;
 mod shelf;
 mod spectrum;
 mod sys;
@@ -569,7 +570,6 @@ struct App {
     pin_rx: Option<Receiver<String>>,  // an app picked to pin on the wide Home page
     send_rx: Option<Receiver<Vec<String>>>, // files picked (tray menu, the shelf's "To phone") to send to the phone
     shelf_pick_rx: Option<Receiver<Vec<String>>>, // files picked with the shelf's "Add files"
-    shot_area: Option<RECT>,           // the next screenshot takes only this (desktop pixels)
     sheet: Option<peek::Peek>,             // the preview sheet's content (None while a file is read)
     peek_rx: Option<Receiver<peek::Peek>>, // ... a file being read on a worker thread
     peek_src: Option<PeekSrc>,            // what is being looked at (the sheet is open while Some)
@@ -720,6 +720,8 @@ struct App {
     pressed: Option<(Hit, Instant)>, // what was just clicked (it bumps / flashes for a moment)
     mic_since: Option<Instant>,
     shot_at: Option<Instant>,
+    /// capture & annotate, or the color loupe, once the island is out of the way
+    snap_at: Option<(Instant, snap::Mode)>,
     dark: bool,
 }
 
@@ -3084,6 +3086,16 @@ impl App {
     }
 
     /// Fold the island away and cover its monitor with the region picker.
+    /// Capture & annotate, or the color loupe: hide the island, then freeze the screen.
+    fn start_snap(&mut self, mode: snap::Mode) {
+        if select::active() || snap::active() {
+            return;
+        }
+        self.open = false;
+        self.dirty = true;
+        self.snap_at = Some((Instant::now() + Duration::from_millis(150), mode));
+    }
+
     fn pick_region(&mut self, p: select::Purpose) {
         if select::active() {
             return;
@@ -3145,7 +3157,7 @@ impl App {
     /// A tool tile of the wide Home page (panel::home::TOOLS).
     fn home_tool(&mut self, t: u8) {
         match t {
-            0 => self.pick_region(select::Purpose::Shot),
+            0 => self.start_snap(snap::Mode::Shot),
             1 => {
                 self.open = false;
                 self.shot_at = Some(Instant::now() + Duration::from_millis(350));
@@ -3158,7 +3170,7 @@ impl App {
                 reg::set_dword(reg::SETTINGS, "HomeLeft", 3);
                 self.widget_edit(panel::home::QR_EDIT);
             }
-            4 => self.pick_region(select::Purpose::Color),
+            4 => self.start_snap(snap::Mode::Color),
             5 => {
                 // the clipboard's text again, without its formatting
                 let state = match clip::read_text(self.hwnd) {
@@ -3961,7 +3973,7 @@ impl App {
                         let hex = format!("#{r:02X}{g:02X}{b:02X}");
                         saved::add_color([r, g, b]);
                         let ok = clip::write_text(self.hwnd, &hex);
-                        (hex, format!("rgb({r}, {g}, {b}) · {}", if ok { tr("copied", "đã copy") } else { tr("not copied", "chưa copy được") }), ok)
+                        (hex, format!("rgb({r}, {g}, {b}) · {} · {}", snap::tailwind([r, g, b]), if ok { tr("copied", "đã copy") } else { tr("not copied", "chưa copy được") }), ok)
                     }
                     None => (tr("Color picker", "Lấy màu").into(), tr("Could not read the color", "Không đọc được màu").into(), false),
                 };
@@ -3985,19 +3997,6 @@ impl App {
                         std::thread::sleep(Duration::from_millis(150));
                         let found = controls::capture_area(l, t, w, h).and_then(|(w, h, px)| ocr::scan_qr(w, h, &px).map(|t| { let (pw, ph, pic) = thumb(w, h, &px, 112); (t, pw, ph, pic) }));
                         events::emit(Event::QrFound(found));
-                    });
-                }
-                (select::Purpose::Shot, Some((x, y, w, h))) => {
-                    let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
-                    self.shot_area = Some(RECT { left: l, top: t, right: l + w, bottom: t + h });
-                    // let the dimmed overlay leave the screen first
-                    self.shot_at = Some(Instant::now() + Duration::from_millis(150));
-                }
-                (select::Purpose::Color, Some((x, y, _, _))) => {
-                    let (l, t) = (self.pick_mon.left + x, self.pick_mon.top + y);
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(120));
-                        events::emit(Event::ColorPicked(controls::pixel_at(l, t)));
                     });
                 }
                 _ => {}
@@ -4853,7 +4852,7 @@ impl App {
     /// when hidden from the tray or quitting. A full-screen game or a screenshot hides it at
     /// once (it must be gone in that very frame). True while it is still moving.
     fn step_appear(&mut self, dt: f32) -> bool {
-        let at_once = self.fs_hidden || self.shot_at.is_some();
+        let at_once = self.fs_hidden || self.shot_at.is_some() || self.snap_at.is_some() || snap::active();
         if at_once {
             self.appear = 0.0;
             self.set_shown(false);
@@ -4971,10 +4970,7 @@ impl App {
 
     /// Screenshot: the island hides itself first, then grabs every monitor.
     fn take_shot(&mut self) {
-        let grab = match self.shot_area.take() {
-            Some(r) => controls::capture_area(r.left, r.top, r.right - r.left, r.bottom - r.top),
-            None => controls::capture_screen(),
-        };
+        let grab = controls::capture_screen();
         let Some((w, h, px)) = grab else {
             events::emit(Event::Screenshot(false));
             return;
@@ -5111,6 +5107,10 @@ impl App {
                     self.clip_glide = true;
                 }
             }
+        }
+        if let Some((_, mode)) = self.snap_at.filter(|(t, _)| Instant::now() >= *t) {
+            self.snap_at = None;
+            snap::open(monitor_under_cursor().unwrap_or(self.mon_rect), mode);
         }
         if self.shot_at.is_some_and(|t| Instant::now() >= t) {
             self.shot_at = None;
@@ -7558,6 +7558,17 @@ unsafe fn foreground_on_screen() -> bool {
     }
 }
 
+/// The whole monitor the mouse is on (desktop pixels).
+fn monitor_under_cursor() -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    let (x, y) = sys::cursor_pos()?;
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(mon, &mut mi).as_bool().then_some(mi.rcMonitor)
+    }
+}
+
 /// Is the foreground window a full-screen app on the primary monitor (not the desktop)?
 unsafe fn foreground_is_fullscreen(own: HWND) -> bool {
     unsafe {
@@ -7820,6 +7831,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             match shortcut {
                 ScreenRecording => a.toggle_recording(true),
                 VoiceNote => a.toggle_voice(),
+                Annotate => a.start_snap(snap::Mode::Shot),
+                PickColor => a.start_snap(snap::Mode::Color),
                 VolumeUp | VolumeDown => {
                     let delta = if shortcut == VolumeUp { 0.05 } else { -0.05 };
                     audio::send(audio::Cmd::SetVolume((audio::state().level + delta).clamp(0., 1.)));
@@ -8263,7 +8276,6 @@ fn main() -> windows::core::Result<()> {
             pin_rx: None,
             send_rx: None,
             shelf_pick_rx: None,
-            shot_area: None,
             sheet: None,
             peek_rx: None,
             peek_src: None,
@@ -8398,6 +8410,7 @@ fn main() -> windows::core::Result<()> {
             pressed: None,
             mic_since: None,
             shot_at: None,
+            snap_at: None,
             dark: controls::dark_mode(),
         };
         if offscreen {

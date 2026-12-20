@@ -176,6 +176,8 @@ impl App {
         }
         let jumped = sw.glide;
         sw.hits = hits;
+        // the glass under the panel's see-through tint
+        sw.under_glass();
         // cut to the panel's outline: the island's shape while it grows out of it
         sw.shape(sw.open_k);
         let t1 = Instant::now();
@@ -280,6 +282,8 @@ impl App {
         let glass = setwin::bg() == setwin::BG_GLASS && sw.open_k >= 0.999 && sw.open_v.abs() < 0.05 && !sw.closing;
         if glass != sw.blurred {
             sw.set_blur(glass);
+            sw.dirty = true;
+        } else if sw.refresh_glass() {
             sw.dirty = true;
         }
         if sw.glide {

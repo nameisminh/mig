@@ -11,7 +11,7 @@ use windows::Win32::Devices::Display::{
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, GetDC, GetPixel, ReleaseDC, SRCCOPY, SelectObject,
+    DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -160,16 +160,6 @@ pub fn capture_screen() -> Option<(u32, u32, Vec<u8>)> {
         let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         capture_area(x, y, w, h)
-    }
-}
-
-/// The color of one screen pixel (desktop coordinates).
-pub fn pixel_at(x: i32, y: i32) -> Option<[u8; 3]> {
-    unsafe {
-        let dc = GetDC(None);
-        let c = GetPixel(dc, x, y).0;
-        ReleaseDC(None, dc);
-        (c != 0xFFFF_FFFF).then_some([(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8])
     }
 }
 

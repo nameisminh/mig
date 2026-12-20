@@ -349,7 +349,8 @@ pub fn activity(s: &Song, f: &Found) -> Value {
             let link=video.clone().unwrap_or_else(|| format!("https://www.tiktok.com/@{acc}"));
             a["state_url"]=json!(link);
             a["details_url"]=json!(link);
-            a["assets"]=json!({"large_image":crate::sys::avatar_url(acc),"large_text":cut(&format!("@{acc}")),"large_url":link});
+            let pic=f.cover.clone().unwrap_or_else(|| crate::sys::avatar_url(acc));
+            a["assets"]=json!({"large_image":pic,"large_text":cut(&format!("@{acc}")),"large_url":link});
         }
         // a Facebook reel read from the page: who posted it beside "Facebook", and a click opens the
         // reel (no picture: Facebook gives none without signing in)
@@ -489,6 +490,7 @@ fn lookup(s: &Song) -> Found {
     found
 }
 
+
 /// The thread that talks to Discord: keeps the pipe (tries again every 15 s while Discord is
 /// closed) and sends each new song, or clears it.
 fn run(rx: Receiver<Option<Song>>) {
@@ -505,7 +507,11 @@ fn run(rx: Receiver<Option<Song>>) {
             let extra = if !s.enabled() {
                 Found::default()
             } else if s.video() {
-                Found { video: crate::video_link::current(&s.title, &s.source), ..Found::default() }
+                let video = crate::video_link::current(&s.title, &s.source);
+                // a TikTok account: its picture on TikTok's own servers (the avatar service's daily
+                // limit is long used up on Discord's side)
+                let cover = Some(s.artist.trim()).filter(|a| s.platform() == "TikTok" && tiktok_account(a)).and_then(crate::sys::tiktok_avatar);
+                Found { video, cover, ..Found::default() }
             } else {
                 lookup(&s)
             };
@@ -729,6 +735,9 @@ mod tiktok_card_tests {
         assert_eq!(a["state"], "TikTok");
         assert_eq!(a["details_url"], "https://www.tiktok.com/@thichdiphuotvl");
         assert_eq!(a["assets"]["large_image"], "https://unavatar.io/tiktok/thichdiphuotvl");
+        // the account's picture on TikTok's own servers, when it was found
+        let a = activity(&s, &Found { cover: Some("https://p16.tiktokcdn.com/c.jpg".into()), ..Found::default() });
+        assert_eq!(a["assets"]["large_image"], "https://p16.tiktokcdn.com/c.jpg");
         let reel = Song { avatar: None, title: "Xem Full tại YT".into(), artist: "Hà Nhân Vietsub".into(), source: "Facebook · Edge".into(), ..s.clone() };
         let link = "https://www.facebook.com/reel/1140989558585661";
         let a = activity(&reel, &Found { video: Some(link.into()), ..Found::default() });
@@ -758,3 +767,4 @@ fn times(position: f64, length: f64) -> Value {
         json!({ "start": start })
     }
 }
+

@@ -6,7 +6,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
-use windows::Win32::Graphics::{Dwm, Gdi};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC, SelectObject,
@@ -111,6 +110,7 @@ pub fn dim_k() -> f32 {
     1.0 - (1.0 - DIM_ALPHA) * f32::from_bits(DIM_NOW.load(Ordering::Relaxed))
 }
 
+// Undocumented but long-standing (TranslucentTB, the taskbar itself): SetWindowCompositionAttribute.
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
 struct AccentPolicy {
@@ -125,19 +125,6 @@ struct CompAttr {
     attr: u32,
     data: *mut std::ffi::c_void,
     size: usize,
-}
-
-/// Undocumented but long-standing (TranslucentTB, the taskbar itself): the blur behind a window.
-/// Not in the import library, so found at run time.
-fn set_composition(hwnd: HWND, data: *mut CompAttr) {
-    type F = unsafe extern "system" fn(HWND, *mut CompAttr) -> i32;
-    unsafe {
-        let Ok(user) = GetModuleHandleW(w!("user32.dll")) else { return };
-        if let Some(p) = windows::Win32::System::LibraryLoader::GetProcAddress(user, windows::core::s!("SetWindowCompositionAttribute")) {
-            let f: F = std::mem::transmute(p);
-            f(hwnd, data);
-        }
-    }
 }
 
 // Match the tint on Explorer's existing taskbars. Never hide, clip or replace them.
@@ -215,30 +202,6 @@ fn panel_mask(w: u32, h: u32, scale: f32) -> tiny_skia::Mask {
     mask
 }
 
-// Convert the same coverage used for the layered bitmap into a binary Windows region.
-// Only the top and bottom bands need per-row clipping.
-fn panel_region(mask: &tiny_skia::Mask, scale: f32) -> Option<Gdi::HRGN> {
-    let (w, h) = (mask.width() as i32, mask.height() as i32);
-    let band = ((RADIUS * scale).ceil() as i32 + 1).min(h / 2);
-    unsafe {
-        let region = Gdi::CreateRectRgn(0, band, w, h - band);
-        if region.is_invalid() { return None; }
-        let strip = Gdi::CreateRectRgn(0, 0, 0, 0);
-        let ok = !strip.is_invalid() && (0..band).chain(h - band..h).all(|y| {
-            let row = &mask.data()[(y*w) as usize..((y+1)*w) as usize];
-            let left = row.iter().position(|&a| a >= 128);
-            let right = row.iter().rposition(|&a| a >= 128);
-            let Some((l, r)) = left.zip(right) else { return true };
-            Gdi::SetRectRgn(strip, l as i32, y, r as i32 + 1, y + 1).as_bool()
-                && Gdi::CombineRgn(Some(region), Some(region), Some(strip), Gdi::RGN_OR) != Gdi::RGN_ERROR
-        });
-        if !strip.is_invalid() { let _ = DeleteObject(strip.into()); }
-        if ok { Some(region) } else {
-            let _ = DeleteObject(region.into());
-            None
-        }
-    }
-}
 
 pub struct Win {
     pub hwnd: HWND,
@@ -279,8 +242,10 @@ pub struct Win {
     pub ticked: std::time::Instant,
     /// the cursor has been over the panel since it opened (before that it never dims)
     pub entered: bool,
-    /// the blur behind it is on (only while it is open and clear, cut to its rounded outline)
+    /// the glass behind it is on (only while it is open and clear)
     pub blurred: bool,
+    /// the screen behind it, blurred: the picture, where the window was, when it was taken
+    glass: Option<(tiny_skia::Pixmap, (i32, i32), std::time::Instant)>,
     /// the size it was placed at (%): another chosen, it is placed again
     pub sized: u8,
     /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
@@ -416,6 +381,7 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             drawn_at: std::time::Instant::now(),
             entered: false,
             blurred: false,
+            glass: None,
             sized: 0,
             dim: 0.0,
             ticked: std::time::Instant::now(),
@@ -594,43 +560,88 @@ impl Win {
 }
 
 impl Win {
-    /// The glass behind the panel on or off: the system blurs what is behind it (acrylic), cut to
-    /// the open panel's rounded outline (the blur knows nothing of the panel's own see-through
-    /// corners).
+    /// The glass behind the panel on or off. mig blurs the screen behind itself (like the
+    /// island): Windows' acrylic covers the whole window rectangle, square corners included, and
+    /// no window region or attribute cuts it to a 26 px rounded outline.
     pub fn set_blur(&mut self, on: bool) {
         if self.blurred == on {
             return;
         }
         self.blurred = on;
-        let region = if on {
-            self.ensure_corners();
-            panel_region(&self.corners.as_ref().unwrap().1, self.canvas.scale)
-        } else { None };
-        unsafe {
-            // Give the compositor a blur region as well as the normal window clip.
-            // DWM copies the region. SetWindowRgn takes ownership only on success.
-            let clipped = region.is_some_and(|rgn| {
-                let blur = Dwm::DWM_BLURBEHIND {
-                    dwFlags: Dwm::DWM_BB_ENABLE | Dwm::DWM_BB_BLURREGION,
-                    fEnable: true.into(), hRgnBlur: rgn, ..Default::default()
-                };
-                let applied = Dwm::DwmEnableBlurBehindWindow(self.hwnd, &blur).is_ok();
-                if Gdi::SetWindowRgn(self.hwnd, Some(rgn), true) == 0 {
-                    let _ = DeleteObject(rgn.into());
-                    return false;
-                }
-                applied
-            });
-            // acrylic (4) with the faintest tint; 0 turns it off
-            let mut accent = AccentPolicy { state: if clipped { 4 } else { 0 }, flags: 0, color: 0x0100_0000, anim: 0 };
-            let mut data = CompAttr { attr: 19, data: &mut accent as *mut _ as *mut _, size: size_of::<AccentPolicy>() };
-            set_composition(self.hwnd, &mut data);
-            if !clipped {
-                let off = Dwm::DWM_BLURBEHIND { dwFlags: Dwm::DWM_BB_ENABLE, ..Default::default() };
-                let _ = Dwm::DwmEnableBlurBehindWindow(self.hwnd, &off);
-                Gdi::SetWindowRgn(self.hwnd, None, true);
-            }
+        self.glass = None;
+        if on {
+            let pos = self.pos;
+            self.glass = frost_behind(self.hwnd.0 as isize, self.screen_rect(), self.shrink()).map(|pm| (pm, pos, std::time::Instant::now()));
         }
+    }
+
+    fn screen_rect(&self) -> RECT {
+        let (w, h) = (self.canvas.pm.width() as i32, self.canvas.pm.height() as i32);
+        RECT { left: self.pos.0, top: self.pos.1, right: self.pos.0 + w, bottom: self.pos.1 + h }
+    }
+
+    fn shrink(&self) -> i32 {
+        (6.0 * self.canvas.scale).round().max(4.0) as i32
+    }
+
+    /// Take the picture behind again once a second, or once the window was moved (on a thread:
+    /// a large window takes a frame's worth). True when a new one came.
+    pub fn refresh_glass(&mut self) -> bool {
+        use std::sync::Mutex;
+        static FRESH: Mutex<Option<(tiny_skia::Pixmap, (i32, i32))>> = Mutex::new(None);
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let came = FRESH.lock().unwrap().take();
+        if !self.blurred {
+            return false;
+        }
+        let new = came.is_some();
+        if let Some((pm, at)) = came {
+            self.glass = Some((pm, at, std::time::Instant::now()));
+        }
+        let stale = self.glass.as_ref().is_none_or(|g| g.1 != self.pos || g.2.elapsed().as_millis() >= 1000);
+        if stale && !BUSY.swap(true, Ordering::AcqRel) {
+            let (hwnd, r, shrink, pos) = (self.hwnd.0 as isize, self.screen_rect(), self.shrink(), self.pos);
+            std::thread::spawn(move || {
+                *FRESH.lock().unwrap() = frost_behind(hwnd, r, shrink).map(|pm| (pm, pos));
+                BUSY.store(false, Ordering::Release);
+                crate::events::emit(crate::events::Event::Redraw);
+            });
+        }
+        new
+    }
+
+    /// Lay the glass picture under what was drawn (the panel's see-through tint lies over it).
+    pub fn under_glass(&mut self) {
+        let Some((pm, at, _)) = self.glass.as_ref().filter(|_| self.blurred) else { return };
+        let (w, h) = (self.canvas.pm.width() as f32, self.canvas.pm.height() as f32);
+        let k = self.shrink() as f32;
+        // taken where the window was: it stays on the screen under it while the window moves
+        let (dx, dy) = ((at.0 - self.pos.0) as f32, (at.1 - self.pos.1) as f32);
+        let paint = tiny_skia::Paint {
+            shader: tiny_skia::Pattern::new(pm.as_ref(), tiny_skia::SpreadMode::Pad, tiny_skia::FilterQuality::Bilinear, 1.0, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy)),
+            blend_mode: tiny_skia::BlendMode::DestinationOver,
+            ..Default::default()
+        };
+        if let Some(r) = tiny_skia::Rect::from_xywh(0.0, 0.0, w, h) {
+            self.canvas.pm.fill_rect(r, &paint, tiny_skia::Transform::identity(), None);
+        }
+    }
+}
+
+/// The screen inside `r`, blurred, with the window left out of it just while it is taken
+/// (screenshots and screen sharing still show the window).
+fn frost_behind(hwnd: isize, r: RECT, shrink: i32) -> Option<tiny_skia::Pixmap> {
+    let hwnd = HWND(hwnd as _);
+    unsafe {
+        let mut was = WDA_NONE.0;
+        let _ = GetWindowDisplayAffinity(hwnd, &mut was);
+        let out = was == WDA_EXCLUDEFROMCAPTURE.0 || SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
+        // never blur the window into its own glass
+        let pm = if out { crate::frosted(r, shrink) } else { None };
+        if was != WDA_EXCLUDEFROMCAPTURE.0 {
+            let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(was));
+        }
+        pm
     }
 }
 
@@ -664,28 +675,6 @@ mod tests {
             assert_eq!(fit_position(main,w,h,Some(pos)),(0,pos.1.max(0)));
         }
     }
-    #[test]
-    fn settings_glass_matches_all_four_corners() {
-        for scale in [0.875, 1., 1.25, 1.3, 1.375, 1.625, 2.] {
-            let w = (crate::panel::SW_W * scale).ceil() as u32;
-            let h = (crate::panel::SW_H * scale).ceil() as u32;
-            let mask = panel_mask(w,h,scale);
-            let region = panel_region(&mask,scale).unwrap();
-            let band = (RADIUS * scale).ceil() as u32 + 2;
-            for y in (0..band).chain(h-band..h) {
-                for x in (0..band).chain(w-band..w) {
-                    let inside = unsafe { Gdi::PtInRegion(region, x as i32, y as i32).as_bool() };
-                    assert_eq!(inside, mask.data()[(y*w+x) as usize] >= 128, "{scale} at {x},{y}");
-                }
-            }
-            unsafe {
-                assert!(!Gdi::PtInRegion(region, w as i32, 100).as_bool());
-                assert!(!Gdi::PtInRegion(region, 100, h as i32).as_bool());
-                assert!(Gdi::PtInRegion(region, 100, 100).as_bool());
-                let _ = DeleteObject(region.into());
-            }
-        }
-    }
 
     #[test]
     fn language_sweep_shows_the_new_frame_behind_the_line_only() {
@@ -706,5 +695,56 @@ mod tests {
         assert_eq!(px(&c, 10).red(), 255);
         assert!(px(&c, 95).red() == 0 && px(&c, 95).blue() > 200);
         assert_eq!((ease(0.0), ease(1.0)), (0.0, 1.0));
+    }
+
+    // Shows two windows on the screen for a moment: a checkerboard, then the glass panel on it.
+    #[test]
+    #[ignore]
+    fn glass_leaves_the_corners_clear() {
+        use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }
+        unsafe { let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+        let wait = |ms: u64| unsafe {
+            let t = std::time::Instant::now();
+            while t.elapsed().as_millis() < ms as u128 {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        let r = RECT { left: 300, top: 300, right: 400, bottom: 340 };
+        let mut back = create(Some(wp), "checker", r).unwrap();
+        let w = back.canvas.pm.width();
+        for (i, px) in back.canvas.pm.pixels_mut().iter_mut().enumerate() {
+            let v = if (i as u32 % w + i as u32 / w) % 2 == 0 { 255 } else { 0 };
+            *px = tiny_skia::PremultipliedColorU8::from_rgba(v, v, v, 255).unwrap();
+        }
+        back.pos = (100, 100);
+        back.present();
+        let mut f = create(Some(wp), "glass", r).unwrap();
+        f.pos = (100, 100);
+        f.canvas.pm.fill(tiny_skia::Color::from_rgba8(14, 12, 20, 200));
+        f.present();
+        unsafe { let _ = ShowWindow(back.hwnd, SW_SHOWNOACTIVATE); let _ = ShowWindow(f.hwnd, SW_SHOWNOACTIVATE); }
+        wait(500);
+        f.set_blur(true);
+        f.canvas.pm.fill(tiny_skia::Color::from_rgba8(14, 12, 20, 200));
+        f.under_glass();
+        f.shape(1.0);
+        f.present();
+        wait(500);
+        // how much neighboring pixels differ: 255 the checkerboard, ~0 glass
+        let edges = |x0: i32, y0: i32| unsafe {
+            let dc = GetDC(None);
+            let d: u32 = (0..6).map(|x| ((windows::Win32::Graphics::Gdi::GetPixel(dc, x0 + x, y0).0 & 0xff) as i32 - (windows::Win32::Graphics::Gdi::GetPixel(dc, x0 + x + 1, y0).0 & 0xff) as i32).unsigned_abs()).sum();
+            ReleaseDC(None, dc);
+            d / 6
+        };
+        let (pw, ph) = (f.canvas.pm.width() as i32, f.canvas.pm.height() as i32);
+        for (x, y) in [(102, 102), (100 + pw - 9, 102), (102, 100 + ph - 3), (100 + pw - 9, 100 + ph - 3)] {
+            assert!(edges(x, y) > 200, "corner at {x},{y} covered");
+        }
+        assert!(f.glass.is_some());
+        assert!(edges(100 + pw / 2, 100 + ph / 2) < 20, "the middle is not frosted");
     }
 }

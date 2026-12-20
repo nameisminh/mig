@@ -788,8 +788,96 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
     }
 }
 
+/// Settings → Look, the tab bar's color dots: Hit::Extra(TAB_COLOR_HIT + page).
+pub const TAB_COLOR_HIT: u8 = 20;
+
+/// The colors a click on a page's dot goes through.
+const TAB_PALETTE: [Rgb; 17] = [
+    [255, 214, 10], [255, 159, 10], [255, 105, 97], [255, 69, 58], [255, 55, 95], [191, 90, 242], [218, 143, 255], [94, 92, 230],
+    [10, 132, 255], [90, 200, 250], [138, 180, 248], [102, 212, 207], [52, 199, 89], [48, 176, 199], [172, 142, 104], [152, 152, 162], [255, 255, 255],
+];
+
+/// Whether the tab bar is in color, and the colors chosen per page (none: its own).
+/// Kept as "TabColorsOn" and "TabColors" ("page:rrggbb,...").
+pub fn tab_colors() -> (bool, [Option<Rgb>; 16]) {
+
+    *TAB_COLORS.lock().unwrap().get_or_insert_with(|| {
+        let mut own = [None; 16];
+        for (p, hex) in crate::reg::get_string("TabColors").unwrap_or_default().split(',').filter_map(|e| e.split_once(':')) {
+            if let (Ok(p), Ok(v)) = (p.trim().parse::<usize>(), u32::from_str_radix(hex.trim(), 16)) {
+                if p < 16 && hex.trim().len() == 6 {
+                    own[p] = Some([(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+                }
+            }
+        }
+        (crate::reg::get_bool("TabColorsOn", true), own)
+    })
+}
+
+/// Save the tab bar's colors (and use them from now on).
+fn set_tab_colors(on: bool, own: [Option<Rgb>; 16]) {
+    crate::reg::set_bool("TabColorsOn", on);
+    let s: Vec<String> = own.iter().enumerate().filter_map(|(p, c)| c.map(|c| format!("{p}:{:02x}{:02x}{:02x}", c[0], c[1], c[2]))).collect();
+    crate::reg::set_string("TabColors", &s.join(","));
+    *TAB_COLORS.lock().unwrap() = Some((on, own));
+}
+static TAB_COLORS: std::sync::Mutex<Option<(bool, [Option<Rgb>; 16])>> = std::sync::Mutex::new(None);
+
+/// Settings clicks on the tab bar's colors: 13 on / off, 14 all back to their own, and
+/// TAB_COLOR_HIT + page the next color for that page. False: not one of these.
+pub fn tab_color_click(id: u8) -> bool {
+    let (on, mut own) = tab_colors();
+    match id {
+        13 => set_tab_colors(!on, own),
+        14 => set_tab_colors(on, [None; 16]),
+        _ if (TAB_COLOR_HIT..TAB_COLOR_HIT + 16).contains(&id) => {
+            let p = id - TAB_COLOR_HIT;
+            let now = page_color(p);
+            let i = TAB_PALETTE.iter().position(|c| *c == now).map_or(0, |i| (i + 1) % TAB_PALETTE.len());
+            // back round to its own color: kept as "its own"
+            own[p as usize] = (TAB_PALETTE[i] != default_page_color(p)).then_some(TAB_PALETTE[i]);
+            set_tab_colors(on, own);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// A page's color in the tab bar: the one chosen in Settings, else its own; white with the
+/// colors off.
+pub fn page_color(page: u8) -> Rgb {
+    let (on, own) = tab_colors();
+    if !on {
+        return WHITE;
+    }
+    own.get(page as usize).copied().flatten().unwrap_or_else(|| default_page_color(page))
+}
+
+/// A page's own color (the palette of the Settings side bar).
+fn default_page_color(page: u8) -> Rgb {
+    match page {
+        T_HOME => [255, 214, 10],
+        T_WEATHER => [90, 200, 250],
+        T_SUN => [255, 159, 10],
+        T_CONTROLS => [255, 105, 97],
+        T_LAUNCH => [191, 90, 242],
+        T_MIRROR => [255, 69, 58],
+        T_CLIP => [102, 212, 207],
+        T_SHELF => [172, 142, 104],
+        T_PHONE => [52, 199, 89],
+        T_ASK => [94, 92, 230],
+        T_TODO => [255, 55, 95],
+        T_WIDGET => [10, 132, 255],
+        T_STATS => [48, 176, 199],
+        T_AI => [218, 143, 255],
+        T_TRANSLATE => [138, 180, 248],
+        _ => [152, 152, 162],
+    }
+}
+
 /// The tab bar: one small icon per page of the shown groups (in the user's order), then the
-/// gear; the page shown is bright with a dot under it that slides to the next one chosen.
+/// gear, each in its own color; the page shown sits in a soft circle of its color, with a dot
+/// under it that slides to the next one chosen.
 fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     let pages = page_list(cx.page_order, cx.hidden_pages);
     let n = pages.len() as f32 + 1.0;
@@ -806,7 +894,9 @@ fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &
         let fr = s_from.unwrap_or(to);
         let stretch = if fr != to { (1.0 - (2.0 * k - 1.0).powi(2)).max(0.0) * tw * 0.5 } else { 0.0 };
         let dx = bx + tw * at + tw / 2.0;
-        c.rrect(dx - 2.0 - stretch / 2.0, cy + 13.0, 4.0 + stretch, 4.0, 2.0, WHITE, a * 0.9);
+        // in the color of the icon it is under now
+        let under = pages.get(at.round().max(0.0) as usize).copied().unwrap_or(cx.tab);
+        c.rrect(dx - 2.0 - stretch / 2.0, cy + 14.0, 4.0 + stretch, 4.0, 2.0, page_color(under), a * 0.95);
     }
     for (i, &p) in pages.iter().chain([T_SETTINGS].iter()).enumerate() {
         let tx = bx + tw * i as f32;
@@ -816,9 +906,14 @@ fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &
         }
         let hov = cx.hv(hit);
         let (code, fb) = page_icon(p);
-        // bright on the page shown (as the dot reaches it), a little brighter and higher hovered
+        let col = page_color(p);
+        // bright in its circle on the page shown (as the dot reaches it), a little brighter and
+        // higher hovered
         let near = (1.0 - (at - i as f32).abs()).clamp(0.0, 1.0);
-        ic(c, code, fb, tx + tw / 2.0, cy - 1.5 * hov, 14.0 + hov, WHITE, a * (0.5 + 0.2 * hov + 0.5 * near).min(1.0));
+        if near > 0.0 {
+            c.circle(tx + tw / 2.0, cy, 12.0, col, a * 0.2 * near);
+        }
+        ic(c, code, fb, tx + tw / 2.0, cy - 1.5 * hov, 14.0 + hov, col, a * (0.72 + 0.15 * hov + 0.28 * near).min(1.0));
         hits.add(tx, cy - 16.0, tw, 34.0, hit);
     }
 }
@@ -3990,7 +4085,9 @@ fn chip_row(c: &mut Canvas, cx: &Ctx, (x, ry, w): (f32, f32, f32), icons: &[(cha
         let off = *off != 0;
         let bg = if held == Some(*hit) { 0.3 } else if cx.hover == Some(*hit) { 0.18 } else if off { 0.03 } else { 0.1 };
         c.rrect(dx - cw / 2.0, mid - 14.0, cw, 28.0, 9.0, WHITE, a * bg);
-        ic(c, *code, fb, dx, mid, 14.0, WHITE, a * if off { 0.3 } else { 0.9 });
+        // a tab-bar button in its color
+        let col = if let Hit::TabChip(p) = hit { page_color(*p) } else { WHITE };
+        ic(c, *code, fb, dx, mid, 14.0, col, a * if off { 0.3 } else { 0.9 });
         if off {
             // struck through: hidden
             c.poly(&[(dx - 10.0, mid + 8.5), (dx + 8.5, mid - 10.0), (dx + 10.0, mid - 8.5), (dx - 8.5, mid + 10.0)], WHITE, a * 0.5);
@@ -4242,7 +4339,8 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
     button(c,cx,&label,x+142.+bw,ry+16.,bw,38.,Hit::Extra(11),false,a,hits);
     ry+=70.+GAP;
     // ---- the tab bar: tap a button to hide / show it, drag it to move it
-    card(c, x, ry, w, &[40.0], a);
+    let colored = tab_colors().0;
+    card(c, x, ry, w, if colored { &[40.0, 40.0, 34.0][..] } else { &[40.0, 40.0][..] }, a);
     let label = match cx.hover {
         Some(Hit::TabChip(p)) => page_name(p),
         _ => tr("Tab bar", "Thanh tab"),
@@ -4253,7 +4351,29 @@ fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, 
         (code, fb, cx.hidden_pages & (1 << p), Hit::TabChip(p))
     }).collect();
     chip_row(c, cx, (x+98., ry, w-98.), &chips, cx.dragging_chip.map(Hit::TabChip), a, hits);
-    ry += 40.0 + GAP;
+    // ---- the icons' colors: on / off, back to the defaults, and a dot under each icon (a
+    // click gives it the next color)
+    let mid = ry + 60.0;
+    c.text(tr("Colored icons", "Icon màu"), x + IN + 4.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    toggle(c, cx, x + w - IN, mid, colored, Hit::Extra(13), a, hits);
+    if colored {
+        let bw = c.text_width(tr("Default", "Mặc định"), 11.5) + 22.0;
+        button(c, cx, tr("Default", "Mặc định"), x + w - IN - 96.0 - bw, mid - 14.0, bw, 28.0, Hit::Extra(14), false, a, hits);
+        let mid = ry + 97.0;
+        let n = chips.len() as f32;
+        let step = ((w - 98.0 - 2.0 * IN + 4.0) / n).min(42.0);
+        let x0 = x + w - IN - step * n + 2.0;
+        for (i, &p) in cx.page_order.iter().enumerate() {
+            let dx = x0 + step * i as f32 + (step - 4.0) / 2.0;
+            let hit = Hit::Extra(TAB_COLOR_HIT + p);
+            let r = 7.0 + 1.5 * cx.hv(hit);
+            c.circle(dx, mid, r + 2.0, WHITE, a * 0.12 * cx.hv(hit));
+            c.circle(dx, mid, r, page_color(p), a * if cx.hidden_pages & (1 << p) != 0 { 0.35 } else { 1.0 });
+            hits.add(dx - 11.0, mid - 13.0, 22.0, 26.0, hit);
+        }
+        c.text(tr("Click a dot to recolor", "Bấm chấm để đổi màu"), x + IN + 4.0, mid, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    }
+    ry += if colored { 114.0 } else { 80.0 } + GAP;
     // ---- the island with music: wave, effect, color, background pictures
     menu = music_look(c, cx, (x, ry, w), a, hits).or(menu);
     menu
@@ -5527,3 +5647,32 @@ pub const BREAK_MIN: [u32; 5] = [0, 5, 10, 15, 20];
 /// The longest a timer round or break can be typed, minutes.
 pub const TIMER_MAX: usize = 600;
 
+
+#[cfg(test)]
+mod tab_color_tests {
+    use super::*;
+    #[test]
+    fn tab_colors_cycle_save_and_come_back() {
+        set_tab_colors(true, [None; 16]);
+        assert_eq!(page_color(T_HOME), [255, 214, 10]);
+        // every page's own color is in the round, so a full round brings it back
+        for p in 0..16 {
+            assert!(TAB_PALETTE.contains(&default_page_color(p)), "page {p}");
+        }
+        assert!(tab_color_click(TAB_COLOR_HIT + T_HOME));
+        assert_eq!(page_color(T_HOME), [255, 159, 10]);
+        // kept: read back from the settings file
+        *TAB_COLORS.lock().unwrap() = None;
+        assert_eq!(page_color(T_HOME), [255, 159, 10]);
+        for _ in 1..TAB_PALETTE.len() { tab_color_click(TAB_COLOR_HIT + T_HOME); }
+        assert_eq!(tab_colors().1[T_HOME as usize], None);
+        // off: all white; the defaults button clears every choice
+        tab_color_click(TAB_COLOR_HIT + T_SUN);
+        assert!(tab_color_click(13));
+        assert_eq!(page_color(T_SUN), WHITE);
+        tab_color_click(13);
+        assert!(tab_color_click(14));
+        assert_eq!(page_color(T_SUN), [255, 159, 10]);
+        assert!(!tab_color_click(5));
+    }
+}

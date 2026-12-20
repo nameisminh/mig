@@ -187,6 +187,8 @@ impl App {
             7 => remote::stop(),
             8 => remote::new_key(),
             9 => reg::set_bool("HideTransfers", !reg::get_bool("HideTransfers", false)),
+            // the tab bar's colors (Settings → Look)
+            _ if crate::panel::tab_color_click(id) => {}
             _ => return,
         }
         self.last_key.clear();
