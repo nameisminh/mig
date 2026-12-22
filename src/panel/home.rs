@@ -158,6 +158,19 @@ fn lyrics_toggle(c:&mut Canvas,cx:&Ctx,x:f32,y:f32,a:f32,hits:&mut Hits){
     hits.add(x-12.,y-12.,24.,24.,hit);
 }
 
+/// Opens the lyrics over the whole screen.
+fn stage_button(c: &mut Canvas, cx: &Ctx, x: f32, y: f32, a: f32, hits: &mut Hits) {
+    let hv = cx.hv(Hit::Stage);
+    if hv > 0.0 {
+        let text = tr("Full screen", "Toàn màn hình");
+        let w = c.text_width(text, 11.0) + 16.0;
+        c.rrect(x - w - 17.0, y - 10.0, w, 20.0, 7.0, [23, 24, 31], a * hv);
+        c.text(text, x - w / 2.0 - 17.0, y, 11.0, 0.5, 0.5, WHITE, a * hv);
+    }
+    ic(c, '\u{E740}', "F", x, y, 12.0, WHITE, a * (0.7 + 0.3 * hv));
+    hits.add(x - 12.0, y - 12.0, 24.0, 24.0, Hit::Stage);
+}
+
 fn shuffle(c:&mut Canvas,cx:&Ctx,m:&crate::sys::Media,x:f32,y:f32,a:f32,hits:&mut Hits){
     let hit=Hit::Media(MediaCmd::Shuffle);
     let on=m.shuffle==Some(true);
@@ -384,6 +397,7 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
     }
     }
     let hy = ly + 8.0;
+    stage_button(c, cx, x + w - 36.0, hy, a, hits);
     lyrics_toggle(c,cx,x+w-10.,hy,a,hits);
     // the lyrics too early or late for this recording: − sync + at the left end, shown on hover
     if let Some(l) = cx.lyric.as_ref().filter(|l| l.jump) {

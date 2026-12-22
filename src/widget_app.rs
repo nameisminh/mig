@@ -53,6 +53,7 @@ impl App {
             0 => self.w_note.clone(),
             1 => name,
             3 => ai::ping_target().1,
+            weather::EDIT => String::new(),
             crate::ical::EDIT => crate::ical::url(),
             panel::home::GREETING => reg::get_string("GreetingText").unwrap_or_default(),
             panel::home::QR_EDIT => String::new(),

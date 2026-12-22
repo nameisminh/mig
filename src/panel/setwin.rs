@@ -161,11 +161,11 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
 fn shortcut_page(c: &mut Canvas, cx: &Ctx, (x, mut y, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::keys;
     let order: [usize; keys::HOTKEYS] = [
-        keys::HK_RECORD, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, 17, 7, keys::HK_TEXT, 24, 25,
+        keys::HK_RECORD, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, keys::HK_STAGE, 17, 7, keys::HK_TEXT, 24, 25,
         keys::HK_SNAP, keys::HK_COLOR, keys::HK_ASK, 8, 18, 19, 20, 21,
     ];
     let icons: [char; keys::HOTKEYS] = [IC_SEARCH, IC_PASTE, IC_MIC, IC_VOL, '\u{E768}', IC_PREV, IC_NEXT, IC_CAMERA, IC_HOME,
-        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}', '\u{E70F}', '\u{E790}'];
+        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}', '\u{E70F}', '\u{E790}', '\u{E740}'];
     let active = |i: usize| cx.hotkeys[i].vk != 0;
     let count = order.iter().filter(|&&i| active(i)).count();
     let adding = cx.menu == Some(210);
@@ -899,7 +899,7 @@ fn widgets_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f3
     caption(c,tr("Page order","Thứ tự trang"),x,ry,a);
     c.text(tr("Drag a button to change the order in the Widget tab.", "Kéo nút sang trái hoặc phải để đổi thứ tự trong tab Widget."),x+102.0,ry+5.0,11.5,0.0,0.5,WHITE,a*0.65);
     ry+=18.0;
-    let labels=[tr("System","Máy"),tr("Clock","Giờ"),tr("Tools","Công cụ"),"AI",tr("Today","Hôm nay"),tr("Usage","Sử dụng"),tr("Sun","Mặt trời")];
+    let labels=[tr("System","Máy"),tr("Clock","Giờ"),tr("Tools","Công cụ"),"AI",tr("Week","Tuần"),tr("Usage","Sử dụng"),tr("Sun","Mặt trời")];
     let step=(w+4.0)/labels.len() as f32;
     for (i,id) in crate::widgets::order().into_iter().enumerate() {
         button(c,cx,labels[id as usize],x+i as f32*step,ry,step-4.0,30.0,Hit::WidgetChip(id),false,a,hits);

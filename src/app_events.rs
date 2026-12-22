@@ -318,10 +318,8 @@ impl App {
                 } else {
                     (title, body)
                 };
-                studio::HISTORY.with_borrow_mut(|q| {
-                    q.push_front((format!("{app} · {title}"),body.chars().take(512).collect()));
-                    q.truncate(30);
-                });
+                studio::remember(&app, &title, &body, icon.clone(), &aumid);
+                self.dirty = true;
                 if modes::quiet() { return; }
                 self.show(Act::Notif { app, title, body, icon, aumid, count });
             }
@@ -387,15 +385,13 @@ impl App {
                     return;
                 }
                 let (title, body) = if self.notif_private { (app.clone(), tr("New notification", "Thông báo mới").to_string()) } else { (title, body) };
-                // "phone:<id>": a click answers it from here; "phone": nothing to open on the PC
+                studio::remember(&app, &title, &body, None, "");
+                self.dirty = true;
                 if modes::quiet() {
                     if reply { remote::reply(id, String::new()); }
-                    studio::HISTORY.with_borrow_mut(|q| {
-                        q.push_front((format!("{app} · {title}"), body.chars().take(512).collect()));
-                        q.truncate(30);
-                    });
                     return;
                 }
+                // "phone:<id>": a click answers it from here; "phone": nothing to open on the PC
                 let aumid = if reply { format!("phone:{id}") } else { "phone".into() };
                 self.show(Act::Notif { app, title, body, icon: None, aumid, count: 1 });
                 if reply {
@@ -434,9 +430,7 @@ impl App {
             Event::CalendarSoon { title, start } => {
                 let mins = ((start - ai::unix_now()) as f32 / 60.0).ceil().max(0.0) as i64;
                 let when = if mins == 0 { tr("Now", "Bây giờ").to_string() } else { format!("{} {mins} {}", tr("In", "Sau"), tr("min", "phút")) };
-                self.show(Act::Info { icon: widgets::IC_CAL, label: if title.is_empty() { tr("Event", "Sự kiện").into() } else { title }, state: format!("{when} · {}", ical::hhmm(start)), on: true });
-                // longer than a passing note: it is meant to be seen
-                if let Some((Act::Info { .. }, until)) = &mut self.act { *until = Instant::now() + Duration::from_secs(10); }
+                self.show(Act::Event { title: if title.is_empty() { tr("Event", "Sự kiện").into() } else { title }, time: ical::hhmm(start), when });
             }
             Event::BtLow { name, percent } => self.show(Act::Info {
                 icon: '\u{E851}', // battery almost empty

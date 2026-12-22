@@ -490,6 +490,28 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             c.text(&label, x + 54.0, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
         }
+        Act::Event { title, time, when } => {
+            // a page off a calendar, what it is and how long until it, its time large on the right
+            let tall = h >= 50.0;
+            let s = if tall { 44.0 } else { 24.0 };
+            let ix = x + if tall { 18.0 } else { 12.0 };
+            let top = cy - s / 2.0;
+            c.rrect(ix, top, s, s, s * 0.26, TIMER_FOCUS, a * 0.2);
+            if !c.icon(widgets::IC_CAL, ix + s / 2.0, cy, s * 0.5, TIMER_FOCUS, a) {
+                c.circle(ix + s / 2.0, cy, s * 0.14, TIMER_FOCUS, a);
+            }
+            let (tx, px) = (ix + s + if tall { 14.0 } else { 8.0 }, if tall { 25.0 } else { 14.0 });
+            c.text(time, right, cy, px, 1.0, 0.5, WHITE, a);
+            let end = right - c.text_width(time, px) - 14.0;
+            if tall {
+                c.text(&c.fit(title, 15.0, end - tx), tx, cy - 10.0, 15.0, 0.0, 0.5, WHITE, a);
+                c.text(when, tx, cy + 12.0, 12.5, 0.0, 0.5, TIMER_FOCUS, a);
+            } else {
+                let end = end - c.text_width(when, 12.0) - 10.0;
+                c.text(when, end + 10.0, cy, 12.0, 0.0, 0.5, TIMER_FOCUS, a);
+                c.text(&c.fit(title, 13.0, end - tx), tx, cy, 13.0, 0.0, 0.5, WHITE, a);
+            }
+        }
         Act::Notif { app, title, body, icon, count, .. } if h < 50.0 => {
             // one line (taskbar mode): app badge, title, then as much of the body as fits
             let ax = x + 22.0;

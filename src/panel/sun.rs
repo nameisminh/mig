@@ -7,10 +7,9 @@ const GOLD: Rgb = [255, 196, 90];
 const DUSK: Rgb = [255, 128, 84];
 const NIGHT: Rgb = [120, 150, 255];
 
-/// Now, in seconds after midnight (local time).
-fn now_secs() -> u32 {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    t.wHour as u32 * 3600 + t.wMinute as u32 * 60 + t.wSecond as u32
+/// Now, in seconds after midnight where the weather is (it may be another city's).
+fn now_secs(offset: i64) -> u32 {
+    (crate::ai::unix_now() + offset).rem_euclid(86400) as u32
 }
 
 fn hm(min: u32) -> String {
@@ -31,7 +30,7 @@ pub(super) fn sun_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f3
         (golden, tr("Golden hour", "Giờ vàng"), GOLD),
         (set, tr("Sunset", "Lặn"), DUSK),
     ];
-    let now = now_secs();
+    let now = now_secs(cx.weather.as_ref().map_or(0, |wt| wt.offset));
     let now_min = now / 60;
     // the next moment; after sunset it is tomorrow's sunrise
     let next = moments.iter().position(|m| m.0 * 60 > now);

@@ -23,7 +23,8 @@ pub const HK_RECORD: usize = 22;
 pub const HK_VOICE: usize = 23;
 pub const HK_SNAP: usize = 26;
 pub const HK_COLOR: usize = 27;
-pub const HOTKEYS: usize = 28;
+pub const HK_STAGE: usize = 28;
+pub const HOTKEYS: usize = 29;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
@@ -47,6 +48,7 @@ pub enum Shortcut {
     VoiceNote,
     Annotate,
     PickColor,
+    Stage,
 }
 
 pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
@@ -73,6 +75,7 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::Island(Action::ScanQr),
     Shortcut::Annotate,
     Shortcut::PickColor,
+    Shortcut::Stage,
 ];
 
 pub fn shortcut_for_message(id: usize, editing: bool, binding: impl FnOnce(usize) -> Hotkey) -> Option<Shortcut> {
@@ -100,6 +103,7 @@ pub fn shortcut_name(slot: usize) -> &'static str {
         Shortcut::VoiceNote => tr("Record voice", "Ghi âm"),
         Shortcut::Annotate => tr("Capture & annotate", "Chụp & chú thích"),
         Shortcut::PickColor => tr("Pick a color", "Hút màu"),
+        Shortcut::Stage => tr("Full-screen lyrics", "Lời toàn màn hình"),
         Shortcut::Settings => tr("Open settings", "Mở cài đặt mig"),
         Shortcut::Previous => tr("Previous track", "Bài trước"),
         Shortcut::Speaker => tr("Mute / unmute sound", "Tắt / bật loa"),
@@ -139,7 +143,7 @@ const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyFiles",
     "HotkeyClipboard",
     "HotkeyControls",
-    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor",
+    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor", "HotkeyStage",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);

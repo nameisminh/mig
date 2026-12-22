@@ -12,6 +12,8 @@ pub(crate) mod home;
 mod hub;
 pub use hub::{set_stats_days, site, stats_clear_click};
 mod sun;
+mod tiles;
+mod today;
 mod setwin;
 mod widget;
 mod desk;
@@ -68,8 +70,8 @@ pub const SETTINGS_PAGES: u8 = 11;
 pub const T_WIDGET: u8 = 9;
 /// Controls' second page: capture buttons and app shortcuts
 pub const T_LAUNCH: u8 = 10;
-/// the sun's path today (beside Home and Weather)
-pub const T_SUN: u8 = 11;
+/// what came in, what is next, what is left to do (beside Home)
+pub const T_TODAY: u8 = 11;
 /// the camera as a mirror (beside Controls and Shortcuts)
 pub const T_MIRROR: u8 = 12;
 /// screen time: the apps used today or this week (beside the widgets)
@@ -86,7 +88,7 @@ pub const SIZE_STEP: u32 = 5;
 
 /// Groups control visibility. Each page can move independently, except the fixed settings gear.
 pub const GROUPS: usize = 6;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TRANSLATE, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_TODAY, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TRANSLATE, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
 const IC_WIDGETS: char = '\u{ECA5}';
 /// The tab bar's order before the user changes it: Widgets third.
 pub const DEFAULT_ORDER: [u8; GROUPS] = [0, 5, 1, 2, 3, 4];
@@ -136,6 +138,7 @@ pub fn group_of(page: u8) -> u8 {
 fn page_name(p: u8) -> &'static str {
     match p {
         T_HOME => tr("Home","Trang chính"),
+        T_TODAY => tr("Today","Hôm nay"),
         T_WEATHER => tr("Weather & calendar","Thời tiết và lịch"),
         T_CONTROLS => tr("Controls","Điều khiển"),
         T_LAUNCH => tr("Apps","Ứng dụng"),
@@ -272,6 +275,8 @@ pub enum Hit {
     AppPinAdd,
     /// Toggle lyrics without interrupting the media session.
     LyricsHide(bool),
+    /// the lyrics over the whole screen
+    Stage,
     /// the lyrics: jump to the line just sung (-1), the start of this one (0), the next one (1)
     LyricJump(i8),
     /// recording settings: the computer-sound (false) or mic (true) volume slider
@@ -305,8 +310,18 @@ pub enum Hit {
     /// the sheet's close button, back (to the archive it was opened from), the image (drag
     /// to move it when zoomed), one file in the list, the link / mail / call button
     PeekX,
+    /// a PDF's next page (true) or the one before
+    PeekPage(bool),
+    /// Today: a kept notification (its id) opens its app; link a calendar in Settings
+    Note(u32),
+    CalendarLink,
+    /// Weather: a line of the city list (0: this computer's own place)
+    Place(u8),
+    TodoOpen,
     PeekBack,
     PeekImage,
+    /// a picture in the document shown (its block)
+    PeekPicture(usize),
     PeekEntry(usize),
     PeekLink,
     /// a quick change of a clip (TOOL_*)
@@ -813,7 +828,7 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
     match page {
         T_HOME => (IC_HOME, "H"),
         T_WEATHER => (IC_CLOUD, "W"),
-        T_SUN => (IC_SUN, "S"),
+        T_TODAY => ('\u{E8BF}', "T"),
         T_CONTROLS => (IC_EQ, "C"),
         T_LAUNCH => ('\u{E71D}', "L"),
         T_MIRROR => ('\u{E722}', "M"),
@@ -900,7 +915,7 @@ fn default_page_color(page: u8) -> Rgb {
     match page {
         T_HOME => [255, 214, 10],
         T_WEATHER => [90, 200, 250],
-        T_SUN => [255, 159, 10],
+        T_TODAY => [255, 159, 10],
         T_CONTROLS => [255, 105, 97],
         T_LAUNCH => [191, 90, 242],
         T_MIRROR => [255, 69, 58],
@@ -977,7 +992,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_WEATHER => weather_tab(c, cx, area, a, hits),
         T_CONTROLS => controls_tab(c, cx, area, a, hits),
         T_LAUNCH => launch_tab(c, cx, area, a, hits),
-        T_SUN => sun::sun_tab(c, cx, area, a),
+        T_TODAY => today::today_tab(c, cx, area, a, hits),
         T_MIRROR => sun::mirror_tab(c, cx, area, a, hits),
         T_CLIP => clip_tab(c, cx, area, a, hits),
         T_SHELF => shelf_tab(c, cx, area, a, hits),
@@ -1001,19 +1016,29 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
 // ---------------------------------------------------------------- weather + calendar
 
 fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    // the wide panel: the sky and the days ahead on the left, the month on the right
+    let picking = cx.typing.as_ref().is_some_and(|t| t.0 == weather::EDIT);
+    if w > 400.0 {
+        let lw = (w * 0.43).round();
+        if picking { city_list(c, cx, (x, y, lw, h), a, hits) } else { sky_card(c, cx, (x, y, lw, h), a, hits) }
+        return month_part(c, cx, (x + lw + 18.0, y - 66.0, w - lw - 18.0, h + 66.0), a, hits);
+    }
+    if picking {
+        return city_list(c, cx, (x, y, w, h), a, hits);
+    }
     // the weather on a card
     let (ch, mid) = (58.0, y + 29.0);
-    c.rrect(x, y, w, ch, 16.0, WHITE, a * 0.06);
+    tiles::tile(c, (x, y, w, ch), cx.weather.as_ref().map_or(WHITE, |wt| tiles::sky_color(wt.code, wt.day)), a);
     match &cx.weather {
         Some(wt) => {
-            ic(c, weather_icon(wt), "*", x + 30.0, mid, 26.0, WHITE, a);
+            tiles::sky_icon(c, wt.code, wt.day, (x + 32.0, mid, 17.0), tiles::sweep(cx, 0), a);
             c.text(&format!("{:.0}°", wt.temp), x + 54.0, mid, 28.0, 0.0, 0.5, WHITE, a);
             let right = x + w - 16.0;
             let desc = c.fit(i18n::weather_text(wt.code), 13.5, w - 150.0);
             c.text(&desc, right, mid - 9.0, 13.5, 1.0, 0.5, WHITE, a * 0.95);
             let sub = format!("{} · {:.0}° / {:.0}°", wt.city, wt.hi, wt.lo);
             let sub = c.fit(&sub, 12.0, w - 150.0);
-            c.text(&sub, right, mid + 10.0, 12.0, 1.0, 0.5, WHITE, a * 0.55);
+            city_name(c, cx, &sub, right - c.text_width(&sub, 12.0), mid + 10.0, 12.0, a, hits);
         }
         None => {
             // placeholder bars while it loads
@@ -1023,7 +1048,101 @@ fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: 
             c.text(tr("Loading weather…", "Đang tải thời tiết…"), x + w - 16.0, mid, 12.0, 1.0, 0.5, WHITE, a * 0.45);
         }
     }
+    month_part(c, cx, (x, y, w, h), a, hits);
+}
 
+/// The city's name with a small arrow: a click opens the list to pick another.
+fn city_name(c: &mut Canvas, cx: &Ctx, name: &str, x: f32, mid: f32, px: f32, a: f32, hits: &mut Hits) {
+    let hit = Hit::WEdit(weather::EDIT);
+    let hov = cx.hv(hit);
+    let tw = c.text_width(name, px);
+    // the arrow before the name where the name ends at the card's edge, else after it
+    let (ax, x0, w) = if px == 12.0 { (x - 11.0, x - 22.0, tw + 28.0) } else { (x + tw + 11.0, x - 8.0, tw + 28.0) };
+    c.rrect(x0, mid - 11.0, w, 22.0, 11.0, WHITE, a * mix(0.07, 0.17, hov));
+    c.text(name, x, mid, px, 0.0, 0.5, WHITE, a * mix(0.75, 1.0, hov));
+    ic(c, '\u{E70D}', "v", ax, mid + 0.5, 7.5, WHITE, a * mix(0.6, 1.0, hov));
+    hits.add(x0, mid - 14.0, w, 28.0, hit);
+}
+
+/// Picking a city: a field to type its name in, then this computer's own place and the last
+/// cities picked, or the cities found.
+fn city_list(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    tiles::tile(c, (x, y, w, h), page_color(T_WEATHER), a);
+    let typed = cx.typing.as_ref().map_or("", |t| t.1.as_str());
+    let mid = y + 26.0;
+    c.rrect(x + 10.0, mid - 15.0, w - 20.0, 30.0, 15.0, WHITE, a * 0.10);
+    ic(c, IC_SEARCH, "?", x + 25.0, mid, 11.0, WHITE, a * 0.6);
+    widget::edit_text(c, cx, weather::EDIT, "", tr("City name", "Tên thành phố"), (x + 40.0, mid, w - 64.0), 12.5, 0.95, a, hits);
+
+    let (cities, note) = weather::listed(typed);
+    let now = weather::chosen();
+    let own = typed.trim().is_empty();
+    let row = 38.0;
+    let fits = ((h - 54.0) / row) as usize;
+    let here = own.then(|| (0u8, tr("My location", "Vị trí của tôi"), tr("Found by itself", "Tự tìm theo máy"), now.is_none()));
+    let rows = here.into_iter().chain(cities.iter().enumerate().map(|(i, s)| (i as u8 + 1, s.name.as_str(), s.area.as_str(), now.as_ref() == Some(s))));
+    let top = y + 50.0;
+    for (k, (id, name, area, on)) in rows.take(fits).enumerate() {
+        let (ry, hit) = (top + k as f32 * row, Hit::Place(id));
+        c.rrect(x + 8.0, ry + 1.0, w - 16.0, row - 2.0, 11.0, WHITE, a * (0.11 * cx.hv(hit) + if on { 0.07 } else { 0.0 }));
+        ic(c, if id == 0 { '\u{E81D}' } else { '\u{E707}' }, "o", x + 24.0, ry + row / 2.0, 13.0, if on { GREEN } else { WHITE }, a * if on { 1.0 } else { 0.6 });
+        let room = w - 40.0 - 16.0;
+        let two = !area.is_empty();
+        c.text(&c.fit(name, 12.5, room), x + 40.0, ry + row / 2.0 - if two { 7.0 } else { 0.0 }, 12.5, 0.0, 0.5, WHITE, a * 0.95);
+        if two {
+            c.text(&c.fit(area, 10.5, room), x + 40.0, ry + row / 2.0 + 8.0, 10.5, 0.0, 0.5, WHITE, a * 0.5);
+        }
+        hits.add(x + 8.0, ry, w - 16.0, row, hit);
+    }
+    if !note.is_empty() {
+        c.text(note, x + w / 2.0, top + 22.0, 12.0, 0.5, 0.5, WHITE, a * 0.5);
+    }
+}
+
+/// The weather now, large, and the next days: each one's low and high on a scale they share.
+fn sky_card(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let Some(wt) = &cx.weather else {
+        tiles::tile(c, (x, y, w, h), WHITE, a);
+        c.text(tr("Loading weather…", "Đang tải thời tiết…"), x + w / 2.0, y + h / 2.0, 12.0, 0.5, 0.5, WHITE, a * 0.45);
+        // (no weather there, or no connection: another place can still be picked)
+        let name = weather::chosen().map_or(tr("Choose a city", "Chọn thành phố").to_string(), |s| s.name);
+        city_name(c, cx, &c.fit(&name, 12.5, w - 48.0), x + 16.0, y + 20.0, 12.5, a, hits);
+        return;
+    };
+    tiles::tile(c, (x, y, w, h), tiles::sky_color(wt.code, wt.day), a);
+    let (left, right) = (x + 16.0, x + w - 16.0);
+    let grow = tiles::sweep(cx, 0);
+    city_name(c, cx, &c.fit(&wt.city, 12.5, w - 48.0), left, y + 20.0, 12.5, a, hits);
+    tiles::sky_icon(c, wt.code, wt.day, (right - 28.0, y + 64.0, 28.0), grow, a);
+    home::bold(c, &format!("{:.0}°", wt.temp), left - 2.0, y + 60.0, 46.0, 0.0, 0.5, WHITE, a);
+    c.text(&c.fit(i18n::weather_text(wt.code), 13.0, w - 32.0), left, y + 98.0, 13.0, 0.0, 0.5, WHITE, a * 0.92);
+    let range = format!("{} {:.0}°   {} {:.0}°", tr("High", "Cao"), wt.hi, tr("Low", "Thấp"), wt.lo);
+    c.text(&range, left, y + 117.0, 11.5, 0.0, 0.5, WHITE, a * 0.6);
+
+    let days: Vec<_> = wt.days.iter().skip(1).take(4).collect();
+    if days.is_empty() {
+        return;
+    }
+    c.rect(left, y + 135.0, w - 32.0, 1.0, WHITE, a * 0.10);
+    let lo = days.iter().map(|d| d.2).fold(f32::MAX, f32::min);
+    let span = (days.iter().map(|d| d.3).fold(f32::MIN, f32::max) - lo).max(1.0);
+    let row = (h - 146.0) / 4.0;
+    for (i, (wd, code, l, u)) in days.iter().enumerate() {
+        let mid = y + 141.0 + row * (i as f32 + 0.5);
+        c.text(i18n::weekday_heads()[*wd as usize % 7], left, mid, 12.0, 0.0, 0.5, WHITE, a * 0.85);
+        tiles::sky_icon(c, *code, true, (left + 37.0, mid, 9.0), 1.0, a);
+        c.text(&format!("{l:.0}°"), left + 76.0, mid, 11.5, 1.0, 0.5, WHITE, a * 0.55);
+        c.text(&format!("{u:.0}°"), right, mid, 11.5, 1.0, 0.5, WHITE, a * 0.95);
+        let (bx, bw) = (left + 84.0, right - 30.0 - left - 84.0);
+        c.rrect(bx, mid - 2.5, bw, 5.0, 2.5, WHITE, a * 0.10);
+        let (p, q) = (bx + bw * (l - lo) / span, bx + bw * (u - lo) / span);
+        let len = ((q - p) * tiles::sweep(cx, i + 1)).max(5.0);
+        c.fill_hgrad(draw::rrect_path(p, mid - 2.5, len, 5.0, 2.5), bx, [92, 200, 190], bx + bw, [255, 184, 77], a);
+    }
+}
+
+/// The month, its marks, and the day picked. (It starts 66 px down: the card's place.)
+fn month_part(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::calendar as cal;
     let (year,month,day,_) = cx.info.ymd;
     if year==0 { return; }
@@ -1056,7 +1175,7 @@ fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: 
         let py=y+123.+step*((i/7) as f32+0.5);
         let hit=Hit::Calendar(Some(date));
         if date==selected || date==today || cx.hv(hit)>0. {
-            c.circle(px,py,step*0.46,if date==today {GREEN}else{WHITE},
+            c.circle(px,py,(step*0.46).min(col*0.42),if date==today {GREEN}else{WHITE},
                 a*if date==today {1.}else if date==selected {0.26}else{0.12});
         }
         let fg=if date==today {BLACK}else if i%7>=5 {RED}else{WHITE};
@@ -1924,12 +2043,12 @@ mod tab_color_tests {
         for _ in 1..TAB_PALETTE.len() { tab_color_click(TAB_COLOR_HIT + T_HOME); }
         assert_eq!(tab_colors().1[T_HOME as usize], None);
         // off: all white; the defaults button clears every choice
-        tab_color_click(TAB_COLOR_HIT + T_SUN);
+        tab_color_click(TAB_COLOR_HIT + T_TODAY);
         assert!(tab_color_click(13));
-        assert_eq!(page_color(T_SUN), WHITE);
+        assert_eq!(page_color(T_TODAY), WHITE);
         tab_color_click(13);
         assert!(tab_color_click(14));
-        assert_eq!(page_color(T_SUN), [255, 159, 10]);
+        assert_eq!(page_color(T_TODAY), [255, 159, 10]);
         assert!(!tab_color_click(5));
     }
 }

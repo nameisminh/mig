@@ -1,8 +1,9 @@
 //! Current weather from Open-Meteo (free, no key). Location: the Windows location service
 //! (Wi-Fi / GPS, street level) when it is on and desktop apps may use it, named with
-//! OpenStreetMap's Nominatim; otherwise the public IP (ip-api.com, city level).
+//! OpenStreetMap's Nominatim; otherwise the public IP (ip-api.com, city level). A city picked on
+//! the Weather page (found by name with Open-Meteo's geocoding) goes before all of them.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::net;
@@ -17,6 +18,138 @@ pub struct Weather {
     pub city: String,
     /// today's sunrise and sunset, minutes after midnight (the place's own time)
     pub sun: Option<(u32, u32)>,
+    /// today and the days after it: the weekday (0 = Monday), its weather code, low, high
+    pub days: Vec<(u16, u32, f32, f32)>,
+    /// the place's clock, seconds ahead of UTC
+    pub offset: i64,
+}
+
+/// Hit::WEdit's id for the city search on the Weather page: its list is open while typing there.
+pub const EDIT: u8 = 94;
+
+/// A city to show the weather of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub lat: f64,
+    pub lon: f64,
+    pub name: String,
+    /// where that is: "Thành phố Đà Nẵng, Việt Nam"
+    pub area: String,
+}
+
+impl Spot {
+    fn line(&self) -> String {
+        let clean = |s: &str| s.replace(['|', '\n', '\r'], " ");
+        format!("{:.4}|{:.4}|{}|{}", self.lat, self.lon, clean(&self.name), clean(&self.area))
+    }
+    fn read(line: &str) -> Option<Spot> {
+        let mut p = line.split('|');
+        let (lat, lon) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
+        Some(Spot { lat, lon, name: p.next().filter(|n| !n.is_empty())?.into(), area: p.next().unwrap_or_default().into() })
+    }
+}
+
+/// The city picked, None: wherever this computer is.
+pub fn chosen() -> Option<Spot> {
+    Spot::read(&crate::reg::get_string("WeatherPlace")?)
+}
+
+/// The last cities picked, the newest first.
+fn recent() -> Vec<Spot> {
+    crate::reg::get_string("WeatherPlaces").unwrap_or_default().lines().filter_map(Spot::read).collect()
+}
+
+/// Show this city from now on (None: wherever this computer is) and fetch its weather at once.
+pub fn choose(spot: Option<Spot>) {
+    crate::reg::set_string("WeatherPlace", &spot.as_ref().map(Spot::line).unwrap_or_default());
+    if let Some(s) = spot {
+        let mut list = recent();
+        list.retain(|o| (&o.name, &o.area) != (&s.name, &s.area));
+        list.insert(0, s);
+        list.truncate(5);
+        crate::reg::set_string("WeatherPlaces", &list.iter().map(Spot::line).collect::<Vec<_>>().join("\n"));
+    }
+    *KICK.0.lock().unwrap() = true;
+    KICK.1.notify_all();
+}
+
+/// Another place was picked: do not wait for the next round.
+static KICK: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+#[derive(Default)]
+struct Search {
+    query: String,
+    /// None: still asking; Err: no connection
+    found: Option<Result<Vec<Spot>, ()>>,
+}
+static SEARCH: Mutex<Option<Search>> = Mutex::new(None);
+
+/// What is typed in the city field: look it up once typing pauses (the same text: nothing to do).
+pub fn search(typed: &str) {
+    let q = typed.trim().to_string();
+    {
+        let mut s = SEARCH.lock().unwrap();
+        if s.as_ref().map_or("", |s| s.query.as_str()) == q {
+            return;
+        }
+        *s = Some(Search { query: q.clone(), found: None });
+    }
+    if q.chars().count() < 2 {
+        return;
+    }
+    std::thread::spawn(move || {
+        let still = |s: &Option<Search>| s.as_ref().is_some_and(|s| s.query == q);
+        std::thread::sleep(Duration::from_millis(350));
+        if !still(&SEARCH.lock().unwrap()) {
+            return;
+        }
+        let found = find(&q);
+        let mut s = SEARCH.lock().unwrap();
+        if still(&s) {
+            *s = Some(Search { query: q.clone(), found: Some(found) });
+            drop(s);
+            crate::events::emit(crate::events::Event::Redraw);
+        }
+    });
+}
+
+/// What the city list shows under what is typed: the cities, and a word when there are none.
+pub fn listed(typed: &str) -> (Vec<Spot>, &'static str) {
+    use crate::i18n::tr;
+    let q = typed.trim();
+    if q.is_empty() {
+        return (recent(), "");
+    }
+    match SEARCH.lock().unwrap().as_ref().filter(|s| s.query == q).and_then(|s| s.found.as_ref()) {
+        Some(Ok(v)) if v.is_empty() => (Vec::new(), tr("No city by that name", "Không thấy thành phố này")),
+        Some(Ok(v)) => (v.clone(), ""),
+        Some(Err(())) => (Vec::new(), tr("No connection", "Không kết nối được")),
+        None if q.chars().count() < 2 => (Vec::new(), tr("Keep typing…", "Gõ thêm chút nữa…")),
+        None => (Vec::new(), tr("Searching…", "Đang tìm…")),
+    }
+}
+
+fn find(q: &str) -> Result<Vec<Spot>, ()> {
+    let lang = if crate::i18n::is_vi() { "vi" } else { "en" };
+    let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language={lang}&format=json", crate::ask::url_encode(q));
+    match net::get(&url) {
+        Some((200, body)) => spots(&body).ok_or(()),
+        _ => Err(()),
+    }
+}
+
+/// The cities in Open-Meteo's answer (it leaves "results" out when there are none).
+fn spots(body: &str) -> Option<Vec<Spot>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let list = v.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default();
+    Some(list.iter().filter_map(|r| {
+        let s = |k: &str| r.get(k).and_then(|x| x.as_str()).unwrap_or_default();
+        let name = short_name(s("name"));
+        let area = [s("admin1"), s("country")].into_iter().filter(|a| !a.is_empty() && *a != name).collect::<Vec<_>>().join(", ");
+        // towns only: the answer has airports and hills by that name too
+        (!name.is_empty() && r.get("feature_code").and_then(|f| f.as_str()).is_none_or(|f| f.starts_with("PPL"))).then_some(())?;
+        Some(Spot { lat: r.get("latitude")?.as_f64()?, lon: r.get("longitude")?.as_f64()?, name: name.into(), area })
+    }).collect())
 }
 
 pub type Shared = Arc<Mutex<Option<Weather>>>;
@@ -32,7 +165,10 @@ pub fn spawn() -> Shared {
         let mut named: Option<Place> = None;
         let mut n = 0u32;
         loop {
-            let loc = match device_position() {
+            *KICK.0.lock().unwrap() = false;
+            let pick = chosen();
+            let loc = match pick.is_none().then(device_position).flatten() {
+                _ if pick.is_some() => pick.clone().map(|p| (p.lat, p.lon, p.name)),
                 Some((lat, lon)) => {
                     let near = named.as_ref().is_some_and(|(a, b, _)| (a - lat).abs() < 0.01 && (b - lon).abs() < 0.01);
                     if !near {
@@ -57,7 +193,11 @@ pub fn spawn() -> Shared {
             let ok = match &loc {
                 Some((lat, lon, city)) => match fetch(*lat, *lon, city) {
                     Some(w) => {
-                        *s.lock().unwrap() = Some(w);
+                        // (another place picked meanwhile: this one is not shown)
+                        if pick == chosen() {
+                            *s.lock().unwrap() = Some(w);
+                            crate::events::emit(crate::events::Event::Redraw);
+                        }
                         true
                     }
                     None => false,
@@ -65,7 +205,13 @@ pub fn spawn() -> Shared {
                 None => false,
             };
             n += 1;
-            std::thread::sleep(Duration::from_secs(if ok { 30 * 60 } else { 3 * 60 }));
+            let wait = Duration::from_secs(if ok { 30 * 60 } else { 3 * 60 });
+            let kicked = KICK.1.wait_timeout_while(KICK.0.lock().unwrap(), wait, |k| !*k).is_ok_and(|(k, _)| *k);
+            if kicked {
+                // the old place's weather under the new name would be wrong
+                *s.lock().unwrap() = None;
+                crate::events::emit(crate::events::Event::Redraw);
+            }
         }
     });
     shared
@@ -131,8 +277,8 @@ fn locate_ip() -> Option<Place> {
 fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}\
-         &current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset\
-         &timezone=auto&forecast_days=1"
+         &current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset\
+         &timezone=auto&forecast_days=5"
     );
     let (status, body) = net::get(&url)?;
     if status != 200 {
@@ -149,13 +295,21 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
         let (h, m) = hm.split_once(':')?;
         Some(h.parse::<u32>().ok()? * 60 + m.get(..2)?.parse::<u32>().ok()?)
     };
+    let days = (0..5).map_while(|i| {
+        let at = |k: &str| daily.get(k)?.as_array()?.get(i);
+        let mut date = at("time")?.as_str()?.split('-').map(|p| p.parse::<u16>());
+        let (y, m, d) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+        Some((crate::calendar::weekday((y, m, d)), at("weather_code")?.as_u64()? as u32, at("temperature_2m_min")?.as_f64()? as f32, at("temperature_2m_max")?.as_f64()? as f32))
+    }).collect();
     Some(Weather {
+        days,
         temp: cur.get("temperature_2m")?.as_f64()? as f32,
         code: cur.get("weather_code")?.as_u64()? as u32,
         day: cur.get("is_day").and_then(|d| d.as_u64()).unwrap_or(1) == 1,
         hi: first("temperature_2m_max")? as f32,
         lo: first("temperature_2m_min")? as f32,
         city: city.to_string(),
+        offset: v.get("utc_offset_seconds").and_then(|o| o.as_i64()).unwrap_or_else(crate::ai::local_offset),
         sun: minutes("sunrise").zip(minutes("sunset")),
     })
 }
@@ -163,6 +317,28 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cities_found_and_kept() {
+        let body = r#"{"results":[{"name":"Đà Nẵng","latitude":16.06778,"longitude":108.22083,"admin1":"Da Nang","country":"Việt Nam"},{"name":"Singapore","latitude":1.28967,"longitude":103.85007,"country":"Singapore"},{"name":"broken"},{"name":"Bạch Mai","latitude":21.0,"longitude":105.8,"feature_code":"AIRF"}],"generationtime_ms":0.5}"#;
+        let got = spots(body).unwrap();
+        assert_eq!(got.iter().map(|s| (s.name.as_str(), s.area.as_str())).collect::<Vec<_>>(), [("Đà Nẵng", "Da Nang, Việt Nam"), ("Singapore", "")]);
+        assert_eq!(spots(r#"{"generationtime_ms":0.5}"#), Some(vec![]));
+        assert_eq!(spots("<html>"), None);
+        let back = Spot::read(&got[0].line()).unwrap();
+        assert_eq!((back.name.as_str(), back.area.as_str(), back.lat), ("Đà Nẵng", "Da Nang, Việt Nam", 16.0678));
+        assert_eq!(Spot::read(""), None);
+    }
+
+    #[test]
+    #[ignore = "asks Open-Meteo"]
+    fn finds_a_city() {
+        let got = find("Hanoi").unwrap();
+        assert!(got.iter().any(|s| (s.lat - 21.0).abs() < 0.3 && (s.lon - 105.8).abs() < 0.3), "{got:?}");
+        // typed with its marks
+        let got = find("Đà Lạt").unwrap();
+        assert!(got.iter().any(|s| (s.lat - 11.9).abs() < 0.3 && (s.lon - 108.4).abs() < 0.3), "{got:?}");
+    }
 
     #[test]
     fn short_names() {

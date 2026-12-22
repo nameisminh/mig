@@ -277,6 +277,11 @@ pub fn spawn_pdf(paths: Vec<String>, opts: Opts) {
 
 /// Every page of a PDF drawn as straight RGBA, `width` px wide (the page's own shape).
 fn pdf_pages(path: &str, width: u32) -> Result<Vec<(u32, u32, Vec<u8>)>, String> {
+    pdf_draw(path, width, None).map(|p| p.1)
+}
+
+/// How many pages a PDF has, and all of them drawn, or only one (from 0).
+pub fn pdf_draw(path: &str, width: u32, only: Option<u32>) -> Result<(u32, Vec<(u32, u32, Vec<u8>)>), String> {
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Storage::StorageFile;
     let e = |e: windows::core::Error| e.message().to_string();
@@ -287,7 +292,7 @@ fn pdf_pages(path: &str, width: u32) -> Result<Vec<(u32, u32, Vec<u8>)>, String>
     })?;
     let n = doc.PageCount().map_err(e)?;
     let mut pages = Vec::new();
-    for i in 0..n {
+    for i in only.map_or(0..n, |i| i.min(n.saturating_sub(1))..n.min(i.saturating_add(1))) {
         let page = doc.GetPage(i).map_err(e)?;
         let opts = PdfPageRenderOptions::new().map_err(e)?;
         opts.SetDestinationWidth(width).map_err(e)?;
@@ -302,7 +307,7 @@ fn pdf_pages(path: &str, width: u32) -> Result<Vec<(u32, u32, Vec<u8>)>, String>
         rd.ReadBytes(&mut png).map_err(e)?;
         pages.push(decode(&png, 0)?);
     }
-    Ok(pages)
+    Ok((n, pages))
 }
 
 /// One PDF: its text in "name.txt", or a picture per page. One page goes next to the PDF

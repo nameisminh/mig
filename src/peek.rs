@@ -13,6 +13,8 @@ use crate::i18n::tr;
 
 #[path = "shell_peek.rs"]
 mod shell;
+#[path = "office.rs"]
+pub mod office;
 
 pub(crate) fn start_apps() -> std::collections::HashMap<String, String> {
     let _com=shell::init();
@@ -36,6 +38,8 @@ pub struct Peek {
     pub path: Option<String>,
     /// a second button: (label, what it opens) for a copied link, mail address or phone number
     pub link: Option<(&'static str, String)>,
+    /// a PDF: the page shown (from 0) and how many there are
+    pub page: Option<(u32, u32)>,
 }
 
 pub enum Body {
@@ -43,6 +47,8 @@ pub enum Body {
     /// `code`: source code, drawn with colors
     Text { text: String, more: bool, code: bool, wrapped: RefCell<(f32, Vec<String>)> },
     Image(Pixmap),
+    /// a document: its blocks, and where each piece goes at one width (worked out once, when drawn)
+    Doc { blocks: Vec<office::Block>, laid: RefCell<(f32, Laid)> },
     /// `archive`: the archive the entries are in (their names are paths inside it); None when
     /// they are files on disk (copied in Explorer) with their own `path`
     Files { list: Vec<Entry>, more: usize, archive: Option<String> },
@@ -50,6 +56,19 @@ pub enum Body {
     Color([u8; 3], Vec<String>),
     /// nothing to show inside: a line about the file
     Note(String),
+}
+
+/// A document laid out: its height, and each piece from the top.
+#[derive(Default)]
+pub struct Laid {
+    pub high: f32,
+    pub rows: Vec<(f32, Piece)>,
+}
+
+pub enum Piece {
+    Row(office::Style, String),
+    /// the picture in this block, this wide and high
+    Picture(usize, f32, f32),
 }
 
 pub struct Entry {
@@ -68,7 +87,7 @@ impl Entry {
 
 impl Peek {
     fn new(title: String, sub: String, body: Body) -> Self {
-        Peek { title, sub, body, path: None, link: None }
+        Peek { title, sub, body, path: None, link: None, page: None }
     }
 
     /// Notes to read (what is new in mig): the text under a title and a line of its own.
@@ -92,7 +111,7 @@ impl Peek {
     }
 
     fn image(title: String, w: u32, h: u32, rgba: &[u8], kind: &str) -> Option<Self> {
-        let pm = fit_pixmap(w, h, rgba)?;
+        let pm = fit_pixmap(w, h, rgba, MAX_SIDE)?;
         Some(Peek::new(title, format!("{kind} · {w} × {h}"), Body::Image(pm)))
     }
 }
@@ -225,6 +244,40 @@ pub fn file(path: String, name: String) -> Receiver<Peek> {
     rx
 }
 
+/// Page `i` of a PDF, drawn on a worker thread.
+pub fn page(path: String, name: String, i: u32) -> Receiver<Peek> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _com = shell::init();
+        let mut p = pdf(&path, &name, i).unwrap_or_else(|_| Peek::new(name, String::new(), Body::Note(tr("Couldn't show this page", "Không hiện được trang này").into())));
+        p.path = Some(path);
+        let _ = tx.send(p);
+    });
+    rx
+}
+
+fn pdf(path: &str, name: &str, i: u32) -> Result<Peek, String> {
+    // (sharp when zoomed in)
+    let (n, pages) = crate::convert::pdf_draw(path, 1400, Some(i))?;
+    let (w, h, px) = pages.into_iter().next().ok_or("no page")?;
+    let pm = tiny_skia::IntSize::from_wh(w, h).and_then(|s| Pixmap::from_vec(px, s)).ok_or("size")?;
+    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    let mut p = Peek::new(name.to_string(), format!("PDF · {n} {} · {}", if n == 1 { tr("page", "trang") } else { tr("pages", "trang") }, crate::panel::size_text(size)), Body::Image(pm));
+    p.page = Some((i, n));
+    Ok(p)
+}
+
+/// A picture of the document shown, on a sheet of its own (to zoom into it).
+pub fn picture(doc: &Peek, k: usize) -> Option<Receiver<Peek>> {
+    let Body::Doc { blocks, .. } = &doc.body else { return None };
+    let office::Block::Picture(pm, _) = blocks.get(k)? else { return None };
+    let mut p = Peek::new(doc.title.clone(), tr("Picture in the document", "Ảnh trong tài liệu").into(), Body::Image(pm.clone()));
+    p.path = doc.path.clone();
+    let (tx, rx) = mpsc::channel();
+    let _ = tx.send(p);
+    Some(rx)
+}
+
 /// One file inside an archive: taken out to a temporary folder on a worker thread, then shown
 /// like a file of its own ("Open" opens that copy).
 pub fn entry(archive: String, name: String) -> Receiver<Peek> {
@@ -312,6 +365,30 @@ fn read_file(path: &str, name: String) -> Peek {
                 p.sub = format!("{} · {fw} × {fh} · {}", e.to_uppercase(), crate::panel::size_text(size));
                 return p;
             }
+        }
+    }
+    if e == "pdf" {
+        match pdf(path, &name, 0) {
+            Ok(p) => return p,
+            Err(why) if why.contains("password") => return note(name, format!("PDF · {}", crate::panel::size_text(size)), tr("This document is locked with a password", "Tài liệu này có mật khẩu")),
+            Err(why) => crate::events::log(&format!("peek: pdf: {why}")),
+        }
+    }
+    if office::EXT.contains(&e.as_str()) {
+        let sub = format!("{} · {}", e.to_uppercase(), crate::panel::size_text(size));
+        match office::read(path, &e) {
+            Some(blocks) if !blocks.is_empty() => {
+                use office::{Block, Style};
+                let words: usize = blocks.iter().map(|b| match b { Block::Text(s, t) if *s != Style::Label => t.split_whitespace().count(), _ => 0 }).sum();
+                let pictures = blocks.iter().filter(|b| matches!(b, Block::Picture(..))).count();
+                let mut sub = format!("{sub} · {} {}", group(words as u64), tr("words", "từ"));
+                if pictures > 0 {
+                    sub += &format!(" · {pictures} {}", if pictures == 1 { tr("picture", "ảnh") } else { tr("pictures", "ảnh") });
+                }
+                return Peek::new(name, sub, Body::Doc { blocks, laid: Default::default() });
+            }
+            _ if office::locked(path) => return note(name, sub, tr("This document is locked with a password", "Tài liệu này có mật khẩu")),
+            _ => {} // (empty or broken: what Windows shows of it)
         }
     }
     if ZIP_EXT.contains(&e.as_str()) || (e.is_empty() && looks_zip(path)) {
@@ -690,11 +767,11 @@ fn tar_line(l: &str) -> Option<Entry> {
 }
 
 /// Straight RGBA, made at most MAX_SIDE on its longer side (area average), premultiplied.
-fn fit_pixmap(w: u32, h: u32, px: &[u8]) -> Option<Pixmap> {
+fn fit_pixmap(w: u32, h: u32, px: &[u8], side: u32) -> Option<Pixmap> {
     if w == 0 || h == 0 || px.len() < (w * h * 4) as usize {
         return None;
     }
-    let k = (MAX_SIDE as f32 / w.max(h) as f32).min(1.0);
+    let k = (side as f32 / w.max(h) as f32).min(1.0);
     let (tw, th) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
     let mut pm = Pixmap::new(tw, th)?;
     let out = pm.data_mut();
@@ -789,7 +866,7 @@ mod tests {
     #[test]
     fn shrinks_big_images() {
         let px = vec![200u8; 2000 * 1000 * 4];
-        let pm = fit_pixmap(2000, 1000, &px).unwrap();
+        let pm = fit_pixmap(2000, 1000, &px, MAX_SIDE).unwrap();
         assert_eq!((pm.width(), pm.height()), (720, 360));
     }
 }

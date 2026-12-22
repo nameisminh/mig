@@ -111,6 +111,62 @@ pub(super) fn paint_glass(c: &mut Canvas, body: Option<&tiny_skia::Path>, glass:
     }
 }
 
+/// A soft light over the open panel, see-through: cool from above on the left, and the shown
+/// page's own color from below on the right. Made once per color and kept.
+pub(super) fn sheen(tint: Rgb) -> std::rc::Rc<tiny_skia::Pixmap> {
+    thread_local!(static LAST: std::cell::RefCell<Option<(Rgb, std::rc::Rc<tiny_skia::Pixmap>)>> = const { std::cell::RefCell::new(None) });
+    if let Some(p) = LAST.with_borrow(|l| l.as_ref().filter(|l| l.0 == tint).map(|l| l.1.clone())) {
+        return p;
+    }
+    const W: u32 = 500;
+    const H: u32 = 362;
+    let mut pm = tiny_skia::Pixmap::new(W, H).expect("a small picture");
+    // light falling off to nothing at the rim of an ellipse
+    let pool = |x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32| {
+        let d = ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2);
+        (1.0 - d).max(0.0).powi(2)
+    };
+    let mut seed = 0x9E37_79B9u32;
+    for (i, p) in pm.data_mut().chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % W) as f32 / W as f32, (i as u32 / W) as f32 / H as f32);
+        let cool = 0.17 * pool(x, y, 0.26, -0.12, 0.85, 0.95) + 0.025;
+        let warm = 0.13 * pool(x, y, 0.84, 1.10, 0.75, 0.85);
+        // a grain under one step of color, so the fall-off shows no bands
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let grain = seed as f32 / u32::MAX as f32;
+        let al = cool + warm;
+        for (ch, v) in [186.0, 196.0, 230.0].into_iter().enumerate() {
+            p[ch] = (cool * v + warm * tint[ch] as f32 + grain) as u8;
+        }
+        p[3] = ((al * 255.0 + grain) as u8).max(p[0]).max(p[1]).max(p[2]);
+    }
+    let pm = std::rc::Rc::new(pm);
+    LAST.set(Some((tint, pm.clone())));
+    pm
+}
+
+/// The panel's light and its hairline, on a panel that holds still: made once for its shape,
+/// then only stamped (stroking the outline each frame costs more than all the rest).
+pub(super) fn paint_sheen(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap, i32, i32)>), shape: &tiny_skia::Path, pm: &std::rc::Rc<tiny_skia::Pixmap>, rect: (f32, f32, f32, f32), rim: bool, tint: Rgb) {
+    let b = shape.bounds();
+    let key = format!("sheen {tint:?}|{:?}|{:.2}|{:.2}|{:?}|{}|{rim}", rect, b.width(), b.height(), theme::skin(), c.scale);
+    if cache.0 != key {
+        let mut sp = c.pixmap_sprite(shape, pm, rect);
+        if let (true, Some((sp, px, py))) = (rim, &mut sp) {
+            if let Some(paint) = Canvas::vgrad(rect.1, WHITE, 0.05, rect.1 + rect.3, WHITE, 0.22) {
+                let stroke = tiny_skia::Stroke { width: 1.2, ..Default::default() };
+                sp.stroke_path(shape, &paint, &stroke, tiny_skia::Transform::from_row(c.scale, 0.0, 0.0, c.scale, -*px as f32, -*py as f32), None);
+            }
+        }
+        *cache = (key, sp);
+    }
+    if let Some((sp, px, py)) = &cache.1 {
+        c.stamp(sp, *px, *py);
+    }
+}
+
 pub(super) fn paint_backdrop(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap, i32, i32)>), shape: &tiny_skia::Path, pm: &std::rc::Rc<tiny_skia::Pixmap>, rect: (f32, f32, f32, f32), kind: usize, waving: bool) {
     // Two different waves can have identical bounds. Only cache the static outline.
     if waving {

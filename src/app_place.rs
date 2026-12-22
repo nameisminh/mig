@@ -210,6 +210,12 @@ impl App {
         // A picker covers the monitor. Do not re-raise mig over its overlay,
         // shrink the island or record the picker in the list of games.
         if self.capture_overlay { return; }
+        // mig's own full-screen lyrics: out of its way, and it is no game
+        if fullscreen && stage::is(front) {
+            self.dirty |= !self.fs_hidden || self.fs_line;
+            (self.fs_hidden, self.fs_game, self.fs_line) = (true, false, false);
+            return;
+        }
         self.raise_over_taskbar();
         if self.games_at.elapsed() > Duration::from_secs(60) {
             self.games = reg::game_exes();

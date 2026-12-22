@@ -223,7 +223,7 @@ impl Canvas {
     }
 
     /// Paint whose color runs from (c0, a0) at y0 to (c1, a1) at y1, flat beyond.
-    fn vgrad(y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) -> Option<Paint<'static>> {
+    pub fn vgrad(y0: f32, c0: Rgb, a0: f32, y1: f32, c1: Rgb, a1: f32) -> Option<Paint<'static>> {
         let col = |c: Rgb, a: f32| Color::from_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
         let shader = LinearGradient::new(
             Point::from_xy(0.0, y0),
@@ -406,7 +406,7 @@ impl Canvas {
     /// A filled rounded rectangle (the shape of `rrect_path`), its alpha running from `top` to
     /// `low`. Nearly everything on screen is one of these, so it is drawn row by row here,
     /// much faster than as a general path.
-    fn plate(&mut self, (x, y, w, h): (f32, f32, f32, f32), r: f32, c: Rgb, top: f32, low: f32) {
+    pub fn plate(&mut self, (x, y, w, h): (f32, f32, f32, f32), r: f32, c: Rgb, top: f32, low: f32) {
         let s = self.scale;
         let (x0, y0, x1, y1) = (x * s, y * s, (x + w) * s, (y + h) * s);
         let (w, h) = (x1 - x0, y1 - y0);

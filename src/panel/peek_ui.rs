@@ -179,6 +179,79 @@ pub(super) fn peek_sheet(c: &mut Canvas, cx: &Ctx, pv: &PeekView, (x, y, w, h): 
             }
             scrollbar(c, (bx + bw + 6.0, by, bh), first, rows, lines.len(), a);
         }
+        Some(Body::Doc { blocks, laid }) => {
+            use crate::peek::{Laid, Piece, office::{Block, Style}};
+            // (letters, line height) of each style
+            let size = |s: Style| match s { Style::Head => (16.5, 23.0), Style::Label => (11.0, 20.0), _ => (12.5, 17.0) };
+            let mut l = laid.borrow_mut();
+            if l.0 != bw {
+                let mut out = Laid::default();
+                for (k, b) in blocks.iter().enumerate() {
+                    match b {
+                        Block::Text(style, text) => {
+                            let (px, lh) = size(*style);
+                            if *style != Style::Plain && out.high > 0.0 {
+                                out.high += 5.0;
+                            }
+                            for row in wrap_all(c, text, px, bw - 8.0, false) {
+                                out.rows.push((out.high, Piece::Row(*style, row)));
+                                out.high += lh;
+                            }
+                        }
+                        Block::Picture(pm, inches) => {
+                            // as wide as on its page (a page's text is about 6.3 inches wide), or by its own size
+                            let (pw, ph) = (pm.width() as f32, pm.height() as f32);
+                            let full = bw - 8.0;
+                            let want = if *inches > 0.0 { full * inches / 6.3 } else { pw * 0.6 };
+                            let w = want.clamp(12.0, full).min(320.0 * pw / ph);
+                            let h = w * ph / pw;
+                            out.rows.push((out.high + 5.0, Piece::Picture(k, w, h)));
+                            out.high += h + 10.0;
+                        }
+                    }
+                }
+                *l = (bw, out);
+            }
+            let l = &l.1;
+            max = (l.high - bh).max(0.0);
+            let from = pv.scroll.min(max);
+            // (a tall picture is cut to what shows, so nothing is drawn far outside)
+            c.clip_v(bx - 2.0, bx + bw + 2.0, by, by + bh, 26.0, |c| {
+                for (top, piece) in &l.rows {
+                    let y = by + top - from;
+                    match piece {
+                        Piece::Row(style, s) => {
+                            let (px, lh) = size(*style);
+                            if y + lh < by || y > by + bh {
+                                continue;
+                            }
+                            let mid = y + lh / 2.0;
+                            match style {
+                                Style::Plain => c.text(s, bx, mid, px, 0.0, 0.5, WHITE, a * 0.9),
+                                Style::Label => c.text(s, bx, mid, px, 0.0, 0.5, cx.accent, a * 0.9),
+                                _ => bold(c, s, bx, mid, px, 0.0, 0.5, WHITE, a),
+                            }
+                        }
+                        Piece::Picture(k, w, h) => {
+                            let (y0, y1) = (y.max(by - 20.0), (y + h).min(by + bh + 20.0));
+                            let Some(Block::Picture(pm, _)) = blocks.get(*k).filter(|_| y1 > y0) else { continue };
+                            // white under it: drawings are often black on nothing
+                            c.rect(bx, y0, *w, y1 - y0, [250, 250, 250], a);
+                            c.fill_pixmap(draw::rrect_path(bx, y0, *w, y1 - y0, 0.0), pm, (bx, y, *w, *h), a);
+                            let hv = cx.hv(Hit::PeekPicture(*k));
+                            if hv > 0.0 {
+                                c.rect(bx, y0, *w, y1 - y0, BLACK, a * 0.18 * hv);
+                            }
+                            let (z0, z1) = (y0.max(by), y1.min(by + bh));
+                            if z1 > z0 {
+                                hits.add(bx, z0, *w, z1 - z0, Hit::PeekPicture(*k));
+                            }
+                        }
+                    }
+                }
+            });
+            scrollbar(c, (bx + bw + 6.0, by, bh), from as usize, bh as usize, l.high as usize, a);
+        }
         Some(Body::Files { list, more, archive }) => {
             const LH: f32 = 22.0;
             let total = list.len() + (*more > 0) as usize;
@@ -230,6 +303,24 @@ pub(super) fn peek_sheet(c: &mut Canvas, cx: &Ctx, pv: &PeekView, (x, y, w, h): 
         if !matches!(pv.peek.map(|p| &p.body), Some(Body::Files { .. })) {
             hint = tr("Scroll for more", "Cuộn chuột để xem tiếp");
         }
+        if matches!(pv.peek.map(|p| &p.body), Some(Body::Doc { blocks, .. }) if blocks.iter().any(|b| matches!(b, crate::peek::office::Block::Picture(..)))) {
+            hint = tr("Scroll for more · click a picture to zoom", "Cuộn để xem tiếp · bấm vào ảnh để phóng to");
+        }
+    }
+    let mut lx = lx;
+    if let Some((i, n)) = pv.peek.and_then(|p| p.page).filter(|p| p.1 > 1) {
+        let t = format!("{} / {n}", i + 1);
+        let tw = c.text_width(&t, 12.0).max(34.0);
+        for (next, bx, on) in [(false, lx + 12.0, i > 0), (true, lx + 40.0 + tw, i + 1 < n)] {
+            let hit = Hit::PeekPage(next);
+            c.circle(bx, fy + 12.0, 12.0, WHITE, a * if on { mix(0.1, 0.22, cx.hv(hit)) } else { 0.04 });
+            ic(c, if next { '\u{E76C}' } else { '\u{E76B}' }, if next { ">" } else { "<" }, bx, fy + 12.0, 9.5, WHITE, a * if on { 0.9 } else { 0.25 });
+            if on {
+                hits.add(bx - 14.0, fy - 2.0, 28.0, 28.0, hit);
+            }
+        }
+        c.text(&t, lx + 26.0 + tw / 2.0, fy + 12.0, 12.0, 0.5, 0.5, WHITE, a * 0.8);
+        lx += tw + 66.0;
     }
     if hint == "zoom" {
         let z = format!("{:.0}%", pv.zoom * 100.0);

@@ -1,5 +1,6 @@
 //! The Widget tab's pages: the computer and time, the small tools, AI use and the network.
 
+use super::tiles::{dial, gauge, glass, sweep, tile};
 use super::*;
 
 /// What the Widget tab shows.
@@ -102,7 +103,6 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
     use crate::widgets::{self as wd, COLORS};
     let Some(v) = cx.widgets.as_ref() else { return };
     let gap = 8.0;
-    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32| c.rrect(px, py, pw, ph, 14.0, WHITE, a * 0.06);
 
     // ---- the header: the page's name (or what a pin chip does), the gear, < • • > to turn pages
     let mid = y + 9.0;
@@ -163,7 +163,7 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
         return;
     }
     if v.page == wd::TOOLS_PAGE {
-        widget_tools(c, cx, v, (x, y, w), a, hits);
+        widget_tools(c, cx, v, (x, y, w, h - 26.0), a, hits);
         return;
     }
     if v.page == wd::AI_PAGE {
@@ -171,114 +171,157 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
         return;
     }
     if v.page == wd::TODAY_PAGE {
-        widget_today(c, cx, v, (x, y, w), a, hits);
+        widget_today(c, cx, v, (x, y, w, h - 26.0), a, hits);
         return;
     }
     if !page_shows(v, wd::TIME_PAGE as usize) {
         empty_state(c, '\u{ECA5}', tr("No widgets here", "Chưa có widget nào"), tr("Pick them in Settings → Widgets", "Chọn trong Cài đặt → Widget"), (x + w / 2.0, y + 120.0, w), a);
         return;
     }
-    let y0 = y;
-    let mut y = y;
-
-
-    // ---- the countdown and the world clock, side by side (or one of them, the whole row)
-    let ry = y;
-    let rh = 100.0;
-    let (sc, sk) = (v.shows(wd::COUNT), v.shows(wd::CLOCK));
+    // the cards fill the page: the upper row a little taller when there are two
+    let (sc, sk, sn, sb) = (v.shows(wd::COUNT), v.shows(wd::CLOCK), v.shows(wd::NOTE), v.shows(wd::BT));
+    let room = h - 26.0;
+    let two = (sc || sk) && (sn || sb);
+    let rh = if two { ((room - gap) * 0.55).round() } else { (room * 0.6).round() };
+    let nh = if two { room - gap - rh } else { rh };
     let hw = if sc && sk { (w - gap) / 2.0 } else { w };
     let mut menu = None;
+
+    // ---- the countdown: the days left, large
     if sc {
-    plate(c, x, ry, hw, rh);
-    let col = COLORS[wd::COUNT];
-    ic(c, wd::IC_CAL, "#", x + 17.0, ry + 15.0, 12.0, col, a);
-    c.text(tr("Countdown", "Đếm ngược"), x + 30.0, ry + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::COUNT, v.pins[wd::COUNT], x + hw - 7.0, ry + 15.0, a, hits);
-    let (name, date, left) = &v.count;
-    edit_text(c, cx, 1, name, tr("Name it", "Đặt tên"), (x + 12.0, ry + 40.0, hw - 24.0), 13.0, 0.95, a, hits);
-    let big = wd::days_text(*left, false);
-    let big_px = if c.text_width(&big, 22.0) > hw - 24.0 { 16.0 } else { 22.0 };
-    c.text(&big, x + 12.0, ry + 62.0, big_px, 0.0, 0.5, if *left >= 0 { WHITE } else { [170, 170, 170] }, a);
-    edit_text(c, cx, 2, date, "dd/mm/yyyy", (x + 12.0, ry + 85.0, hw - 24.0), 11.0, 0.55, a, hits);
+        let (k, dy) = pop(cx, 0);
+        let (a, ry) = (a * k, y + dy);
+        let col = COLORS[wd::COUNT];
+        tile(c, (x, ry, hw, rh), col, a);
+        widget_head(c, wd::IC_CAL, tr("Countdown", "Đếm ngược"), col, (x, ry), a);
+        pin_chip(c, cx, wd::COUNT, v.pins[wd::COUNT], x + hw - 9.0, ry + 17.0, a, hits);
+        let (name, date, left) = &v.count;
+        edit_text(c, cx, 1, name, tr("Name it", "Đặt tên"), (x + 16.0, ry + 44.0, hw - 32.0), 14.0, 0.95, a, hits);
+        let words = wd::days_text(*left, false);
+        let mid = ry + 44.0 + (rh - 66.0) / 2.0;
+        let fg = if *left >= 0 { WHITE } else { [170, 170, 170] };
+        match words.split_once(' ').filter(|p| p.0.parse::<i64>().is_ok()) {
+            Some((n, unit)) => {
+                super::home::bold(c, n, x + 15.0, mid, 44.0, 0.0, 0.5, fg, a);
+                let ux = x + 24.0 + c.text_width(n, 44.0);
+                c.text(&c.fit(unit, 14.0, x + hw - 12.0 - ux), ux, mid + 10.0, 14.0, 0.0, 0.5, fg, a * 0.7);
+            }
+            None => super::home::bold(c, &c.fit(&words, 28.0, hw - 32.0), x + 16.0, mid, 28.0, 0.0, 0.5, fg, a),
+        }
+        edit_text(c, cx, 2, date, "dd/mm/yyyy", (x + 16.0, ry + rh - 18.0, hw - 32.0), 11.5, 0.6, a, hits);
     }
 
+    // ---- the world clock: the first city on a face (where there is room), all three in a list
     if sk {
-    let cx0 = if sc { x + hw + gap } else { x };
-    plate(c, cx0, ry, hw, rh);
-    let col = COLORS[wd::CLOCK];
-    ic(c, wd::IC_GLOBE, "@", cx0 + 17.0, ry + 15.0, 12.0, col, a);
-    c.text(tr("World clock", "Giờ thế giới"), cx0 + 30.0, ry + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::CLOCK, v.pins[wd::CLOCK], cx0 + hw - 7.0, ry + 15.0, a, hits);
-    let names: Vec<&str> = (0..wd::CITIES.len()).map(wd::city_name).collect();
-    for (i, (city, t)) in v.cities.iter().enumerate() {
-        let my = ry + 38.0 + i as f32 * 22.0;
-        let id = 40 + i as u8;
-        let hit = Hit::Set(Setting::Menu(id));
-        let open = cx.menu == Some(id);
-        let hov = if open { 1.0 } else { cx.hv(hit) };
-        if hov > 0.0 {
-            c.rrect(cx0 + 6.0, my - 11.0, hw - 12.0, 22.0, 7.0, WHITE, a * 0.07 * hov);
-        }
-        let label = c.fit(wd::city_name(*city), 11.5, hw - 80.0);
-        c.text(&label, cx0 + 12.0, my, 11.5, 0.0, 0.5, WHITE, a * 0.75);
-        if let Some((h, m, d)) = t {
-            c.text(&format!("{h:02}:{m:02}"), cx0 + hw - 12.0, my, 13.5, 1.0, 0.5, WHITE, a);
-            if *d != 0 {
-                let tag = if *d > 0 { "+1" } else { "-1" };
-                let tw = c.text_width(&format!("{h:02}:{m:02}"), 13.5);
-                c.text(tag, cx0 + hw - 14.0 - tw - 3.0, my - 4.0, 8.5, 1.0, 0.5, col, a * 0.9);
+        let (k, dy) = pop(cx, 1);
+        let (a, ry) = (a * k, y + dy);
+        let cx0 = if sc { x + hw + gap } else { x };
+        let col = COLORS[wd::CLOCK];
+        tile(c, (cx0, ry, hw, rh), col, a);
+        widget_head(c, wd::IC_GLOBE, tr("World clock", "Giờ thế giới"), col, (cx0, ry), a);
+        pin_chip(c, cx, wd::CLOCK, v.pins[wd::CLOCK], cx0 + hw - 9.0, ry + 17.0, a, hits);
+        let face = v.cities[0].1.filter(|_| hw > 200.0);
+        let lx = if let Some((hh, mm, _)) = face {
+            let r = ((rh - 48.0) / 2.0).min(42.0);
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() % 60_000);
+            // (at rest the hand steps once a second; the hands swing in as the page opens)
+            let s = if second_glides() { ms as f32 / 1000.0 } else { (ms / 1000) as f32 };
+            let g = sweep(cx, 1);
+            dial(c, (cx0 + 16.0 + r, ry + 32.0 + (rh - 32.0 - 10.0) / 2.0, r), (hh as f32 * g, mm as f32 * g, s * g), a);
+            cx0 + 2.0 * r + 24.0
+        } else {
+            cx0 + 6.0
+        };
+        let lw = cx0 + hw - 6.0 - lx;
+        let step = (rh - 42.0) / 3.0;
+        let names: Vec<&str> = (0..wd::CITIES.len()).map(wd::city_name).collect();
+        for (i, (city, t)) in v.cities.iter().enumerate() {
+            let my = ry + 34.0 + (i as f32 + 0.5) * step;
+            let id = 40 + i as u8;
+            let hit = Hit::Set(Setting::Menu(id));
+            let open = cx.menu == Some(id);
+            let hov = if open { 1.0 } else { cx.hv(hit) };
+            if hov > 0.0 {
+                c.rrect(lx, my - 12.0, lw, 24.0, 8.0, WHITE, a * 0.08 * hov);
+            }
+            let right = lx + lw - 8.0;
+            let mut used = 0.0;
+            if let Some((h, m, d)) = t {
+                let time = format!("{h:02}:{m:02}");
+                used = c.text_width(&time, 14.0);
+                c.text(&time, right, my, 14.0, 1.0, 0.5, WHITE, a);
+                if *d != 0 {
+                    c.text(if *d > 0 { "+1" } else { "-1" }, right - used - 3.0, my - 5.0, 8.5, 1.0, 0.5, col, a * 0.9);
+                    used += 14.0;
+                }
+            }
+            let label = c.fit(wd::city_name(*city), 12.0, lw - used - 22.0);
+            c.text(&label, lx + 8.0, my, 12.0, 0.0, 0.5, WHITE, a * 0.75);
+            hits.add(lx, my - 12.0, lw, 24.0, hit);
+            if open {
+                let items: Vec<(String, Setting, bool)> = names.iter().enumerate().map(|(k, n)| (n.to_string(), Setting::WCity(i, k), true)).collect();
+                menu = Some(Menu { right: cx0 + hw - 6.0, top: my + 13.0, row_top: my - 13.0, items, chosen: Setting::WCity(i, *city) });
             }
         }
-        hits.add(cx0 + 6.0, my - 11.0, hw - 12.0, 22.0, hit);
-        if open {
-            let items: Vec<(String, Setting, bool)> = names.iter().enumerate().map(|(k, n)| (n.to_string(), Setting::WCity(i, k), true)).collect();
-            menu = Some(Menu { right: cx0 + hw - 6.0, top: my + 13.0, row_top: my - 13.0, items, chosen: Setting::WCity(i, *city) });
-        }
-    }
-    }
-    if sc || sk {
-        y += rh + gap;
     }
 
-    // ---- the note, and the Bluetooth devices' batteries beside it
-    let ny = y;
-    let nh = 58.0;
-    let (sn, sb) = (v.shows(wd::NOTE), v.shows(wd::BT));
+    // ---- the note, over as many lines as fit
+    let ny = if sc || sk { y + rh + gap } else { y };
     let nw = if sn && sb { ((w - gap) * 0.56).round() } else { w };
     if sn {
-    plate(c, x, ny, nw, nh);
-    let col = COLORS[wd::NOTE];
-    ic(c, wd::IC_NOTE, "N", x + 17.0, ny + 15.0, 12.0, col, a);
-    c.text(tr("Note", "Ghi chú"), x + 30.0, ny + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::NOTE, v.pins[wd::NOTE], x + nw - 7.0, ny + 15.0, a, hits);
-    edit_text(c, cx, 0, &v.note, tr("Click to write a note", "Bấm để ghi điều cần nhớ"), (x + 12.0, ny + 39.0, nw - 24.0), 13.0, 0.9, a, hits);
+        let (k, dy) = pop(cx, 2);
+        let (a, ny) = (a * k, ny + dy);
+        let col = COLORS[wd::NOTE];
+        tile(c, (x, ny, nw, nh), col, a);
+        widget_head(c, wd::IC_NOTE, tr("Note", "Ghi chú"), col, (x, ny), a);
+        pin_chip(c, cx, wd::NOTE, v.pins[wd::NOTE], x + nw - 9.0, ny + 17.0, a, hits);
+        if v.note.is_empty() || cx.typing.as_ref().is_some_and(|t| t.0 == 0) {
+            edit_text(c, cx, 0, &v.note, tr("Click to write a note", "Bấm để ghi điều cần nhớ"), (x + 16.0, ny + 48.0, nw - 32.0), 14.0, 0.9, a, hits);
+        } else {
+            let hit = Hit::WEdit(0);
+            c.rrect(x + 8.0, ny + 32.0, nw - 16.0, nh - 40.0, 10.0, WHITE, a * 0.06 * cx.hv(hit));
+            let lines = ((nh - 46.0) / 20.0).floor().max(1.0) as usize;
+            for (i, l) in super::ask_ui::wrap(c, &v.note, 14.0, nw - 32.0, lines).iter().enumerate() {
+                c.text(l, x + 16.0, ny + 48.0 + i as f32 * 20.0, 14.0, 0.0, 0.5, WHITE, a * 0.92);
+            }
+            hits.add(x + 8.0, ny + 32.0, nw - 16.0, nh - 40.0, hit);
+        }
     }
 
+    // ---- the Bluetooth devices' batteries, a ring each
     if sb {
-    let (dx, dw) = if sn { (x + nw + gap, w - nw - gap) } else { (x, w) };
-    plate(c, dx, ny, dw, nh);
-    let col = COLORS[wd::BT];
-    ic(c, wd::IC_BT, "B", dx + 17.0, ny + 15.0, 12.0, col, a);
-    c.text(tr("Devices", "Thiết bị"), dx + 30.0, ny + 15.0, 11.0, 0.0, 0.5, col, a);
-    pin_chip(c, cx, wd::BT, v.pins[wd::BT], dx + dw - 7.0, ny + 15.0, a, hits);
-    if v.devices.is_empty() {
-        let t = c.fit(tr("No Bluetooth battery", "Chưa có pin Bluetooth"), 11.0, dw - 24.0);
-        c.text(&t, dx + 12.0, ny + 39.0, 11.0, 0.0, 0.5, WHITE, a * 0.4);
-    }
-    for (i, (name, level)) in v.devices.iter().take(2).enumerate() {
-        let my = ny + 33.0 + i as f32 * 17.0;
-        ic(c, wd::device_icon(name), "B", dx + 19.0, my, 12.0, WHITE, a * 0.9);
-        let pct = format!("{level}%");
-        let pw = c.text_width(&pct, 12.0);
-        let n = c.fit(name, 11.0, dw - 44.0 - pw - 8.0);
-        c.text(&n, dx + 32.0, my, 11.0, 0.0, 0.5, WHITE, a * 0.7);
-        c.text(&pct, dx + dw - 12.0, my, 12.0, 1.0, 0.5, if *level <= 20 { RED } else { WHITE }, a);
-    }
+        let (k, dy) = pop(cx, 3);
+        let (a, ny) = (a * k, ny + dy);
+        let (dx, dw) = if sn { (x + nw + gap, w - nw - gap) } else { (x, w) };
+        let col = COLORS[wd::BT];
+        tile(c, (dx, ny, dw, nh), col, a);
+        widget_head(c, wd::IC_BT, tr("Devices", "Thiết bị"), col, (dx, ny), a);
+        pin_chip(c, cx, wd::BT, v.pins[wd::BT], dx + dw - 9.0, ny + 17.0, a, hits);
+        if v.devices.is_empty() {
+            let t = c.fit(tr("No Bluetooth battery", "Chưa có pin Bluetooth"), 12.0, dw - 32.0);
+            c.text(&t, dx + 16.0, ny + 48.0, 12.0, 0.0, 0.5, WHITE, a * 0.45);
+        }
+        let n = v.devices.len().min((dw / 62.0) as usize).max(1);
+        let cell = dw / n as f32;
+        let r = ((nh - 66.0) / 2.0).clamp(12.0, 20.0);
+        for (i, (name, level)) in v.devices.iter().take(n).enumerate() {
+            let (mx, my) = (dx + cell * (i as f32 + 0.5), ny + 32.0 + r);
+            let lit = if *level <= 20 { RED } else { crate::GREEN };
+            gauge(c, mkey("bt ring", name), (mx, my, r, 3.5), *level as f32 / 100.0, sweep(cx, 3 + i), lit, a);
+            ic(c, wd::device_icon(name), "B", mx, my, r * 0.8, WHITE, a * 0.95);
+            let t = c.fit(&format!("{level}% {name}"), 10.5, cell - 8.0);
+            c.text(&t, mx, ny + nh - 15.0, 10.5, 0.5, 0.5, if *level <= 20 { RED } else { WHITE }, a * 0.8);
+        }
     }
 
     if let Some(m) = menu {
-        draw_menu(c, cx, &m, (y0 - 40.0, y0 + 340.0), a, hits);
+        draw_menu(c, cx, &m, (y - 40.0, y + 340.0), a, hits);
     }
+}
+
+/// The second hand glides (the page is drawn ~30 times a second); saving power, it steps.
+fn second_glides() -> bool {
+    !(crate::sys::reduce_motion() || crate::extras::eco() || crate::sys::power_saving())
 }
 
 /// Some card of page `p` shows.
@@ -288,8 +331,9 @@ fn page_shows(v: &WidgetView, p: usize) -> bool {
 
 /// A widget card's head: icon and name in its color (pin chip drawn by the caller).
 fn widget_head(c: &mut Canvas, icon: char, name: &str, col: Rgb, (x, y): (f32, f32), a: f32) {
-    ic(c, icon, "*", x + 17.0, y + 15.0, 12.0, col, a);
-    c.text(name, x + 30.0, y + 15.0, 11.0, 0.0, 0.5, col, a);
+    let col = super::tiles::ink(col);
+    ic(c, icon, "*", x + 20.0, y + 17.0, 12.5, col, a);
+    c.text(name, x + 33.0, y + 17.0, 11.5, 0.0, 0.5, col, a);
 }
 
 /// A thin bar of `n` segments, lit up to `k` (0..1).
@@ -320,12 +364,15 @@ fn held_card(c: &mut Canvas, cx: &Ctx, hit: Hit, (x, y, w, h): (f32, f32, f32, f
 }
 
 /// Page 2: stopwatch, water, drives, battery and uptime, day / year progress, local address.
-fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::widgets::{self as wd, COLORS};
     let gap = 8.0;
-    let (cw, ch) = ((w - gap) / 2.0, 86.0);
+    if w > 400.0 {
+        return tools_tall(c, cx, v, (x, y, w, h), a, hits);
+    }
+    let (cw, ch) = ((w - gap) / 2.0, ((h - 2.0 * gap) / 3.0).min(88.0));
     let cell = |col: usize, row: usize| (x + col as f32 * (cw + gap), y + row as f32 * (ch + gap));
-    let plate = |c: &mut Canvas, (px, py): (f32, f32)| c.rrect(px, py, cw, ch, 14.0, WHITE, a * 0.06);
+    let plate = |c: &mut Canvas, (px, py): (f32, f32), col: Rgb| tile(c, (px, py, cw, ch), col, a);
 
     // the tools that are on fill the grid in order
     let mut k = 0;
@@ -339,10 +386,10 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
         match tool {
             0 => {
                 // the stopwatch: the time, start / pause and reset
-                plate(c, p);
                 let col = COLORS[wd::WATCH];
+                plate(c, p, col);
                 widget_head(c, wd::IC_WATCH, tr("Stopwatch", "Bấm giờ"), col, p, a);
-                pin_chip(c, cx, wd::WATCH, v.pins[wd::WATCH], p.0 + cw - 7.0, p.1 + 15.0, a, hits);
+                pin_chip(c, cx, wd::WATCH, v.pins[wd::WATCH], p.0 + cw - 9.0, p.1 + 17.0, a, hits);
                 let (d, running) = v.watch;
                 c.text(&wd::watch_text(d), p.0 + 12.0, p.1 + 52.0, 22.0, 0.0, 0.5, if running || d.is_zero() { WHITE } else { [190, 190, 190] }, a);
                 let by = p.1 + ch - 20.0;
@@ -353,10 +400,10 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
             }
             1 => {
                 // water: glasses today, a drop per glass, - and +
-                plate(c, p);
                 let col = COLORS[wd::WATER];
+                plate(c, p, col);
                 widget_head(c, wd::IC_WATER, tr("Water", "Uống nước"), col, p, a);
-                pin_chip(c, cx, wd::WATER, v.pins[wd::WATER], p.0 + cw - 7.0, p.1 + 15.0, a, hits);
+                pin_chip(c, cx, wd::WATER, v.pins[wd::WATER], p.0 + cw - 9.0, p.1 + 17.0, a, hits);
                 let goal = wd::water_goal();
                 c.text(&format!("{}/{goal}", v.water), p.0 + 12.0, p.1 + 44.0, 20.0, 0.0, 0.5, if v.water >= goal { GREEN } else { WHITE }, a);
                 c.text(tr("glasses", "cốc"), p.0 + 14.0 + c.text_width(&format!("{}/{goal}", v.water), 20.0), p.1 + 47.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
@@ -371,8 +418,8 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
             }
             2 => {
                 // the drives: free space on each fixed disk
-                plate(c, p);
                 let col = [150, 160, 255];
+                plate(c, p, col);
                 widget_head(c, wd::IC_DISK, tr("Drives", "Ổ đĩa"), col, p, a);
                 for (i, (letter, free, total)) in v.drives.iter().take(2).enumerate() {
                     let ry = p.1 + 38.0 + i as f32 * 25.0;
@@ -385,8 +432,8 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
             }
             3 => {
                 // the battery (laptops) and how long Windows has been on
-                plate(c, p);
                 let col = GREEN;
+                plate(c, p, col);
                 widget_head(c, wd::IC_POWER, tr("Power", "Nguồn"), col, p, a);
                 let bat = match &cx.info.battery {
                     Some(b) => format!("{}% · {}", b.percent, if b.charging { tr("charging", "đang sạc") } else { tr("on battery", "dùng pin") }),
@@ -398,8 +445,8 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
             }
             4 => {
                 // how far through the day and the year
-                plate(c, p);
                 let col = [255, 150, 90];
+                plate(c, p, col);
                 widget_head(c, wd::IC_PROGRESS, tr("Progress", "Tiến độ"), col, p, a);
                 let year = cx.info.ymd.0;
                 for (i, (name, k)) in [(tr("Today", "Hôm nay").to_string(), v.progress.0), (format!("{} {year}", tr("Year", "Năm")), v.progress.1)].iter().enumerate() {
@@ -411,8 +458,8 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
             }
             _ => {
                 // this computer's address on the local network: a click copies it
-                plate(c, p);
                 let col = [120, 200, 255];
+                plate(c, p, col);
                 widget_head(c, wd::IC_IP, tr("Local address", "Địa chỉ IP"), col, p, a);
                 let hov = cx.hv(Hit::WCopyIp);
                 if hov > 0.0 {
@@ -434,13 +481,130 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
     }
 }
 
+/// Page 2 in the wide panel: three cards a row, each with its picture in the middle.
+fn tools_tall(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    use crate::widgets::{self as wd};
+    let gap = 8.0;
+    let shown: Vec<usize> = wd::card_order(1).into_iter().filter(|t| v.shows(wd::TOOL_CARDS[*t])).collect();
+    if shown.is_empty() {
+        c.text(tr("All tools are off: turn them on with the gear", "Đã ẩn hết tiện ích: bật lại ở nút bánh răng"), x + w / 2.0, y + 40.0, 12.0, 0.5, 0.5, WHITE, a * 0.45);
+        return;
+    }
+    let cols = shown.len().min(3);
+    let (cw, ch) = ((w - gap * (cols - 1) as f32) / cols as f32, (h - gap) / 2.0);
+    let page_a = a;
+    for (i, &tool) in shown.iter().enumerate() {
+        let (k, dy) = pop(cx, i);
+        let a = page_a * k;
+        let (px, py) = (x + (i % 3) as f32 * (cw + gap), y + (i / 3) as f32 * (ch + gap) + dy);
+        let id = wd::TOOL_CARDS[tool];
+        let col = wd::card_color(id);
+        tile(c, (px, py, cw, ch), col, a);
+        held_card(c, cx, Hit::WCard(1, tool as u8), (px, py, cw, ch), a, hits);
+        widget_head(c, wd::card_icon(id), wd::card_name(id), col, (px, py), a);
+        if id < wd::ITEMS {
+            pin_chip(c, cx, id, v.pins[id], px + cw - 9.0, py + 17.0, a, hits);
+        }
+        let (mx, r) = (px + cw / 2.0, ((ch - 60.0) / 2.0).clamp(20.0, 33.0));
+        let my = py + 32.0 + r;
+        let (foot, grow) = (py + ch - 15.0, sweep(cx, i));
+        let under = |c: &mut Canvas, s: &str, al: f32| {
+            let t = c.fit(s, 11.0, cw - 20.0);
+            c.text(&t, mx, foot, 11.0, 0.5, 0.5, WHITE, a * al);
+        };
+        match id {
+            wd::WATCH => {
+                // the ring goes round once a minute
+                let (d, running) = v.watch;
+                c.ring(mx, my, r, 4.5, WHITE, a * 0.10, 1.0);
+                let turn = d.as_secs_f32() % 60.0 / 60.0 * grow;
+                if turn > 0.002 {
+                    c.ring(mx, my, r, 4.5, col, a, turn);
+                }
+                let t = wd::watch_text(d);
+                super::home::bold(c, &t, mx, my, if t.len() > 5 { 12.5 } else { 16.0 }, 0.5, 0.5, if running || d.is_zero() { WHITE } else { [190, 190, 190] }, a);
+                round_btn(c, cx, (px + cw - 22.0, foot - 3.0, 13.0), if running { '\u{E769}' } else { '\u{E768}' }, if running { "||" } else { ">" }, col, 0.35, Hit::WWatch(false), a, hits);
+                if !d.is_zero() {
+                    round_btn(c, cx, (px + 22.0, foot - 3.0, 13.0), '\u{E72C}', "0", WHITE, 0.10, Hit::WWatch(true), a, hits);
+                }
+            }
+            wd::WATER => {
+                // a glass filling up inside the ring
+                let goal = v.water_goal.max(1);
+                let k = v.water as f32 / goal as f32;
+                gauge(c, mkey("water", 0), (mx, my, r, 4.0), k, grow, col, a);
+                let level = glide(mkey("water", 1), k.min(1.0)).clamp(0.0, 1.0) * grow;
+                glass(c, (mx, my, r - 5.0), level, if second_glides() { cx.pop_t } else { 0.0 }, col, a);
+                super::home::bold(c, &format!("{}/{goal}", v.water), mx, my, 16.0, 0.5, 0.5, WHITE, a);
+                let t = if v.water >= goal { tr("Done today", "Đủ rồi") } else { tr("glasses", "cốc") };
+                c.text(t, mx, foot, 11.0, 0.5, 0.5, if v.water >= goal { GREEN } else { WHITE }, a * 0.75);
+                round_btn(c, cx, (px + cw - 22.0, foot - 3.0, 13.0), '\u{E710}', "+", col, 0.35, Hit::WWater(true), a, hits);
+                if v.water > 0 {
+                    round_btn(c, cx, (px + 22.0, foot - 3.0, 13.0), '\u{E738}', "-", WHITE, 0.10, Hit::WWater(false), a, hits);
+                }
+            }
+            wd::DRIVES => {
+                let n = v.drives.len().clamp(1, 2);
+                let cell = cw / n as f32;
+                let r = r.min(cell / 2.0 - 10.0);
+                for (i, (letter, free, total)) in v.drives.iter().take(2).enumerate() {
+                    let mx = px + cell * (i as f32 + 0.5);
+                    let used = 1.0 - *free as f32 / (*total).max(1) as f32;
+                    gauge(c, mkey("drive", letter), (mx, my, r, 4.5), used, grow, if used > 0.9 { RED } else { col }, a);
+                    super::home::bold(c, &format!("{letter}:"), mx, my, 15.0, 0.5, 0.5, WHITE, a);
+                    let t = c.fit(&size_text(*free), 10.5, cell - 6.0);
+                    c.text(&t, mx, foot - 7.0, 10.5, 0.5, 0.5, WHITE, a * 0.9);
+                    c.text(tr("free", "trống"), mx, foot + 5.0, 9.5, 0.5, 0.5, WHITE, a * 0.5);
+                }
+            }
+            wd::POWER => {
+                let (k, icon, lit) = match &cx.info.battery {
+                    Some(b) => (b.percent as f32 / 100.0, wd::battery_icon(b.percent, b.charging), if b.percent <= 20 && !b.charging { RED } else { col }),
+                    None => (1.0, wd::IC_POWER, col),
+                };
+                gauge(c, mkey("power", 0), (mx, my, r, 4.5), k, grow, lit, a);
+                match &cx.info.battery {
+                    Some(b) => {
+                        ic(c, icon, "%", mx, my - 9.0, 14.0, WHITE, a * 0.9);
+                        super::home::bold(c, &format!("{}%", b.percent), mx, my + 9.0, 14.0, 0.5, 0.5, WHITE, a);
+                    }
+                    None => ic(c, icon, "~", mx, my, 22.0, WHITE, a * 0.95),
+                }
+                under(c, &format!("{} {}", tr("On for", "Đã bật"), wd::span_text(v.uptime)), 0.75);
+            }
+            wd::PROGRESS => {
+                // the day around the year
+                gauge(c, mkey("day", 0), (mx, my, r, 4.5), v.progress.0, grow, col, a);
+                gauge(c, mkey("year", 0), (mx, my, r - 7.5, 4.5), v.progress.1, grow, [255, 206, 120], a);
+                super::home::bold(c, &format!("{:.0}%", v.progress.0 * 100.0), mx, my, 13.5, 0.5, 0.5, WHITE, a);
+                under(c, &format!("{} · {} {:.0}%", tr("Day", "Ngày"), tr("year", "năm"), v.progress.1 * 100.0), 0.75);
+            }
+            _ => {
+                let hov = cx.hv(Hit::WCopyIp);
+                c.circle(mx, my, r, col, a * mix(0.14, 0.24, hov));
+                ic(c, if hov > 0.5 { '\u{E8C8}' } else { wd::IC_IP }, "@", mx, my, 24.0, col, a);
+                match &v.ip {
+                    Some(ip) => {
+                        let t = if hov > 0.5 { tr("Click to copy", "Bấm để copy") } else { ip.as_str() };
+                        let t = c.fit(t, 13.0, cw - 16.0);
+                        c.text(&t, mx, foot, 13.0, 0.5, 0.5, WHITE, a * 0.95);
+                        // (its head moves the card)
+                        hits.add(px, py + 28.0, cw, ch - 28.0, Hit::WCopyIp);
+                    }
+                    None => under(c, tr("Offline", "Không có mạng"), 0.6),
+                }
+            }
+        }
+    }
+}
+
 /// Page 3: Claude Code's tokens (the 5-hour window and the week), Codex's limits, the ping, and
 /// the lunar date.
 fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::ai::{clock_text, tokens_text, until_text, unix_now};
     use crate::widgets::{self as wd, COLORS};
     let gap = 8.0;
-    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32| c.rrect(px, py, pw, ph, 14.0, WHITE, a * 0.06);
+    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32, col: Rgb| tile(c, (px, py, pw, ph), col, a);
     let u = v.ai.clone().unwrap_or_default();
     let now = unix_now();
     let off = crate::ai::local_offset();
@@ -453,10 +617,10 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
     let ch = 106.0;
     let show_cl = v.shows(wd::CLAUDE);
     if show_cl {
-    plate(c, x, y, w, ch);
     let col = COLORS[wd::CLAUDE];
+    plate(c, x, y, w, ch, col);
     widget_head(c, wd::IC_AI, "Claude Code", col, (x, y), a);
-    pin_chip(c, cx, wd::CLAUDE, v.pins[wd::CLAUDE], x + w - 7.0, y + 15.0, a, hits);
+    pin_chip(c, cx, wd::CLAUDE, v.pins[wd::CLAUDE], x + w - 9.0, y + 17.0, a, hits);
     let cl = &u.claude;
     if v.ai.is_none() {
         dim(c, tr("Reading…", "Đang đọc…"), x + 12.0, y + 56.0, w - 24.0, 0.0);
@@ -472,7 +636,7 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
                 c.text("token", x + 16.0 + c.text_width(&big, 22.0), y + 63.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
                 let t = format!("{} {} · {} {}", tr("resets", "đặt lại"), clock_text(end, off), tr("in", "còn"), until_text(end - now));
                 dim(c, &t, x + 12.0, y + 80.0, lw - 20.0, 0.0);
-                let k = (now - cl.block_start) as f32 / (end - cl.block_start).max(1) as f32;
+                let k = (now - cl.block_start) as f32 / (end - cl.block_start).max(1) as f32 * sweep(cx, 0);
                 seg_bar(c, (x + 12.0, y + 91.0, lw - 24.0), k, 12, col, a);
             }
             None => {
@@ -494,7 +658,7 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
         for (i, n) in cl.days.iter().enumerate() {
             let bx = rx + i as f32 * cw;
             let today = i == 6;
-            let bh = if *n == 0 { 3.0 } else { (3.0 + (base - top - 3.0) * *n as f32 / max).min(base - top) };
+            let bh = if *n == 0 { 3.0 } else { (3.0 + (base - top - 3.0) * *n as f32 / max * sweep(cx, i)).min(base - top) };
             c.rrect(bx + cw * 0.22, base - bh, cw * 0.56, bh, 3.0, if *n == 0 { WHITE } else { col }, a * if *n == 0 { 0.12 } else if today { 1.0 } else { 0.45 });
             let d = (wday - (6 - i as i64)).rem_euclid(7) as usize;
             let name = tr(EN[d], VI[d]);
@@ -511,10 +675,10 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
     let show_ping = v.shows(wd::PING);
     let (hw, rh) = (if show_ping { (w - gap) / 2.0 } else { w }, 86.0);
     if show_codex {
-        plate(c, x, ry, hw, rh);
         let col = COLORS[wd::CODEX];
+        plate(c, x, ry, hw, rh, col);
         widget_head(c, wd::IC_CODE, "Codex", col, (x, ry), a);
-        pin_chip(c, cx, wd::CODEX, v.pins[wd::CODEX], x + hw - 7.0, ry + 15.0, a, hits);
+        pin_chip(c, cx, wd::CODEX, v.pins[wd::CODEX], x + hw - 9.0, ry + 17.0, a, hits);
         if cd.five.is_none() && cd.week.is_none() {
             let t = tr("Use Codex once to see its limits", "Dùng Codex một lần để thấy giới hạn");
             dim(c, t, x + 12.0, ry + 48.0, hw - 24.0, 0.0);
@@ -526,17 +690,17 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
             let left = if win.resets > now { format!(" · {}", until_text(win.resets - now)) } else { String::new() };
             c.text(&format!("{:.0}%{left}", win.used), x + hw - 12.0, my, 10.5, 1.0, 0.5, WHITE, a * 0.9);
             let k = win.used / 100.0;
-            seg_bar(c, (x + 12.0, my + 8.0, hw - 24.0), k, 12, if k >= 0.9 { RED } else { col }, a);
+            seg_bar(c, (x + 12.0, my + 8.0, hw - 24.0), k * sweep(cx, 1 + i), 12, if k >= 0.9 { RED } else { col }, a);
         }
     }
 
     // the ping takes the whole row when Codex is not on this computer
     if show_ping {
     let (px0, pw) = if show_codex { (x + hw + gap, hw) } else { (x, w) };
-    plate(c, px0, ry, pw, rh);
     let col = COLORS[wd::PING];
+    plate(c, px0, ry, pw, rh, col);
     widget_head(c, wd::IC_PING, "Ping", col, (px0, ry), a);
-    pin_chip(c, cx, wd::PING, v.pins[wd::PING], px0 + pw - 7.0, ry + 15.0, a, hits);
+    pin_chip(c, cx, wd::PING, v.pins[wd::PING], px0 + pw - 9.0, ry + 17.0, a, hits);
     let (big, bcol) = match u.ping {
         Some(0) => ("< 1 ms".to_string(), wd::ping_col(0)),
         Some(ms) => (format!("{ms} ms"), wd::ping_col(ms)),
@@ -565,10 +729,10 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
     if !v.shows(wd::LUNAR) {
         return;
     }
-    plate(c, x, ly, w, lh);
     let col = [255, 205, 110];
+    plate(c, x, ly, w, lh, col);
     widget_head(c, wd::IC_MOON, tr("Lunar calendar", "Âm lịch"), col, (x, ly), a);
-    pin_chip(c, cx, wd::LUNAR, v.pins[wd::LUNAR], x + w - 7.0, ly + 15.0, a, hits);
+    pin_chip(c, cx, wd::LUNAR, v.pins[wd::LUNAR], x + w - 9.0, ly + 17.0, a, hits);
     if let Some(((d, m, yy, leap), full, new)) = v.lunar {
         let leap = if leap { tr(" (leap)", " nhuận") } else { "" };
         let main = format!("{d}/{m}{leap} · {} {}", tr("year", "năm"), crate::lunar::year_name(yy));
@@ -583,20 +747,20 @@ fn widget_ai(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32
 }
 
 /// Page 4, today: the week (with what is left to do), the moon, the battery.
-fn widget_today(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
+fn widget_today(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w, page_h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::widgets::{self as wd, COLORS};
     let gap = 8.0;
-    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32| c.rrect(px, py, pw, ph, 14.0, WHITE, a * 0.06);
+    let plate = |c: &mut Canvas, px: f32, py: f32, pw: f32, ph: f32, col: Rgb| tile(c, (px, py, pw, ph), col, a);
     let mut y = y;
     let (yy, mm, dd, wday) = cx.info.ymd;
 
     // ---- the week: Monday to Sunday, today lit
     if v.shows(wd::WEEK) {
         let h = 112.0;
-        plate(c, x, y, w, h);
         let col = COLORS[wd::WEEK];
+        plate(c, x, y, w, h, col);
         widget_head(c, wd::IC_WEEK, &format!("{} {}", tr("Week", "Tuần"), v.week), col, (x, y), a);
-        pin_chip(c, cx, wd::WEEK, v.pins[wd::WEEK], x + w - 7.0, y + 15.0, a, hits);
+        pin_chip(c, cx, wd::WEEK, v.pins[wd::WEEK], x + w - 9.0, y + 17.0, a, hits);
         const VI: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
         const EN: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
         let today = wd::days_from_civil(yy as i32, mm as u32, dd as u32);
@@ -630,45 +794,51 @@ fn widget_today(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
     // ---- the moon and the battery, side by side (or one of them, the whole row)
     let (sm, sb) = (v.shows(wd::MOON), v.shows(wd::BATTERY));
     let hw = if sm && sb { (w - gap) / 2.0 } else { w };
-    let h = 108.0;
+    // (what is left of the page)
+    let h = (page_h - if v.shows(wd::WEEK) { 112.0 + gap } else { 0.0 }).clamp(108.0, 160.0);
+    let r = ((h - 62.0) / 2.0).clamp(22.0, 36.0).min(hw * 0.165);
+    let mid = y + 32.0 + (h - 40.0) / 2.0;
     if sm {
-        plate(c, x, y, hw, h);
         let col = COLORS[wd::MOON];
+        plate(c, x, y, hw, h, col);
         widget_head(c, wd::IC_MOON, tr("Moon", "Mặt trăng"), col, (x, y), a);
-        pin_chip(c, cx, wd::MOON, v.pins[wd::MOON], x + hw - 7.0, y + 15.0, a, hits);
+        pin_chip(c, cx, wd::MOON, v.pins[wd::MOON], x + hw - 9.0, y + 17.0, a, hits);
         let (ph, lit) = v.moon;
-        wd::draw_moon(c, x + 36.0, y + 66.0, 22.0, ph, a);
-        let tx = x + 70.0;
-        let name = c.fit(wd::moon_name(ph), 13.0, hw - 82.0);
-        c.text(&name, tx, y + 56.0, 13.0, 0.0, 0.5, WHITE, a);
-        c.text(&format!("{} {:.0}%", tr("lit", "sáng"), lit * 100.0), tx, y + 76.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
+        wd::draw_moon(c, x + 16.0 + r, mid, r * (0.8 + 0.2 * sweep(cx, 1)), ph, a);
+        let tx = x + 2.0 * r + 28.0;
+        let tw = x + hw - 10.0 - tx;
+        let name = c.fit(wd::moon_name(ph), 14.0, tw);
+        c.text(&name, tx, mid - 19.0, 14.0, 0.0, 0.5, WHITE, a);
+        c.text(&format!("{} {:.0}%", tr("lit", "sáng"), lit * 100.0), tx, mid + 1.0, 11.0, 0.0, 0.5, WHITE, a * 0.55);
         // days to the next full moon
         let to_full = ((0.5 - ph).rem_euclid(1.0) * 29.53).round() as i64;
         let t = if to_full == 0 || to_full >= 29 { tr("Full tonight", "Rằm đêm nay").to_string() } else { format!("{} {to_full} {}", tr("Full in", "Tròn sau"), tr("d", "ngày")) };
-        let t = c.fit(&t, 10.5, hw - 82.0);
-        c.text(&t, tx, y + 94.0, 10.5, 0.0, 0.5, col, a * 0.8);
+        // (no room for the whole line: just how long)
+        let t = if c.text_width(&t, 10.5) > tw && to_full > 0 { format!("{to_full} {}", tr("days", "ngày nữa")) } else { t };
+        let t = c.fit(&t, 10.5, tw);
+        c.text(&t, tx, mid + 20.0, 10.5, 0.0, 0.5, col, a * 0.8);
     }
     if sb {
         let bx = if sm { x + hw + gap } else { x };
-        plate(c, bx, y, hw, h);
         let col = COLORS[wd::BATTERY];
+        plate(c, bx, y, hw, h, col);
         widget_head(c, wd::IC_BATT, tr("Battery", "Pin"), col, (bx, y), a);
-        pin_chip(c, cx, wd::BATTERY, v.pins[wd::BATTERY], bx + hw - 7.0, y + 15.0, a, hits);
+        pin_chip(c, cx, wd::BATTERY, v.pins[wd::BATTERY], bx + hw - 9.0, y + 17.0, a, hits);
         match v.battery {
             Some((p, charging)) => {
                 let k = p as f32 / 100.0;
                 let rc = if p <= 20 && !charging { RED } else { col };
-                let (rx, ry) = (bx + 38.0, y + 66.0);
-                c.ring(rx, ry, 22.0, 4.5, rc, a * 0.2, 1.0);
-                c.ring(rx, ry, 22.0, 4.5, rc, a, k.clamp(0.02, 1.0));
-                ic(c, wd::battery_icon(p, charging), "%", rx, ry, 14.0, WHITE, a * 0.9);
-                c.text(&format!("{p}%"), bx + 72.0, y + 58.0, 20.0, 0.0, 0.5, WHITE, a);
+                let (rx, tx) = (bx + 18.0 + r, bx + 2.0 * r + 32.0);
+                gauge(c, mkey("battery", 0), (rx, mid, r, 5.5), k, sweep(cx, 2), rc, a);
+                ic(c, wd::battery_icon(p, charging), "%", rx, mid, r * 0.65, WHITE, a * 0.9);
+                super::home::bold(c, &format!("{p}%"), tx, mid - 9.0, 24.0, 0.0, 0.5, WHITE, a);
                 let st = if charging { tr("Charging", "Đang sạc") } else { tr("On battery", "Đang dùng pin") };
-                c.text(st, bx + 72.0, y + 82.0, 11.0, 0.0, 0.5, if charging { col } else { WHITE }, a * if charging { 0.9 } else { 0.55 });
+                c.text(st, tx, mid + 15.0, 11.0, 0.0, 0.5, if charging { col } else { WHITE }, a * if charging { 0.9 } else { 0.55 });
             }
             None => {
-                let t = c.fit(tr("This computer has no battery", "Máy này không có pin"), 11.0, hw - 24.0);
-                c.text(&t, bx + 12.0, y + 60.0, 11.0, 0.0, 0.5, WHITE, a * 0.45);
+                let t = c.fit(tr("This computer has no battery", "Máy này không có pin"), 11.0, hw - 32.0);
+                ic(c, wd::IC_POWER, "~", bx + hw / 2.0, mid - 10.0, 30.0, WHITE, a * 0.22);
+                c.text(&t, bx + hw / 2.0, mid + 20.0, 11.0, 0.5, 0.5, WHITE, a * 0.45);
             }
         }
     }
@@ -859,7 +1029,7 @@ fn widget_perf(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f
     let gone = s.at.filter(|_| !still).map_or(1.0, |t| (t.elapsed().as_secs_f32() / s.every).min(1.0));
     for (at, (k, (item, label, val, hist, top, col))) in tiles.into_iter().enumerate() {
         let tx = x + at as f32 * (tw + gap);
-        c.rrect(tx, y, tw, th, 12.0, WHITE, a * 0.07);
+        tile(c, (tx, y, tw, th), *col, a);
         held_card(c, cx, Hit::WCard(0, k as u8), (tx, y, tw, th), a, hits);
         c.text(label, tx + 9.0, y + 13.0, 10.0, 0.0, 0.5, WHITE, a * 0.6);
         let vpx = if c.text_width(val, 12.0) > tw - 40.0 { 10.0 } else { 12.0 };
@@ -994,7 +1164,7 @@ fn widget_usage(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w, h): (f32, f3
     let tw = (w - 2.0 * gap) / 3.0;
     for (i, (icon, name, val, col)) in tiles.iter().enumerate() {
         let tx = x + i as f32 * (tw + gap);
-        c.rrect(tx, y, tw, 54.0, 12.0, WHITE, a * 0.07);
+        tile(c, (tx, y, tw, 54.0), *col, a);
         ic(c, *icon, "o", tx + 16.0, y + 15.0, 11.0, *col, a);
         c.text(name, tx + 28.0, y + 15.0, 10.5, 0.0, 0.5, WHITE, a * 0.6);
         super::home::bold(c, val, tx + 10.0, y + 37.0, 17.0, 0.0, 0.5, WHITE, a);

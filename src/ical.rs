@@ -122,6 +122,36 @@ pub fn month(y: u16, m: u16) -> Vec<(crate::calendar::Date, Found)> {
         .collect()
 }
 
+/// Today's all-day events, then what is still to come within a week, soonest first.
+pub fn upcoming() -> Vec<Found> {
+    soon(&ITEMS.lock().unwrap(), crate::ai::unix_now())
+}
+
+fn soon(items: &[Item], now: i64) -> Vec<Found> {
+    let (from, _) = day_of(now);
+    let mut out = occurrences(items, from, from + 7 * 86400);
+    out.retain(|f| f.all_day || f.at >= now);
+    out
+}
+
+/// A moment near `now`, short: "09:00" today, "Mai 09:00", "T5 09:00", "3 ngày trước".
+pub fn short_when(t: i64, now: i64) -> String {
+    use crate::i18n::tr;
+    let day = |t: i64| (t + local_offset(t)).div_euclid(86400);
+    match day(t) - day(now) {
+        0 => hhmm(t),
+        1 => format!("{} {}", tr("Tmr", "Mai"), hhmm(t)),
+        n if n > 0 => format!("{} {}", crate::i18n::weekday_heads()[weekday(day(t)) as usize], hhmm(t)),
+        -1 => tr("Yesterday", "Hôm qua").into(),
+        n => format!("{} {}", -n, tr("days ago", "ngày trước")),
+    }
+}
+
+/// Debug (ISLAND_TODAY): these events instead of a calendar.
+pub fn demo(ics: &str) {
+    *ITEMS.lock().unwrap() = parse(ics);
+}
+
 /// Fetch and check in the background, for as long as mig runs.
 pub fn spawn() {
     std::thread::spawn(|| {
@@ -528,6 +558,27 @@ mod tests {
 BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20261222\r\nSUMMARY:Cả ngày\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nDTSTART:20261201T020000Z\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\nSUMMARY:Stand\r\n  up\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nDTSTART:20261221T100000Z\r\nSTATUS:CANCELLED\r\nSUMMARY:Huỷ\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    #[test]
+    fn what_is_still_to_come() {
+        let ev = |at: i64, all_day: bool, title: &str| {
+            let d = at + local_offset(at);
+            let (y, m, day) = crate::lunar::civil_from_days(d.div_euclid(86400));
+            let s = d.rem_euclid(86400);
+            let t = if all_day { String::new() } else { format!("T{:02}{:02}00", s / 3600, s / 60 % 60) };
+            format!("BEGIN:VEVENT\r\nDTSTART{}:{y:04}{m:02}{day:02}{t}\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n", if all_day { ";VALUE=DATE" } else { "" })
+        };
+        // noon here, on a Tuesday
+        let noon = crate::widgets::days_from_civil(2026, 12, 22) * 86400 + 12 * 3600;
+        let noon = noon - local_offset(noon);
+        let ics = [ev(noon - 3600, false, "past"), ev(noon + 3600, false, "soon"), ev(noon, true, "all day"), ev(noon + 86400, false, "tomorrow"), ev(noon + 9 * 86400, false, "far")].concat();
+        let got = soon(&parse(&format!("BEGIN:VCALENDAR\r\n{ics}END:VCALENDAR\r\n")), noon);
+        assert_eq!(got.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["all day", "soon", "tomorrow"]);
+        assert_eq!(short_when(noon + 3600, noon), "13:00");
+        assert!(short_when(noon + 86400, noon).ends_with(" 12:00"));
+        assert_eq!(short_when(noon + 2 * 86400, noon), format!("{} 12:00", crate::i18n::weekday_heads()[3]));
+        assert!(!short_when(noon - 86400, noon).contains(':'));
+    }
 
     #[test]
     fn reads_events_and_weekly_repeats() {

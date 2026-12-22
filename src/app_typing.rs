@@ -140,6 +140,14 @@ impl App {
                         Some((p, y)) => self.set_go(p, y),
                         None => self.ask_blur(),
                     }
+                } else if self.w_edit == Some(weather::EDIT) {
+                    // Enter: the first city found (still searching: wait for it)
+                    if !self.w_text.trim().is_empty() {
+                        if let Some(s) = weather::listed(&self.w_text).0.into_iter().next() {
+                            weather::choose(Some(s));
+                            self.ask_blur();
+                        }
+                    }
                 } else if self.w_edit == Some(panel::home::QR_EDIT) {
                     // only Enter makes the code (leaving the field drops it)
                     let t = std::mem::take(&mut self.w_text);
@@ -299,6 +307,18 @@ impl App {
 
     /// The next (1) or previous (-1) page through every visible tab, round and round.
     pub(super) fn step_page(&mut self, step: i32) {
+        // the Widget tab has pages of its own: through them first, on to the next tab at the end
+        if self.tab == panel::T_WIDGET {
+            let now = widgets::shown_page(self.w_page);
+            let next = widgets::next_page(now, step > 0);
+            if next != now {
+                self.ask_blur();
+                self.w_page = next;
+                self.pop_at = self.clock.at;
+                self.dirty = true;
+                return;
+            }
+        }
         let pages = panel::page_list(&self.page_order, self.tab_hidden);
         if pages.is_empty() {
             return;
@@ -307,6 +327,11 @@ impl App {
         let p = pages[(i + step).rem_euclid(pages.len() as i32) as usize];
         let g = panel::group_of(p);
         self.tab = p;
+        if p == panel::T_WIDGET {
+            // come in at the end the wheel comes from
+            let on = widgets::pages_on();
+            self.w_page = if step > 0 { on[0] } else { on[on.len() - 1] };
+        }
         self.last_page[g as usize] = p;
         self.dirty = true;
     }
@@ -328,6 +353,7 @@ impl App {
             VoiceNote => self.toggle_voice(),
             Annotate => self.start_snap(snap::Mode::Shot),
             PickColor => self.start_snap(snap::Mode::Color),
+            Stage => self.toggle_stage(),
             VolumeUp | VolumeDown => {
                 let delta = if shortcut == VolumeUp { 0.05 } else { -0.05 };
                 audio::send(audio::Cmd::SetVolume((audio::state().level + delta).clamp(0., 1.)));
@@ -351,6 +377,12 @@ impl App {
             keys::Shortcut::Speaker => audio::send(audio::Cmd::ToggleMute),
             keys::Shortcut::Previous => { let _ = self.cmd.send(MediaCmd::Prev); }
         }
+    }
+
+    /// The lyrics over a whole screen.
+    pub(super) fn toggle_stage(&mut self) {
+        self.open = false;
+        stage::toggle(stage::Links { info: self.info.clone(), cmd: self.cmd.clone(), lyrics: self.lyrics.clone(), ask: self.lyrics_tx.clone() });
     }
 
     /// Run what the search found.
@@ -500,7 +532,7 @@ impl App {
         }
         if self.set_find && self.sw_typing {
             &mut self.set_query
-        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING || k == panel::home::QR_EDIT || k == calendar::EDIT) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
+        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING || k == panel::home::QR_EDIT || k == calendar::EDIT || k == weather::EDIT) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text

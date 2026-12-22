@@ -240,6 +240,22 @@ impl App {
                     paint_backdrop(c, &mut self.bd_sprite, b, pm, (x, y, w, h), theme::skin() + 2 * self.taskbar as usize + 10, wave.is_some());
                 }
             }
+            // the open panel's own light, coming up as it opens, and a hairline round its foot
+            let lit = ((h - 70.0) / 150.0).clamp(0.0, 1.0);
+            if let (true, true, None, Some(b)) = (self.open, lit > 0.0 && !theme::palette().light, &bd, &body) {
+                let tint = panel::page_color(self.tab);
+                let pm = sheen(tint);
+                let rim = glass.is_none() && wave.is_none() && theme::skin() != theme::SKIN_GLOW;
+                let still = lit == 1.0 && glass.is_none() && wave.is_none() && self.lay_to == (x, y, w, h);
+                if still {
+                    paint_sheen(c, &mut self.bd_sprite, b, &pm, (x, y, w, h), rim, tint);
+                } else {
+                    c.fill_pixmap(Some(b.clone()), &pm, (x, y, w, h), lit * if glass.is_some() { 0.7 } else { 1.0 });
+                }
+                if rim && !still {
+                    c.stroke_vgrad(Some(b.clone()), 1.2, y, WHITE, 0.05 * lit, y + h, WHITE, 0.22 * lit);
+                }
+            }
             // the music effect (Settings → Music)
             if let Some((edge, dir, rb, level, beat)) = fx_frame {
                 let outline = body.clone().or_else(|| draw::rrect_path(x, y, w, h, pill_r));

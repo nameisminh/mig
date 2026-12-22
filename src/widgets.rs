@@ -754,6 +754,17 @@ pub fn watch_text(d: Duration) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
 }
 
+/// Something on this page moves all the time: charts, a second hand, water, a running stopwatch.
+pub fn moves(page: u8, (y, m, d, _): (u16, u16, u16, u16)) -> bool {
+    let shows = |card: usize| hidden() & (1 << card) == 0;
+    match page {
+        PERF_PAGE => true,
+        TIME_PAGE => shows(CLOCK),
+        TOOLS_PAGE => (shows(WATER) && water((y, m, d)) > 0) || (shows(WATCH) && watch().1),
+        _ => false,
+    }
+}
+
 /// How many glasses of water a day aims for: the choices, and the one picked (8 at first).
 pub const WATER_GOALS: [u8; 6] = [4, 6, 8, 10, 12, 15];
 /// The most glasses a goal can be typed as.
@@ -767,7 +778,7 @@ pub fn water_goal() -> u8 {
 /// Page 2's tools, in the order they fill its grid.
 pub const TOOL_CARDS: [usize; 6] = [WATCH, WATER, DRIVES, POWER, PROGRESS, IP];
 /// The pages, in order, and the cards on each.
-pub const PAGE_NAMES: [(&str, &str); 7] = [("Performance", "Hiệu năng"), ("Time and notes", "Thời gian và ghi chú"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Today", "Hôm nay"), ("Screen time", "Thời gian dùng"), ("Sun", "Mặt trời")];
+pub const PAGE_NAMES: [(&str, &str); 7] = [("Performance", "Hiệu năng"), ("Time and notes", "Thời gian và ghi chú"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Week & battery", "Tuần và pin"), ("Screen time", "Thời gian dùng"), ("Sun", "Mặt trời")];
 pub const PAGES: [&[usize]; 7] = [&[CPU, RAM, GPU, NET], &[COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR], &[WEEK, MOON, BATTERY], &[], &[]];
 /// the sun's path today: a page of its own, always on (it has no cards)
 pub const SUN_PAGE: u8 = 6;

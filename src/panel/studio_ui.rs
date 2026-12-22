@@ -194,12 +194,16 @@ pub fn rows(
     }
     if page == 0 && EXPAND.get() {
         HISTORY.with_borrow(|q| {
-            for (title, body) in q {
+            for n in q {
                 y += 4.;
                 card(c, x, y, w, &[48.], a);
-                for (s, dy, alpha) in [(title, 15., 0.95), (body, 33., 0.68)] {
-                    let line = c.fit(&s.replace(['\r', '\n'], " "), 11., w - 2. * IN);
-                    c.text(&line, x + IN, y + dy, 11., 0., 0.5, WHITE, a * alpha);
+                crate::act_draw::app_badge(c, &n.app, n.icon.as_deref(), x + IN + 13., y + 24., 13., 12., a);
+                let (tx, right) = (x + IN + 36., x + w - IN);
+                let time = crate::ical::short_when(n.at, crate::ai::unix_now());
+                c.text(&time, right, y + 15., 11., 1., 0.5, WHITE, a * 0.55);
+                for (s, dy, alpha, room) in [(&format!("{} · {}", n.app, n.title), 15., 0.95, right - tx - c.text_width(&time, 11.) - 10.), (&n.body, 33., 0.68, right - tx)] {
+                    let line = c.fit(&s.replace(['\r', '\n'], " "), 11., room);
+                    c.text(&line, tx, y + dy, 11., 0., 0.5, WHITE, a * alpha);
                 }
                 hits.add(x, y, w, 48., Hit::Set(Setting::MenuClose));
                 y += 48.;

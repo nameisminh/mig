@@ -676,7 +676,7 @@ fn cover_for(m: &Manager, key: &str, cache: &mut CoverCache) -> Option<Arc<Vec<u
     if cache.tries < 24 {
         // Catch late art at the next poll while switching, then back off.
         if (cache.cover.is_none() && cache.tries < 4) || cache.tries % 4 == 0 {
-            if let Some(px) = read_cover(m).ok().flatten() {
+            if let Some(px) = read_cover(m, COVER_PX).ok().flatten() {
                 // the last track's art still there: wait (taken anyway after ~6 s: two tracks
                 // of one album share their art)
                 let stale = cache.prev.as_deref().is_some_and(|p| *p == px) && cache.tries < 12;
@@ -690,7 +690,15 @@ fn cover_for(m: &Manager, key: &str, cache: &mut CoverCache) -> Option<Arc<Vec<u
     cache.cover.clone()
 }
 
-fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
+/// The playing song's cover, `side` px square (asked by the full-screen lyrics, on a thread of its own).
+pub fn big_cover(side: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    read_cover(&Manager::RequestAsync().ok()?.join().ok()?, side).ok().flatten()
+}
+
+fn read_cover(m: &Manager, side_px: u32) -> windows::core::Result<Option<Vec<u8>>> {
     use windows::Graphics::Imaging::{
         BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
         ColorManagementMode, ExifOrientationMode,
@@ -706,17 +714,17 @@ fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
     if side == 0 {
         return Ok(None);
     }
-    let k = COVER_PX as f64 / side as f64;
+    let k = side_px as f64 / side as f64;
     let t = BitmapTransform::new()?;
     t.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
     t.SetScaledWidth((w as f64 * k).round() as u32)?;
     t.SetScaledHeight((h as f64 * k).round() as u32)?;
     let (sw, sh) = ((w as f64 * k).round() as u32, (h as f64 * k).round() as u32);
     t.SetBounds(windows::Graphics::Imaging::BitmapBounds {
-        X: (sw - COVER_PX.min(sw)) / 2,
-        Y: (sh - COVER_PX.min(sh)) / 2,
-        Width: COVER_PX.min(sw),
-        Height: COVER_PX.min(sh),
+        X: (sw - side_px.min(sw)) / 2,
+        Y: (sh - side_px.min(sh)) / 2,
+        Width: side_px.min(sw),
+        Height: side_px.min(sh),
     })?;
     let data = dec
         .GetPixelDataTransformedAsync(
@@ -728,7 +736,7 @@ fn read_cover(m: &Manager) -> windows::core::Result<Option<Vec<u8>>> {
         )?
         .join()?;
     let px = data.DetachPixelData()?.to_vec();
-    Ok((px.len() == (COVER_PX * COVER_PX * 4) as usize).then_some(px))
+    Ok((px.len() == (side_px * side_px * 4) as usize).then_some(px))
 }
 
 #[cfg(test)]

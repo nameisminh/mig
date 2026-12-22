@@ -630,13 +630,21 @@ impl App {
                 }
                 return;
             }
+            // a calendar event about to start: what else is on today
+            if matches!(self.act, Some((Act::Event { .. }, _))) {
+                self.act = None;
+                self.open = true;
+                self.tab = panel::T_TODAY;
+                self.dirty = true;
+                return;
+            }
             // a notification: the bell button turns its app off, anywhere else opens the app
             if let Some((Act::Notif { app, aumid, .. }, _)) = &self.act {
                 let (app, aumid) = (app.clone(), aumid.clone());
                 if self.hovered().filter(|h| pressed == Some(*h)) == Some(Hit::NotifMute) {
                     if !self.notif_muted.contains(&app) {
-                        studio::HISTORY.with_borrow_mut(|q| q.clear());
-                self.notif_muted.push(app.clone());
+                        studio::HISTORY.with_borrow_mut(|q| q.retain(|n| n.app != app));
+                        self.notif_muted.push(app.clone());
                         reg::set_string("NotifMuted", &self.notif_muted.join("\n"));
                     }
                     self.act = None;
@@ -683,6 +691,10 @@ impl App {
             return;
         }
         let hit = self.hovered();
+        // the city list: a click beside it closes it
+        if self.w_edit == Some(weather::EDIT) && !matches!(hit, Some(Hit::Place(_) | Hit::WEdit(weather::EDIT))) {
+            self.ask_blur();
+        }
         // typing a number: a click anywhere else keeps what was typed
         if let Some(k) = self.w_edit.filter(|k| *k >= panel::N_VOL) {
             if hit != Some(Hit::WEdit(k)) {
@@ -921,6 +933,7 @@ impl App {
                 self.ask_blur();
                 self.menu = None;
                 self.w_page = widgets::next_page(widgets::shown_page(self.w_page), next);
+                self.pop_at = self.clock.at;
             }
             Hit::WSettings => {
                 self.ask_blur();
@@ -1217,6 +1230,7 @@ impl App {
             Hit::AppPinDel(i) => pins::remove(i),
             Hit::AppPinAdd => self.pin_rx = Some(pick_file(self.cap_hwnd().0 as isize, tr("App to pin", "Chọn app để ghim"), tr("Apps", "Ứng dụng"), "*.exe;*.lnk;*.url;*.bat;*.cmd")),
             Hit::LyricsHide(hide) => self.hide_lyrics(hide),
+            Hit::Stage => self.toggle_stage(),
             Hit::RecVol(_) | Hit::ThemeTune(_) | Hit::EyeTune(_) | Hit::EyeShape(_) => {}
             Hit::ClipPin(i) => self.toggle_pin(i),
             Hit::ClipDelete(i) => {
@@ -1251,6 +1265,28 @@ impl App {
                 self.set_search_on();
             }
             Hit::SetResult(p, y) => self.set_go(p, y as f32),
+            // a kept notification: open its app
+            Hit::Note(id) => {
+                let aumid = studio::HISTORY.with_borrow(|q| q.iter().find(|n| n.id == id).map(|n| n.aumid.clone()));
+                if let Some(aumid) = aumid.filter(|a| !a.is_empty()) {
+                    controls::open_url(&format!("shell:AppsFolder\\{aumid}"));
+                    self.open = false;
+                }
+            }
+            Hit::CalendarLink => self.open_settings(Some(panel::SP_ALARM)),
+            Hit::Place(i) => {
+                let spot = match i {
+                    0 => None,
+                    // (gone from the list meanwhile: nothing to pick)
+                    i => match weather::listed(&self.w_text).0.into_iter().nth(i as usize - 1) {
+                        Some(s) => Some(s),
+                        None => return,
+                    },
+                };
+                weather::choose(spot);
+                self.ask_blur();
+            }
+            Hit::TodoOpen => self.tab = panel::T_TODO,
             Hit::PeekTool(t) => self.peek_tool(t),
             Hit::ClipView(i) => {
                 if let Some(it) = self.clips.get(i).cloned() {
@@ -1280,6 +1316,20 @@ impl App {
                 }
             }
             Hit::PeekImage => {}
+            Hit::PeekPicture(k) => {
+                if let Some(rx) = self.sheet.as_ref().and_then(|p| peek::picture(p, k)) {
+                    self.peek_push(rx);
+                }
+            }
+            Hit::PeekPage(next) => {
+                // (the page shown stays until the other is drawn)
+                if let Some((p, path, (i, n))) = self.sheet.as_ref().filter(|_| self.peek_rx.is_none()).and_then(|p| Some((p, p.path.clone()?, p.page?))) {
+                    let to = if next { (i + 1).min(n - 1) } else { i.saturating_sub(1) };
+                    if to != i {
+                        self.peek_rx = Some(peek::page(path, p.title.clone(), to));
+                    }
+                }
+            }
             Hit::PeekEntry(k) => {
                 let next = match self.sheet.as_ref().map(|p| &p.body) {
                     Some(peek::Body::Files { list, archive, .. }) => list.get(k).map(|e| (e.name.clone(), e.dir, e.path.clone(), archive.clone())),

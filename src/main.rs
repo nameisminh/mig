@@ -62,6 +62,7 @@ mod select;
 mod snap;
 mod shelf;
 mod spectrum;
+mod stage;
 mod sys;
 mod taskbar;
 mod theme;
@@ -230,6 +231,8 @@ enum Act {
     /// a Windows notification: `aumid` opens its app, `count` > 1 when several came from the same sender
     Notif { app: String, title: String, body: String, icon: Option<Arc<Vec<u8>>>, aumid: String, count: u32 },
     Info { icon: char, label: String, state: String, on: bool },
+    /// a calendar event about to start: when it does, and how long until then
+    Event { title: String, time: String, when: String },
     /// the daily alarm, ringing until clicked
     Alarm { label: String, time: String },
     /// a screen recording is running: seconds so far (click to stop)
@@ -302,6 +305,7 @@ impl Act {
             Act::Key { .. } => (250.0, 40.0),
             Act::Notif { .. } => (370.0, 76.0),
             Act::Info { .. } => (290.0, 40.0),
+            Act::Event { .. } => (390.0, 76.0),
             Act::Alarm { .. } => (390.0, 76.0),
             Act::Rec { .. } => (250.0, 40.0),
             Act::Voice { .. } => (260.0, 40.0),
@@ -316,6 +320,7 @@ impl Act {
         Duration::from_millis(match self {
             Act::Volume { .. } => 1600,
             Act::Notif { .. } => 4500,
+            Act::Event { .. } => 10_000,
             Act::Alarm { .. } => remind::RING_SECS * 1000,
             Act::Rec { .. } => 24 * 3600 * 1000,
             Act::Voice { .. } => 24 * 3600 * 1000,
@@ -345,6 +350,7 @@ impl Act {
             Act::Voice { .. } => 11,
             Act::Drop { .. } => 12,
             Act::Qr { .. } => 13,
+            Act::Event { .. } => 14,
         }
     }
 }
@@ -771,7 +777,7 @@ macro_rules! panel_ctx {
                 tab,
                 hover,
                 lyric,
-                weather: if matches!(tab, panel::T_WEATHER | panel::T_HOME | panel::T_SUN | panel::T_WIDGET) { $s.weather.lock().unwrap().clone() } else { None },
+                weather: if matches!(tab, panel::T_WEATHER | panel::T_HOME | panel::T_WIDGET) { $s.weather.lock().unwrap().clone() } else { None },
                 audio,
                 volume: $s.vol_drag.unwrap_or(audio.level),
                 bright: controls::brightness(),
@@ -2815,6 +2821,25 @@ fn main() -> windows::core::Result<()> {
                 }
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();return Ok(());
             }
+            // ISLAND_WHEEL_CHECK=1: the wheel goes through every tab and every Widget page, both ways
+            if std::env::var_os("ISLAND_WHEEL_CHECK").is_some() {
+                app.open = true;
+                let tabs = panel::page_list(&app.page_order, app.tab_hidden);
+                let want: Vec<(u8, u8)> = tabs.iter().flat_map(|&t| if t == panel::T_WIDGET { widgets::pages_on() } else { vec![0] }.into_iter().map(move |p| (t, p))).collect();
+                app.tab = tabs[0];
+                let at = |a: &App| (a.tab, if a.tab == panel::T_WIDGET { a.w_page } else { 0 });
+                for step in [1, -1] {
+                    let mut seen = Vec::new();
+                    for _ in 0..want.len() {
+                        seen.push(at(&app));
+                        app.step_page(step);
+                    }
+                    if step < 0 { seen[1..].reverse(); }
+                    assert_eq!(seen, want);
+                    assert_eq!(app.tab, tabs[0]);
+                }
+                return Ok(());
+            }
             if std::env::var_os("ISLAND_CALENDAR_PREVIEW").is_some() {
                 let page=panel::T_WEATHER;
                 app.open=true;
@@ -3119,6 +3144,10 @@ fn main() -> windows::core::Result<()> {
                 a.peek_scroll = scroll.parse().unwrap_or(0.0);
             }
             // Debug: env ISLAND_REC=<seconds>[,x,y,w,h] records that long right away (for testing)
+            // Debug: env ISLAND_STAGE=1 opens the full-screen lyrics
+            if std::env::var_os("ISLAND_STAGE").is_some() {
+                a.toggle_stage();
+            }
             // Debug: env ISLAND_ASK=<question> asks it in the Ask box (for screenshots)
             if let Ok(q) = std::env::var("ISLAND_ASK") {
                 // ("~text": only typed, to see what is found)
@@ -3137,6 +3166,33 @@ fn main() -> windows::core::Result<()> {
                 }
                 Ok("edit") => (a.home_layout.edit, a.music.big) = (Some(0), false),
                 _ => {}
+            }
+            // Debug: env ISLAND_TODAY=1 fills the Today page with samples; =soon shows the event card
+            if let Ok(v) = std::env::var("ISLAND_TODAY") {
+                let now = ai::unix_now();
+                if v == "soon" {
+                    events::emit(Event::CalendarSoon { title: "Họp nhóm thiết kế tuần này".into(), start: now + 290 });
+                }
+                for (app, title, body) in [("Outlook", "Phòng nhân sự", "Lịch nghỉ Tết đã có, mời xem"), ("Telegram", "Nhóm du lịch", "Ai mang máy ảnh?"), ("Discord", "minh", "ê tối nay leo rank không? 5 người rồi đó"), ("Zalo", "Mẹ", "Cuối tuần con có về không?"), ("Slack", "#design", "Bản mới xong rồi, xem giúp mình nhé")] {
+                    studio::remember(app, title, body, None, "");
+                }
+                a.todos = [("Gửi báo giá cho khách", false), ("Mua vé tàu về quê", false), ("Đọc 20 trang sách", false), ("Tưới cây", true)].map(|(t, done)| remind::Todo { text: t.into(), done, pin: false, at: 0 }).to_vec();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let ev = |t: i64, name: &str| {
+                        let (y, m, d) = lunar::civil_from_days(t.div_euclid(86400));
+                        let s = t.rem_euclid(86400);
+                        format!("BEGIN:VEVENT\r\nDTSTART:{y:04}{m:02}{d:02}T{:02}{:02}00Z\r\nSUMMARY:{name}\r\nEND:VEVENT\r\n", s / 3600, s / 60 % 60)
+                    };
+                    let list = [ev(now + 1500, "Họp nhóm thiết kế"), ev(now + 86400, "Khám răng"), ev(now + 3 * 86400, "Sinh nhật Lan")].concat();
+                    ical::demo(&format!("BEGIN:VCALENDAR\r\n{list}END:VCALENDAR\r\n"));
+                    events::emit(Event::Redraw);
+                });
+            }
+            // Debug: env ISLAND_CITY=<text> opens the city list on the Weather page (ISLAND_OPEN=1) with it typed
+            if let Ok(v) = std::env::var("ISLAND_CITY") {
+                a.widget_edit(weather::EDIT);
+                a.w_text = v;
             }
             // Debug: env ISLAND_QR=<text> shows the card of a scanned QR code
             if let Ok(t) = std::env::var("ISLAND_QR") {
@@ -3296,14 +3352,14 @@ mod tests {
         use panel::*;
         let groups = [2, 0, 1, 3, 4, 5];
         let mut order = page_order(&groups, "");
-        assert_eq!(&order[..4], &[T_CLIP, T_SHELF, T_HOME, T_WEATHER]);
+        assert_eq!(&order[..5], &[T_CLIP, T_SHELF, T_HOME, T_TODAY, T_WEATHER]);
         move_page(&mut order, T_WEATHER, T_CLIP);
-        assert_eq!(&order[..4], &[T_WEATHER, T_CLIP, T_SHELF, T_HOME]);
+        assert_eq!(&order[..5], &[T_WEATHER, T_CLIP, T_SHELF, T_HOME, T_TODAY]);
         let hidden = expanded_hidden(1 << group_of(T_CLIP));
         assert!(page_list(&order, 1 << T_CLIP).contains(&T_SHELF));
         assert!(!page_list(&order, 1 << T_CLIP).contains(&T_CLIP));
         assert_eq!(&page_list(&order, hidden)[..2], &[T_WEATHER, T_HOME]);
-        move_page(&mut order, T_WEATHER, T_HOME);
+        move_page(&mut order, T_WEATHER, T_TODAY);
         assert_eq!(order, page_order(&groups, "3,3,4,8,255,bad"));
         assert_eq!(page_list(&order, 0), order);
         assert!(!order.contains(&T_SETTINGS));

@@ -24,12 +24,47 @@ pub enum Action {
     /// sys::SAVER
     Saver(u8),
 }
+/// A notification kept for the Today page and Settings (only while mig runs).
+pub struct Note {
+    pub id: u32,
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    pub icon: Option<std::sync::Arc<Vec<u8>>>,
+    /// opens its app; empty: nothing to open (it came from the phone)
+    pub aumid: String,
+    /// when it came (Unix s)
+    pub at: i64,
+}
+
+/// Keep a notification: the newest first, 30 at most.
+pub fn remember(app: &str, title: &str, body: &str, icon: Option<std::sync::Arc<Vec<u8>>>, aumid: &str) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    HISTORY.with_borrow_mut(|q| {
+        q.push_front(Note { id, app: app.into(), title: title.into(), body: body.chars().take(512).collect(), icon, aumid: aumid.into(), at: crate::ai::unix_now() });
+        q.truncate(30);
+    });
+}
+
+#[test]
+fn keeps_the_last_thirty_notifications() {
+    for i in 0..32 {
+        remember("App", &i.to_string(), &"x".repeat(600), None, "");
+    }
+    HISTORY.with_borrow(|q| {
+        assert_eq!((q.len(), q[0].title.as_str(), q[29].title.as_str()), (30, "31", "2"));
+        assert_eq!(q[0].body.len(), 512);
+        assert!(q[0].id > q[1].id);
+    });
+}
+
 thread_local! {
  pub static POINT: Cell<Option<(f32,f32)>> = Cell::new(None);
  pub static ANGLE: Cell<f32> = Cell::new(0.);
  pub static CLOCK: Cell<f32> = Cell::new(0.);
  pub static ACC: Cell<[u8;3]> = Cell::new(crate::ACCENT);
- pub static HISTORY: RefCell<VecDeque<(String,String)>> = RefCell::new(VecDeque::new());
+ pub static HISTORY: RefCell<VecDeque<Note>> = RefCell::new(VecDeque::new());
  pub static EXPAND: Cell<bool> = Cell::new(false);
  pub static APP: RefCell<String> = RefCell::new(String::new());
 }

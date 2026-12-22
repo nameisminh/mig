@@ -120,10 +120,11 @@ impl App {
             self.home_layout.edit = None;
             if matches!(self.w_edit, Some(panel::home::GREETING | panel::home::QR_EDIT)) { self.ask_blur(); }
         }
-        if self.w_edit==Some(calendar::EDIT) && self.tab!=panel::T_WEATHER { self.ask_blur(); }
+        if matches!(self.w_edit, Some(calendar::EDIT | weather::EDIT)) && self.tab!=panel::T_WEATHER { self.ask_blur(); }
+        if self.w_edit == Some(weather::EDIT) { weather::search(&self.w_text); }
         let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TRANSLATE | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET)
             || matches!(self.w_edit, Some(panel::home::GREETING | panel::home::QR_EDIT))
-            || (self.tab == panel::T_WEATHER && self.w_edit == Some(calendar::EDIT))
+            || (self.tab == panel::T_WEATHER && matches!(self.w_edit, Some(calendar::EDIT | weather::EDIT)))
             || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some())
             // a number field (volume, size, the timer...) can be on any page
             || self.w_edit.is_some_and(|k| k >= panel::N_VOL);
@@ -625,7 +626,8 @@ impl App {
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
         let live = matches!(self.view, View::Square | View::Call);
         // the Performance page's charts flow a few px a second: ~30 frames a second is plenty
-        self.charts = self.open && self.view == View::Square && self.tab == panel::T_WIDGET && widgets::shown_page(self.w_page) == widgets::PERF_PAGE
+        // (so do the world clock's second hand, the water and the stopwatch's ring)
+        self.charts = self.open && self.view == View::Square && self.tab == panel::T_WIDGET && widgets::moves(widgets::shown_page(self.w_page), info.ymd)
             && !(sys::reduce_motion() || extras::eco() || sys::power_saving());
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(if self.charts { 30 } else { 250 });
         let key = format!(
