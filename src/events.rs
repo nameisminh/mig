@@ -38,6 +38,10 @@ pub enum Event {
     Converted { done: Vec<String>, failed: usize, format: &'static str },
     /// screenshot finished (saved or copied)
     Screenshot(bool),
+    /// a page captured whole (its height, px); None: it could not be scrolled
+    LongShot(Option<u32>),
+    /// a calendar event (ical) starts within ical::AHEAD
+    CalendarSoon { title: String, start: i64 },
     /// a Bluetooth device's battery dropped below bt::LOW
     BtLow { name: String, percent: u8 },
     /// a Bluetooth audio device just connected, and its battery

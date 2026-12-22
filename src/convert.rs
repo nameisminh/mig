@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use windows::Foundation::PropertyValue;
 use windows::Foundation::Collections::{IIterable, IKeyValuePair};
 use windows::Graphics::Imaging::{
-    BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapPropertySet,
+    BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapProperties, BitmapPropertySet,
     BitmapTransform, BitmapTypedValue, ColorManagementMode, ExifOrientationMode,
 };
 use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
@@ -27,7 +27,8 @@ pub const TXT: usize = 4;
 pub const TIFF: usize = 5;
 pub const BMP: usize = 6;
 /// what video and music go to
-pub const MEDIA: [&str; 5] = ["MP4", "MP3", "M4A", "WAV", "FLAC"];
+pub const MEDIA: [&str; 6] = ["MP4", "MP3", "M4A", "WAV", "FLAC", "GIF"];
+pub const GIF: usize = 5;
 /// what a PDF goes to: a picture of each page (PNG or JPG), or its text
 pub const PDF_TO: [&str; 3] = ["PNG", "JPG", "TXT"];
 /// Size choices: original, half, at most 1920 px, at most 1280 px (the longer side).
@@ -365,6 +366,9 @@ pub fn spawn_media(paths: Vec<String>, opts: Opts) {
 }
 
 fn transcode(path: &str, opts: Opts) -> Result<String, String> {
+    if opts.media == GIF {
+        return to_gif(path);
+    }
     use windows::Media::MediaProperties::{AudioEncodingQuality, MediaEncodingProfile, VideoEncodingQuality};
     use windows::Media::Transcoding::MediaTranscoder;
     use windows::Storage::{CreationCollisionOption, StorageFile, StorageFolder};
@@ -422,6 +426,144 @@ fn transcode(path: &str, opts: Opts) -> Result<String, String> {
     Ok(out)
 }
 
+
+/// GIF: 10 frames a second, at most 480 px on the longer side and 20 s (a GIF has 256 colors a
+/// frame and grows fast; for a short clip, not a film).
+const GIF_FPS: i64 = 10;
+const GIF_SIDE: u32 = 480;
+const GIF_SECS: i64 = 20;
+
+/// The frames of a video (BGRA, all the same size), read with Media Foundation.
+fn video_frames(path: &str) -> Result<(u32, u32, Vec<Vec<u8>>), String> {
+    use windows::Win32::Media::MediaFoundation::*;
+    let e = |e: windows::core::Error| e.message().to_string();
+    unsafe {
+        MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(e)?;
+        let res = (|| {
+            let mut attrs = None;
+            MFCreateAttributes(&mut attrs, 1).map_err(e)?;
+            let attrs = attrs.ok_or("no attributes")?;
+            attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(e)?;
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs).map_err(e)?;
+            let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            let t = MFCreateMediaType().map_err(e)?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(e)?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(e)?;
+            reader.SetCurrentMediaType(stream, None, &t).map_err(|_| tr("no video in it", "không có hình").to_string())?;
+            let cur = reader.GetCurrentMediaType(stream).map_err(e)?;
+            let size = cur.GetUINT64(&MF_MT_FRAME_SIZE).map_err(e)?;
+            let (w, h) = ((size >> 32) as u32, (size & 0xFFFF_FFFF) as u32);
+            if w == 0 || h == 0 {
+                return Err("no frame size".to_string());
+            }
+            // rows may run bottom-up (a negative stride)
+            let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * 4) as i32);
+            let k = (GIF_SIDE as f32 / w.max(h) as f32).min(1.0);
+            let (ow, oh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+            let step = 10_000_000 / GIF_FPS; // 100 ns units
+            let mut next = 0i64;
+            let mut frames = Vec::new();
+            loop {
+                let (mut flags, mut at) = (0u32, 0i64);
+                let mut sample: Option<IMFSample> = None;
+                reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample)).map_err(e)?;
+                if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 || at >= GIF_SECS * 10_000_000 {
+                    break;
+                }
+                let Some(sample) = sample.filter(|_| at >= next) else { continue };
+                next += step;
+                let buf = sample.ConvertToContiguousBuffer().map_err(e)?;
+                let mut p: *mut u8 = std::ptr::null_mut();
+                let mut len = 0u32;
+                buf.Lock(&mut p, None, Some(&mut len)).map_err(e)?;
+                let row = stride.unsigned_abs() as usize;
+                if !p.is_null() && len as usize >= row * h as usize {
+                    let src = std::slice::from_raw_parts(p, len as usize);
+                    frames.push(shrink_bgra(src, (w, h, row, stride < 0), (ow, oh)));
+                }
+                let _ = buf.Unlock();
+            }
+            if frames.is_empty() {
+                return Err(tr("no video in it", "không có hình").to_string());
+            }
+            Ok((ow, oh, frames))
+        })();
+        let _ = MFShutdown();
+        res
+    }
+}
+
+/// A frame made smaller (each new pixel the average of the ones it covers), opaque.
+fn shrink_bgra(src: &[u8], (w, h, row, flip): (u32, u32, usize, bool), (ow, oh): (u32, u32)) -> Vec<u8> {
+    let mut out = vec![0u8; (ow * oh * 4) as usize];
+    for y in 0..oh {
+        let (y0, y1) = (y * h / oh, ((y + 1) * h / oh).max(y * h / oh + 1));
+        for x in 0..ow {
+            let (x0, x1) = (x * w / ow, ((x + 1) * w / ow).max(x * w / ow + 1));
+            let mut sum = [0u32; 3];
+            for sy in y0..y1 {
+                let sy = if flip { h - 1 - sy } else { sy } as usize;
+                for sx in x0..x1 {
+                    let s = sy * row + sx as usize * 4;
+                    for c in 0..3 {
+                        sum[c] += src[s + c] as u32;
+                    }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            let o = ((y * ow + x) * 4) as usize;
+            for c in 0..3 {
+                out[o + c] = (sum[c] / n) as u8;
+            }
+            out[o + 3] = 255;
+        }
+    }
+    out
+}
+
+/// Frames into an animated GIF that plays on a loop (Windows' own GIF encoder picks the colors).
+fn encode_gif(w: u32, h: u32, frames: &[Vec<u8>]) -> windows::core::Result<Vec<u8>> {
+    let out = InMemoryRandomAccessStream::new()?;
+    let enc = BitmapEncoder::CreateAsync(BitmapEncoder::GifEncoderId()?, &out)?.join()?;
+    let set = |props: &BitmapProperties, pairs: Vec<(&str, BitmapTypedValue)>| -> windows::core::Result<()> {
+        let ps = BitmapPropertySet::new()?;
+        for (k, v) in pairs {
+            ps.Insert(&HSTRING::from(k), &v)?;
+        }
+        let it: IIterable<IKeyValuePair<HSTRING, BitmapTypedValue>> = ps.cast()?;
+        props.SetPropertiesAsync(&it)?.join()
+    };
+    let typed = |v: windows::core::IInspectable, t| BitmapTypedValue::Create(&v, t);
+    use windows::Foundation::PropertyType;
+    // loop for ever (the NETSCAPE2.0 block: sub-block 1, count 0)
+    set(&enc.BitmapContainerProperties()?, vec![
+        ("/appext/Application", typed(PropertyValue::CreateUInt8Array(b"NETSCAPE2.0")?, PropertyType::UInt8Array)?),
+        ("/appext/Data", typed(PropertyValue::CreateUInt8Array(&[3, 1, 0, 0, 0])?, PropertyType::UInt8Array)?),
+    ])?;
+    for (i, f) in frames.iter().enumerate() {
+        if i > 0 {
+            enc.GoToNextFrameAsync()?.join()?;
+        }
+        enc.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96.0, 96.0, f)?;
+        // hundredths of a second
+        set(&enc.BitmapProperties()?, vec![("/grctlext/Delay", typed(PropertyValue::CreateUInt16((100 / GIF_FPS) as u16)?, PropertyType::UInt16)?)])?;
+    }
+    enc.FlushAsync()?.join()?;
+    let n = out.Size()? as u32;
+    let rd = DataReader::CreateDataReader(&out.GetInputStreamAt(0)?)?;
+    rd.LoadAsync(n)?.join()?;
+    let mut buf = vec![0u8; n as usize];
+    rd.ReadBytes(&mut buf)?;
+    Ok(buf)
+}
+
+fn to_gif(path: &str) -> Result<String, String> {
+    let (w, h, frames) = video_frames(path)?;
+    let bytes = encode_gif(w, h, &frames).map_err(|e| e.message().to_string())?;
+    let p = Path::new(path);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
+    write_unique(p.parent().ok_or("no folder")?, &stem, "gif", &bytes)
+}
 /// "stem.ext", or "stem (2).ext"... if that is taken. Never overwrites.
 fn write_unique(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
     for i in 1..1000 {
@@ -655,6 +797,29 @@ mod tests {
         assert_eq!(target(3000, 4000, 3), (960, 1280));
         // never upscaled
         assert_eq!(target(800, 600, 2), (800, 600));
+    }
+
+    #[test]
+    fn gif_frames_play_on_a_loop() {
+        let _com = Com::new();
+        let (w, h) = (8u32, 6u32);
+        let frames: Vec<Vec<u8>> = (0..3u8).map(|i| [i * 100, 50, 200 - i * 60, 255].repeat((w * h) as usize)).collect();
+        let bytes = encode_gif(w, h, &frames).unwrap();
+        assert_eq!(&bytes[..6], b"GIF89a");
+        assert!(bytes.windows(11).any(|b| b == b"NETSCAPE2.0"));
+        // one image descriptor (0x2C after a graphic control block) per frame
+        assert_eq!(bytes.windows(2).filter(|b| b[0] == 0x00 && b[1] == 0x2C).count(), 3);
+        let shrunk = shrink_bgra(&[10, 20, 30, 0, 30, 40, 50, 0], (2, 1, 8, false), (1, 1));
+        assert_eq!(shrunk, vec![20, 30, 40, 255]);
+    }
+
+    /// By hand: `MIG_GIF_VIDEO=<file.mp4> cargo test video_to_gif -- --ignored` (the GIF goes beside it).
+    #[test]
+    #[ignore]
+    fn video_to_gif() {
+        let _com = Com::new();
+        let out = to_gif(&std::env::var("MIG_GIF_VIDEO").unwrap()).unwrap();
+        println!("{out}: {} bytes", std::fs::metadata(&out).unwrap().len());
     }
 
     #[test]

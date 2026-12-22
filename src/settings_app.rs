@@ -96,6 +96,7 @@ impl App {
         self.sw_hwnd = None;
         // dropping it destroys the window and frees its canvas
         self.sw = None;
+        panel::drop_ground();
         // opened from a tab of the island: back to it
         if let Some(tab) = self.sw_back.take() {
             self.open = true;
@@ -149,6 +150,8 @@ impl App {
         let mut hits = Hits(Vec::new());
         setwin::set_dim_now(sw.dim);
         let t0 = Instant::now();
+        sw.grow_glass();
+        let tg = Instant::now();
         {
             // the window always wears the theme: the island may have left its colors switched
             // off (white letters over a background picture or the taskbar), which on a light
@@ -156,7 +159,7 @@ impl App {
             let was = crate::theme::neutral();
             crate::theme::set_neutral(false);
             let ctx = panel_ctx!(self, &info, &[], hover, None, GREEN, &sw.fx, panel::T_SETTINGS);
-            sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
+            sw.height = panel::settings_window(&mut sw.canvas, &ctx, sw.glass_big.as_ref(), sw.shown, (panel::SW_W, panel::SW_H), &mut hits);
             crate::theme::set_neutral(was);
         }
         // a new language or light / dark still coming over the old frame
@@ -176,17 +179,16 @@ impl App {
         }
         let jumped = sw.glide;
         sw.hits = hits;
-        // the glass under the panel's see-through tint
-        sw.under_glass();
+        let ts = Instant::now();
         // cut to the panel's outline: the island's shape while it grows out of it
         sw.shape(sw.open_k);
         let t1 = Instant::now();
         sw.present();
-        // debug: ISLAND_SW_PROF=<file> logs each frame's drawing and presenting time (ms)
+        // debug: ISLAND_SW_PROF=<file> logs each frame: when it began, then glass, drawing, corners and presenting time (ms)
         if let Ok(p) = std::env::var("ISLAND_SW_PROF") {
             use std::io::Write;
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-                let _ = writeln!(f, "{} {:.2} {:.2}", self.settings_page, (t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3);
+                let _ = writeln!(f, "{} {:.2} {:.2} {:.2} {:.2} {:.2}", self.settings_page, t0.duration_since(self.start).as_secs_f64() * 1e3, (tg - t0).as_secs_f64() * 1e3, (ts - tg).as_secs_f64() * 1e3, (t1 - ts).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3);
             }
         }
         // debug: ISLAND_SW_SNAP=<file.png> saves each frame of the window (for screenshots
@@ -220,7 +222,9 @@ impl App {
         }
         // the first step after a rest is one refresh, not the whole rest
         let raw = sw.ticked.elapsed().as_secs_f32();
-        let dt = if sw.moving { raw.min(0.05) } else { raw.min(crate::vsync::period()) };
+        // (then whole refreshes: a frame woken a little late would land off its place, a fine shiver)
+        let p = crate::vsync::period();
+        let dt = if sw.moving { ((raw / p).round().max(1.0) * p).min(0.05) } else { raw.min(p) };
         sw.ticked = Instant::now();
         // minimized: nothing to see, nothing to draw
         if unsafe { IsIconic(sw.hwnd).as_bool() } {

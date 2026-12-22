@@ -180,6 +180,25 @@ impl Canvas {
         }
     }
 
+    /// Copy `from` (the same size) over the canvas, but not inside `inner` (left, top, right,
+    /// bottom; logical px).
+    pub fn copy_outside(&mut self, from: &Pixmap, inner: (f32, f32, f32, f32)) {
+        let (pw, ph) = (self.pm.width() as usize, self.pm.height() as usize);
+        if (from.width() as usize, from.height() as usize) != (pw, ph) {
+            return;
+        }
+        let at = |v: f32, max: usize| ((v * self.scale).round().max(0.0) as usize).min(max);
+        let (l, t, r, b) = (at(inner.0, pw) * 4, at(inner.1, ph), at(inner.2, pw) * 4, at(inner.3, ph));
+        for (y, (to, from)) in self.pm.data_mut().chunks_exact_mut(pw * 4).zip(from.data().chunks_exact(pw * 4)).enumerate() {
+            if y < t || y >= b || l >= r {
+                to.copy_from_slice(from);
+            } else {
+                to[..l].copy_from_slice(&from[..l]);
+                to[r..].copy_from_slice(&from[r..]);
+            }
+        }
+    }
+
     pub fn clear_rows(&mut self, r0: usize, r1: usize) {
         let row = self.pm.width() as usize * 4;
         let h = self.pm.height() as usize;
@@ -384,18 +403,103 @@ impl Canvas {
         self.pm.stroke_path(&path, &paint, &stroke, t, None);
     }
 
+    /// A filled rounded rectangle (the shape of `rrect_path`), its alpha running from `top` to
+    /// `low`. Nearly everything on screen is one of these, so it is drawn row by row here,
+    /// much faster than as a general path.
+    fn plate(&mut self, (x, y, w, h): (f32, f32, f32, f32), r: f32, c: Rgb, top: f32, low: f32) {
+        let s = self.scale;
+        let (x0, y0, x1, y1) = (x * s, y * s, (x + w) * s, (y + h) * s);
+        let (w, h) = (x1 - x0, y1 - y0);
+        if !(w > 0.0 && h > 0.0) || !(x0 + y0 + x1 + y1).is_finite() {
+            return;
+        }
+        let c = crate::theme::map(c);
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        const N: usize = 96;
+        let (e, k) = corner(r * s, w, h);
+        // how far in from the side the edge is, by the distance from the top (or bottom): closer
+        // readings near the top, where the edge runs almost flat
+        let deep = |i: usize| e * (i as f32 / N as f32).powi(2);
+        let mut bend = [0.0f32; N + 1];
+        if e > 0.0 {
+            let at = |t: f32, a: f32, b: f32, c: f32, d: f32| {
+                let u = 1.0 - t;
+                u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+            };
+            let (mut i, mut last) = (0, (0.0f32, e));
+            for n in 1..=2 * N {
+                let t = n as f32 / (2 * N) as f32;
+                let p = (at(t, 0.0, 0.0, k, e), at(t, e, k, 0.0, 0.0));
+                while i <= N && deep(i) <= p.0 {
+                    let q = if p.0 > last.0 { (deep(i) - last.0) / (p.0 - last.0) } else { 1.0 };
+                    bend[i] = last.1 + (p.1 - last.1) * q;
+                    i += 1;
+                }
+                last = p;
+            }
+        }
+        let inset = |d: f32| {
+            if d >= e {
+                return 0.0;
+            }
+            let p = (d.max(0.0) / e).sqrt() * N as f32;
+            let i = (p as usize).min(N - 1);
+            bend[i] + (bend[i + 1] - bend[i]) * (p - i as f32)
+        };
+        let data = self.pm.data_mut();
+        for py in (y0.floor() as i32).max(0)..(y1.ceil() as i32).min(ph) {
+            let (ya, yb) = (y0.max(py as f32), y1.min(py as f32 + 1.0));
+            let tall = yb - ya;
+            if tall <= 0.0 {
+                continue;
+            }
+            let al = (top + (low - top) * ((ya + yb) / 2.0 - y0) / h).clamp(0.0, 1.0) * 255.0;
+            // the row's edges, at 8 heights within it
+            let mut ins = [0.0f32; 8];
+            if ya - y0 < e || y1 - yb < e {
+                for (i, v) in ins.iter_mut().enumerate() {
+                    let yy = ya + (i as f32 + 0.5) / 8.0 * tall;
+                    *v = inset((yy - y0).min(y1 - yy));
+                }
+            }
+            let (near, far) = ins.iter().fold((f32::MAX, 0.0f32), |m, v| (m.0.min(*v), m.1.max(*v)));
+            let row = &mut data[(py * pw * 4) as usize..((py + 1) * pw * 4) as usize];
+            let (left, right) = (((x0 + near).floor() as i32).max(0), ((x1 - near).ceil() as i32).min(pw));
+            let (mut full_l, mut full_r) = (((x0 + far).ceil() as i32).max(left), ((x1 - far).floor() as i32).min(right));
+            if full_l >= full_r {
+                (full_l, full_r) = (right, right);
+            }
+            for px in (left..full_l).chain(full_r..right) {
+                let p = px as f32;
+                let cover = ins.iter().map(|i| ((p + 1.0).min(x1 - i) - p.max(x0 + i)).max(0.0)).sum::<f32>() / 8.0;
+                over(&mut row[(px * 4) as usize..(px * 4 + 4) as usize], c, al * tall * cover);
+            }
+            if full_l < full_r {
+                over(&mut row[(full_l * 4) as usize..(full_r * 4) as usize], c, al * tall);
+            }
+        }
+    }
+
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgb, a: f32) {
         if a <= 0.004 || self.off_v(y, y + h) {
             return;
         }
-        self.fill(rrect_path(x, y, w, h, r), c, a);
+        // a faint plate (a card, a tile, a button): lit a little from above, so it reads as a soft
+        // surface rather than a flat patch
+        if c == WHITE && a <= 0.2 && h >= 24.0 && w >= 40.0 {
+            // (on a light theme the plate is a dark veil: thinner at the top is the lit side)
+            let dark = crate::theme::map(WHITE)[1] < 128;
+            let (top, low) = if dark { (0.7, 1.15) } else { (1.3, 0.75) };
+            return self.plate((x, y, w, h), r, c, a * top, a * low);
+        }
+        self.plate((x, y, w, h), r, c, a, a);
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
         if a <= 0.004 || self.off_v(cy - r, cy + r) {
             return;
         }
-        self.fill(PathBuilder::from_circle(cx, cy, r), c, a);
+        self.plate((cx - r, cy - r, 2.0 * r, 2.0 * r), r, c, a, a);
     }
 
     /// A line through `pts`, `width` thick, with round joins.
@@ -806,9 +910,10 @@ impl Canvas {
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgb, a: f32) {
-        if let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
-            self.fill(Some(PathBuilder::from_rect(r)), c, a);
+        if self.off_v(y, y + h) {
+            return;
         }
+        self.plate((x, y, w, h), 0.0, c, a, a);
     }
 }
 
@@ -909,24 +1014,53 @@ pub fn poly_path(pts: &[(f32, f32)]) -> Option<Path> {
     pb.finish()
 }
 
+/// A rounded corner: (where the bend starts, how far its handles are), from the corner. The bend
+/// starts a little before the corner's circle and eases into it, so the edge has no visible kink
+/// (a pill or a circle, with no straight edge to ease from, stays round); halfway round it
+/// touches the same circle.
+fn corner(r: f32, w: f32, h: f32) -> (f32, f32) {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let e = (r * 1.3).min(w / 2.0).min(h / 2.0);
+    (e, (8.0 * r * (1.0 - std::f32::consts::FRAC_1_SQRT_2) - e) / 3.0)
+}
+
+/// Lay a color with this alpha (0..255) over a run of premultiplied pixels.
+fn over(px: &mut [u8], c: Rgb, al: f32) {
+    let al = (al + 0.5) as u32;
+    if al == 0 {
+        return;
+    }
+    let s = [c[0], c[1], c[2], 255].map(|v| ((v as u32 * al + 127) / 255) as u8);
+    if al >= 255 {
+        px.chunks_exact_mut(4).for_each(|d| d.copy_from_slice(&s));
+        return;
+    }
+    let left = 255 - al as u16;
+    for d in px.chunks_exact_mut(4) {
+        for i in 0..4 {
+            // x / 255, rounded, within 16 bits: the compiler does many at once
+            let v = d[i] as u16 * left + 128;
+            d[i] = s[i].saturating_add(((v + (v >> 8)) >> 8) as u8);
+        }
+    }
+}
+
 pub fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     if w <= 0.0 || h <= 0.0 {
         return None;
     }
-    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
-    const K: f32 = 0.552_284_8; // circle bezier constant
-    let k = r * K;
+    let (e, k) = corner(r, w, h);
     let (x1, y1) = (x + w, y + h);
     let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x1 - r, y);
-    pb.cubic_to(x1 - r + k, y, x1, y + r - k, x1, y + r);
-    pb.line_to(x1, y1 - r);
-    pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
-    pb.line_to(x + r, y1);
-    pb.cubic_to(x + r - k, y1, x, y1 - r + k, x, y1 - r);
-    pb.line_to(x, y + r);
-    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.move_to(x + e, y);
+    pb.line_to(x1 - e, y);
+    pb.cubic_to(x1 - k, y, x1, y + k, x1, y + e);
+    pb.line_to(x1, y1 - e);
+    pb.cubic_to(x1, y1 - k, x1 - k, y1, x1 - e, y1);
+    pb.line_to(x + e, y1);
+    pb.cubic_to(x + k, y1, x, y1 - k, x, y1 - e);
+    pb.line_to(x, y + e);
+    pb.cubic_to(x, y + k, x + k, y, x + e, y);
     pb.close();
     pb.finish()
 }
@@ -1072,6 +1206,32 @@ fn wave_curve(pb:&mut PathBuilder, outer:&[(f32,f32)]) {
 
 #[cfg(test)]
 mod clip_tests {
+    #[test]
+    fn plates_match_the_same_shape_drawn_8x_larger() {
+        const K: usize = 8;
+        for (x, y, w, h, r, s) in [(3.0, 2.0, 60.0, 40.0, 11.0, 1.3), (5.3, 7.7, 70.2, 22.4, 11.2, 1.5), (10.0, 10.0, 30.0, 30.0, 15.0, 1.0), (4.0, 5.25, 80.0, 1.5, 0.75, 1.3), (2.5, 3.5, 40.0, 30.0, 0.0, 1.25), (-8.0, -6.0, 50.0, 30.0, 9.0, 1.3)] {
+            let mut a = super::Canvas::new(90.0, 60.0, s);
+            a.plate((x, y, w, h), r, [255, 255, 255], 1.0, 1.0);
+            let mut coarse = super::Canvas::new(90.0, 60.0, s);
+            coarse.fill(super::rrect_path(x, y, w, h, r), [255, 255, 255], 1.0);
+            let (pw, ph) = (a.pm.width() as usize, a.pm.height() as usize);
+            let mut big = tiny_skia::Pixmap::new((pw * K) as u32, (ph * K) as u32).unwrap();
+            let mut paint = super::Paint::default();
+            paint.set_color_rgba8(255, 255, 255, 255);
+            big.fill_path(&super::rrect_path(x, y, w, h, r).unwrap(), &paint, super::FillRule::Winding, super::Transform::from_scale(s * K as f32, s * K as f32), None);
+            let (mut worst, mut old) = (0, 0);
+            for i in 0..pw * ph {
+                let (px, py) = (i % pw, i / pw);
+                let sum: usize = (0..K * K).map(|n| big.data()[((py * K + n / K) * pw * K + px * K + n % K) * 4 + 3] as usize).sum();
+                let want = (sum / (K * K)) as u8;
+                worst = worst.max(a.pm.data()[i * 4 + 3].abs_diff(want));
+                old = old.max(coarse.pm.data()[i * 4 + 3].abs_diff(want));
+            }
+            println!("r{r} {w}x{h}: off by {worst}, the general path by {old}");
+            assert!(worst <= 8, "{worst} off at {x},{y} {w}x{h} r{r} s{s}");
+        }
+    }
+
     #[test]
     fn clip_v_keeps_the_edges() {
         let mut c = super::Canvas::new(40.0, 40.0, 1.0);

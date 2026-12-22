@@ -123,9 +123,26 @@ pub fn glide_to(v: &mut f32, to: f32, dt: f32, tau: f32, eps: f32) -> bool {
     true
 }
 
+/// The least time (us) between frames of small, steady motion (the music wave, the eyes): every
+/// refresh up to 120 Hz, every other one on a faster screen (`period`: of one refresh, s). It
+/// looks the same there and costs half.
+pub fn calm_gap(period: f32) -> u64 {
+    if period < 0.0075 { (period * 1.5e6) as u64 } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_motion_runs_at_the_screens_rate_up_to_120_hz() {
+        for (hz, want) in [(60.0, 60.0), (75.0, 75.0), (120.0, 120.0), (144.0, 72.0), (165.0, 82.5), (180.0, 90.0), (240.0, 120.0)] {
+            let p = 1.0f32 / hz;
+            // the frame loop waits for refreshes until the gap has passed (one may come 10 % early)
+            let n = (1..).find(|n| p * (*n as f32 - 0.1) * 1e6 >= calm_gap(p) as f32).unwrap();
+            assert_eq!(hz / n as f32, want);
+        }
+    }
 
     #[test]
     fn late_wakeups_still_step_whole_refreshes() {

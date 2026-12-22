@@ -157,6 +157,12 @@ pub(crate) fn describe(hit: Hit) -> String {
     };
     match s {
         Setting::Studio(action) => match action {
+            Modes => tr("Calm down by itself while you play, work or watch a film", "Tự dịu lại khi bạn chơi game, làm việc hoặc xem phim"),
+            ModeCalm(_) => tr("No music wave, effects or spinning disc in this mode", "Tắt sóng nhạc, hiệu ứng và đĩa quay ở chế độ này"),
+            ModeQuiet(_) => tr("Notifications go to the history without popping up; alarms still ring", "Thông báo chỉ vào Lịch sử, không bật lên; báo thức vẫn kêu"),
+            Saver(0) => tr("Save power while the laptop runs on its battery", "Tự tiết kiệm khi laptop chạy bằng pin"),
+            Saver(1) => tr("Fewer frames, effects and readings all the time", "Luôn giảm khung hình, hiệu ứng và số lần đọc"),
+            Saver(_) => tr("Full effects on battery too", "Giữ đủ hiệu ứng cả khi dùng pin"),
             Vinyl => tr(
                 "Spin album art during playback. A cover is required.",
                 "Đĩa xoay khi phát nhạc và dừng khi tạm dừng. Cần bài có ảnh bìa.",
@@ -365,6 +371,12 @@ mod tests {
             Mode(1),
             Mode(2),
             Mode(3),
+            Modes,
+            ModeCalm(0),
+            ModeQuiet(2),
+            Saver(0),
+            Saver(1),
+            Saver(2),
             Profile(true),
             Profile(false),
             Share(true),

@@ -34,6 +34,42 @@ pub struct Item {
     pub files: bool,
 }
 
+static KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Which kind the list shows: 0 all, 1 text, 2 links, 3 images, 4 files.
+pub fn kind() -> u8 {
+    KIND.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_kind(k: u8) {
+    KIND.store(k, std::sync::atomic::Ordering::Relaxed);
+}
+
+impl Item {
+    pub fn is_kind(&self, k: u8) -> bool {
+        let link = || {
+            let t = self.text.trim();
+            (t.starts_with("http://") || t.starts_with("https://") || t.starts_with("www.")) && !t.contains(char::is_whitespace)
+        };
+        match k {
+            1 => self.image.is_none() && !self.files && !link(),
+            2 => self.image.is_none() && !self.files && link(),
+            3 => self.image.is_some(),
+            4 => self.files,
+            _ => true,
+        }
+    }
+
+    /// It has every word of `q` (folded: accents and case don't matter), in any order.
+    pub fn has_words(&self, q: &str) -> bool {
+        if q.is_empty() {
+            return true;
+        }
+        // (asked every frame: the start of a long text is enough)
+        let cut = self.text.char_indices().nth(20_000).map_or(self.text.len(), |c| c.0);
+        let text = crate::panel::fold(&self.text[..cut]);
+        q.split_whitespace().all(|w| text.contains(w))
+    }
+}
+
 /// A copied image: the clipboard bytes to put back, and a small square preview.
 pub struct Image {
     pub dib: Vec<u8>,
@@ -472,6 +508,18 @@ pub fn write_image(hwnd: HWND, w: u32, h: u32, bgra: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kinds_and_words() {
+        let it = |text: &str, files: bool| super::Item { text: text.into(), image: None, pinned: false, rich: Vec::new(), files };
+        let kinds = |i: &super::Item| (1..5).filter(|k| i.is_kind(*k)).collect::<Vec<_>>();
+        assert_eq!(kinds(&it("https://a.b/c", false)), [2]);
+        assert_eq!(kinds(&it("see https://a.b/c", false)), [1]);
+        assert_eq!(kinds(&it("C:\\a.txt", true)), [4]);
+        assert!(it("Báo cáo quý ba", false).has_words("quy bao"));
+        assert!(!it("Báo cáo", false).has_words("quy bao"));
+        assert!(it(&"ế".repeat(50_000), false).has_words("e"));
+    }
+
     /// A bottom-up DIB of `w` x 2 pixels, `bpp` 24 or 32, row 0 (top) red, row 1 (bottom) blue.
     fn dib(w: usize, bpp: usize, alpha: u8) -> Vec<u8> {
         let stride = (w * bpp / 8 + 3) & !3;

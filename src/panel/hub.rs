@@ -251,7 +251,7 @@ fn weekday(back: usize) -> &'static str {
     if crate::i18n::is_vi() { ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][wd] } else { ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"][wd] }
 }
 
-fn usage_badge(c: &mut Canvas, app: &str, x: f32, mid: f32, a: f32) {
+pub(super) fn usage_badge(c: &mut Canvas, app: &str, x: f32, mid: f32, a: f32) {
     let path = crate::usage::exe_of(app).unwrap_or_default();
     if let Some(p) = pic(&format!("app:{app}:{path}"), || Some(Source::App(app.to_string()))) {
         c.image_wh(&p.2, p.0, p.1, x, mid - 11.0, 22.0, 22.0, 0.0, a);

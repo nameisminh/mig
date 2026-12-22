@@ -133,15 +133,26 @@ static POWER: Mutex<(Option<u8>, Option<Instant>)> = Mutex::new((None, None));
 /// The power mode (0 efficiency, 1 balanced, 2 performance); None where Windows has no such
 /// choice (a power plan other than Balanced). Read at most every 2 s.
 pub fn power_mode() -> Option<u8> {
-    let mut p = POWER.lock().unwrap();
-    if p.1.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
-        return p.0;
+    static READING: AtomicBool = AtomicBool::new(false);
+    let p = *POWER.lock().unwrap();
+    // (in the background: the first time took 0.12 s, a visible stop as the tab slid in)
+    if p.1.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) && !READING.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(move || {
+            let mut g = GUID::zeroed();
+            let ok = procs().is_some_and(|(get, _)| unsafe { get(&mut g) } == 0);
+            let mode = ok.then(|| if g == BETTER { 1 } else { MODES.iter().position(|m| *m == g).unwrap_or(1) as u8 });
+            let mut now = POWER.lock().unwrap();
+            // (one chosen meanwhile stands)
+            if now.1 == p.1 {
+                *now = (mode, Some(Instant::now()));
+            }
+            drop(now);
+            READING.store(false, Ordering::Release);
+            if mode != p.0 {
+                crate::events::emit(crate::events::Event::Redraw);
+            }
+        });
     }
-    let (get, _) = procs()?;
-    let mut g = GUID::zeroed();
-    let ok = unsafe { get(&mut g) } == 0;
-    p.0 = ok.then(|| if g == BETTER { 1 } else { MODES.iter().position(|m| *m == g).unwrap_or(1) as u8 });
-    p.1 = Some(Instant::now());
     p.0
 }
 

@@ -203,6 +203,15 @@ fn panel_mask(w: u32, h: u32, scale: f32) -> tiny_skia::Mask {
 }
 
 
+/// The blurred screen behind the window, at the window's size.
+pub struct Glass {
+    pub pm: tiny_skia::Pixmap,
+    /// another number for each picture made
+    pub id: u32,
+    /// how far from the window's place it was taken (px)
+    off: (i32, i32),
+}
+
 pub struct Win {
     pub hwnd: HWND,
     pub canvas: Canvas,
@@ -244,8 +253,16 @@ pub struct Win {
     pub entered: bool,
     /// the glass behind it is on (only while it is open and clear)
     pub blurred: bool,
-    /// the screen behind it, blurred: the picture, where the window was, when it was taken
-    glass: Option<(tiny_skia::Pixmap, (i32, i32), std::time::Instant)>,
+    /// the screen behind it, blurred: the picture, where the window was
+    glass: Option<(tiny_skia::Pixmap, (i32, i32))>,
+    /// that picture grown to the window's size: made once, not every frame
+    pub glass_big: Option<Glass>,
+    /// the picture is to be taken again
+    glass_old: bool,
+    /// it was the front window at the last look
+    front: bool,
+    /// where the window was seen last, and since when (still dragged, or let go)
+    seen_at: ((i32, i32), std::time::Instant),
     /// the size it was placed at (%): another chosen, it is placed again
     pub sized: u8,
     /// 0 clear .. 1 dimmed: the cursor went off the panel, so the apps behind it are in use
@@ -382,6 +399,10 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
             entered: false,
             blurred: false,
             glass: None,
+            glass_big: None,
+            glass_old: false,
+            front: false,
+            seen_at: ((0, 0), std::time::Instant::now()),
             sized: 0,
             dim: 0.0,
             ticked: std::time::Instant::now(),
@@ -528,10 +549,9 @@ impl Win {
         let src = pm.data();
         let dst = unsafe { std::slice::from_raw_parts_mut(self.bits, src.len()) };
         for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            d[0] = s[2];
-            d[1] = s[1];
-            d[2] = s[0];
-            d[3] = s[3];
+            // RGBA to BGRA, as whole words (the compiler does several at once)
+            let v = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+            d.copy_from_slice(&((v & 0xff00_ff00) | (v & 0xff) << 16 | (v >> 16) & 0xff).to_le_bytes());
         }
         // folding away it also fades, so it melts into the island under it instead of vanishing
         let fade = if self.closing { (1.0 - (1.0 - self.open_k).powi(2)).clamp(0.0, 1.0) } else { 1.0 };
@@ -569,9 +589,12 @@ impl Win {
         }
         self.blurred = on;
         self.glass = None;
+        self.glass_big = None;
         if on {
             let pos = self.pos;
-            self.glass = frost_behind(self.hwnd.0 as isize, self.screen_rect(), self.shrink()).map(|pm| (pm, pos, std::time::Instant::now()));
+            self.glass = frost_behind(self.hwnd.0 as isize, self.screen_rect(), self.shrink()).map(|pm| (pm, pos));
+            self.front = true;
+            self.glass_old = false;
         }
     }
 
@@ -584,8 +607,8 @@ impl Win {
         (6.0 * self.canvas.scale).round().max(4.0) as i32
     }
 
-    /// Take the picture behind again once a second, or once the window was moved (on a thread:
-    /// a large window takes a frame's worth). True when a new one came.
+    /// Take the picture behind again once the window was moved (and let go) or came back to the
+    /// front (on a thread: a large window takes a frame's worth). True when a new one came.
     pub fn refresh_glass(&mut self) -> bool {
         use std::sync::Mutex;
         static FRESH: Mutex<Option<(tiny_skia::Pixmap, (i32, i32))>> = Mutex::new(None);
@@ -596,10 +619,21 @@ impl Win {
         }
         let new = came.is_some();
         if let Some((pm, at)) = came {
-            self.glass = Some((pm, at, std::time::Instant::now()));
+            self.glass = Some((pm, at));
+            self.glass_big = None;
         }
-        let stale = self.glass.as_ref().is_none_or(|g| g.1 != self.pos || g.2.elapsed().as_millis() >= 1000);
-        if stale && !BUSY.swap(true, Ordering::AcqRel) {
+        // only when it can have changed: each picture hides the window from captures for a moment, so
+        // one a second would make it flicker in a recording or a shared screen
+        let front = unsafe { GetForegroundWindow() } == self.hwnd;
+        let back = front && !std::mem::replace(&mut self.front, front);
+        self.front = front;
+        self.glass_old |= back;
+        if self.seen_at.0 != self.pos {
+            self.seen_at = (self.pos, std::time::Instant::now());
+        }
+        let moved = self.glass.as_ref().is_some_and(|g| g.1 != self.pos) && self.seen_at.1.elapsed().as_millis() >= 200;
+        if (self.glass_old || moved) && !BUSY.swap(true, Ordering::AcqRel) {
+            self.glass_old = false;
             let (hwnd, r, shrink, pos) = (self.hwnd.0 as isize, self.screen_rect(), self.shrink(), self.pos);
             std::thread::spawn(move || {
                 *FRESH.lock().unwrap() = frost_behind(hwnd, r, shrink).map(|pm| (pm, pos));
@@ -610,20 +644,34 @@ impl Win {
         new
     }
 
-    /// Lay the glass picture under what was drawn (the panel's see-through tint lies over it).
-    pub fn under_glass(&mut self) {
-        let Some((pm, at, _)) = self.glass.as_ref().filter(|_| self.blurred) else { return };
-        let (w, h) = (self.canvas.pm.width() as f32, self.canvas.pm.height() as f32);
-        let k = self.shrink() as f32;
+    /// Make the glass picture ready to be drawn on, if it is on.
+    pub fn grow_glass(&mut self) {
+        let Some((pm, at)) = self.glass.as_ref().filter(|_| self.blurred) else { return };
+        let (w, h) = (self.canvas.pm.width(), self.canvas.pm.height());
         // taken where the window was: it stays on the screen under it while the window moves
-        let (dx, dy) = ((at.0 - self.pos.0) as f32, (at.1 - self.pos.1) as f32);
-        let paint = tiny_skia::Paint {
-            shader: tiny_skia::Pattern::new(pm.as_ref(), tiny_skia::SpreadMode::Pad, tiny_skia::FilterQuality::Bilinear, 1.0, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy)),
-            blend_mode: tiny_skia::BlendMode::DestinationOver,
-            ..Default::default()
-        };
-        if let Some(r) = tiny_skia::Rect::from_xywh(0.0, 0.0, w, h) {
-            self.canvas.pm.fill_rect(r, &paint, tiny_skia::Transform::identity(), None);
+        let off = (at.0 - self.pos.0, at.1 - self.pos.1);
+        if self.glass_big.as_ref().is_none_or(|g| g.off != off || (g.pm.width(), g.pm.height()) != (w, h)) {
+            let k = self.shrink() as f32;
+            let paint = tiny_skia::Paint {
+                shader: tiny_skia::Pattern::new(pm.as_ref(), tiny_skia::SpreadMode::Pad, tiny_skia::FilterQuality::Bilinear, 1.0, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, off.0 as f32, off.1 as f32)),
+                blend_mode: tiny_skia::BlendMode::Source,
+                ..Default::default()
+            };
+            let (Some(mut big), Some(r)) = (tiny_skia::Pixmap::new(w, h), tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32)) else { return };
+            big.fill_rect(r, &paint, tiny_skia::Transform::identity(), None);
+            static ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            self.glass_big = Some(Glass { pm: big, id: ID.fetch_add(1, Ordering::Relaxed) + 1, off });
+        }
+    }
+}
+
+/// Lay the opaque `under` below `over` (premultiplied, 4 bytes a pixel).
+pub fn lay_under(over: &mut [u8], under: &[u8]) {
+    for (o, u) in over.chunks_exact_mut(4).zip(under.chunks_exact(4)) {
+        let left = 255 - o[3] as u32;
+        for i in 0..4 {
+            // (x * 257 + 257) >> 16: x / 255 without dividing
+            o[i] = (o[i] as u32 + (((u[i] as u32 * left + 127) * 257 + 257) >> 16)).min(255) as u8;
         }
     }
 }
@@ -638,7 +686,8 @@ fn frost_behind(hwnd: isize, r: RECT, shrink: i32) -> Option<tiny_skia::Pixmap> 
         let out = was == WDA_EXCLUDEFROMCAPTURE.0 || SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
         // never blur the window into its own glass
         let pm = if out { crate::frosted(r, shrink) } else { None };
-        if was != WDA_EXCLUDEFROMCAPTURE.0 {
+        // (private mode may have been switched on meanwhile: then it stays hidden)
+        if was != WDA_EXCLUDEFROMCAPTURE.0 && !crate::extras::private() {
             let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(was));
         }
         pm
@@ -697,6 +746,14 @@ mod tests {
         assert_eq!((ease(0.0), ease(1.0)), (0.0, 1.0));
     }
 
+    #[test]
+    fn glass_shows_only_through_what_is_see_through() {
+        // solid, clear, half clear (premultiplied)
+        let mut over = [10, 20, 30, 255, 0, 0, 0, 0, 50, 0, 0, 128];
+        lay_under(&mut over, &[200, 100, 0, 255, 200, 100, 0, 255, 200, 100, 0, 255]);
+        assert_eq!(over, [10, 20, 30, 255, 200, 100, 0, 255, 150, 50, 0, 255]);
+    }
+
     // Shows two windows on the screen for a moment: a checkerboard, then the glass panel on it.
     #[test]
     #[ignore]
@@ -729,7 +786,8 @@ mod tests {
         wait(500);
         f.set_blur(true);
         f.canvas.pm.fill(tiny_skia::Color::from_rgba8(14, 12, 20, 200));
-        f.under_glass();
+        f.grow_glass();
+        lay_under(f.canvas.pm.data_mut(), f.glass_big.as_ref().unwrap().pm.data());
         f.shape(1.0);
         f.present();
         wait(500);
@@ -746,5 +804,25 @@ mod tests {
         }
         assert!(f.glass.is_some());
         assert!(edges(100 + pw / 2, 100 + ph / 2) < 20, "the middle is not frosted");
+        // left alone, no picture is taken again (each one hides the window from captures a moment)
+        let was = |h: HWND| unsafe { let mut v = 0; let _ = GetWindowDisplayAffinity(h, &mut v); v };
+        let hidden = |f: &mut Win, ms: u64| {
+            let (t, mut n) = (std::time::Instant::now(), std::time::Duration::ZERO);
+            let mut last = t;
+            while t.elapsed().as_millis() < ms as u128 {
+                f.refresh_glass();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                if was(f.hwnd) != WDA_NONE.0 { n += last.elapsed(); }
+                last = std::time::Instant::now();
+            }
+            n
+        };
+        f.front = true; // (another window is in front here: no coming back to be seen)
+        let idle = hidden(&mut f, 3000);
+        assert!(idle.is_zero(), "hidden {idle:?} while left alone");
+        f.pos.0 += 40;
+        let moved = hidden(&mut f, 1500);
+        println!("hidden from captures after a move: {moved:?}");
+        assert!(!moved.is_zero() && f.glass.as_ref().unwrap().1 == f.pos);
     }
 }

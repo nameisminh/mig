@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.18 · Mới nhất
+## Phiên bản 0.27.19 · Mới nhất
+
+**22 tháng 12, 2026**
+
+- **Mới** — Hỏi nhanh tìm được mọi thứ: gõ để tìm app, hành động của mig, trang, cài đặt và file theo tên. ↑ ↓ để chọn, Enter để chạy. Việc tìm file chỉ diễn ra trên máy bạn.
+- **Mới** — Âm lượng từng app: Điều khiển → Âm thanh, kéo để chỉnh hoặc tắt tiếng riêng một app. Hàng đầu tiên để đổi nhanh giữa loa, tai nghe và màn hình.
+- **Mới** — Chụp cuộn trang dài: trong Chụp & chú thích (Alt+Shift+A), kéo chọn vùng rồi bấm ↓ hoặc phím L. mig tự cuộn và ghép thành một ảnh.
+- **Mới** — Chế độ tự đổi khi chơi game, làm việc, xem phim: bớt hiệu ứng và im thông báo. Bật ở Cài đặt → Chung.
+- **Mới** — Lịch Google hoặc Outlook qua link iCal: sự kiện hiện trong lịch, mig nhắc trước 5 phút. Dán link ở Cài đặt → Báo thức.
+- **Mới** — Clipboard lọc theo Chữ, Link, Ảnh, File; ô tìm nhận các từ theo thứ tự bất kỳ.
+- **Mới** — Giữ và kéo thẻ ở trang Công cụ và Hiệu năng của Widget để đổi chỗ.
+- **Mới** — Chọn cách tiết kiệm pin: khi dùng pin, luôn bật hoặc tắt.
+- **Mới** — Quay màn hình xong có nút tạo GIF. Ảnh đã ghim: Ctrl + lăn chuột để làm trong suốt, phím T để bật tắt luôn ở trên.
+- **Cải thiện** — Biểu đồ hiệu năng chạy liên tục, sóng nhạc theo tần số quét của màn hình, cuộn Cài đặt mượt hơn và tốn ít CPU hơn.
+- **Sửa lỗi** — Bấm vào taskbar không còn che mất sóng nhạc.
+- **Sửa lỗi** — Thoát mig khi đang ghim ảnh không còn làm mig tự mở lại.
+
+## Phiên bản 0.27.18
 
 **20 tháng 12, 2026**
 

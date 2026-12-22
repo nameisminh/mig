@@ -249,11 +249,23 @@ fn idle_secs() -> u64 {
 /// Programs that are Windows itself, not an app someone uses.
 const NOT_APPS: [&str; 6] = ["lockapp.exe", "mig.exe", "searchhost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "textinputhost.exe"];
 
+/// The program a process runs.
+pub fn exe_path(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        ok.then(|| String::from_utf16_lossy(&buf[..n as usize]))
+    }
+}
+
 /// The app in front: its name as shown ("Google Chrome", from the program's description),
 /// None for the desktop, the lock screen and Windows' own parts.
 fn front_app() -> Option<String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
     let h = unsafe { GetForegroundWindow() };
     if h.0.is_null() {
@@ -261,17 +273,7 @@ fn front_app() -> Option<String> {
     }
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-    let exe = unsafe {
-        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 520];
-        let mut n = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
-        let _ = CloseHandle(p);
-        if !ok {
-            return None;
-        }
-        String::from_utf16_lossy(&buf[..n as usize])
-    };
+    let exe = exe_path(pid)?;
     let file = exe.rsplit('\\').next().unwrap_or(&exe).to_lowercase();
     if NOT_APPS.contains(&file.as_str()) {
         return None;
@@ -294,7 +296,7 @@ fn front_app() -> Option<String> {
 }
 
 /// A program's name as shown: its description ("Google Chrome"), else its file name.
-fn app_name(exe: &str) -> String {
+pub fn app_name(exe: &str) -> String {
     static CACHE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
     if let Some((_, n)) = CACHE.lock().unwrap().iter().find(|(e, _)| e == exe) {
         return n.clone();

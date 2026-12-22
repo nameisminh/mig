@@ -2,7 +2,8 @@
 //! once and shown frozen over itself, so what gets marked is exactly what gets copied.
 //! Capture: drag an area (a 2.5x loupe and the size in pixels follow the pointer), then draw
 //! arrows, numbered steps, boxes, blur and a spotlight on it; Enter copies and saves it, and it
-//! can be pinned on the screen or its text read. Color: a loupe of 11 x 11 pixels; a click copies
+//! can be pinned on the screen or its text read; or the page in it is scrolled to its
+//! end and captured whole (longshot.rs). Color: a loupe of 11 x 11 pixels; a click copies
 //! the color (HEX), shown with the nearest Tailwind class and its WCAG contrast on white and black.
 
 use std::cell::RefCell;
@@ -56,6 +57,7 @@ enum Button {
     Color(usize),
     Undo,
     Text,
+    Long,
     Pin,
     Close,
     Done,
@@ -90,7 +92,7 @@ thread_local! {
 }
 
 pub fn active() -> bool {
-    SNAP.with(|s| s.try_borrow().map_or(true, |s| s.is_some()))
+    crate::longshot::active() || SNAP.with(|s| s.try_borrow().map_or(true, |s| s.is_some()))
 }
 
 fn bgr(c: Rgb) -> Rgb {
@@ -280,7 +282,7 @@ fn buttons(s: &Snap, sel: R) -> Vec<(Button, R)> {
     let (b, gap, sep) = (34.0 * k, 2.0 * k, 12.0 * k);
     let mut items: Vec<(Button, f32)> = TOOLS.iter().map(|&t| (Button::Tool(t), 0.0)).collect();
     items.extend((0..COLORS.len()).map(|i| (Button::Color(i), if i == 0 { sep } else { 0.0 })));
-    items.extend([(Button::Undo, sep), (Button::Text, 0.0), (Button::Pin, 0.0), (Button::Close, sep), (Button::Done, 0.0)]);
+    items.extend([(Button::Undo, sep), (Button::Text, 0.0), (Button::Long, 0.0), (Button::Pin, 0.0), (Button::Close, sep), (Button::Done, 0.0)]);
     let width = items.iter().map(|(_, pre)| pre + b + gap).sum::<f32>() - gap + 12.0 * k;
     let height = b + 12.0 * k;
     let (sw, sh) = (s.w as f32, s.h as f32);
@@ -319,6 +321,7 @@ fn tip(btn: Button) -> String {
         Button::Color(_) => tr("Color", "Màu").into(),
         Button::Undo => tr("Undo (Ctrl+Z)", "Hoàn tác (Ctrl+Z)").into(),
         Button::Text => tr("Copy the text in it (T)", "Copy chữ trong ảnh (T)").into(),
+        Button::Long => tr("Scroll and capture the whole page (L)", "Chụp cuộn cả trang dài (L)").into(),
         Button::Pin => tr("Pin on screen (P)", "Ghim lên màn hình (P)").into(),
         Button::Close => tr("Cancel (Esc)", "Huỷ (Esc)").into(),
         Button::Done => tr("Copy + save (Enter)", "Copy + lưu (Enter)").into(),
@@ -374,6 +377,10 @@ fn draw_button(c: &mut Canvas, btn: Button, r: R, s: &Snap, hover: bool) {
         }
         Button::Text => {
             c.icon('\u{E8D2}', cx, cy, 15.0 * u, ink, 1.0);
+        }
+        Button::Long => {
+            // (what is drawn belongs to the screen as it was: only before drawing)
+            c.icon('\u{E74B}', cx, cy, 15.0 * u, ink, if s.marks.is_empty() { 1.0 } else { 0.35 });
         }
         Button::Pin => {
             c.icon('\u{E718}', cx, cy, 15.0 * u, ink, 1.0);
@@ -639,6 +646,8 @@ enum After {
     Done,
     Pin,
     Text,
+    /// the area scrolled down to its end (longshot.rs)
+    Long,
     Color(Rgb),
 }
 
@@ -654,6 +663,8 @@ fn press(s: &mut Snap, btn: Button) -> After {
             s.marks.pop();
         }
         Button::Text => return After::Text,
+        Button::Long if s.marks.is_empty() => return After::Long,
+        Button::Long => return After::Nothing,
         Button::Pin => return After::Pin,
         Button::Close => return After::Close,
         Button::Done => return After::Done,
@@ -697,6 +708,7 @@ fn key(s: &mut Snap, vk: u16) -> After {
         (false, b'S') => press(s, Button::Tool(Tool::Spot)),
         (false, b'P') => After::Pin,
         (false, b'T') => After::Text,
+        (false, b'L') => press(s, Button::Long),
         (false, c @ b'1'..=b'4') => press(s, Button::Color((c - b'1') as usize)),
         _ => After::Nothing,
     }
@@ -777,6 +789,9 @@ fn finish(after: After) {
         let s = c.as_mut()?;
         let pic = if matches!(after, After::Done | After::Pin | After::Text) { render(s) } else { None };
         let s = c.take()?;
+        if let (After::Long, Some(r)) = (&after, s.sel) {
+            crate::longshot::start(s.origin.0 + r.0 as i32, s.origin.1 + r.1 as i32, (r.2 - r.0) as u32, (r.3 - r.1) as u32, s.k);
+        }
         Some((s.hwnd, pic))
     });
     let Some((hwnd, pic)) = taken else { return };
@@ -801,8 +816,7 @@ fn finish(after: After) {
     }
 }
 
-fn paint(hwnd: HWND, w: u32, h: u32, data: &[u8], dc: HDC) {
-    let _ = hwnd;
+pub fn paint(w: u32, h: u32, data: &[u8], dc: HDC) {
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w as i32, biHeight: -(h as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
         ..Default::default()
@@ -813,7 +827,7 @@ fn paint(hwnd: HWND, w: u32, h: u32, data: &[u8], dc: HDC) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let with = |f: &mut dyn FnMut(&mut Snap) -> After| SNAP.with(|c| c.try_borrow_mut().ok().and_then(|mut c| c.as_mut().map(|s| f(s)))).unwrap_or(After::Nothing);
+    let with = |f: &mut dyn FnMut(&mut Snap) -> After| SNAP.try_with(|c| c.try_borrow_mut().ok().and_then(|mut c| c.as_mut().map(|s| f(s)))).ok().flatten().unwrap_or(After::Nothing);
     let after = match msg {
         WM_MOUSEMOVE => with(&mut |s| {
             s.at = point(lp);
@@ -855,7 +869,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             SNAP.with(|c| {
                 if let Ok(c) = c.try_borrow() {
                     if let Some(s) = c.as_ref() {
-                        if let Some(cv) = &s.canvas { paint(hwnd, s.w, s.h, cv.pm.data(), dc); }
+                        if let Some(cv) = &s.canvas { paint(s.w, s.h, cv.pm.data(), dc); }
                     }
                 }
             });
@@ -890,18 +904,21 @@ struct Pin {
     h: u32,
     px: Vec<u8>,
     zoom: f32,
+    /// 0.2 .. 1 (Ctrl + wheel)
+    alpha: f32,
 }
 
-/// A picture pinned over everything at (x, y): drag it, the wheel zooms, Ctrl+C copies it,
-/// double click / right click / Esc closes it.
+/// A picture pinned over everything at (x, y): drag it, the wheel zooms, Ctrl + wheel makes it
+/// see-through, T keeps it on top or not, Ctrl+C copies it, double click / right click / Esc closes it.
 fn pin(x: i32, y: i32, w: u32, h: u32, px: Vec<u8>) {
     unsafe {
         let inst = GetModuleHandleW(None).unwrap_or_default();
         let class = w!("mig.pin");
         let wc = WNDCLASSW { lpfnWndProc: Some(pin_proc), hInstance: inst.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_SIZEALL).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&wc);
-        let Ok(hwnd) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, None, WS_POPUP, x, y, w as i32, h as i32, None, None, Some(inst.into()), None) else { return };
-        PINS.with(|p| p.borrow_mut().push(Pin { hwnd, w, h, px, zoom: 1.0 }));
+        let Ok(hwnd) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, class, None, WS_POPUP, x, y, w as i32, h as i32, None, None, Some(inst.into()), None) else { return };
+        PINS.with(|p| p.borrow_mut().push(Pin { hwnd, w, h, px, zoom: 1.0, alpha: 1.0 }));
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -921,6 +938,12 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             close();
             LRESULT(0)
         }
+        WM_KEYDOWN if wp.0 as u16 == b'T' as u16 => {
+            // on top of everything, or an ordinary window other windows can cover
+            let top = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+            unsafe { let _ = SetWindowPos(hwnd, Some(if top { HWND_NOTOPMOST } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+            LRESULT(0)
+        }
         WM_KEYDOWN if wp.0 as u16 == b'C' as u16 && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
             let pic = PINS.with(|p| p.borrow().iter().find(|p| p.hwnd == hwnd).map(|p| (p.w, p.h, p.px.clone())));
             if let Some((w, h, px)) = pic {
@@ -930,6 +953,19 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_MOUSEWHEEL => {
             let up = (wp.0 >> 16) as u16 as i16 > 0;
+            if wp.0 & 0x0008 != 0 {
+                // MK_CONTROL: Ctrl held as the wheel turned
+                let alpha = PINS.with(|p| {
+                    let mut p = p.borrow_mut();
+                    let pin = p.iter_mut().find(|p| p.hwnd == hwnd)?;
+                    pin.alpha = (pin.alpha + if up { 0.1 } else { -0.1 }).clamp(0.2, 1.0);
+                    Some(pin.alpha)
+                });
+                if let Some(a) = alpha {
+                    unsafe { let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), (a * 255.0).round() as u8, LWA_ALPHA); }
+                }
+                return LRESULT(0);
+            }
             let size = PINS.with(|p| {
                 let mut p = p.borrow_mut();
                 let pin = p.iter_mut().find(|p| p.hwnd == hwnd)?;
@@ -969,7 +1005,8 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
-            PINS.with(|p| p.borrow_mut().retain(|p| p.hwnd != hwnd));
+            // (try_with: mig quit with it open, and the list is gone already)
+            let _ = PINS.try_with(|p| p.borrow_mut().retain(|p| p.hwnd != hwnd));
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -979,6 +1016,36 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A layered window shows nothing until it is told how see-through it is.
+    fn shows(hwnd: HWND) -> bool {
+        unsafe {
+            let layered = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0;
+            !layered || GetLayeredWindowAttributes(hwnd, None, None, None).is_ok()
+        }
+    }
+
+    #[test]
+    #[ignore = "opens windows (off the screen)"]
+    fn the_cover_shows_and_a_pin_can_be_seen_through() {
+        // (each on a thread that ends with its window still open, as mig does when it quits)
+        std::thread::spawn(|| {
+            open(RECT { left: -30000, top: -30000, right: -29900, bottom: -29900 }, Mode::Shot);
+            let hwnd = SNAP.with(|s| s.borrow().as_ref().map(|s| s.hwnd)).expect("the cover");
+            assert!(shows(hwnd));
+        }).join().unwrap();
+        std::thread::spawn(|| {
+            pin(-30000, -30000, 20, 20, vec![255; 20 * 20 * 4]);
+            let hwnd = PINS.with(|p| p.borrow()[0].hwnd);
+            assert!(shows(hwnd));
+            unsafe { SendMessageW(hwnd, WM_MOUSEWHEEL, Some(WPARAM((-120i32 as u32 as usize) << 16 | 8)), Some(LPARAM(0))) };
+            let mut alpha = 0u8;
+            unsafe { GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), None) }.expect("see-through");
+            assert_eq!(alpha, 230);
+        }).join().unwrap();
+        // Windows closes the windows of a thread a moment after it ended
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
 
     #[test]
     fn colors() {

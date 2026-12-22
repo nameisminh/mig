@@ -136,10 +136,12 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
         }
     }
     let mut dx = px0 + end;
-    for p in shown.iter() {
-        let on = *p == v.page;
-        let dw = if on { bar } else { dot };
-        c.rrect(dx, mid - dot / 2.0, dw, dot, dot / 2.0, if on { GREEN } else { WHITE }, a * if on { 1.0 } else { 0.3 });
+    let (pos, lit) = pill(mkey("wpages", 0), shown.iter().position(|p| *p == v.page));
+    for i in 0..shown.len() {
+        // the bar flows from one dot into the next
+        let k = chosen_k(pos, i, lit);
+        let dw = mix(dot, bar, k);
+        c.rrect(dx, mid - dot / 2.0, dw, dot, dot / 2.0, mix_rgb(WHITE, GREEN, k), a * mix(0.3, 1.0, k));
         dx += dw + gap_d;
     }
     // the gear: the widget settings, in the settings window, left of the switcher
@@ -308,6 +310,15 @@ fn round_btn(c: &mut Canvas, cx: &Ctx, (bx, by, r): (f32, f32, f32), icon: char,
     hits.add(bx - r - 3.0, by - r - 3.0, 2.0 * r + 6.0, 2.0 * r + 6.0, hit);
 }
 
+/// A card that can be dragged to another's place: it lights up under the cursor.
+fn held_card(c: &mut Canvas, cx: &Ctx, hit: Hit, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let hv = cx.hv(hit);
+    if hv > 0.0 {
+        c.rrect(x, y, w, h, 13.0, WHITE, a * 0.045 * hv);
+    }
+    hits.add(x, y, w, h, hit);
+}
+
 /// Page 2: stopwatch, water, drives, battery and uptime, day / year progress, local address.
 fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::widgets::{self as wd, COLORS};
@@ -318,12 +329,13 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
 
     // the tools that are on fill the grid in order
     let mut k = 0;
-    for (tool, card) in wd::TOOL_CARDS.iter().enumerate() {
-        if !v.shows(*card) {
+    for tool in wd::card_order(1) {
+        if !v.shows(wd::TOOL_CARDS[tool]) {
             continue;
         }
         let p = cell(k % 2, k / 2);
         k += 1;
+        held_card(c, cx, Hit::WCard(1, tool as u8), (p.0, p.1, cw, ch), a, hits);
         match tool {
             0 => {
                 // the stopwatch: the time, start / pause and reset
@@ -411,7 +423,8 @@ fn widget_tools(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, 
                 c.text(&ip, p.0 + 12.0, p.1 + 47.0, px, 0.0, 0.5, WHITE, a);
                 if v.ip.is_some() {
                     c.text(tr("Click to copy", "Bấm để copy"), p.0 + 12.0, p.1 + 70.0, 10.5, 0.0, 0.5, WHITE, a * 0.45);
-                    hits.add(p.0, p.1, cw, ch, Hit::WCopyIp);
+                    // (its head moves the card)
+                    hits.add(p.0, p.1 + 28.0, cw, ch - 28.0, Hit::WCopyIp);
                 }
             }
         }
@@ -759,28 +772,95 @@ pub(super) fn card_preview(c: &mut Canvas, cx: &Ctx, v: &WidgetView, id: usize, 
 /// The Performance page, like Task Manager: a tile each for CPU, RAM, GPU, the disks and the
 /// network (the number on the right, the last readings as a line under it), then the apps
 /// running, the busiest first (by CPU or by memory), each with an × that ends it.
+/// How many readings (seconds) a small chart is wide.
+const CHART: usize = 24;
+
+/// A small chart of readings (oldest first, 0 ..= `max`): a soft curve over a fading fill, moving
+/// left as time goes. `gone`: how much of the last reading has come in (0..1).
+fn flow_chart(c: &mut Canvas, hist: &[f32], gone: f32, max: f32, (x, y, w, h): (f32, f32, f32, f32), col: Rgb, a: f32) {
+    if hist.len() < 2 {
+        return;
+    }
+    let step = w / (CHART - 1) as f32;
+    let head = (hist.len() - 2) as f32 + gone;
+    let from = (head - (CHART - 1) as f32).max(0.0);
+    let n = ((head - from) * step / 1.5).ceil().max(1.0) as usize;
+    let pts: Vec<(f32, f32)> = (0..=n).map(|i| {
+        let u = from + (head - from) * i as f32 / n as f32;
+        (x + w - (head - u) * step, y + h - (curve(hist, u) / max).clamp(0.0, 1.0) * h)
+    }).collect();
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(pts[0].0, y + h + 1.0);
+    pts.iter().for_each(|p| pb.line_to(p.0, p.1));
+    pb.line_to(x + w, y + h + 1.0);
+    pb.close();
+    c.fill_vgrad(pb.finish(), y, col, a * 0.34, y + h + 1.0, col, a * 0.03);
+    c.polyline(&pts, 1.7, col, a);
+    // where it is now
+    let now = pts[n];
+    c.circle(now.0, now.1, 4.5, col, a * 0.25);
+    c.circle(now.0, now.1, 2.2, col, a);
+}
+
+/// The readings as a smooth curve, at `u` (in readings). It goes through every one and never
+/// past them: no dips or peaks that were not there.
+fn curve(v: &[f32], u: f32) -> f32 {
+    let last = v.len() - 1;
+    let i = (u.max(0.0) as usize).min(last.saturating_sub(1));
+    let t = (u - i as f32).clamp(0.0, 1.0);
+    let rise = |i: usize| v[(i + 1).min(last)] - v[i.min(last)];
+    let slope = |i: usize| {
+        if i == 0 || i >= last {
+            return 0.0;
+        }
+        let (l, r) = (rise(i - 1), rise(i));
+        if l * r <= 0.0 { 0.0 } else { 2.0 * l * r / (l + r) }
+    };
+    let (a, b) = (v[i], v[(i + 1).min(last)]);
+    let (t2, t3) = (t * t, t * t * t);
+    a * (2.0 * t3 - 3.0 * t2 + 1.0) + slope(i) * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + slope(i + 1) * (t3 - t2)
+}
+
+#[test]
+fn chart_goes_through_the_readings_and_not_past_them() {
+    let v = [0.1, 0.9, 0.9, 0.2, 0.5, 0.6, 0.0];
+    for (i, x) in v.iter().enumerate() {
+        assert!((curve(&v, i as f32) - x).abs() < 1e-6);
+    }
+    for n in 0..600 {
+        let u = n as f32 / 100.0;
+        let (a, b) = (v[u as usize], v[u as usize + 1]);
+        let y = curve(&v, u);
+        assert!(y >= a.min(b) - 1e-5 && y <= a.max(b) + 1e-5, "{y} at {u}");
+    }
+}
+
 fn widget_perf(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::widgets::{self as wd, COLORS};
     let s = v.stats.clone().unwrap_or_default();
     let gap = 8.0;
     let disk_col: Rgb = [255, 200, 60];
     let gpu = s.gpu.map_or("–".into(), |g| format!("{:.0}%", g * 100.0));
-    // (what, label, value, history, its top, color, drawn as bars)
-    let all: [(Option<usize>, &str, String, &Vec<f32>, f32, Rgb, bool); 5] = [
-        (Some(wd::CPU), "CPU", format!("{:.0}%", s.cpu * 100.0), &s.cpu_hist, 1.0, COLORS[wd::CPU], false),
-        (Some(wd::RAM), "RAM", format!("{:.0}%", s.ram * 100.0), &s.ram_hist, 1.0, COLORS[wd::RAM], false),
-        (Some(wd::GPU), "GPU", gpu, &s.gpu_hist, 1.0, COLORS[wd::GPU], false),
-        (None, tr("Disk", "Ổ đĩa"), rate(s.disk), &s.disk_hist, 0.0, disk_col, true),
-        (Some(wd::NET), tr("Net", "Mạng"), rate(s.down + s.up), &s.net_hist, 0.0, COLORS[wd::NET], false),
+    // (what, label, value, history, its top (0: as high as it goes), color)
+    let all: [(Option<usize>, &str, String, &Vec<f32>, f32, Rgb); 5] = [
+        (Some(wd::CPU), "CPU", format!("{:.0}%", s.cpu * 100.0), &s.cpu_hist, 1.0, COLORS[wd::CPU]),
+        (Some(wd::RAM), "RAM", format!("{:.0}%", s.ram * 100.0), &s.ram_hist, 1.0, COLORS[wd::RAM]),
+        (Some(wd::GPU), "GPU", gpu, &s.gpu_hist, 1.0, COLORS[wd::GPU]),
+        (None, tr("Disk", "Ổ đĩa"), rate(s.disk), &s.disk_hist, 0.0, disk_col),
+        (Some(wd::NET), tr("Net", "Mạng"), rate(s.down + s.up), &s.net_hist, 0.0, COLORS[wd::NET]),
     ];
     // the disk follows the CPU card (it has none of its own)
-    let tiles: Vec<_> = all.iter().filter(|t| t.0.map_or(v.shows(wd::CPU), |i| v.shows(i))).collect();
+    let tiles: Vec<_> = wd::card_order(0).into_iter().map(|i| (i, &all[i])).filter(|(_, t)| t.0.map_or(v.shows(wd::CPU), |i| v.shows(i))).collect();
     let n = tiles.len().max(1) as f32;
     let tw = (w - (n - 1.0) * gap) / n;
     let th = 58.0;
-    for (k, (item, label, val, hist, top, col, bars)) in tiles.iter().enumerate() {
-        let tx = x + k as f32 * (tw + gap);
+    // how far into the next reading: the chart shows the last one coming in, so it never waits
+    let still = crate::sys::reduce_motion() || crate::extras::eco() || crate::sys::power_saving();
+    let gone = s.at.filter(|_| !still).map_or(1.0, |t| (t.elapsed().as_secs_f32() / s.every).min(1.0));
+    for (at, (k, (item, label, val, hist, top, col))) in tiles.into_iter().enumerate() {
+        let tx = x + at as f32 * (tw + gap);
         c.rrect(tx, y, tw, th, 12.0, WHITE, a * 0.07);
+        held_card(c, cx, Hit::WCard(0, k as u8), (tx, y, tw, th), a, hits);
         c.text(label, tx + 9.0, y + 13.0, 10.0, 0.0, 0.5, WHITE, a * 0.6);
         let vpx = if c.text_width(val, 12.0) > tw - 40.0 { 10.0 } else { 12.0 };
         super::home::bold(c, val, tx + tw - 9.0, y + 13.0, vpx, 1.0, 0.5, WHITE, a);
@@ -790,26 +870,12 @@ fn widget_perf(c: &mut Canvas, cx: &Ctx, v: &WidgetView, (x, y, w): (f32, f32, f
                 pin_chip(c, cx, *i, v.pins[*i], tx + tw - 7.0, y + th - 8.0, a, hits);
             }
         }
-        // the last readings: a line (or bars) across the tile's bottom, scaled to its top value
-        let (gx, gw, gy, gh) = (tx + 8.0, tw - 16.0, y + 26.0, th - 34.0);
-        // (the readings so far spread over the whole tile, until there are enough to fill it)
-        let n = hist.len().clamp(2, wd::HISTORY);
-        let max = if *top > 0.0 { *top } else { hist.iter().copied().fold(1.0, f32::max) * 1.15 };
-        let at = |i: usize| hist.len().checked_sub(n - i).and_then(|j| hist.get(j)).copied();
-        if *bars {
-            let bw = gw / n as f32;
-            for i in 0..n {
-                if let Some(v) = at(i) {
-                    let bh = (v / max * gh).clamp(1.0, gh);
-                    c.rect(gx + i as f32 * bw, gy + gh - bh, (bw - 0.8).max(0.6), bh, *col, a * 0.85);
-                }
-            }
-        } else {
-            let pts: Vec<(f32, f32)> = (0..n).filter_map(|i| at(i).map(|v| (gx + gw * i as f32 / (n - 1) as f32, gy + gh - (v / max).clamp(0.0, 1.0) * gh))).collect();
-            if pts.len() > 1 {
-                c.polyline(&pts, 1.8, *col, a);
-            }
-        }
+        // the last readings, flowing in from the right
+        let max = if *top > 0.0 { *top } else {
+            let to = (hist.iter().rev().take(CHART).copied().fold(1024.0, f32::max) * 1.15).ln();
+            if still { to.exp() } else { follow(mkey("chart top", k), to, 0.25, false).exp() }
+        };
+        flow_chart(c, hist, gone, max, (tx + 8.0, y + 26.0, tw - 16.0, th - 33.0), *col, a);
     }
     let y = y + th + 14.0;
 

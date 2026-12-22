@@ -20,6 +20,10 @@ pub fn index() {
         });
     });
 }
+/// The apps are read.
+pub fn ready() -> bool {
+    APPS.get().is_some()
+}
 pub fn find(q: &str) -> Vec<(usize, &'static str)> {
     let q = q.trim().to_lowercase();
     if q.len() < 2 {

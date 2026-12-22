@@ -10,7 +10,7 @@ use crate::events::{Event, emit};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
-    IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
+    DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ};
@@ -27,6 +27,10 @@ pub enum Cmd {
     SetVolume(f32),
     ToggleMute,
     ToggleMicMute,
+    /// an app of the mixer: its level and mute
+    SetApp(u32, f32, bool),
+    /// play through this device from now on (its id)
+    UseDevice(String),
 }
 
 static STATE: Mutex<State> = Mutex::new(State { level: 0.0, muted: false, mic_muted: None });
@@ -72,6 +76,7 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
         let mut last: Option<(f32, bool)> = None;
         let mut first = true;
         let mut n: u32 = 0;
+        let mut apps_in = 0; // rounds until the mixer's apps are read again
         loop {
             if n % 20 == 0 {
                 // about once a second: did the default output device change?
@@ -105,8 +110,22 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
             }
 
             // commands from the panel; changes we make ourselves don't pop up the volume activity
+            // (a drag sends many levels: only the last one of an app is worth a walk over the streams)
+            let mut app_set = None;
             while let Ok(cmd) = rx.try_recv() {
                 match cmd {
+                    Cmd::SetApp(id, level, muted) => {
+                        if let Some((was, l, m)) = app_set.replace((id, level, muted)).filter(|s| s.0 != id) {
+                            crate::mixer::apply(&en, was, l, m);
+                        }
+                    }
+                    Cmd::UseDevice(id) => {
+                        if let Err(e) = use_device(&en, &id) {
+                            crate::events::log(&format!("audio: use device: {e:?}"));
+                        }
+                        n = u32::MAX; // the next round looks at the default device again
+                        apps_in = 0;
+                    }
                     Cmd::SetVolume(l) => {
                         if let Some(v) = &vol {
                             let l = l.clamp(0.0, 1.0);
@@ -133,6 +152,21 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
                         emit(Event::MicChanged(muted));
                     }
                 }
+            }
+
+            if let Some((id, l, m)) = app_set {
+                crate::mixer::apply(&en, id, l, m);
+            }
+            if crate::mixer::live() {
+                if apps_in == 0 {
+                    apps_in = 10;
+                    if crate::mixer::read(&en) {
+                        emit(Event::Redraw);
+                    }
+                }
+                apps_in -= 1;
+            } else {
+                apps_in = 0;
             }
 
             let mut st = State::default();
@@ -162,6 +196,47 @@ unsafe fn run(rx: Receiver<Cmd>) -> windows::core::Result<()> {
     }
 }
 
+/// Every device sound can come out of now: (id, name, in use).
+pub fn outputs(en: &IMMDeviceEnumerator) -> Vec<(String, String, bool)> {
+    unsafe {
+        let now = en.GetDefaultAudioEndpoint(eRender, eConsole).ok().and_then(|d| device_id(&d));
+        let Ok(all) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+        (0..all.GetCount().unwrap_or(0))
+            .filter_map(|i| {
+                let d = all.Item(i).ok()?;
+                let id = device_id(&d)?;
+                Some((id.clone(), device_name(&d)?, Some(&id) == now.as_ref()))
+            })
+            .collect()
+    }
+}
+
+/// Make a device the default output. Windows has no documented call for it: this is the one its own
+/// sound settings use (IPolicyConfig, unchanged since Windows 7). Calls keep a device of their
+/// own when they had one.
+fn use_device(en: &IMMDeviceEnumerator, id: &str) -> windows::core::Result<()> {
+    use windows::core::{GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR};
+    const CLASS: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const POLICY: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    /// SetDefaultEndpoint's place among its functions
+    const SET_DEFAULT: usize = 13;
+    unsafe {
+        let was = |role| en.GetDefaultAudioEndpoint(eRender, role).ok().and_then(|d| device_id(&d));
+        let calls_too = was(eCommunications) == was(eConsole);
+        let any: IUnknown = CoCreateInstance(&CLASS, None, CLSCTX_ALL)?;
+        let mut raw = std::ptr::null_mut();
+        any.query(&POLICY, &mut raw).ok()?;
+        let policy = IUnknown::from_raw(raw);
+        let table = *(policy.as_raw() as *const *const usize);
+        let set: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> HRESULT = std::mem::transmute(*table.add(SET_DEFAULT));
+        let id = HSTRING::from(id);
+        for role in [Some(eConsole), Some(eMultimedia), calls_too.then_some(eCommunications)].into_iter().flatten() {
+            set(policy.as_raw(), PCWSTR(id.as_ptr()), role.0).ok()?;
+        }
+    }
+    Ok(())
+}
+
 unsafe fn device_id(d: &IMMDevice) -> Option<String> {
     unsafe {
         let p = d.GetId().ok()?;
@@ -179,5 +254,28 @@ unsafe fn device_name(d: &IMMDevice) -> Option<String> {
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as _));
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Sets the device in use to itself: Windows must take the call and nothing changes.
+    #[test]
+    #[ignore = "talks to the real sound devices"]
+    fn windows_takes_the_device_call() {
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
+            let t = std::time::Instant::now();
+            let all = outputs(&en);
+            println!("{} devices in {:?}", all.len(), t.elapsed());
+            let now = all.iter().find(|d| d.2).expect("a device in use");
+            use_device(&en, &now.0).unwrap();
+            assert_eq!(outputs(&en), all);
+            assert!(use_device(&en, "no such device").is_err());
+            assert_eq!(outputs(&en), all);
+        }
     }
 }

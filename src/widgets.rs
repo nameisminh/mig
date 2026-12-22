@@ -100,6 +100,9 @@ pub struct Stats {
     pub gpu_hist: Vec<f32>,
     pub disk_hist: Vec<f32>,
     pub net_hist: Vec<f32>,
+    /// when this was read, and how long after the one before (s): the charts flow on between
+    pub at: Option<Instant>,
+    pub every: f32,
     /// the apps running, the busiest first (only while the Performance page shows)
     pub apps: Vec<AppUse>,
 }
@@ -157,8 +160,9 @@ fn sampler() {
     let mut hists: [Vec<f32>; 4] = Default::default();
     let mut disk: Option<Disk> = None;
     let mut procs = Procs::default();
+    let mut last: Option<Instant> = None;
     loop {
-        let idle = now_ms().saturating_sub(WANTED.load(Ordering::Relaxed)) > 3000;
+        let idle = now_ms().saturating_sub(WANTED.load(Ordering::Relaxed)) > 4000;
         if idle {
             // nobody looks: forget the GPU query (it costs the most) and wait
             gpu = None;
@@ -167,6 +171,7 @@ fn sampler() {
             WANT_APPS.store(false, Ordering::Relaxed);
             procs = Procs::default();
             net = Net::default();
+            last = None;
             std::thread::sleep(Duration::from_millis(400));
             continue;
         }
@@ -199,7 +204,12 @@ fn sampler() {
             }
         }
         let apps = if WANT_APPS.load(Ordering::Relaxed) { procs.read() } else { Vec::new() };
+        let now = Instant::now();
+        let every = last.map_or(1.0, |t| (now - t).as_secs_f32()).clamp(0.5, 4.0);
+        last = Some(now);
         let s = Stats {
+            at: Some(now),
+            every,
             disk: dk,
             ram_hist: hists[0].clone(),
             gpu_hist: hists[1].clone(),
@@ -217,7 +227,8 @@ fn sampler() {
         };
         *STATS.lock().unwrap() = Some(s);
         crate::events::emit(crate::events::Event::Redraw);
-        std::thread::sleep(Duration::from_millis(1000));
+        // (on battery: a third as often)
+        std::thread::sleep(Duration::from_millis(if crate::sys::power_saving() { 3000 } else { 1000 }));
     }
 }
 
@@ -586,23 +597,30 @@ pub fn city_time(i: usize) -> Option<(u16, u16, i32)> {
     use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
     use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation, SystemTimeToTzSpecificLocalTimeEx};
-    thread_local! {
-        static ZONES: std::cell::RefCell<std::collections::HashMap<&'static str, Option<DYNAMIC_TIME_ZONE_INFORMATION>>> = Default::default();
-    }
+    static ZONES: Mutex<Vec<(&str, Option<DYNAMIC_TIME_ZONE_INFORMATION>)>> = Mutex::new(Vec::new());
     let key = CITIES[i.min(CITIES.len() - 1)].3;
-    let zone = ZONES.with(|z| {
-        *z.borrow_mut().entry(key).or_insert_with(|| {
+    let mut zones = ZONES.lock().unwrap();
+    let Some(known) = zones.iter().find(|z| z.0 == key).map(|z| z.1) else {
+        // Windows takes ~15 ms to go through its zones: not while the page slides in
+        zones.push((key, None));
+        std::thread::spawn(move || {
             let want: Vec<u16> = key.encode_utf16().collect();
-            (0..400u32).find_map(|n| {
+            let found = (0..400u32).map_while(|n| {
                 let mut d = DYNAMIC_TIME_ZONE_INFORMATION::default();
-                if unsafe { EnumDynamicTimeZoneInformation(n, &mut d) } != 0 {
-                    return None;
-                }
+                (unsafe { EnumDynamicTimeZoneInformation(n, &mut d) } == 0).then_some(d)
+            }).find(|d| {
                 let len = d.TimeZoneKeyName.iter().position(|c| *c == 0).unwrap_or(0);
-                (d.TimeZoneKeyName[..len] == want[..]).then_some(d)
-            })
-        })
-    })?;
+                d.TimeZoneKeyName[..len] == want[..]
+            });
+            if let Some(z) = ZONES.lock().unwrap().iter_mut().find(|z| z.0 == key) {
+                z.1 = found;
+            }
+            crate::events::emit(crate::events::Event::Redraw);
+        });
+        return None;
+    };
+    drop(zones);
+    let zone = known?;
     let (utc, here) = unsafe { (GetSystemTime(), GetLocalTime()) };
     let mut t = SYSTEMTIME::default();
     unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&zone), &utc, &mut t) }.ok()?;
@@ -1422,6 +1440,22 @@ pub fn move_widget(p:u8,o:u8) {
     let mut v=order();
     crate::panel::move_page(&mut v,p,o);
     crate::reg::set_string("WidgetOrder",&v.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
+}
+/// The grids whose cards can be moved: the load tiles, the tools.
+const GRIDS: [(&str, usize); 2] = [("LoadOrder", 5), ("ToolOrder", TOOL_CARDS.len())];
+/// The cards of a grid in the order the user put them.
+pub fn card_order(grid: usize) -> Vec<usize> {
+    let (key, n) = GRIDS[grid];
+    let mut v: Vec<usize> = Vec::new();
+    for i in crate::reg::get_string(key).unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).chain(0..n) {
+        if i < n && !v.contains(&i) { v.push(i) }
+    }
+    v
+}
+pub fn move_card(grid: usize, card: u8, to: u8) {
+    let mut v: Vec<u8> = card_order(grid).into_iter().map(|i| i as u8).collect();
+    crate::panel::move_page(&mut v, card, to);
+    crate::reg::set_string(GRIDS[grid].0, &v.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
 }
 #[test]
 fn widget_order_recovers_missing_pages(){assert_eq!(parse_order("6,2,2,9,b"), [6,2,0,1,3,4,5]);}

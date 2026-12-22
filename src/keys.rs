@@ -342,8 +342,8 @@ pub fn set_action(g: usize, i: usize) {
 // ---------------------------------------------------------------- Controls tab buttons
 
 /// Buttons of the Controls tab, by id: volume, brightness, mic, dark mode, screenshot, record,
-/// taskbar / top edge, timer, copy text, voice note, Wi-Fi, Bluetooth.
-pub const CONTROLS: usize = 12;
+/// taskbar / top edge, timer, copy text, voice note, Wi-Fi, Bluetooth, each app's volume.
+pub const CONTROLS: usize = 13;
 
 /// The user's order of the Controls buttons, saved as "0,1,...,9"; buttons added since it was saved
 /// go at the end; anything else odd is the default order.

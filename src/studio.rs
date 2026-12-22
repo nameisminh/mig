@@ -17,6 +17,12 @@ pub enum Action {
     History,
     Clear,
     Profile(bool),
+    /// the modes (modes.rs): on or off; calm, quiet in one of them
+    Modes,
+    ModeCalm(u8),
+    ModeQuiet(u8),
+    /// sys::SAVER
+    Saver(u8),
 }
 thread_local! {
  pub static POINT: Cell<Option<(f32,f32)>> = Cell::new(None);
@@ -234,6 +240,10 @@ impl App {
                     self.blink_at = Instant::now() + eyes::blink_gap(7);
                 }
             }
+            Modes => crate::modes::toggle_on(),
+            ModeCalm(i) => crate::modes::toggle(i as usize, false),
+            ModeQuiet(i) => crate::modes::toggle(i as usize, true),
+            Saver(n) => reg::set_dword(reg::SETTINGS, crate::sys::SAVER, n as u32),
             Vinyl => reg::set_bool("Vinyl", !reg::get_bool("Vinyl", false)),
             Slide => reg::set_bool("Slide", !reg::get_bool("Slide", true)),
             Share(save) => crate::settings_file(self.cap_hwnd().0 as isize, save, true),

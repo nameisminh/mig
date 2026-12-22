@@ -571,7 +571,11 @@ fn battery() -> Option<Battery> {
     })
 }
 
-/// Running on battery, or Battery saver is on: animate at a lower frame rate. Checked at
+/// Settings → General → "Battery saver": 0 by itself (on battery), 1 always, 2 never.
+pub const SAVER: &str = "PowerSaver";
+
+/// Running on battery, or Battery saver is on: animate at a lower frame rate. Fewer
+/// effects and readings too, unless the user chose otherwise. Checked at
 /// most every 2 s (it is asked every frame).
 pub fn power_saving() -> bool {
     use std::sync::Mutex;
@@ -584,9 +588,12 @@ pub fn power_saving() -> bool {
         }
     }
     let mut st = SYSTEM_POWER_STATUS::default();
-    let v = unsafe { GetSystemPowerStatus(&mut st).is_ok() }
+    let v = match crate::reg::get_dword(crate::reg::SETTINGS, SAVER) {
+        Some(1) => true,
+        Some(2) => false,
         // ACLineStatus 0 = on battery; SystemStatusFlag 1 = Battery saver on
-        && (st.ACLineStatus == 0 || st.SystemStatusFlag == 1);
+        _ => unsafe { GetSystemPowerStatus(&mut st) }.is_ok() && (st.ACLineStatus == 0 || st.SystemStatusFlag == 1),
+    };
     *c = Some((Instant::now(), v));
     v
 }

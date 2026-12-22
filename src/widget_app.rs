@@ -53,6 +53,7 @@ impl App {
             0 => self.w_note.clone(),
             1 => name,
             3 => ai::ping_target().1,
+            crate::ical::EDIT => crate::ical::url(),
             panel::home::GREETING => reg::get_string("GreetingText").unwrap_or_default(),
             panel::home::QR_EDIT => String::new(),
             _ => widgets::date_text(date),
@@ -178,6 +179,7 @@ impl App {
                 self.calendar_checked=None;
             },
             3 => reg::set_string("PingHost", t.trim()),
+            crate::ical::EDIT => reg::set_string(crate::ical::KEY, t.trim()),
             panel::home::GREETING => reg::set_string("GreetingText", &t.trim().chars().take(32).collect::<String>()),
             // the QR field makes its code on Enter only (on_char), not when left
             panel::home::QR_EDIT => {}

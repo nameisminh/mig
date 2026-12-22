@@ -61,18 +61,14 @@ fn page_list() -> [(&'static str, char, Rgb); SETTINGS_PAGES as usize] {
 /// The pages in the sidebar, top to bottom.
 const ORDER: [u8; SETTINGS_PAGES as usize] = [0, SP_ALARM, 1, 2, 3, SP_DISCORD, 4, SP_SHORTCUTS, 5, 6, SP_PHONE];
 
-/// Draw the whole window. Returns how tall the page is (logical px, for scrolling).
-pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
+/// Draw the whole window. `glass`: the blurred screen behind it. Returns how tall the page is (logical px, for scrolling).
+pub fn settings_window(c: &mut Canvas, cx: &Ctx, glass: Option<&crate::setwin::Glass>, scroll: f32, (ww, wh): (f32, f32), hits: &mut Hits) -> f32 {
     let a = 1.0;
     motion_frame(NS_SETTINGS);
-    let solid = crate::setwin::bg_alpha() >= 1.0;
-    if !solid {
-        c.pm.fill(tiny_skia::Color::TRANSPARENT);
-    }
-    backdrop(c, (0.0, 0.0, ww, wh), (ww, wh), a);
-    // see-through: what the page draws outside its own area (rows scrolled up under the title)
-    // is put back afterwards, instead of painting the backdrop over it again
-    let keep = (!solid).then(|| c.save_outside((SIDEBAR, TOP - 18.0, ww, wh), (0.0, 0.0, ww, wh)));
+    // everything that stands still behind the page is one ready picture: copied whole now, and
+    // around the page afterwards (over rows scrolled up under the title)
+    let ground = ground(c, glass, (ww, wh));
+    c.copy_outside(&ground, (0.0, 0.0, 0.0, 0.0));
     let page = cx.settings_page.min(SETTINGS_PAGES - 1);
     let pages = page_list();
     let (x, w) = (CONTENT_X, CONTENT_W);
@@ -99,10 +95,7 @@ pub fn settings_window(c: &mut Canvas, cx: &Ctx, scroll: f32, (ww, wh): (f32, f3
     hits.0.retain(|r| r.y + r.h / 2.0 > TOP - 16.0);
 
     // the title, over what scrolled under it
-    match keep {
-        Some(k) => c.restore_outside(k),
-        None => backdrop(c, (SIDEBAR, 0.0, ww - SIDEBAR, TOP - 18.0), (ww, wh), a),
-    }
+    c.copy_outside(&ground, (SIDEBAR, TOP - 18.0, ww, wh));
     let title = if searching { tr("Search", "Tìm kiếm") } else { pages[page as usize].0 };
     home::bold(c, title, x, 44.0, 28.0, 0.0, 0.5, WHITE, a);
     let about = if searching { tr("Every page's settings", "Cài đặt của mọi trang") } else { page_about(page) };
@@ -369,11 +362,6 @@ fn search_box(c: &mut Canvas, cx: &Ctx, query: &str, typing: bool, (bx, by, bw, 
 /// The sidebar, an open drop-down list and the preview card.
 fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): (f32, f32), menu: Option<Menu>, a: f32, hits: &mut Hits) {
     let pages = page_list();
-    // the sidebar: the same backdrop, a shade darker, no line between
-    if crate::setwin::bg_alpha() >= 1.0 {
-        backdrop(c, (0.0, 0.0, SIDEBAR, wh), (ww, wh), a);
-    }
-    c.rect(0.0, 0.0, SIDEBAR, wh, BLACK, a * 0.18 * crate::setwin::dim_k());
     // the app: a tiny island, its name and "Settings" under it
     let accent = crate::theme::BASE_ACCENT;
     c.rrect(22.0, 35.0, 26.0, 12.0, 6.0, BLACK, a);
@@ -387,7 +375,7 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
         let hit = Hit::Set(set);
         let hv = cx.hv(hit);
         let (bw, bh) = (46.0, 32.0);
-        let bx = ww - bw * (2 - i) as f32 - if red { 8.0 } else { 8.0 };
+        let bx = ww - bw * (2 - i) as f32 - 8.0;
         let by = 8.0;
         if hv > 0.0 {
             let col = if red { [232, 17, 35] } else { WHITE };
@@ -403,16 +391,16 @@ fn settings_rest(c: &mut Canvas, cx: &Ctx, page: u8, searching: bool, (ww, wh): 
     for (row, &i) in ORDER.iter().enumerate() {
         let hv = cx.hv(Hit::Set(Setting::Page(i)));
         if (i != page || searching) && hv > 0.0 {
-            c.rrect(ix, row_y(row as f32), iw, ih, 6.0, WHITE, a * 0.05 * hv);
+            c.rrect(ix, row_y(row as f32), iw, ih, 10.0, WHITE, a * 0.05 * hv);
         }
     }
     let at = ORDER.iter().position(|&o| o == page).filter(|_| !searching);
     let (pos, shown) = pill(mkey("sidebar", 0), at);
     if shown > 0.0 {
         let py = row_y(pos);
-        c.rrect(ix, py, iw, ih, 6.0, WHITE, a * 0.09 * shown);
+        c.rrect(ix, py, iw, ih, 10.0, WHITE, a * 0.09 * shown);
         // the accent mark on its left edge
-        c.rrect(ix + 1.0, py + ih / 2.0 - 8.0, 3.0, 16.0, 1.5, accent, a * shown);
+        c.rrect(ix + 2.0, py + ih / 2.0 - 8.0, 3.0, 16.0, 1.5, accent, a * shown);
     }
     for (row, &i) in ORDER.iter().enumerate() {
         let (name, icon, col) = &pages[i as usize];
@@ -504,31 +492,57 @@ fn lang_and_look(c: &mut Canvas, cx: &Ctx, a: f32, hits: &mut Hits) {
 /// The window's backdrop over this part of it: black, then one flat see-through tint (no glows or
 /// gradients: those over the whole window cost ~20 ms a frame and made scrolling stutter).
 fn backdrop(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), (ww, _): (f32, f32), a: f32) {
-    let see = crate::setwin::bg_alpha();
-    // a light theme writes in dark letters: its own pale background (milky, if see-through)
-    let p = crate::theme::palette();
-    let fill = |c: &mut Canvas, al: f32| match crate::theme::sides() {
+    let (col, al) = tint(a);
+    match crate::theme::sides() {
         // the theme's colors running in from both sides of the whole window
         Some([l, r]) => c.hgrad_columns((x, y, w, h), 0.0, l, ww, r, al),
-        None => c.rect(x, y, w, h, p.bg, al),
-    };
+        None => c.rect(x, y, w, h, col, al),
+    }
+}
+
+type GroundKey = (u32, u32, u32, (Rgb, u32), Option<[Rgb; 2]>, u32, u32);
+thread_local!(static KEPT: std::cell::RefCell<Option<(GroundKey, std::rc::Rc<tiny_skia::Pixmap>)>> = const { std::cell::RefCell::new(None) });
+
+/// The settings window closed: its background (a few MB) is not kept.
+pub fn drop_ground() {
+    KEPT.with(|k| *k.borrow_mut() = None);
+}
+
+/// The backdrop with the glass under it and the sidebar a shade darker, kept until one of them
+/// changes (blending them over the whole window every frame made scrolling stutter).
+fn ground(c: &Canvas, glass: Option<&crate::setwin::Glass>, (ww, wh): (f32, f32)) -> std::rc::Rc<tiny_skia::Pixmap> {
+    let (col, al) = tint(1.0);
+    let shade = 0.18 * crate::setwin::dim_k();
+    let key: GroundKey = (c.pm.width(), c.pm.height(), c.scale.to_bits(), (col, al.to_bits()), crate::theme::sides(), shade.to_bits(), glass.map_or(0, |g| g.id));
+    if let Some(pm) = KEPT.with(|k| k.borrow().as_ref().filter(|k| k.0 == key).map(|k| k.1.clone())) {
+        return pm;
+    }
+    let mut g = Canvas::new(ww, wh, c.scale);
+    backdrop(&mut g, (0.0, 0.0, ww, wh), (ww, wh), 1.0);
+    g.rect(0.0, 0.0, SIDEBAR, wh, BLACK, shade);
+    if let Some(glass) = glass {
+        crate::setwin::lay_under(g.pm.data_mut(), glass.pm.data());
+    }
+    let pm = std::rc::Rc::new(g.pm);
+    KEPT.with(|k| *k.borrow_mut() = Some((key, pm.clone())));
+    pm
+}
+
+/// The backdrop's color and how much it covers.
+fn tint(a: f32) -> (Rgb, f32) {
+    let see = crate::setwin::bg_alpha();
+    let p = crate::theme::palette();
+    // a light theme writes in dark letters: its own pale background (milky, if see-through)
     if p.light {
-        fill(c, if see >= 1.0 { 1.0 } else { see.max(0.82) });
-        return;
+        return (p.bg, if see >= 1.0 { 1.0 } else { see.max(0.82) });
     }
     // a colored theme (or background tone): the window wears it too
-    if p.bg != crate::theme::BASE_BG {
-        fill(c, if see >= 1.0 { 1.0 } else { see });
-        return;
+    if p.bg != crate::theme::BASE_BG || crate::theme::sides().is_some() {
+        return (p.bg, see.min(1.0));
     }
-    // the tint over black, worked out here: one opaque fill, nothing to blend per pixel
-    let k = 0.45 * a;
-    if see >= 1.0 {
-        c.rect(x, y, w, h, [(44.0 * k) as u8, (44.0 * k) as u8, (58.0 * k) as u8], 1.0);
-    } else {
-        // see-through: the same tint over black, as a darkened glass
-        c.rect(x, y, w, h, [(44.0 * k * 0.6) as u8, (44.0 * k * 0.6) as u8, (58.0 * k * 0.6) as u8], see);
-    }
+    // the tint over black, worked out here; see-through it is a darkened glass
+    let k = 0.45 * a * if see >= 1.0 { 1.0 } else { 0.6 };
+    ([(44.0 * k) as u8, (44.0 * k) as u8, (58.0 * k) as u8], see.min(1.0))
 }
 
 // ---------------------------------------------------------------- alarm
@@ -713,6 +727,29 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     } else {
         c.text(tr("Timer running","Đang hẹn giờ"),right,ry+17.,12.,1.,0.5,WHITE,a*0.6);
     }
+    ry += 50.0;
+
+    // a Google / Outlook calendar by its private iCal link: the island tells 5 min before
+    caption(c, tr("Google / Outlook calendar", "Lịch Google / Outlook"), x, ry, a);
+    ry += 16.0;
+    card(c, x, ry, w, &[ROW_H + 6.0, ROW_H], a);
+    let mid = ry + (ROW_H + 6.0) / 2.0;
+    ic(c, crate::widgets::IC_CAL, "C", x + IN + 8.0, mid, 15.0, WHITE, a * 0.8);
+    c.text(tr("iCal link", "Link iCal"), x + IN + 26.0, mid, 13.0, 0.0, 0.5, WHITE, a * 0.95);
+    let link = crate::ical::url();
+    // the link is a key to the calendar: only its site shows
+    let shown = link.split("://").nth(1).and_then(|r| r.split('/').next()).map(|h| format!("{h}/…")).unwrap_or_default();
+    let fx = x + w * 0.36;
+    edit_text(c, cx, crate::ical::EDIT, &shown, tr("Paste the private iCal address…", "Dán địa chỉ iCal bí mật…"), (fx, mid, right - fx), 12.0, 0.9, a, hits);
+    ry += ROW_H + 6.0;
+    let state = match crate::ical::status() {
+        _ if link.trim().is_empty() => tr("Google: Settings → your calendar → Secret address in iCal format", "Google: Cài đặt → lịch của bạn → Địa chỉ bí mật ở định dạng iCal").to_string(),
+        (_, Some(e)) => format!("{} · {e}", tr("Could not read it", "Chưa đọc được")),
+        (Some(n), None) => format!("{} {n} {} · {}", tr("Read:", "Đã đọc:"), tr("events today", "sự kiện hôm nay"), tr("tells you 5 min before", "báo trước 5 phút")),
+        (None, None) => tr("Reading…", "Đang đọc…").to_string(),
+    };
+    let state = c.fit(&state, 11.5, w - 2.0 * IN);
+    c.text(&state, x + IN, ry + ROW_H / 2.0, 11.5, 0.0, 0.5, WHITE, a * 0.55);
     None
 }
 

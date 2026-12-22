@@ -75,6 +75,33 @@ pub fn rows(
             return y + GAP;
         }
         _ => {
+            use crate::modes;
+            let on = modes::on();
+            let title = tr("Modes: gaming, work, film", "Tự đổi: game, làm việc, xem phim");
+            list.push((
+                if on { format!("{title} · {}", modes::name(modes::now())) } else { title.into() },
+                vec![(if on { tr("On", "Đang bật") } else { tr("Off", "Đang tắt") }, Modes, on)],
+            ));
+            if on {
+                for (i, m) in modes::MODES.iter().enumerate() {
+                    list.push((
+                        format!("    {}", modes::name(*m)),
+                        vec![
+                            (tr("Fewer effects", "Bớt hiệu ứng"), ModeCalm(i as u8), modes::has(i, false)),
+                            (tr("Quiet", "Im thông báo"), ModeQuiet(i as u8), modes::has(i, true)),
+                        ],
+                    ));
+                }
+            }
+            let saver = get(crate::sys::SAVER);
+            list.push((
+                tr("Battery saver", "Tiết kiệm pin").into(),
+                vec![
+                    (tr("On battery", "Khi dùng pin"), Saver(0), !matches!(saver, 1 | 2)),
+                    (tr("Always", "Luôn bật"), Saver(1), saver == 1),
+                    (tr("Never", "Tắt"), Saver(2), saver == 2),
+                ],
+            ));
             list.push((
                 tr("Share look", "Chia sẻ giao diện").into(),
                 vec![
