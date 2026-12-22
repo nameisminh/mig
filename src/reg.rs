@@ -533,6 +533,18 @@ mod tests {
     }
 
     #[test]
+    fn an_export_keeps_secrets_out() {
+        let path = std::env::temp_dir().join(format!("mig-export-{}.ini", std::process::id()));
+        set_string("IcalUrl", "secret-value");
+        set_string("ExportTest", "kept");
+        export_to(&path).unwrap();
+        let s = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        edit(|m| { m.remove("IcalUrl"); m.remove("ExportTest"); });
+        assert!(!s.contains("secret-value") && s.contains("ExportTest=kept"), "{s}");
+    }
+
+    #[test]
     fn escape_round_trip() {
         let s = "0\tbuy milk\n1\tC:\\path\\x";
         assert!(!escape(s).contains('\n'));
@@ -540,9 +552,9 @@ mod tests {
     }
 }
 
-/// Settings that belong to this PC only (the phone's pairing key): never written out or read in.
-// never brought in from (or sent to) another PC: who reaches this one, and with what rights
-const LOCAL_ONLY: [&str; 7] = ["RecentPins", "RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
+// never brought in from (or sent to) another PC: who reaches this one, and with what
+// rights, and the calendar's secret address (whoever has it can read the calendar)
+const LOCAL_ONLY: [&str; 8] = ["RecentPins", "IcalUrl", "RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
 
 /// Save every setting (but the phone's key) to `path`, to bring them to another PC.
 pub fn export_to(path: &std::path::Path) -> std::io::Result<()> {

@@ -1,4 +1,4 @@
-//! Quick controls: monitor brightness (DDC/CI), dark mode, screenshot, screen recording.
+//! Quick controls: monitor brightness (DDC/CI; a laptop's screen: laptop_light.rs), dark mode, screenshot, screen recording.
 
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -19,7 +19,7 @@ use windows::core::w;
 
 // ---------------------------------------------------------------- brightness
 
-/// Current brightness 0..1 of the island's monitor, None if it doesn't support DDC/CI.
+/// Current brightness 0..1 of the island's monitor, None if it can't be set.
 static BRIGHT: Mutex<Option<f32>> = Mutex::new(None);
 static BRIGHT_TX: OnceLock<Sender<f32>> = OnceLock::new();
 
@@ -46,10 +46,13 @@ fn read_brightness() -> Option<(u32, u32, u32)> {
         (GetMonitorBrightness(m, &mut lo, &mut cur, &mut hi) != 0 && hi > lo).then_some((lo, cur, hi))
     })
     .flatten()
+    .or_else(|| crate::laptop_light::get().map(|now| (0, now, 100)))
 }
 
 fn write_brightness(target: u32) {
-    with_monitor(|m| unsafe { SetMonitorBrightness(m, target) });
+    if with_monitor(|m| unsafe { SetMonitorBrightness(m, target) }).is_none_or(|ok| ok == 0) {
+        crate::laptop_light::set(target);
+    }
 }
 
 /// DDC/CI is slow (tens of ms per call), so it lives on its own thread.

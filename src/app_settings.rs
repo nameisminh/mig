@@ -206,6 +206,11 @@ impl App {
                 }
             }
             Setting::MirrorPick => self.mirror_pick_rx = Some(pick_picture(self.cap_hwnd().0 as isize, tr("Mirror background", "Ảnh nền cho gương"))),
+            Setting::MirrorForget => {
+                camera_bg::set_file("");
+                // (blurred, not plain: in a call the room must not show all at once)
+                camera_bg::set_mode(camera_bg::BLUR);
+            }
             Setting::DragLock => {
                 self.drag_lock = !self.drag_lock;
                 reg::set_bool("DragLock", self.drag_lock);

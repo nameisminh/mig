@@ -1,0 +1,28 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      # not the settings of the one who runs it, and no sound
+      - name: Test
+        env:
+          ISLAND_SETTINGS: ${{ runner.temp }}\test.ini
+          ISLAND_MUTE: "1"
+        run: cargo test --locked --bin mig

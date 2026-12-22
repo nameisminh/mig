@@ -20,12 +20,12 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/island-stats.png" alt="Screen time"><p align="center"><b>Stats</b> · time spent in each app, with real icons</p></td>
+    <td width="50%"><img src="docs/screenshots/island-search.png" alt="Search"><p align="center"><b>Search</b> · apps, files, settings and mig's own actions</p></td>
     <td width="50%"><img src="docs/screenshots/island-ai.png" alt="AI and social sites"><p align="center"><b>AI and social</b> · click a tile to open the site</p></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/island-widgets.png" alt="Performance widget"><p align="center"><b>Widgets</b> · CPU, RAM, GPU, disks, network and running apps</p></td>
-    <td><img src="docs/screenshots/island-controls.png" alt="Quick controls"><p align="center"><b>Quick controls</b> · volume, brightness, screen recording, copy text</p></td>
+    <td><img src="docs/screenshots/island-clipboard.png" alt="Clipboard"><p align="center"><b>Clipboard</b> · recent copies, search and filters</p></td>
+    <td><img src="docs/screenshots/island-controls.png" alt="Quick controls"><p align="center"><b>Quick controls</b> · the volume of each app, speakers or headphones</p></td>
   </tr>
 </table>
 
@@ -64,7 +64,7 @@
 
 **Look**
 - A Windows 11 style Settings window, **frosted glass** by default (switch to solid in Settings → General).
-- 10 themes, including **Custom**: pick the two side colors and brightness for a left-to-right gradient.
+- 11 themes, including **Custom**: pick the two side colors and brightness for a left-to-right gradient.
 - The island's background can take the album art's color, a blurred cover, a preset gradient or **up to 6 of your own pictures**.
 - Music effects on the beat: glow, aurora, EQ bars, sparkles.
 - Sits at the top edge of the screen or **inside the taskbar**; drag it left / right; choose the screen.
@@ -174,12 +174,12 @@ Open an [Issue](../../issues) with:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/island-stats.png" alt="Thống kê thời gian dùng"><p align="center"><b>Thống kê</b> · thời gian dùng từng app, có icon thật</p></td>
+    <td width="50%"><img src="docs/screenshots/island-search.png" alt="Hỏi nhanh"><p align="center"><b>Hỏi nhanh</b> · tìm app, file, cài đặt và hành động của mig</p></td>
     <td width="50%"><img src="docs/screenshots/island-ai.png" alt="AI và mạng xã hội"><p align="center"><b>AI và mạng xã hội</b> · bấm một ô là mở trang</p></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/island-widgets.png" alt="Widget Hiệu năng"><p align="center"><b>Widget</b> · CPU, RAM, GPU, ổ đĩa, mạng và app đang chạy</p></td>
-    <td><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm lượng, độ sáng, quay màn hình, copy chữ</p></td>
+    <td><img src="docs/screenshots/island-clipboard.png" alt="Clipboard"><p align="center"><b>Clipboard</b> · mục vừa copy, tìm và lọc theo loại</p></td>
+    <td><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm lượng từng app, đổi loa hay tai nghe</p></td>
   </tr>
 </table>
 
@@ -194,7 +194,7 @@ Open an [Issue](../../issues) with:
 </p>
 
 <details>
-<summary>Thêm ảnh: trang Giao diện với 10 chủ đề</summary>
+<summary>Thêm ảnh: trang Giao diện với 11 chủ đề</summary>
 <p align="center"><img src="docs/screenshots/settings-look.png" width="820" alt="Trang Giao diện"></p>
 </details>
 
@@ -223,7 +223,7 @@ Open an [Issue](../../issues) with:
 
 **Giao diện**
 - Cửa sổ Cài đặt kiểu Windows 11, **nền kính mờ** mặc định (đổi sang nền đặc trong Cài đặt → Chung).
-- 10 chủ đề, trong đó có **Tự chỉnh**: chọn màu hai bên và độ sáng, nền chuyển màu từ trái sang phải.
+- 11 chủ đề, trong đó có **Tự chỉnh**: chọn màu hai bên và độ sáng, nền chuyển màu từ trái sang phải.
 - Nền island lấy màu ảnh bìa, ảnh bìa mờ, dải màu vẽ sẵn hoặc **tới 6 ảnh của bạn**.
 - Hiệu ứng nhạc theo nhịp: ánh nền, cực quang, cột EQ, lấp lánh.
 - Đặt ở mép trên màn hình hoặc **nằm trong taskbar**; kéo sang trái / phải; chọn màn hình.

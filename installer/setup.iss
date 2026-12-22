@@ -1,9 +1,9 @@
-; Inno Setup script for mig
+﻿; Inno Setup script for mig
 ; Build: cargo build --release, then: iscc installer\setup.iss
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "0.27.19"
+#define AppVersion "1.0.0"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -28,10 +28,21 @@ CloseApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "vietnamese"; MessagesFile: "compiler:Default.isl,vi.isl"
+
+[CustomMessages]
+english.Options=Options:
+english.AtStart=Start mig when Windows starts
+english.Desktop=Create a desktop shortcut
+english.Launch=Launch mig
+vietnamese.Options=Tuỳ chọn:
+vietnamese.AtStart=Mở mig cùng Windows
+vietnamese.Desktop=Tạo lối tắt ngoài Desktop
+vietnamese.Launch=Mở mig ngay
 
 [Tasks]
-Name: "startup"; Description: "Start mig when Windows starts"; GroupDescription: "Options:"
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
+Name: "startup"; Description: "{cm:AtStart}"; GroupDescription: "{cm:Options}"
+Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Options}"; Flags: unchecked
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -85,7 +96,7 @@ Type: files; Name: "{userstartup}\{#AppName}.lnk"
 Type: files; Name: "{app}\rust-dynamic-island.exe"
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"

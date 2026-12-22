@@ -29,6 +29,7 @@ mod recent;
 mod undo;
 mod i18n;
 mod input;
+mod laptop_light;
 mod keys;
 mod longshot;
 mod lyrics;
@@ -1740,7 +1741,7 @@ impl App {
         // Debug: env ISLAND_LYRICS_DEMO=1 makes up a line every 2 s (to watch the roll)
         if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
             let i = (self.start.elapsed().as_secs() / 2) as usize;
-            let line = |i: usize| format!("Dòng lời thứ {} của bài hát đang phát", i + 1);
+            let line = |i: usize| format!("{} {} {}", tr("Line", "Dòng lời thứ"), i + 1, tr("of the song that is playing", "của bài hát đang phát"));
             // make-believe times (a line every 2 s), so a click on a line can be tried
             self.lyr_times = (i.checked_sub(1).map(|j| 2.0 * j as f64), Some(2.0 * i as f64), Some(2.0 * (i + 1) as f64));
             self.lyr_k = (self.start.elapsed().as_secs_f32() % 2.0 / 1.8).min(1.0);
@@ -2861,7 +2862,7 @@ fn main() -> windows::core::Result<()> {
                 return Ok(());
             }
             if let Ok(mode) = std::env::var("ISLAND_LAYOUT_PREVIEW") {
-                let mirror = mode == "mirror";
+                let mirror = mode.starts_with("mirror");
                 let page = if mirror { panel::T_MIRROR } else { panel::T_HOME };
                 let (w,h) = if mirror { SQUARE } else { HOME_WIDE };
                 app.open = true;
@@ -2873,11 +2874,13 @@ fn main() -> windows::core::Result<()> {
                 let mut hits = Hits(Vec::new());
                 let info = SysInfo::default();
                 let mut ctx = panel_ctx!(app,&info,&[],None,None,[192,175,255],&[],page);
+                // (a made-up picture: the camera stays off)
+                if mode == "mirror-live" { ctx.mirror = Some(camera::View::Live(std::sync::Arc::new((320, 240, [90, 120, 150, 255].repeat(320 * 240))))); }
                 ctx.tab_anim=(page,1.);
                 ctx.pop_t = 1.;
                 panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
                 assert!(matches!(camera::view(), camera::View::Off));
-                let required = if mirror { vec![Hit::CamStart] } else if mode=="home" { vec![Hit::GreetingReplay,Hit::HomeEdit,Hit::HomeLeft(2)] } else {
+                let required = if mode == "mirror-live" { vec![Hit::Set(panel::Setting::MirrorPick), Hit::Set(panel::Setting::MirrorForget), Hit::Set(panel::Setting::VCam)] } else if mirror { vec![Hit::CamStart] } else if mode=="home" { vec![Hit::GreetingReplay,Hit::HomeEdit,Hit::HomeLeft(2)] } else {
                     vec![Hit::HomeEdit, Hit::GreetingReplay, Hit::HomePick(12), Hit::HomeSlot(7), Hit::WEdit(panel::home::GREETING)]
                 };
                 for hit in required {

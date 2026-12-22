@@ -35,7 +35,7 @@ pub(super) fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             }
             _ => return None,
         },
-        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::ShowPowerMode | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::VCam => return None,
+        Setting::Page(_) | Setting::MenuClose | Setting::ControlsReset | Setting::ShowPowerMode | Setting::PhoneAsk | Setting::BackdropPick | Setting::MirrorBg(_) | Setting::MirrorPick | Setting::MirrorForget | Setting::VCam => return None,
         Setting::Studio(_) | Setting::SettingsReset | Setting::SettingsFolder | Setting::SettingsExport | Setting::SettingsImport | Setting::SettingsBack | Setting::SettingsMin | Setting::OcrGet => return None,
         Setting::Accent(_) | Setting::Tone(_) => return None,
         Setting::ConvFormat(_) | Setting::ConvSize(_) | Setting::ConvQuality(_) => return None,

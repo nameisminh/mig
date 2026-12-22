@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 0.27.19 · Mới nhất
+## Phiên bản 1.0.0 · Mới nhất
+
+**22 tháng 12, 2026**
+
+**Bản chính thức đầu tiên của mig.** Cảm ơn bạn đã dùng từ những bản đầu. Bản này tập trung làm cho mọi thứ chắc chắn hơn.
+
+- **Mới** — Lịch Google và Outlook hiện đủ sự kiện: cả ngày, nhiều ngày, lặp hằng tháng, hằng năm và theo số lần. Giờ ở múi giờ khác được đổi đúng về giờ của bạn.
+- **Mới** — Chỉnh độ sáng màn hình laptop ngay trong Điều khiển.
+- **Mới** — Gương có nút Xoá ảnh để bỏ ảnh nền đang dùng. File ảnh của bạn vẫn còn.
+- **Mới** — Bộ cài có tiếng Việt.
+- **Sửa lỗi** — File xuất cài đặt không còn kèm link lịch riêng tư. Nếu bạn từng chia sẻ file xuất từ bản 0.27.19 sau khi dán link lịch, hãy đặt lại địa chỉ bí mật trong Google hoặc Outlook.
+
+## Phiên bản 0.27.19
 
 **22 tháng 12, 2026**
 

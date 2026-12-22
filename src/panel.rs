@@ -502,6 +502,8 @@ pub enum Setting {
     MirrorBg(usize),
     /// ... pick its picture
     MirrorPick,
+    /// ... forget it (the user's file stays)
+    MirrorForget,
     /// the Mirror as a webcam, "mig Camera" (vcam.rs)
     VCam,
     /// the island can't be dragged sideways
@@ -1070,10 +1072,11 @@ fn weather_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: 
     let day:Vec<_>=synced.iter().filter(|e| e.0==selected).collect();
     // today: the next one still to come (all over: the last)
     let now=crate::ai::unix_now();
-    let label=match day.iter().find(|e| e.1>=now).or(day.last()) {
-        Some((_,start,name)) => {
+    let label=match day.iter().find(|e| e.1.at>=now).or(day.last()) {
+        Some((_,e)) => {
             let more=if day.len()>1 {format!(" · {} {}",day.len(),tr("events","sự kiện"))}else{String::new()};
-            format!("{} {name}{more}",crate::ical::hhmm(*start))
+            let at=if e.all_day {tr("All day","Cả ngày").to_string()}else{crate::ical::hhmm(e.at)};
+            format!("{at} · {}{more}",e.title)
         }
         None => label.to_string(),
     };

@@ -2,11 +2,17 @@
 //! every 15 minutes, and 5 minutes before an event starts the island says so. Read only; the
 //! link stays in the settings file and goes nowhere but to the calendar's own server.
 
-use std::collections::HashSet;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::SYSTEMTIME;
+use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation, TzSpecificLocalTimeToSystemTimeEx};
+use windows::core::{s, w};
+
 use crate::events::{Event, emit};
+use crate::lunar::civil_from_days;
+use crate::widgets::days_from_civil;
 
 pub const KEY: &str = "IcalUrl";
 /// the text field's id (panel::widget::edit_text)
@@ -14,11 +20,11 @@ pub const EDIT: u8 = 93;
 /// how long before an event the island tells (s)
 pub const AHEAD: i64 = 5 * 60;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Item {
-    /// when it starts (Unix s), and its day where it was written (for weekly repeats)
-    pub start: i64,
-    pub weekday: u16,
+    pub start: When,
+    /// how many days an all-day event lasts (1 for any other)
+    pub days: i64,
     pub title: String,
     pub repeat: Option<Repeat>,
     /// the series it belongs to, and the times of it that were deleted or moved
@@ -26,14 +32,55 @@ pub struct Item {
     pub skip: Vec<i64>,
 }
 
+/// A day (since 1970) and a time on it as they were written: a repeat keeps its hour in its own
+/// zone, over a daylight-saving change too.
+#[derive(Clone, Debug)]
+pub struct When {
+    day: i64,
+    /// None: the whole day
+    secs: Option<i64>,
+    zone: Zone,
+}
+
+#[derive(Clone, Debug)]
+enum Zone {
+    Utc,
+    /// the computer's own
+    Here,
+    Named(Arc<DYNAMIC_TIME_ZONE_INFORMATION>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
+enum Freq {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+#[derive(Clone, Debug)]
 pub struct Repeat {
-    /// days between, for a daily one; weeks between, for a weekly one
-    pub weekly: bool,
-    pub every: i64,
-    /// days of the week (Monday = bit 0); 0 = the day it started on
-    pub days: u8,
-    pub until: Option<i64>,
+    freq: Freq,
+    /// days, weeks, months or years between
+    every: i64,
+    /// (which one in the month, from its end when below 0; 0: every one, day of the week)
+    days: Vec<(i64, i64)>,
+    mdays: Vec<i64>,
+    months: Vec<i64>,
+    pos: Vec<i64>,
+    /// the day a week begins on
+    week_from: i64,
+    /// Unix s
+    until: Option<i64>,
+}
+
+/// An event on a day.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// when it starts (Unix s)
+    pub at: i64,
+    pub all_day: bool,
+    pub title: String,
 }
 
 /// The calendar was read, and the last error.
@@ -60,18 +107,18 @@ fn day_of(t: i64) -> (i64, i64) {
     (start - 1, start + 86399)
 }
 
-/// The events of a month: the day each falls on here, when it starts, its title.
-pub fn month(y: u16, m: u16) -> Vec<(crate::calendar::Date, i64, String)> {
+/// The events of a month: the day each falls on here, and the event.
+pub fn month(y: u16, m: u16) -> Vec<(crate::calendar::Date, Found)> {
     let items = ITEMS.lock().unwrap();
     if items.is_empty() {
         return Vec::new();
     }
-    let first = crate::widgets::days_from_civil(y.into(), m.into(), 1);
-    let from = first * 86400 - local_offset(first * 86400);
-    let to = from + crate::calendar::days(y, m) as i64 * 86400;
-    occurrences(&items, from - 1, to - 1)
+    let first = days_from_civil(y.into(), m.into(), 1);
+    let begins = |day: i64| When { day, secs: None, zone: Zone::Here }.unix();
+    let next = first + crate::calendar::days(y, m) as i64;
+    occurrences(&items, begins(first) - 1, begins(next) - 1)
         .into_iter()
-        .map(|(t, title)| ((y, m, ((t - from) / 86400 + 1) as u16), t, title))
+        .map(|f| ((y, m, ((f.at + local_offset(f.at)).div_euclid(86400) - first + 1) as u16), f))
         .collect()
 }
 
@@ -107,7 +154,7 @@ pub fn spawn() {
                 emit(Event::Redraw);
             }
             let now = crate::ai::unix_now();
-            for (start, title) in occurrences(&ITEMS.lock().unwrap(), now, now + AHEAD) {
+            for Found { at: start, title, .. } in occurrences(&ITEMS.lock().unwrap(), now, now + AHEAD).into_iter().filter(|f| !f.all_day) {
                 if told.insert((start, title.clone())) {
                     emit(Event::CalendarSoon { title, start });
                 }
@@ -135,7 +182,7 @@ fn fetch(link: &str) -> Result<Vec<Item>, String> {
     }
 }
 
-/// The events of an .ics file. All-day events are left out (nothing to warn about).
+/// The events of an .ics file.
 pub fn parse(text: &str) -> Vec<Item> {
     // long lines go on in lines that start with a space or a tab
     let mut lines: Vec<String> = Vec::new();
@@ -145,6 +192,7 @@ pub fn parse(text: &str) -> Vec<Item> {
             _ => lines.push(l.to_string()),
         }
     }
+    let mut zones = Zones::default();
     let mut out: Vec<Item> = Vec::new();
     // one time of a series changed or cancelled: (the series, the time it was to be)
     let mut moved: Vec<(String, i64)> = Vec::new();
@@ -153,7 +201,6 @@ pub fn parse(text: &str) -> Vec<Item> {
     for l in &lines {
         let Some((name, value)) = split_value(l) else { continue };
         let (key, params) = name.split_once(';').unwrap_or((name, ""));
-        let date_only = params.contains("VALUE=DATE") && !params.contains("DATE-TIME");
         match (key, &mut cur) {
             ("BEGIN", _) if value == "VEVENT" => cur = Some(Draft::default()),
             // an event's own reminder has a title and times of its own
@@ -162,19 +209,25 @@ pub fn parse(text: &str) -> Vec<Item> {
             _ if alarm => {}
             ("END", Some(_)) if value == "VEVENT" => {
                 let Some(d) = cur.take() else { continue };
-                if let Some(at) = d.instead_of {
-                    moved.push((d.uid.clone(), at));
+                if let Some(at) = &d.instead_of {
+                    moved.push((d.uid.clone(), at.unix()));
                 }
-                if let (Some((start, weekday)), false) = (d.start, d.cancelled) {
-                    out.push(Item { start, weekday, title: d.title, repeat: d.repeat, uid: d.uid, skip: d.skip });
-                }
+                let (Some(start), false) = (d.start, d.cancelled) else { continue };
+                // (an all-day event ends on the day after its last)
+                let days = match (&d.end, start.all_day()) {
+                    (Some(e), true) => (e.day - start.day).clamp(1, 366),
+                    _ => 1,
+                };
+                let repeat = d.rule.and_then(|r| rule(&r, &start));
+                out.push(Item { start, days, title: d.title, repeat, uid: d.uid, skip: d.skip.iter().map(When::unix).collect() });
             }
-            ("DTSTART", Some(e)) => e.start = time(value, date_only),
+            ("DTSTART", Some(e)) => e.start = when(value, params, &mut zones),
+            ("DTEND", Some(e)) => e.end = when(value, params, &mut zones),
             ("SUMMARY", Some(e)) => e.title = value.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\N", " ").replace("\\\\", "\\"),
-            ("RRULE", Some(e)) => e.repeat = rule(value),
+            ("RRULE", Some(e)) => e.rule = Some(value.to_string()),
             ("UID", Some(e)) => e.uid = value.to_string(),
-            ("EXDATE", Some(e)) => e.skip.extend(value.split(',').filter_map(|v| time(v, date_only)).map(|t| t.0)),
-            ("RECURRENCE-ID", Some(e)) => e.instead_of = time(value, date_only).map(|t| t.0),
+            ("EXDATE", Some(e)) => e.skip.extend(value.split(',').filter_map(|v| when(v, params, &mut zones))),
+            ("RECURRENCE-ID", Some(e)) => e.instead_of = when(value, params, &mut zones),
             ("STATUS", Some(e)) if value == "CANCELLED" => e.cancelled = true,
             _ => {}
         }
@@ -190,13 +243,14 @@ pub fn parse(text: &str) -> Vec<Item> {
 /// An event being read.
 #[derive(Default)]
 struct Draft {
-    start: Option<(i64, u16)>,
+    start: Option<When>,
+    end: Option<When>,
     title: String,
-    repeat: Option<Repeat>,
+    rule: Option<String>,
     uid: String,
-    skip: Vec<i64>,
+    skip: Vec<When>,
     /// it replaces the series' time that was to be then
-    instead_of: Option<i64>,
+    instead_of: Option<When>,
     cancelled: bool,
 }
 
@@ -210,36 +264,119 @@ fn split_value(l: &str) -> Option<(&str, &str)> {
     Some((&l[..at], &l[at + 1..]))
 }
 
-/// "20261221T090000Z" (UTC) or "20261221T090000" (local), as Unix s and its weekday; None for
-/// a date alone.
-// shortcut: a time with its own TZID is taken as this computer's local time (a calendar is
-// usually in the zone of the one reading it); upgrade if people meet across zones.
-fn time(v: &str, date_only: bool) -> Option<(i64, u16)> {
-    let num = |a: usize, b: usize| v.get(a..b)?.parse::<u16>().ok();
+/// "20261221T090000Z" (UTC), "20261221T090000" (in the zone of its TZID, else here), "20261221".
+fn when(v: &str, params: &str, zones: &mut Zones) -> Option<When> {
+    let num = |a: usize, b: usize| v.get(a..b)?.parse::<u32>().ok();
     let (y, m, d) = (num(0, 4)?, num(4, 6)?, num(6, 8)?);
-    if date_only || v.len() < 15 {
+    if !(1..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
+    let day = days_from_civil(y as i32, m, d);
+    if v.len() < 15 {
+        return Some(When { day, secs: None, zone: Zone::Here });
+    }
     let (hh, mm, ss) = (num(9, 11)?, num(11, 13)?, num(13, 15)?);
-    let wd = crate::calendar::weekday((y, m, d));
-    let utc = crate::widgets::days_from_civil(y.into(), m.into(), d.into()) * 86400 + hh as i64 * 3600 + mm as i64 * 60 + ss as i64;
-    Some((if v.ends_with('Z') { utc } else { utc - local_offset(utc) }, wd))
+    if hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let zone = if v.ends_with('Z') {
+        Zone::Utc
+    } else {
+        params.split(';').find_map(|p| p.strip_prefix("TZID=")).map_or(Zone::Here, |id| zones.get(id.trim_matches('"')))
+    };
+    Some(When { day, secs: Some(hh as i64 * 3600 + mm as i64 * 60 + ss.min(59) as i64), zone })
+}
+
+/// The zones named in a calendar, looked up once each.
+#[derive(Default)]
+struct Zones {
+    known: HashMap<String, Zone>,
+    all: Vec<DYNAMIC_TIME_ZONE_INFORMATION>,
+}
+
+impl Zones {
+    /// A zone by Windows' name for it (Outlook) or the IANA one (Google); unknown: here.
+    fn get(&mut self, id: &str) -> Zone {
+        if let Some(z) = self.known.get(id) {
+            return z.clone();
+        }
+        if self.all.is_empty() {
+            self.all = (0..400u32)
+                .map_while(|n| {
+                    let mut d = DYNAMIC_TIME_ZONE_INFORMATION::default();
+                    (unsafe { EnumDynamicTimeZoneInformation(n, &mut d) } == 0).then_some(d)
+                })
+                .collect();
+        }
+        let named = |name: &str| {
+            let want: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            self.all.iter().find(|d| d.TimeZoneKeyName.starts_with(&want)).map(|d| Zone::Named(Arc::new(*d)))
+        };
+        let zone = named(id).or_else(|| named(&windows_zone(id)?)).unwrap_or(Zone::Here);
+        self.known.insert(id.to_string(), zone.clone());
+        zone
+    }
+}
+
+/// "Asia/Ho_Chi_Minh" → "SE Asia Standard Time" (Windows' own ICU knows).
+fn windows_zone(iana: &str) -> Option<String> {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    type Get = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i32) -> i32;
+    let id: Vec<u16> = iana.encode_utf16().collect();
+    let mut buf = [0u16; 128];
+    unsafe {
+        let dll = LoadLibraryExW(w!("icu.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let get: Get = std::mem::transmute(GetProcAddress(dll, s!("ucal_getWindowsTimeZoneID"))?);
+        let mut err = 0;
+        let n = get(id.as_ptr(), id.len() as i32, buf.as_mut_ptr(), buf.len() as i32, &mut err);
+        // (above 0: an error)
+        (err <= 0 && n > 0).then(|| String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]))
+    }
+}
+
+fn system_time(day: i64, secs: i64) -> SYSTEMTIME {
+    let (y, m, d) = civil_from_days(day);
+    SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, wHour: (secs / 3600) as u16, wMinute: (secs / 60 % 60) as u16, wSecond: (secs % 60) as u16, ..Default::default() }
+}
+
+fn unix_of(t: &SYSTEMTIME) -> i64 {
+    days_from_civil(t.wYear.into(), t.wMonth.into(), t.wDay.into()) * 86400 + t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64
+}
+
+impl When {
+    fn all_day(&self) -> bool {
+        self.secs.is_none()
+    }
+
+    /// Its Unix time; an all-day one: when the day begins here.
+    fn unix(&self) -> i64 {
+        self.on(self.day)
+    }
+
+    /// The same time of day, on another day.
+    fn on(&self, day: i64) -> i64 {
+        let secs = self.secs.unwrap_or(0);
+        let zone = match &self.zone {
+            Zone::Utc => return day * 86400 + secs,
+            Zone::Here => None,
+            Zone::Named(z) => Some(&**z as *const _),
+        };
+        let mut utc = SYSTEMTIME::default();
+        match unsafe { TzSpecificLocalTimeToSystemTimeEx(zone, &system_time(day, secs), &mut utc) } {
+            Ok(()) => unix_of(&utc),
+            Err(_) => day * 86400 + secs,
+        }
+    }
 }
 
 /// How far ahead of UTC the computer's clock is at (about) that time (s).
 fn local_offset(at: i64) -> i64 {
-    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-    let ft = (at + 11_644_473_600) * 10_000_000;
-    let ft = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
-    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    unsafe {
-        if FileTimeToSystemTime(&ft, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err() {
-            return 0;
-        }
+    use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+    let mut local = SYSTEMTIME::default();
+    match unsafe { SystemTimeToTzSpecificLocalTime(None, &system_time(at.div_euclid(86400), at.rem_euclid(86400)), &mut local) } {
+        Ok(()) => unix_of(&local) - at,
+        Err(_) => 0,
     }
-    let secs = |t: &SYSTEMTIME| crate::widgets::days_from_civil(t.wYear.into(), t.wMonth.into(), t.wDay.into()) * 86400 + t.wHour as i64 * 3600 + t.wMinute as i64 * 60;
-    secs(&local) - secs(&utc)
 }
 
 /// The time of day `t` (Unix s) shows on this computer, "09:00".
@@ -248,67 +385,138 @@ pub fn hhmm(t: i64) -> String {
     format!("{:02}:{:02}", s / 3600, s / 60 % 60)
 }
 
-/// FREQ=DAILY / WEEKLY with INTERVAL, BYDAY and UNTIL. Other repeats (monthly, yearly) and
-/// COUNT are not followed: only their first time is.
-fn rule(v: &str) -> Option<Repeat> {
-    let mut r = Repeat { weekly: false, every: 1, days: 0, until: None };
-    let mut freq = false;
-    for part in v.split(';') {
-        let (k, val) = part.split_once('=')?;
-        match k {
-            "FREQ" => {
-                freq = matches!(val, "DAILY" | "WEEKLY");
-                r.weekly = val == "WEEKLY";
-            }
-            "INTERVAL" => r.every = val.parse().ok().filter(|n| *n > 0)?,
-            "BYDAY" => {
-                for d in val.split(',') {
-                    let i = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|n| d.ends_with(n))?;
-                    r.days |= 1 << i;
-                }
-            }
-            "UNTIL" => r.until = time(val, false).map(|t| t.0).or_else(|| time(&format!("{}T235959", val.get(0..8)?), false).map(|t| t.0)),
-            "COUNT" => return None,
-            _ => {}
-        }
-    }
-    freq.then_some(r)
+/// Monday = 0.
+fn weekday(day: i64) -> i64 {
+    (day + 3).rem_euclid(7)
 }
 
-/// The events starting in (from, to], as (start, title), soonest first.
-pub fn occurrences(items: &[Item], from: i64, to: i64) -> Vec<(i64, String)> {
-    let mut out = Vec::new();
-    for it in items {
-        match it.repeat {
-            None => {
-                if it.start > from && it.start <= to {
-                    out.push((it.start, it.title.clone()));
+/// A repeat: every day, week, month or year, on days of the week ("2TU": the second Tuesday), of
+/// the month, in some months, a number of times or until a day. What is not followed (weeks of
+/// the year, hours) gives None: only the first time is known then.
+fn rule(v: &str, start: &When) -> Option<Repeat> {
+    let mut r = Repeat { freq: Freq::Daily, every: 1, days: Vec::new(), mdays: Vec::new(), months: Vec::new(), pos: Vec::new(), week_from: 0, until: None };
+    let (mut freq, mut count) = (None, None);
+    let list = |val: &str| val.split(',').map(|n| n.parse::<i64>().ok()).collect::<Option<Vec<_>>>();
+    let name = |d: &str| ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|n| *n == d).map(|i| i as i64);
+    for part in v.split(';').filter(|p| !p.is_empty()) {
+        let (k, val) = part.split_once('=')?;
+        match k {
+            "FREQ" => freq = Some(match val { "DAILY" => Freq::Daily, "WEEKLY" => Freq::Weekly, "MONTHLY" => Freq::Monthly, "YEARLY" => Freq::Yearly, _ => return None }),
+            "INTERVAL" => r.every = val.parse().ok().filter(|n| (1..10_000).contains(n))?,
+            "BYDAY" => {
+                for d in val.split(',') {
+                    let at = d.len().checked_sub(2).filter(|at| d.is_char_boundary(*at))?;
+                    let nth = if at == 0 { 0 } else { d[..at].parse().ok()? };
+                    r.days.push((nth, name(&d[at..])?));
                 }
             }
-            Some(r) => {
-                // shortcut: steps of 24 h, so a repeat crossing a daylight-saving change is an hour off
-                let first = ((from - it.start) / 86400 - 1).max(0);
-                let last = (to - it.start) / 86400 + 1;
-                for d in first..=last {
-                    let t = it.start + d * 86400;
-                    if t <= from || t > to || it.skip.contains(&t) || r.until.is_some_and(|u| t > u) {
-                        continue;
-                    }
-                    let wd = (it.weekday as i64 + d) % 7;
-                    let ok = if r.weekly {
-                        let week = (d + it.weekday as i64) / 7;
-                        week % r.every == 0 && if r.days == 0 { d % 7 == 0 } else { r.days & (1 << wd) != 0 }
-                    } else {
-                        d % r.every == 0
-                    };
-                    if ok {
-                        out.push((t, it.title.clone()));
-                    }
+            "BYMONTHDAY" => r.mdays = list(val)?,
+            "BYMONTH" => r.months = list(val)?,
+            "BYSETPOS" => r.pos = list(val)?,
+            "WKST" => r.week_from = name(val)?,
+            "COUNT" => count = Some(val.parse::<usize>().ok()?),
+            "UNTIL" => {
+                let mut end = when(val, "", &mut Zones::default())?;
+                if start.all_day() {
+                    end = When { secs: None, zone: Zone::Here, ..end };
+                } else if end.all_day() {
+                    end.secs = Some(86399);
+                }
+                r.until = Some(end.unix());
+            }
+            _ => return None,
+        }
+    }
+    r.freq = freq?;
+    // the second Tuesday of a year, not of a month in it
+    if r.freq == Freq::Yearly && r.months.is_empty() && r.days.iter().any(|d| d.0 != 0) {
+        return None;
+    }
+    if let Some(n) = count {
+        // the last one, found by counting them (none counts for more than 60 years)
+        let last = (start.day..start.day + 60 * 366).filter(|d| r.falls(start.day, *d)).nth(n.checked_sub(1)?);
+        r.until = last.map(|d| start.on(d)).or(r.until);
+    }
+    Some(r)
+}
+
+impl Repeat {
+    /// Whether it comes on `day`, for a series that began on `start` (UNTIL aside).
+    fn falls(&self, start: i64, day: i64) -> bool {
+        if day == start {
+            return true; // the first one always counts
+        }
+        if day < start {
+            return false;
+        }
+        let ((y0, m0, _), (y, m, _)) = (civil_from_days(start), civil_from_days(day));
+        if !self.months.is_empty() && !self.months.contains(&m) {
+            return false;
+        }
+        let on_weekday = |none: bool| if self.days.is_empty() { none } else { self.days.iter().any(|d| d.1 == weekday(day)) };
+        match self.freq {
+            Freq::Daily => (day - start) % self.every == 0 && on_weekday(true) && (self.mdays.is_empty() || self.of_month(start, day)),
+            Freq::Weekly => {
+                let week = |d: i64| (d + 3 - self.week_from).div_euclid(7);
+                (week(day) - week(start)) % self.every == 0 && on_weekday(weekday(day) == weekday(start))
+            }
+            Freq::Monthly => ((y - y0) * 12 + m - m0) % self.every == 0 && self.of_month(start, day),
+            Freq::Yearly => (y - y0) % self.every == 0 && (!self.months.is_empty() || m == m0) && self.of_month(start, day),
+        }
+    }
+
+    /// Whether `day` is one of the days the rule picks in its month.
+    fn of_month(&self, start: i64, day: i64) -> bool {
+        let (y, m, _) = civil_from_days(day);
+        let first = days_from_civil(y as i32, m as u32, 1);
+        let len = crate::calendar::days(y as u16, m as u16) as i64;
+        let picked = |day: i64| {
+            let d = day - first + 1;
+            if self.mdays.is_empty() && self.days.is_empty() {
+                return d == civil_from_days(start).2;
+            }
+            (self.mdays.is_empty() || self.mdays.iter().any(|n| *n == d || *n == d - len - 1))
+                && (self.days.is_empty() || self.days.iter().any(|(nth, wd)| *wd == weekday(day) && match nth {
+                    0 => true,
+                    1.. => (d - 1) / 7 + 1 == *nth,
+                    _ => (len - d) / 7 + 1 == -nth,
+                }))
+        };
+        if self.pos.is_empty() {
+            return picked(day);
+        }
+        // "the last working day": a place among the days picked
+        let all: Vec<i64> = (first..first + len).filter(|d| picked(*d)).collect();
+        all.iter().position(|d| *d == day).is_some_and(|i| self.pos.iter().any(|p| *p == i as i64 + 1 || *p == i as i64 - all.len() as i64))
+    }
+}
+
+/// The events starting in (from, to], soonest first; an all-day one is there on each of its days,
+/// before the others.
+pub fn occurrences(items: &[Item], from: i64, to: i64) -> Vec<Found> {
+    let mut out = Vec::new();
+    // (a day either side: zones)
+    let (first, last) = (from.div_euclid(86400) - 1, to.div_euclid(86400) + 1);
+    for it in items {
+        let begin = it.start.day;
+        let end = if it.repeat.is_some() { last } else { begin.min(last) };
+        for day in begin.max(first - it.days + 1)..=end {
+            if it.repeat.as_ref().is_some_and(|r| !r.falls(begin, day)) {
+                continue;
+            }
+            let t = it.start.on(day);
+            if it.skip.contains(&t) || it.repeat.as_ref().is_some_and(|r| r.until.is_some_and(|u| t > u)) {
+                continue;
+            }
+            for n in 0..it.days {
+                let at = if n == 0 { t } else { it.start.on(day + n) };
+                if at > from && at <= to {
+                    out.push(Found { at, all_day: it.start.all_day(), title: it.title.clone() });
                 }
             }
         }
     }
-    out.sort();
+    out.sort_by(|a, b| (a.at, !a.all_day, &a.title).cmp(&(b.at, !b.all_day, &b.title)));
     out
 }
 
@@ -324,13 +532,13 @@ BEGIN:VEVENT\r\nDTSTART:20261221T100000Z\r\nSTATUS:CANCELLED\r\nSUMMARY:Huỷ\r\
     #[test]
     fn reads_events_and_weekly_repeats() {
         let items = parse(ICS);
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
+        let items: Vec<Item> = items.into_iter().filter(|i| !i.start.all_day()).collect();
         assert_eq!(items[0].title, "Họp nhóm, tuần");
         assert_eq!(items[1].title, "Stand up");
-        // 1 Dec 2026 was a Tuesday: the series falls on Mondays and Wednesdays
-        assert_eq!(items[1].weekday, 1);
+        // 1 Dec 2026 was a Tuesday, the first time; from then on Mondays and Wednesdays
         let mon = crate::widgets::days_from_civil(2026, 12, 21) * 86400; // a Monday
-        let day = occurrences(&items, mon, mon + 86400);
+        let day: Vec<_> = occurrences(&items, mon, mon + 86400).into_iter().map(|f| (f.at, f.title)).collect();
         assert_eq!(day, vec![(mon + 2 * 3600, "Stand up".to_string()), (mon + 9 * 3600, "Họp nhóm, tuần".to_string())]);
         let tue = occurrences(&items, mon + 86400, mon + 2 * 86400);
         assert!(tue.is_empty());
@@ -365,7 +573,7 @@ STATUS:CANCELLED
 END:VEVENT
 END:VCALENDAR";
         let mon = crate::widgets::days_from_civil(2026, 12, 21) * 86400;
-        let at: Vec<i64> = occurrences(&parse(ics), mon, mon + 5 * 86400).into_iter().inspect(|e| assert_eq!(e.1, "Họp")).map(|e| (e.0 - mon) / 3600).collect();
+        let at: Vec<i64> = occurrences(&parse(ics), mon, mon + 5 * 86400).into_iter().inspect(|e| assert_eq!(e.title, "Họp")).map(|e| (e.at - mon) / 3600).collect();
         assert_eq!(at, vec![2, 48 + 4, 96 + 2]);
         assert_eq!(split_value("DTSTART;TZID=\"(UTC+07:00) Hanoi\":20261221T090000"), Some(("DTSTART;TZID=\"(UTC+07:00) Hanoi\"", "20261221T090000")));
     }
@@ -380,12 +588,75 @@ END:VCALENDAR";
 
     #[test]
     fn daily_until_and_intervals() {
-        let r = rule("FREQ=DAILY;INTERVAL=2;UNTIL=20261205T000000Z").unwrap();
-        let start = crate::widgets::days_from_civil(2026, 12, 1) * 86400;
-        let it = Item { start, weekday: 1, title: "x".into(), repeat: Some(r), uid: String::new(), skip: Vec::new() };
-        let all = occurrences(&[it], start - 1, start + 10 * 86400);
-        assert_eq!(all.len(), 3); // the 1st, 3rd and 5th
-        assert!(rule("FREQ=MONTHLY").is_none());
-        assert!(rule("FREQ=DAILY;COUNT=3").is_none());
+        assert_eq!(dates("20261201T000000Z", "FREQ=DAILY;INTERVAL=2;UNTIL=20261205T000000Z", 9), ["2026-12-01", "2026-12-03", "2026-12-05"]);
+    }
+
+    #[test]
+    fn all_day_events_and_a_day_each() {
+        // a birthday every year, and a trip of three days
+        let items = parse("BEGIN:VEVENT\nDTSTART;VALUE=DATE:20001224\nDTEND;VALUE=DATE:20001225\nRRULE:FREQ=YEARLY\nSUMMARY:Sinh nhật\nEND:VEVENT\n\
+BEGIN:VEVENT\nDTSTART;VALUE=DATE:20261230\nDTEND;VALUE=DATE:20270102\nSUMMARY:Đi chơi\nEND:VEVENT");
+        let day = |y, m, d| When { day: days_from_civil(y, m, d), secs: None, zone: Zone::Here }.unix();
+        let on = |y, m, d| occurrences(&items, day(y, m, d) - 1, day(y, m, d) + 3600).into_iter().map(|f| { assert!(f.all_day); f.title }).collect::<Vec<_>>();
+        assert_eq!(on(2026, 12, 24), ["Sinh nhật"]);
+        assert!(on(2026, 12, 23).is_empty() && on(2026, 12, 25).is_empty() && on(1999, 12, 24).is_empty());
+        assert!(on(2026, 12, 29).is_empty() && on(2027, 1, 2).is_empty());
+        assert!([(2026, 12, 30), (2026, 12, 31), (2027, 1, 1)].iter().all(|d| on(d.0, d.1, d.2) == ["Đi chơi"]));
+    }
+
+    /// The dates (UTC) of the first `n` times of a rule.
+    fn dates(start: &str, r: &str, n: usize) -> Vec<String> {
+        let items = parse(&format!("BEGIN:VEVENT\nRRULE:{r}\nDTSTART:{start}\nSUMMARY:x\nEND:VEVENT"));
+        let from = items[0].start.unix() - 1;
+        occurrences(&items, from, from + 86400 * 366 * 12).iter().take(n).map(|f| {
+            let (y, m, d) = civil_from_days(f.at.div_euclid(86400));
+            format!("{y}-{m:02}-{d:02}")
+        }).collect()
+    }
+
+    #[test]
+    fn months_years_and_counts() {
+        // the 31st: only where there is one
+        assert_eq!(dates("20260131T090000Z", "FREQ=MONTHLY", 4), ["2026-01-31", "2026-03-31", "2026-05-31", "2026-07-31"]);
+        assert_eq!(dates("20260113T090000Z", "FREQ=MONTHLY;BYDAY=2TU", 3), ["2026-01-13", "2026-02-10", "2026-03-10"]);
+        assert_eq!(dates("20260130T090000Z", "FREQ=MONTHLY;BYDAY=-1FR;INTERVAL=2", 3), ["2026-01-30", "2026-03-27", "2026-05-29"]);
+        assert_eq!(dates("20260130T090000Z", "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", 3), ["2026-01-30", "2026-02-27", "2026-03-31"]);
+        assert_eq!(dates("20260131T090000Z", "FREQ=MONTHLY;BYMONTHDAY=-1", 3), ["2026-01-31", "2026-02-28", "2026-03-31"]);
+        // 29 February; Mother's Day
+        assert_eq!(dates("20240229T090000Z", "FREQ=YEARLY", 3), ["2024-02-29", "2028-02-29", "2032-02-29"]);
+        assert_eq!(dates("20260510T090000Z", "FREQ=YEARLY;BYMONTH=5;BYDAY=2SU", 2), ["2026-05-10", "2027-05-09"]);
+        assert_eq!(dates("20261221T090000Z", "FREQ=WEEKLY;COUNT=3;BYDAY=MO,WE", 9), ["2026-12-21", "2026-12-23", "2026-12-28"]);
+        // every other week, a week beginning on Sunday
+        assert_eq!(dates("20261222T090000Z", "FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,TU", 4), ["2026-12-22", "2027-01-03", "2027-01-05", "2027-01-17"]);
+        // what is not followed: only the first
+        assert_eq!(dates("20261221T090000Z", "FREQ=YEARLY;BYWEEKNO=20", 3), ["2026-12-21"]);
+        assert_eq!(dates("20261221T090000Z", "FREQ=DAILY;BYDAY=é", 3), ["2026-12-21"]);
+    }
+
+    #[test]
+    fn a_zone_of_its_own_keeps_its_hour() {
+        // 9:00 in New York: 14:00 UTC in winter, 13:00 in summer; by Google's and Outlook's names
+        for id in ["America/New_York", "\"Eastern Standard Time\""] {
+            let items = parse(&format!("BEGIN:VEVENT\nDTSTART;TZID={id}:20260301T090000\nRRULE:FREQ=MONTHLY\nSUMMARY:x\nEND:VEVENT"));
+            let from = days_from_civil(2026, 3, 1) * 86400;
+            let hours: Vec<i64> = occurrences(&items, from, from + 40 * 86400).iter().map(|f| f.at.rem_euclid(86400) / 3600).collect();
+            assert_eq!(hours, [14, 13], "{id}");
+        }
+        assert!(matches!(Zones::default().get("Nowhere/At all"), Zone::Here));
+    }
+
+    // Asked every frame while the calendar shows.
+    #[test]
+    fn a_big_calendar_is_quick() {
+        let one = "BEGIN:VEVENT\nDTSTART;TZID=Asia/Ho_Chi_Minh:20150105T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO\nSUMMARY:x\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20200105T090000Z\nSUMMARY:y\nEND:VEVENT\n";
+        let t = Instant::now();
+        let items = parse(&one.repeat(1000));
+        let read = t.elapsed();
+        let from = days_from_civil(2026, 12, 1) * 86400;
+        let t = Instant::now();
+        let n = occurrences(&items, from, from + 31 * 86400).len();
+        println!("read {read:?}, month {:?}: {n}", t.elapsed());
+        assert_eq!(n, 4000);
+        assert!(t.elapsed() < Duration::from_millis(200));
     }
 }

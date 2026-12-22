@@ -226,8 +226,8 @@ impl App {
             self.dirty = true;
         }
         let mut info = self.info.lock().unwrap().clone();
-        // Debug: the lyrics demo plays a make-believe song (purple cover) when nothing plays (paused counts as nothing)
-        if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() && !info.media.as_ref().is_some_and(|m| m.playing) {
+        // Debug: the lyrics demo plays a make-believe song (purple cover) whatever really plays
+        if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
             let cover: Vec<u8> = (0..sys::COVER_PX * sys::COVER_PX)
                 .flat_map(|i| {
                     let t = (i % sys::COVER_PX) as f32 / sys::COVER_PX as f32;

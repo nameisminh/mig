@@ -165,6 +165,11 @@ pub(super) fn mirror_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
                 let bx = right - seg_w * 3.0 - 10.0 - bw;
                 c.rrect(bx - 3.0, mid - 14.0, bw + 6.0, 28.0, 14.0, BLACK, a * 0.5);
                 super::button_small(c, cx, t, bx, mid - 10.0, bw, Hit::Set(Setting::MirrorPick), a, hits);
+                let t = tr("Remove picture", "Xoá ảnh");
+                let bw = c.text_width(t, 11.0) + 22.0;
+                let (bx, my) = (right - bw, mid + 34.0);
+                c.rrect(bx - 3.0, my - 14.0, bw + 6.0, 28.0, 14.0, BLACK, a * 0.5);
+                super::button_small(c, cx, t, bx, my - 10.0, bw, Hit::Set(Setting::MirrorForget), a, hits);
             }
             // the virtual camera (Windows 11): this picture as a webcam for calls
             let vc = crate::vcam::enabled();
