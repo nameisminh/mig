@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.0.0 · Mới nhất
+## Phiên bản 1.1.0 · Mới nhất
+
+**22 tháng 12, 2026**
+
+- **Mới** — Trang Hôm nay: sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ. Lịch sử thông báo hiện icon, giờ và cả thông báo từ điện thoại; chỉ giữ trong bộ nhớ, tắt mig là hết.
+- **Mới** — Thẻ nhắc hiện lên trước khi sự kiện trong lịch bắt đầu.
+- **Mới** — Xem trước tài liệu Word, Excel, PowerPoint, OpenDocument, EPUB và RTF, không cần cài Office. Ảnh trong tài liệu cũng hiện (trừ RTF, chỉ có chữ).
+- **Mới** — Lời bài hát toàn màn hình, nền lấy màu từ ảnh bìa.
+- **Mới** — Thời tiết chọn được thành phố: bấm tên nơi trên thẻ thời tiết rồi gõ tên. Bảng rộng có thêm dự báo 4 ngày tới.
+- **Cải thiện** — Widget, thời tiết và nền bảng vẽ lại: thẻ có màu, vòng tròn, ly nước gợn sóng, đồng hồ kim, ánh sáng nhẹ phía sau.
+- **Cải thiện** — Lăn chuột trong Widget đi qua từng trang bên trong, hết trang mới sang tab kế.
+
+## Phiên bản 1.0.0
 
 **22 tháng 12, 2026**
 

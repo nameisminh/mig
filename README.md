@@ -49,12 +49,13 @@
 - **A thin line over full-screen apps and browsing:** the island becomes a thin line at the edge and opens when you point at it. On or off per app.
 
 **Click the island: a row of tabs**
-- 🏠 **Home:** a wide music player, karaoke lyrics, seek on the wave, pinned apps.
-- ☀️ **Weather and calendar**, with your Google or Outlook events (iCal link).
+- 🏠 **Home:** a wide music player, karaoke lyrics (**full screen** too), seek on the wave, pinned apps.
+- 📅 **Today:** events, to-dos and recent notifications in one place.
+- ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link).
 - 🎚️ **Quick controls:** volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4), **copy text from the screen** (OCR, including Vietnamese), timer. **Volume of each app** and a quick switch between speakers and headphones.
 - ✂️ **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or **scroll and capture a whole page**. **Color picker** (Alt+Shift+C).
 - 📋 **Clipboard:** recent copies, search, filter by text, link, picture or file, pins, drag them out into other apps.
-- 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF.
+- 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF, **preview** Word, Excel and PowerPoint files without Office.
 - 📱 **Phone as a remote:** scan a QR code and go; mouse, keyboard, music, send files both ways. Works even on different networks.
 - 🔎 **Quick ask** (Alt+Space): find apps, files, settings and mig's own actions; calculations, currency, translation, web search.
 - 🤖 **AI and social:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… plus Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… one tile with an icon each, click to open.
@@ -105,7 +106,7 @@ mig has no accounts and no tracking. Data only leaves your PC for these:
 | When | What is sent, and where |
 |---|---|
 | Lyrics | Song title, artist and length to [lrclib.net](https://lrclib.net) |
-| Weather | Coordinates (from Windows location, if on) to [open-meteo.com](https://open-meteo.com) and [Nominatim](https://nominatim.openstreetmap.org). With location off, the city is guessed from your IP via [ip-api.com](https://ip-api.com) |
+| Weather | Coordinates (from Windows location, if on) to [open-meteo.com](https://open-meteo.com) and [Nominatim](https://nominatim.openstreetmap.org). With location off, the city is guessed from your IP via [ip-api.com](https://ip-api.com). If you pick a city yourself: the name you type and that city's coordinates to open-meteo.com, your location is not used |
 | Currency (Ask tab) | The source currency code to [open.er-api.com](https://open.er-api.com); the amount isn't sent |
 | Translate, search (Ask tab) | The text to translate to Google Translate; searches open in Google, only when you press Enter |
 | Calendar (when you add an iCal link) | Reads the link from the calendar's own server, every 15 minutes |
@@ -208,12 +209,13 @@ Open an [Issue](../../issues) with:
 - **Vạch nhỏ khi toàn màn hình hoặc lướt web:** island thu thành một vạch mảnh ở mép, rê chuột lên mới mở xuống. Bật/tắt riêng cho từng app.
 
 **Bấm vào island: một hàng tab**
-- 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke, tua bằng thanh sóng, app ghim.
-- ☀️ **Thời tiết và lịch**, có sự kiện từ Google hoặc Outlook (link iCal).
+- 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke (có cả **toàn màn hình**), tua bằng thanh sóng, app ghim.
+- 📅 **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
+- ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal).
 - 🎚️ **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
 - ✂️ **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc **chụp cuộn cả trang dài**. **Hút màu** (Alt+Shift+C).
 - 📋 **Clipboard:** các mục copy gần đây, tìm, lọc theo chữ, link, ảnh hoặc file, ghim, kéo ra thả vào app khác.
-- 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF.
+- 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF, **xem trước** file Word, Excel, PowerPoint không cần Office.
 - 📱 **Điện thoại làm remote:** quét QR là dùng; chuột, bàn phím, nhạc, gửi file hai chiều. Chạy được cả khi khác mạng.
 - 🔎 **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt và hành động của mig; phép tính, đổi tiền, dịch, tìm trên web.
 - 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
@@ -264,7 +266,7 @@ mig không có tài khoản, không theo dõi. Dữ liệu chỉ ra ngoài cho c
 | Khi nào | Gửi gì, tới đâu |
 |---|---|
 | Lời bài hát | Tên bài, ca sĩ, độ dài bài tới [lrclib.net](https://lrclib.net) |
-| Thời tiết | Toạ độ (từ định vị Windows, nếu bạn bật) tới [open-meteo.com](https://open-meteo.com) và [Nominatim](https://nominatim.openstreetmap.org). Tắt định vị thì đoán thành phố theo IP qua [ip-api.com](https://ip-api.com) |
+| Thời tiết | Toạ độ (từ định vị Windows, nếu bạn bật) tới [open-meteo.com](https://open-meteo.com) và [Nominatim](https://nominatim.openstreetmap.org). Tắt định vị thì đoán thành phố theo IP qua [ip-api.com](https://ip-api.com). Tự chọn thành phố thì gửi tên bạn gõ và toạ độ thành phố đó tới open-meteo.com, không dùng vị trí của bạn |
 | Đổi tiền (tab Hỏi) | Mã tiền tệ gốc tới [open.er-api.com](https://open.er-api.com); số tiền không gửi đi |
 | Dịch, tìm kiếm (tab Hỏi) | Chữ cần dịch tới Google Dịch, câu tìm kiếm mở bằng Google, chỉ khi bạn bấm Enter |
 | Lịch (khi bạn thêm link iCal) | Đọc link từ chính máy chủ lịch đó, mỗi 15 phút |
