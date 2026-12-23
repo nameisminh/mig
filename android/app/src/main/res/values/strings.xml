@@ -9,19 +9,17 @@
     <string name="download_error">Could not start the download. Check Download Manager.</string>
     <string name="paired_pc">Paired computer</string>
     <string name="pc_windows">Windows PC</string>
-    <string name="pick_send">Choose files to send</string>
     <string name="open_remote">Control PC</string>
     <string name="pc_local">Connected over the local network</string>
     <string name="pc_offline">The relay cannot reach your PC. Turn on Over the internet in mig on the PC and retry.</string>
     <string name="same_wifi">Using 4G or another network? Enable Over the internet on the PC before scanning.</string>
-    <string name="pair_steps">On the computer: open the island, go to the Phone tab, press Turn on, then scan the QR code it shows.</string>
     <string name="step1">On the computer, open the island and go to the Phone tab</string>
     <string name="step2">Press Turn on: a QR code shows up</string>
     <string name="step3">Scan it here, once. mig remembers the computer</string>
     <string name="scan">Scan QR code</string>
     <string name="scan_prompt">Point at the QR code on the island</string>
     <string name="enter_addr">Type the address instead</string>
-    <string name="addr_hint">http://192.168.1.5:8765/?k=…</string>
+    <string name="addr_hint" translatable="false">http://192.168.1.5:8765/?k=…</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
@@ -65,4 +63,32 @@
     <string name="relay_failed">Check that the PC is online and the phone remote says connected. If this network restricts WebSockets, contact its administrator.</string>
     <string name="sync_notice">Sync copied text both ways with this computer for this session? Returning to mig sends your latest copy. Text copied on the computer can replace your clipboard. Avoid copying passwords or codes while syncing.</string>
     <string name="camera_notice">Turn on the camera to scan this QR code? Go back to stop scanning.</string>
+
+    <!-- the home screen -->
+    <string name="send_file">Send files</string>
+    <string name="receive_file">Receive files</string>
+    <string name="send_copy">Send clipboard</string>
+    <string name="nothing_copied">Nothing to send: copy some text on the phone first.</string>
+    <string name="lock_pc">Lock PC</string>
+    <string name="lock_again">Tap again to lock</string>
+    <string name="locked">The computer is locked</string>
+    <string name="notifs_row">Phone notifications on the island</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="no_music">Nothing is playing</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="previous">Previous track</string>
+    <string name="next">Next track</string>
+    <string name="mute">Mute the computer</string>
+    <string name="unmute">Unmute the computer</string>
+    <string name="volume">Computer volume</string>
+    <string name="percent" translatable="false">%1$d%%</string>
+    <string name="old_pc">Update mig on the computer to see its music, change the volume and lock it from here.</string>
+    <string name="more">More</string>
+    <string name="check_update">Check for updates</string>
+    <string name="up_to_date">You have the latest version (%1$s)</string>
+    <string name="update_unknown">Could not check for updates. Try again later.</string>
+    <string name="take_all">Download all (%1$d)</string>
+    <string name="n_files">%1$d files</string>
 </resources>

@@ -59,15 +59,19 @@ object Ui {
         isClickable = true
         isFocusable = true
         stateListAnimator = null
-        setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start()
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
-            }
-            false
-        }
+        press(this)
         setOnClickListener { onClick() }
+    }
+
+    /** Shrinks a little under the finger. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility") // the click itself is left to the view
+    fun press(view: View) = view.setOnTouchListener { v, e ->
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start()
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+        }
+        false
     }
 
     /** One numbered step of the pairing guide. */

@@ -7,6 +7,11 @@ plugins {
 // (MIG_KEYSTORE, MIG_KEYSTORE_PASSWORD). Keep that keystore: updates must be signed with it.
 val keystore = providers.gradleProperty("MIG_KEYSTORE").orNull
 
+// One version for both halves: the app offers itself an update when a release is newer than it,
+// so an app left behind on an old number would keep offering the same update for ever.
+val release = Regex("""(?m)^version = "(\d+)\.(\d+)\.(\d+)"""").find(rootProject.file("../Cargo.toml").readText())!!
+    .groupValues.drop(1).map(String::toInt)
+
 android {
     namespace = "io.github.nameisminh.mig"
     compileSdk = 35
@@ -15,9 +20,9 @@ android {
         applicationId = "io.github.nameisminh.mig"
         minSdk = 24
         targetSdk = 34
-        // from versionName: 0.15.0 -> 1500 (must grow with every release for the update to install)
-        versionCode = 2711
-        versionName = "0.27.11"
+        // 1.2.0 -> 10200 (must grow with every release for the update to install)
+        versionCode = release[0] * 10000 + release[1] * 100 + release[2]
+        versionName = release.joinToString(".")
     }
 
     signingConfigs {

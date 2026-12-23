@@ -594,7 +594,7 @@ impl App {
                 }
             }
             Event::Recorded(path) => {
-                if self.act.as_ref().is_some_and(|a| matches!(a.0, Act::Rec { .. })) {
+                if self.act.as_ref().is_some_and(|a| matches!(a.0, Act::Rec { .. } | Act::RecLong { .. })) {
                     self.act = None;
                 }
                 let Some(path) = path else {

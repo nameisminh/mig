@@ -237,6 +237,8 @@ enum Act {
     Alarm { label: String, time: String },
     /// a screen recording is running: seconds so far (click to stop)
     Rec { secs: u64 },
+    /// the recording has run for a while: minutes so far (keep going / stop)
+    RecLong { mins: u32 },
     /// a voice note is being recorded: seconds so far (click to stop)
     Voice { secs: u64 },
     /// the phone wants to send files: Accept / Decline (remote::answer)
@@ -308,6 +310,7 @@ impl Act {
             Act::Event { .. } => (390.0, 76.0),
             Act::Alarm { .. } => (390.0, 76.0),
             Act::Rec { .. } => (250.0, 40.0),
+            Act::RecLong { .. } => (440.0, 76.0),
             Act::Voice { .. } => (260.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
             Act::Qr { .. } => (440.0, 64.0),
@@ -320,7 +323,7 @@ impl Act {
         Duration::from_millis(match self {
             Act::Volume { .. } => 1600,
             Act::Notif { .. } => 4500,
-            Act::Event { .. } => 10_000,
+            Act::Event { .. } | Act::RecLong { .. } => 10_000,
             Act::Alarm { .. } => remind::RING_SECS * 1000,
             Act::Rec { .. } => 24 * 3600 * 1000,
             Act::Voice { .. } => 24 * 3600 * 1000,
@@ -351,6 +354,7 @@ impl Act {
             Act::Drop { .. } => 12,
             Act::Qr { .. } => 13,
             Act::Event { .. } => 14,
+            Act::RecLong { .. } => 15,
         }
     }
 }
@@ -635,6 +639,8 @@ struct App {
     rec_prefs: record::Prefs, // screen recording settings
     pick_mon: RECT,           // the monitor a region is being picked on
     rec_at: Option<(Instant, Option<(i32, i32, i32, i32)>)>, // a recording about to start, and its area
+    rec_told: u32, // minutes of the running recording last told (Act::RecLong)
+    rec_card: bool, // that card is up (kept out of the video)
     hover_mode: bool, // settings: open the island and switch tabs by hovering (off: by clicking)
     hover_since: Option<Instant>, // hover mode: cursor resting on the closed island since
     hover_opened: bool, // hover mode: opened by hovering, not clicked since: folds back when left
@@ -1224,23 +1230,38 @@ impl App {
         match record::since() {
             Some(t) => {
                 let secs = t.elapsed().as_secs();
+                let mins = (secs / 60) as u32;
+                // (an open panel, an alarm or a question from the phone goes first: told after it)
+                if record::warn_due(mins, self.rec_told, self.rec_prefs.warn) && !self.open {
+                    self.show(Act::RecLong { mins });
+                    if matches!(self.act, Some((Act::RecLong { .. }, _))) {
+                        self.rec_told = mins;
+                    }
+                }
                 let shown = matches!(self.act, Some((Act::Rec { secs: s }, _)) if s == secs);
-                if !shown && !matches!(self.act, Some((Act::Alarm { .. }, _))) {
+                // (a question from the phone waits for its answer: covered, it was taken for a "no")
+                if !shown && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
                     self.act = Some((Act::Rec { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
             }
             None => {
-                if matches!(self.act, Some((Act::Rec { .. }, _))) {
+                self.rec_told = 0;
+                if matches!(self.act, Some((Act::Rec { .. } | Act::RecLong { .. }, _))) {
                     self.act = None;
                 }
             }
+        }
+        let card = matches!(self.act, Some((Act::RecLong { .. }, _)));
+        if card != self.rec_card {
+            self.rec_card = card;
+            set_capture(self.hwnd, self.capture && !self.mirror_private && !card);
         }
         // a voice note: its pill with the time and the mic's level, redrawn while it runs
         match voice::since() {
             Some(t) => {
                 let secs = t.elapsed().as_secs();
-                if !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. }, _))) {
+                if !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
                     self.act = Some((Act::Voice { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -2606,6 +2627,8 @@ fn main() -> windows::core::Result<()> {
             rec_prefs: record::prefs(),
             pick_mon: RECT::default(),
             rec_at: None,
+            rec_told: 0,
+            rec_card: false,
             hover_mode: reg::get_bool("HoverMode", false),
             hover_since: None,
             hover_opened: false,
@@ -2821,7 +2844,8 @@ fn main() -> windows::core::Result<()> {
                 }
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();return Ok(());
             }
-            // ISLAND_WHEEL_CHECK=1: the wheel goes through every tab and every Widget page, both ways
+            // ISLAND_WHEEL_CHECK=1: the wheel goes through every tab and every Widget page, both ways;
+            // and a long recording is told over a full-screen game
             if std::env::var_os("ISLAND_WHEEL_CHECK").is_some() {
                 app.open = true;
                 let tabs = panel::page_list(&app.page_order, app.tab_hidden);
@@ -2838,6 +2862,23 @@ fn main() -> windows::core::Result<()> {
                     assert_eq!(seen, want);
                     assert_eq!(app.tab, tabs[0]);
                 }
+                // a recording running on over a full-screen game: its card comes up, told once
+                set_fs_dynamic(false);
+                app.open = false;
+                app.fs_cover = true;
+                app.rec_prefs.warn = 10;
+                record::pretend(40);
+                app.step_recording();
+                app.settle_fullscreen();
+                assert!(matches!(app.act, Some((Act::RecLong { mins: 40 }, _))) && !app.fs_hidden);
+                app.act = None;
+                app.step_recording();
+                app.settle_fullscreen();
+                assert!(matches!(app.act, Some((Act::Rec { .. }, _))) && app.fs_hidden);
+                // the phone asks to send a file meanwhile: the timer doesn't cover the question
+                app.show(Act::Offer { id: 1, name: "a.txt".into(), count: 1, size: 1 });
+                app.step_recording();
+                assert!(matches!(app.act, Some((Act::Offer { .. }, _))));
                 return Ok(());
             }
             if std::env::var_os("ISLAND_CALENDAR_PREVIEW").is_some() {
@@ -3233,6 +3274,10 @@ fn main() -> windows::core::Result<()> {
                     ocr::start(RECT { left: x, top: y, right: x + w, bottom: y + h }, std::env::var_os("ISLAND_OCR_TR").is_some());
                 }
             }
+            // Debug: env ISLAND_REC_LONG=<minutes> acts as if a recording had run that long
+            if let Some(m) = std::env::var("ISLAND_REC_LONG").ok().and_then(|v| v.parse().ok()) {
+                record::pretend(m);
+            }
             if std::env::var("ISLAND_REC").is_ok_and(|v| v == "pick") {
                 a.rec_prefs.region = true;
                 let mut r = RECT::default();
@@ -3621,11 +3666,24 @@ mod tests {
             let island = HWND(std::ptr::null_mut());
             shelf::register(island);
             shelf::catch_zone(Some((300, 300, 500, 400)));
-            let under = WindowFromPoint(POINT { x: 400, y: 350 });
-            let mut class = [0u16; 64];
-            let n = GetClassNameW(under, &mut class) as usize;
+            let found = || {
+                let mut class = [0u16; 64];
+                let n = GetClassNameW(WindowFromPoint(POINT { x: 400, y: 350 }), &mut class) as usize;
+                String::from_utf16_lossy(&class[..n])
+            };
+            let first = found();
+            // the island raised over the taskbar in the middle of the drag: the zone stays above it
+            let isl = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("BUTTON"), w!(""), WS_POPUP | WS_VISIBLE, 350, 320, 100, 60, None, None, None, None).unwrap();
+            let raise = |to| SetWindowPos(isl, Some(to), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            raise(HWND_TOPMOST);
+            let covered = found(); // what used to happen
+            raise(shelf::island_top());
+            let kept = found();
             shelf::catch_zone(None);
-            assert_eq!(String::from_utf16_lossy(&class[..n]), "mig.dropzone");
+            let alone = shelf::island_top();
+            let _ = DestroyWindow(isl);
+            assert_eq!((first.as_str(), covered.as_str(), kept.as_str()), ("mig.dropzone", "Button", "mig.dropzone"));
+            assert_eq!(alone, HWND_TOPMOST);
         }
     }
 
@@ -3636,6 +3694,7 @@ mod tests {
         assert!(pops_over_fullscreen(&Act::Volume { level: 0.5, muted: false }));
         assert!(pops_over_fullscreen(&Act::Alarm { label: "x".into(), time: "7:00".into() }));
         assert!(!pops_over_fullscreen(&Act::Rec { secs: 3 }));
+        assert!(pops_over_fullscreen(&Act::RecLong { mins: 10 }));
         assert!(!pops_over_fullscreen(&Act::Voice { secs: 3 }));
         let dl = |done| Act::Progress { kind: 0, name: "a.zip".into(), pct: Some(0.5), detail: String::new(), done, path: None };
         assert!(!pops_over_fullscreen(&dl(false)));

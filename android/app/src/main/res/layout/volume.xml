@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- in XML because the track's height (maxHeight) cannot be set from code before Android 10 -->
+<SeekBar xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:background="@null"
+    android:contentDescription="@string/volume"
+    android:max="100"
+    android:maxHeight="28dp"
+    android:minHeight="28dp"
+    android:paddingStart="0dp"
+    android:paddingEnd="0dp"
+    android:progressDrawable="@drawable/volume_bar"
+    android:splitTrack="false"
+    android:thumb="@null" />

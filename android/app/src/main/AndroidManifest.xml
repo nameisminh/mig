@@ -39,11 +39,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" />
-                <data android:host="*" />
-                <data android:port="8765" />
-                <data android:port="8766" />
-                <data android:port="8767" />
-                <data android:port="8768" />
+                <data android:host="*" android:port="8765" />
+                <data android:host="*" android:port="8766" />
+                <data android:host="*" android:port="8767" />
+                <data android:host="*" android:port="8768" />
                 <data android:path="/" />
             </intent-filter>
             <!-- the same with the relay on (the user's own Cloudflare Worker) -->

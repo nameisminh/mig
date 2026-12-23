@@ -23,7 +23,11 @@ object Pairing {
     fun url(ctx: Context): String? =
         prefs(ctx).getString("url", null)?.let(::parse)
 
-    fun save(ctx: Context, url: String) = prefs(ctx).edit().putString("url", url).apply()
+    fun save(ctx: Context, url: String) = prefs(ctx).edit().apply {
+        // another computer: forget the name shown on the home screen (Home asks for the new one)
+        if (url(ctx)?.let(::key) != key(url)) remove("pc_name")
+        putString("url", url)
+    }.apply()
 
     /** The key in a mig address. */
     fun key(url: String): String? = (LAN.matchEntire(url) ?: NET.matchEntire(url))?.groupValues?.get(2)

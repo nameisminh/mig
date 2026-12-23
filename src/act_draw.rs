@@ -197,7 +197,7 @@ pub(super) fn draw_pull_hint(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32),
     c.rrect(bx, by, (bw * k).max(2.5), 2.5, 1.25, col, a * 0.9);
 }
 
-/// The ringing alarm's Snooze and Stop buttons, at the right end of the island.
+/// The ringing alarm's Snooze and Stop buttons (a long recording's Keep going and Stop), at the right end of the island.
 pub(super) fn alarm_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, f32)); 2] {
     let bh = 34.0;
     let by = y + (h - bh) / 2.0;
@@ -402,6 +402,18 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             c.circle(x + 26.0, cy, 5.5, RED, a);
             c.text(record::label(), x + 44.0, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(&format!("{}:{:02}", secs / 60, secs % 60), right, cy, 13.0, 1.0, 0.5, RED, a);
+        }
+        Act::RecLong { mins } => {
+            // how long the video is by now, large; Keep going and Stop are drawn (and hit) by the caller
+            let tall = h >= 50.0;
+            let r = if tall { 21.0 } else { 14.0 };
+            c.circle(x + 40.0, cy, r, RED, a * 0.2);
+            c.circle(x + 40.0, cy, r * 0.43, RED, a);
+            let room = alarm_buttons((x, y, w, h))[0].1.0 - 12.0 - (x + 74.0);
+            let long = if *mins < 60 { format!("{mins} {}", tr("min", "phút")) } else { widgets::span_text(Duration::from_secs(*mins as u64 * 60)) };
+            let (up, down, px) = if tall { (16.0, 9.0, 24.0) } else { (11.0, 4.0, 14.0) };
+            c.text(&c.fit(tr("You have been recording for", "Video bạn quay đã được"), 12.5, room), x + 74.0, cy - up, 12.5, 0.0, 0.5, WHITE, a * 0.65);
+            c.text(&c.fit(&long, px, room), x + 74.0, cy + down, px, 0.0, 0.5, WHITE, a);
         }
         Act::Progress { kind, name, pct, detail, done, .. } => {
             // an arrow down (download) or two sheets (copy), green with a check when done

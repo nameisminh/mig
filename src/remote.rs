@@ -568,6 +568,24 @@ fn handle(mut s: TcpStream, key: &str) {
     }
     if path == "/ping" {
         respond(&mut s, "200 OK", "text/plain", b"mig", None);
+    } else if path == "/state" {
+        // the app's home screen: this computer's name, its volume and what plays
+        let a = crate::audio::state();
+        let np: serde_json::Value = serde_json::from_str(&NOW.lock().unwrap().1).unwrap_or_default();
+        let body = serde_json::json!({
+            "name": std::env::var("COMPUTERNAME").unwrap_or_default(),
+            "vol": (a.level * 100.0).round() as u32,
+            "mute": a.muted,
+            "np": np,
+        });
+        respond(&mut s, "200 OK", "application/json", body.to_string().as_bytes(), None);
+    } else if path == "/do" && head.starts_with("POST ") {
+        // a button of that screen (POST only: nothing that merely opens a link can press one)
+        if act(query(&target, "a").unwrap_or(""), query(&target, "v")) {
+            respond(&mut s, "200 OK", "application/json", b"{\"ok\":true}", None);
+        } else {
+            respond(&mut s, "400 Bad Request", "text/plain", b"unknown", None);
+        }
     } else if path == "/shot" {
         // the computer's screen, a picture a request: on the Wi-Fi only (relayed requests come from
         // this computer itself), never over the internet
@@ -1069,6 +1087,21 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8], extra: Opt
     let _ = s.write_all(&all);
 }
 
+/// One command of the app's home screen; false when it is not one (or the value makes no sense).
+fn act(what: &str, value: Option<&str>) -> bool {
+    match what {
+        "play" | "next" | "prev" => crate::events::emit(crate::events::Event::PhoneMedia(what.to_string())),
+        "mute" => crate::audio::send(crate::audio::Cmd::ToggleMute),
+        "vol" => match value.and_then(|v| v.parse::<u8>().ok()).filter(|v| *v <= 100) {
+            Some(v) => crate::audio::send(crate::audio::Cmd::SetVolume(v as f32 / 100.0)),
+            None => return false,
+        },
+        "lock" => return unsafe { windows::Win32::System::Shutdown::LockWorkStation() }.is_ok(),
+        _ => return false,
+    }
+    true
+}
+
 fn command(msg: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
     let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
@@ -1191,6 +1224,7 @@ mod tests {
         // keep the real settings.ini out of it (start / stop / new_key write to it)
         let ini = std::env::temp_dir().join(format!("mig-test-{}.ini", token()));
         unsafe { std::env::set_var("ISLAND_SETTINGS", &ini) };
+        crate::relay::set_on(false); // the Wi-Fi address, and no line to the real relay
         assert!(start());
         let url = info().unwrap().url.clone();
         let (host, key) = url.trim_start_matches("http://").split_once("/?k=").unwrap();
@@ -1214,6 +1248,15 @@ mod tests {
         let get = |path: &str| raw(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n"), &[]);
         assert!(post("x.txt", "wrong", "", b"").starts_with("HTTP/1.1 403"));
         assert!(get(&format!("/ping?k={key}")).ends_with("mig"));
+        // the app's home screen
+        let state = get(&format!("/state?k={key}"));
+        assert!(state.starts_with("HTTP/1.1 200") && state.contains("\"vol\":") && state.contains("\"np\":"), "{state}");
+        assert!(get("/state?k=wrong").starts_with("HTTP/1.1 403"));
+        assert!(get(&format!("/do?k={key}&a=mute")).starts_with("HTTP/1.1 404"), "a GET must not press anything");
+        let press = |q: &str| raw(format!("POST /do?k={key}&{q} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\n\r\n"), &[]);
+        assert!(press("a=nope").starts_with("HTTP/1.1 400"));
+        assert!(press("a=vol&v=101").starts_with("HTTP/1.1 400"));
+        assert!(press("a=vol&v=50").starts_with("HTTP/1.1 200")); // no audio thread here: nothing changes
         // the app finding the computer: "mig?" gets the port back
         let udp = UdpSocket::bind("0.0.0.0:0").unwrap();
         udp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -1221,7 +1264,9 @@ mod tests {
         udp.send_to(b"mig?", ("127.0.0.1", DISCOVERY_PORT)).unwrap();
         let mut buf = [0u8; 32];
         let (n, _) = udp.recv_from(&mut buf).unwrap();
-        assert_eq!(&buf[..n], format!("mig!{}", host.rsplit(':').next().unwrap()).as_bytes());
+        // (a mig already running here holds the port and answers with its own number)
+        let said = String::from_utf8_lossy(&buf[..n]).into_owned();
+        assert!(said.strip_prefix("mig!").is_some_and(|p| p.parse::<u16>().is_ok()), "{said}");
         // asking first (the default): no token, no upload; a "no" on the island, no token
         set_ask_first(true);
         assert!(post("x.txt", key, "", b"").starts_with("HTTP/1.1 401"));

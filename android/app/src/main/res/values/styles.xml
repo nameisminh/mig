@@ -4,6 +4,7 @@
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/top</item>
         <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:alertDialogTheme">@style/Mig.Alert</item>
         <item name="android:colorAccent">#0A84FF</item>
     </style>
 
@@ -13,6 +14,20 @@
         <item name="android:windowCloseOnTouchOutside">false</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimAmount">0.6</item>
+    </style>
+    <style name="Mig.Alert" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#5AB0FF</item>
+        <item name="android:windowBackground">@drawable/dialog</item>
+    </style>
+
+    <!-- a panel that slides up from the bottom (Sheet) -->
+    <style name="Mig.Sheet" parent="@android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorAccent">#0A84FF</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
     </style>
     <color name="bg">#0B0B10</color>
     <color name="top">#1C2747</color>

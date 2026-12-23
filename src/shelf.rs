@@ -585,6 +585,17 @@ pub fn catch_zone(at: Option<(i32, i32, i32, i32)>) {
     }
 }
 
+/// Where the island goes when it is raised: the top, but right under the catch zone while that is up.
+/// (In the taskbar the island is raised twice a second: over the zone, it took every drag held longer
+/// than that, and an elevated island can't take one from Explorer.)
+pub fn island_top() -> HWND {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let h = HWND(CATCHER.load(Ordering::Relaxed) as *mut _);
+    let up = CATCH_AT.lock().unwrap().is_some()
+        && unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }.is_ok();
+    if up { h } else { HWND_TOPMOST }
+}
+
 /// The catch zone: the island's outline grown by `pad` px on every side, kept on its monitor.
 pub fn catch_rect(island: (i32, i32, i32, i32), pad: i32, mon: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     let (l, t, r, b) = island;

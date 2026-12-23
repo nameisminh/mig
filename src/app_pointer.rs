@@ -532,6 +532,14 @@ impl App {
                 record::stop();
                 return;
             }
+            // "still recording": only its Stop stops, a click anywhere else goes on recording
+            if matches!(self.act, Some((Act::RecLong { .. }, _))) {
+                if self.hovered().filter(|h| pressed == Some(*h)) == Some(Hit::AlarmBtn(false)) {
+                    record::stop();
+                }
+                self.act = None;
+                return;
+            }
             if matches!(self.act, Some((Act::Voice { .. }, _))) {
                 voice::stop();
                 return;

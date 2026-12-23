@@ -92,7 +92,7 @@ impl App {
     pub(super) fn raise_over_taskbar(&self) {
         if self.taskbar && self.shown {
             unsafe {
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(self.hwnd, Some(shelf::island_top()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 // the settings panel stays over the island
                 if let Some(h) = self.sw_hwnd {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -148,7 +148,7 @@ impl App {
             // Only push() may move or size the HWND. Publishing the entire canvas
             // here could leave a stale 600x432 capture target on an identical redraw.
             self.pushed.set(None);
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
+            let _ = SetWindowPos(self.hwnd, Some(shelf::island_top()), 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             self.last_key.clear(); // force a redraw
         }
@@ -181,9 +181,11 @@ impl App {
 
     /// "Dynamic over full screen": while a full-screen app hides the island, something happening
     /// (a notification, the volume, an alarm…) brings it up just for as long as that shows; then
-    /// it hides again. Run every frame, so an activity that just came is never dropped unseen.
+    /// it hides again (that a recording is still running shows even with this off: that is when it
+    /// is forgotten). Run every frame, so an activity that just came is never dropped unseen.
     pub(super) fn settle_fullscreen(&mut self) {
-        let pops = self.fs_cover && fs_dynamic() && (self.ringing || self.act.as_ref().is_some_and(|(a, _)| pops_over_fullscreen(a)));
+        let pops = self.fs_cover && (matches!(self.act, Some((Act::RecLong { .. }, _)))
+            || fs_dynamic() && (self.ringing || self.act.as_ref().is_some_and(|(a, _)| pops_over_fullscreen(a))));
         if pops != self.fs_popup {
             self.fs_popup = pops;
             self.dirty = true;

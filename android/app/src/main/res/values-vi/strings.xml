@@ -8,12 +8,10 @@
     <string name="download_error">Không tải được tệp. Kiểm tra trình tải xuống trên điện thoại.</string>
     <string name="paired_pc">Máy tính đã ghép</string>
     <string name="pc_windows">PC Windows</string>
-    <string name="pick_send">Chọn tệp để gửi</string>
     <string name="open_remote">Điều khiển PC</string>
     <string name="pc_local">Đã kết nối qua mạng nội bộ</string>
     <string name="pc_offline">Máy chủ chưa liên lạc được với PC. Bật Qua internet trong mig trên PC rồi thử lại.</string>
     <string name="same_wifi">Dùng 4G hoặc mạng khác? Bật Qua internet trên PC trước khi quét mã QR.</string>
-    <string name="pair_steps">Trên máy tính: mở island, vào tab Điện thoại, bấm Bật, rồi quét mã QR hiện ra.</string>
     <string name="step1">Trên máy tính, mở island và vào tab Điện thoại</string>
     <string name="step2">Bấm Bật: mã QR sẽ hiện ra</string>
     <string name="step3">Quét mã ở đây một lần, mig sẽ nhớ máy</string>
@@ -63,4 +61,31 @@
     <string name="relay_failed">Kiểm tra PC có mạng và mục Qua internet báo đã kết nối. Nếu mạng trường hạn chế WebSocket, hãy hỏi quản trị viên.</string>
     <string name="sync_notice">Đồng bộ chữ đã sao chép hai chiều với máy tính này trong phiên hiện tại? Khi quay lại mig, nội dung mới nhất sẽ được gửi sang máy tính. Chữ sao chép trên máy tính có thể ghi đè clipboard điện thoại. Tránh sao chép mật khẩu hoặc mã xác nhận khi đang đồng bộ.</string>
     <string name="camera_notice">Bật camera để quét mã QR lần này? Bấm Quay lại để tắt camera.</string>
+
+    <!-- the home screen -->
+    <string name="send_file">Gửi tệp</string>
+    <string name="receive_file">Nhận tệp</string>
+    <string name="send_copy">Gửi clipboard</string>
+    <string name="nothing_copied">Chưa có gì để gửi. Hãy sao chép chữ trên điện thoại trước.</string>
+    <string name="lock_pc">Khoá máy</string>
+    <string name="lock_again">Bấm lần nữa</string>
+    <string name="locked">Đã khoá máy tính</string>
+    <string name="notifs_row">Thông báo điện thoại trên island</string>
+    <string name="on">Bật</string>
+    <string name="off">Tắt</string>
+    <string name="no_music">Không có nhạc đang phát</string>
+    <string name="play">Phát</string>
+    <string name="pause">Tạm dừng</string>
+    <string name="previous">Bài trước</string>
+    <string name="next">Bài sau</string>
+    <string name="mute">Tắt tiếng máy tính</string>
+    <string name="unmute">Bật tiếng máy tính</string>
+    <string name="volume">Âm lượng máy tính</string>
+    <string name="old_pc">Cập nhật mig trên máy tính để xem nhạc, chỉnh âm lượng và khoá máy từ đây.</string>
+    <string name="more">Thêm</string>
+    <string name="check_update">Kiểm tra bản mới</string>
+    <string name="up_to_date">Bạn đang dùng bản mới nhất (%1$s)</string>
+    <string name="update_unknown">Chưa kiểm tra được bản mới. Thử lại sau.</string>
+    <string name="take_all">Tải tất cả (%1$d)</string>
+    <string name="n_files">%1$d tệp</string>
 </resources>

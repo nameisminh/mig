@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.1.0 · Mới nhất
+## Phiên bản 1.2.0 · Mới nhất
+
+**23 tháng 12, 2026**
+
+- **Mới** — App Android làm lại màn hình chính: trạng thái máy tính, bài đang phát với nút lùi, phát, tiến, và thanh âm lượng của máy tính. Bốn ô để gửi tệp, nhận tệp, gửi clipboard và khoá máy (bấm hai lần). Cần mig 1.2.0 trên máy tính.
+- **Mới** — App Android: danh sách nhận tệp có nút tải tất cả, nhấn giữ biểu tượng app để gửi, nhận hoặc điều khiển ngay, biểu tượng mới, và mục Kiểm tra bản mới.
+- **Mới** — Nhắc khi quay lâu: mỗi 10 phút, mig báo video đã dài bao lâu, có nút Quay tiếp và Dừng. Hiện cả khi đang chơi toàn màn hình và không lọt vào video. Đổi số phút hoặc tắt ở Cài đặt → Quay màn hình.
+- **Sửa lỗi** — Kéo tệp vào mig không nhận khi mig ở taskbar và chạy quyền quản trị viên.
+- **Sửa lỗi** — Đang quay video thì không thấy câu hỏi nhận tệp từ điện thoại, nên gửi tệp luôn thất bại.
+- **Sửa lỗi** — Phím tắt quay video không chạy khi game toàn màn hình đang che mig.
+- **Sửa lỗi** — App Android cứ mời cập nhật dù vừa cài bản mới, và tự nhận mở cả những link không phải của mig.
+
+## Phiên bản 1.1.0
 
 **22 tháng 12, 2026**
 

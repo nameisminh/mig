@@ -53,6 +53,8 @@ pub struct Prefs {
     /// the microphone, and its volume 0..1
     pub mic: bool,
     pub mic_vol: f32,
+    /// say so each time this many minutes were recorded (0: never)
+    pub warn: u32,
 }
 
 pub fn prefs() -> Prefs {
@@ -64,6 +66,7 @@ pub fn prefs() -> Prefs {
         sys_vol: vol("RecSystemVol", 100),
         mic: reg::get_bool("RecMic", false),
         mic_vol: vol("RecMicVol", 100),
+        warn: reg::get_dword(reg::SETTINGS, "RecWarn").unwrap_or(10),
     }
 }
 
@@ -73,6 +76,7 @@ pub fn save(p: &Prefs) {
     reg::set_bool("RecSystem", p.sys);
     reg::set_dword(reg::SETTINGS, "RecSystemVol", (p.sys_vol * 100.0).round() as u32);
     reg::set_bool("RecMic", p.mic);
+    reg::set_dword(reg::SETTINGS, "RecWarn", p.warn);
     reg::set_dword(reg::SETTINGS, "RecMicVol", (p.mic_vol * 100.0).round() as u32);
     set_volumes(p);
 }
@@ -96,6 +100,19 @@ static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 /// When the running recording started, if one is running.
 pub fn since() -> Option<Instant> {
     *SINCE.lock().unwrap()
+}
+
+/// The choices for `Prefs::warn`.
+pub const WARN: [u32; 5] = [0, 5, 10, 15, 30];
+
+/// After `mins` of recording, last told at `told`: time to say so again?
+pub fn warn_due(mins: u32, told: u32, every: u32) -> bool {
+    every > 0 && mins / every > told / every
+}
+
+/// Debug: act as if a recording had been running for `mins` (nothing is recorded).
+pub fn pretend(mins: u64) {
+    *SINCE.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(mins * 60));
 }
 
 /// The first moment of a recording, when a click on the island is taken as a second click on
@@ -522,6 +539,19 @@ pub fn label() -> &'static str {
 #[cfg(test)]
 mod capture_tests {
     use super::*;
+
+    #[test]
+    fn says_so_every_few_minutes() {
+        let told = |every: u32| {
+            let mut last = 0;
+            (0..=40).filter(|&m| { let due = warn_due(m, last, every); if due { last = m } due }).collect::<Vec<_>>()
+        };
+        assert_eq!(told(10), [10, 20, 30, 40]);
+        assert_eq!(told(15), [15, 30]);
+        assert!(told(0).is_empty());
+        // asleep or busy past the mark: told late, once
+        assert!(warn_due(47, 30, 10) && !warn_due(49, 47, 10));
+    }
 
     #[test]
     fn output_does_not_overwrite_or_leave_failed_captures() {

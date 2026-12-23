@@ -44,13 +44,13 @@ class MainActivity : Activity() {
     private var localPage = false
     private val networks by lazy { getSystemService(android.net.ConnectivityManager::class.java) }
     private var pairedNetwork: android.net.Network? = null
-    private var onComputerScreen = false
+    private var home: Home? = null
     @Volatile private var listing = 0
     private val networkListener = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                if (onComputerScreen && network != pairedNetwork) {
+                if (home != null && network != pairedNetwork) {
                     show()
                     return@runOnUiThread
                 }
@@ -61,6 +61,7 @@ class MainActivity : Activity() {
         }
     }
     private var loadFailed = false
+    private var sheet: Sheet? = null
     /** Bumped by each connect / search, so a late answer from an older one is ignored. */
     @Volatile private var attempt = 0
 
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         adopt(intent)
         show()
+        if (savedInstanceState == null) shortcut(intent)
         runCatching { networks?.registerDefaultNetworkCallback(networkListener) }
         if (packageName == "io.github.nameisminh.mig") Updater.check(this)
     }
@@ -75,6 +77,40 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (adopt(intent)) show()
+        shortcut(intent)
+    }
+
+    /** Long press on the app icon: straight to sending, receiving or the remote. */
+    private fun shortcut(i: Intent?) {
+        if (Pairing.url(this) == null) return
+        when (i?.action) {
+            "send" -> pickFiles()
+            "receive" -> receiveFiles()
+            "remote" -> control()
+        }
+    }
+
+    private fun addShortcuts() {
+        if (Build.VERSION.SDK_INT < 25) return
+        fun one(id: String, label: Int, icon: Int, color: Int): android.content.pm.ShortcutInfo {
+            val size = dp(48)
+            val pic = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(pic)
+            c.drawCircle(size / 2f, size / 2f, size / 2f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+            getDrawable(icon)?.apply { setBounds(size / 4, size / 4, size * 3 / 4, size * 3 / 4); draw(c) }
+            return android.content.pm.ShortcutInfo.Builder(this, id)
+                .setShortLabel(getString(label))
+                .setIcon(android.graphics.drawable.Icon.createWithBitmap(pic))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(id))
+                .build()
+        }
+        runCatching {
+            getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts = listOf(
+                one("send", R.string.send_file, R.drawable.ic_send, 0xFF0A84FF.toInt()),
+                one("receive", R.string.receive_file, R.drawable.ic_receive, 0xFF1FA64A.toInt()),
+                one("remote", R.string.open_remote, R.drawable.ic_remote, 0xFF5B5BD6.toInt()),
+            )
+        }
     }
 
     // File transfer is independent of the WebView and its control socket.
@@ -82,29 +118,15 @@ class MainActivity : Activity() {
         val token = ++attempt
         dropWeb()
         pairedNetwork = networks?.activeNetwork
-        onComputerScreen = true
-        val box = column()
-        box.addView(Ui.text(this, getString(R.string.paired_pc), 25f, bold = true), gap(0))
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-            background = Ui.rounded(context, Ui.CARD, 20f, Ui.LINE)
-        }
-        card.addView(Ui.text(this, getString(R.string.pc_windows), 19f, bold = true))
-        val status = Ui.text(this, getString(R.string.finding), 14f, 0x99FFFFFF.toInt())
-        card.addView(status, gap(8))
-        box.addView(card, gap(24))
+        addShortcuts()
+        val screen = Home(this)
+        home = screen
+        screen.say(getString(R.string.finding), 0x66FFFFFF)
+        setContentView(screen.view)
+        if (resumed) screen.resume()
         val canRoute = Discover.localNetwork(this) || Pairing.relay(saved) != null
-        if (canRoute) {
-            box.addView(Ui.button(this, getString(R.string.pick_send), true) { pickFiles() }, gap(22))
-            box.addView(Ui.button(this, getString(R.string.receive_pc), false) { receiveFiles(Pairing.url(this) ?: saved) }, gap(10))
-            box.addView(Ui.button(this, getString(R.string.open_remote), false) { connect(Pairing.url(this) ?: saved) }, gap(10))
-        }
-        box.addView(Ui.button(this, getString(R.string.retry), false) { computer(saved) }, gap(10))
-        box.addView(Ui.button(this, getString(R.string.rescan), false) { scan() }, gap(10))
-        setContentView(scroll(box))
         if (!canRoute) {
-            status.text = getString(R.string.need_relay)
+            screen.say(getString(R.string.need_relay), Ui.WARN)
             return
         }
         Thread {
@@ -116,7 +138,7 @@ class MainActivity : Activity() {
             val local = found != null
             val result = when {
                 local -> R.string.pc_local
-                relay == null -> R.string.need_relay
+                relay == null -> if (Discover.localNetwork(this)) R.string.cant_reach_hint else R.string.need_relay
                 else -> when (Discover.relayStatus(relay, 8000)) {
                     200 -> R.string.via_internet
                     403 -> R.string.key_changed
@@ -127,15 +149,16 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (token == attempt && !isDestroyed && !isFinishing) {
                     if (found != null && found != lan) Pairing.save(this, Pairing.merge(saved, found))
-                    status.text = getString(result)
-                    status.setTextColor(if (local || result == R.string.via_internet) Ui.OK else Ui.WARN)
+                    val way = found ?: relay.takeIf { result == R.string.via_internet }
+                    screen.say(getString(result), if (way != null) Ui.OK else Ui.WARN)
+                    if (way != null) screen.connected(way)
                 }
             }
         }.start()
     }
 
     @Suppress("DEPRECATION")
-    private fun pickFiles() {
+    fun pickFiles() {
         val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -145,37 +168,32 @@ class MainActivity : Activity() {
             .onFailure { Toast.makeText(this, R.string.send_failed, Toast.LENGTH_LONG).show() }
     }
 
-    private fun receiveFiles(saved: String) {
+    fun receiveFiles() {
+        val saved = Pairing.url(this) ?: return
         val token = ++listing
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.receive_pc)
-            .setMessage(R.string.finding).setNegativeButton(R.string.cancel, null).show()
-        dialog.setOnDismissListener { if (token == listing) listing++ }
+        var base: String? = null
+        sheet?.dismiss()
+        val panel = Sheet(this) { files ->
+            base?.let { b -> save(files.map { Pairing.endpoint(b, "/f/" + it.id) to safe(it.name) }) }
+        }
+        sheet = panel
+        panel.setOnDismissListener { if (token == listing) listing++ }
+        panel.show()
         Thread {
-            val base = Discover.fileRoute(this, saved) { token != listing }
-            val files = base?.let { runCatching { Upload.listFiles(it) } }
+            val way = Discover.fileRoute(this, saved) { token != listing }
+            val files = way?.let { runCatching { Upload.listFiles(it) } }
             runOnUiThread {
-                if (token != listing || isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
-                dialog.setOnDismissListener(null)
-                dialog.dismiss()
+                if (token != listing || isFinishing || isDestroyed) return@runOnUiThread
+                base = way
                 val items = files?.getOrNull()
-                val error = when ((files?.exceptionOrNull() as? Upload.RouteError)?.code) {
-                    403 -> R.string.key_changed
-                    502, 503, 504 -> R.string.pc_offline
-                    else -> R.string.cant_reach
-                }
                 when {
-                    base == null || items == null -> Toast.makeText(this, error, Toast.LENGTH_LONG).show()
-                    items.isEmpty() -> Toast.makeText(this, R.string.shelf_empty, Toast.LENGTH_LONG).show()
-                    else -> {
-                        val rows = items.map { it.name + "  ·  " + android.text.format.Formatter.formatFileSize(this, it.size) }
-                        AlertDialog.Builder(this).setTitle(R.string.receive_pc)
-                            .setItems(rows.toTypedArray()) { _, i ->
-                                val file = items[i]
-                                val link = Pairing.endpoint(base, "/f/" + file.id)
-                                val name = java.net.URLEncoder.encode(file.name, "UTF-8").replace("+", "%20")
-                                download(link, "attachment; filename*=UTF-8''$name", null)
-                            }.setNegativeButton(R.string.cancel, null).show()
-                    }
+                    items == null -> panel.message(getString(when ((files?.exceptionOrNull() as? Upload.RouteError)?.code) {
+                        403 -> R.string.key_changed
+                        502, 503, 504 -> R.string.pc_offline
+                        else -> R.string.cant_reach_hint
+                    }))
+                    items.isEmpty() -> panel.message(getString(R.string.shelf_empty))
+                    else -> panel.files(items)
                 }
             }
         }.start()
@@ -188,7 +206,9 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun show() {
+    fun control() = Pairing.url(this)?.let(::connect) ?: pairScreen(null)
+
+    fun show() {
         val url = Pairing.url(this)
         if (url == null) pairScreen(null) else computer(url)
     }
@@ -241,7 +261,6 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ pairing
 
     private fun pairScreen(message: String?) {
-        onComputerScreen = false
         attempt++
         dropWeb()
         val box = column()
@@ -263,7 +282,7 @@ class MainActivity : Activity() {
         setContentView(scroll(box))
     }
 
-    private fun scan() {
+    fun scan() {
         if (!resumed || isFinishing) return
         android.app.AlertDialog.Builder(this)
             .setMessage(R.string.camera_notice)
@@ -472,7 +491,7 @@ class MainActivity : Activity() {
         lastText = null
     }
 
-    private fun plainCopy(): String? {
+    fun plainCopy(): String? {
         val data = clipboard.primaryClip ?: return null
         if (data.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true) return null
         if (data.itemCount != 1) return null
@@ -594,8 +613,10 @@ class MainActivity : Activity() {
 
     private fun dropWeb() {
         stopSync()
-        onComputerScreen = false
+        home?.close()
+        home = null
         listing++
+        sheet?.dismiss()
         web?.let {
             it.stopLoading()
             (it.parent as? ViewGroup)?.removeView(it)
@@ -606,14 +627,23 @@ class MainActivity : Activity() {
 
     /** Shelf files go to the phone's Download folder through the system download manager. */
     private fun download(link: String, disposition: String?, mime: String?) {
-        val name = utf8Name(disposition) ?: URLUtil.guessFileName(link, disposition, mime)
+        save(listOf(link to (utf8Name(disposition) ?: URLUtil.guessFileName(link, disposition, mime))))
+    }
+
+    /** (link, file name) of each file to put in Download. */
+    private fun save(files: List<Pair<String, String>>) {
         val go = {
-            val req = DownloadManager.Request(Uri.parse(link))
-                .setTitle(name)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            val ok = runCatching { (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req) }.isSuccess
-            Toast.makeText(this, if (ok) getString(R.string.downloading, name) else getString(R.string.download_error), Toast.LENGTH_SHORT).show()
+            val ok = files.all { (link, name) ->
+                runCatching {
+                    val req = DownloadManager.Request(Uri.parse(link))
+                        .setTitle(name)
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                    (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+                }.isSuccess
+            }
+            val what = files.singleOrNull()?.second ?: getString(R.string.n_files, files.size)
+            Toast.makeText(this, if (ok) getString(R.string.downloading, what) else getString(R.string.download_error), Toast.LENGTH_SHORT).show()
         }
         if (Build.VERSION.SDK_INT < 29 &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
@@ -638,8 +668,10 @@ class MainActivity : Activity() {
         val m = Regex("""filename\*=UTF-8''([^;]+)""", RegexOption.IGNORE_CASE).find(disposition ?: return null)
             ?: return null
         return runCatching { URLDecoder.decode(m.groupValues[1].replace("+", "%2B"), "UTF-8") }.getOrNull()
-            ?.replace(Regex("""[\\/:*?"<>|]"""), "_")?.takeIf { it.isNotBlank() }
+            ?.let(::safe)
     }
+
+    private fun safe(name: String) = name.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "file" }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -659,11 +691,13 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         web?.onResume()
+        home?.resume()
     }
 
     override fun onPause() {
         resumed = false
         web?.onPause()
+        home?.pause()
         super.onPause()
     }
 

@@ -295,6 +295,10 @@ impl App {
                 self.rec_prefs.fps = i;
                 record::save(&self.rec_prefs);
             }
+            Setting::RecWarn(m) => {
+                self.rec_prefs.warn = m;
+                record::save(&self.rec_prefs);
+            }
             Setting::RecSys => {
                 self.rec_prefs.sys = !self.rec_prefs.sys;
                 record::save(&self.rec_prefs);

@@ -350,14 +350,15 @@ impl App {
                     if let Some(act) = &act {
                         let r = (x, y + slide * 0.5, w, h);
                         draw_act(&mut self.canvas, act, r, a);
-                        if let Act::Alarm { .. } = act {
+                        if let Act::Alarm { .. } | Act::RecLong { .. } = act {
+                            let rec = matches!(act, Act::RecLong { .. });
                             let hov = self.hovered();
                             for (snooze, (bx, by, bw, bh)) in alarm_buttons(r) {
                                 let lit = hov == Some(Hit::AlarmBtn(snooze));
-                                let (fill, al) = if snooze { (WHITE, if lit { 0.26 } else { 0.16 }) } else { (TIMER_FOCUS, if lit { 1.0 } else { 0.9 }) };
+                                let (fill, al) = if snooze { (WHITE, if lit { 0.26 } else { 0.16 }) } else { (if rec { RED } else { TIMER_FOCUS }, if lit { 1.0 } else { 0.9 }) };
                                 self.canvas.rrect(bx, by, bw, bh, bh / 2.0, fill, a * al);
-                                let label = if snooze { format!("{} {}'", tr("Snooze", "Báo lại"), self.alarms[self.ringing_slot].delay) } else { tr("Stop", "Tắt").to_string() };
-                                self.canvas.text(&label, bx + bw / 2.0, by + bh / 2.0, 13.0, 0.5, 0.5, if snooze { WHITE } else { BLACK }, a);
+                                let label = if rec && snooze { tr("Keep going", "Quay tiếp").to_string() } else if rec { tr("Stop", "Dừng").to_string() } else if snooze { format!("{} {}'", tr("Snooze", "Báo lại"), self.alarms[self.ringing_slot].delay) } else { tr("Stop", "Tắt").to_string() };
+                                self.canvas.text(&label, bx + bw / 2.0, by + bh / 2.0, 13.0, 0.5, 0.5, if snooze || rec { WHITE } else { BLACK }, a);
                                 hits.add(bx, by, bw, bh, Hit::AlarmBtn(snooze));
                             }
                         }

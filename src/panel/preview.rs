@@ -26,6 +26,7 @@ pub(super) fn preview_of(cx: &Ctx, hit: Hit) -> Option<Setting> {
             19 => Setting::EyeBlink(1, crate::eyes::speed(1)),
             20 => Setting::RecRegion(cx.rec.1.region),
             21 => Setting::RecFps(cx.rec.1.fps),
+            24 => Setting::RecWarn(cx.rec.1.warn),
             22 => Setting::TimerFocus(cx.timer_len.0),
             23 => Setting::TimerBreak(cx.timer_len.1),
             g @ 30..=39 => {
@@ -140,6 +141,8 @@ pub(super) fn preview_text(s: Setting) -> String {
         Setting::RecRegion(false) => t("Records the whole screen the island is on", "Quay cả màn hình đang có island"),
         Setting::RecRegion(true) => t("Drag a box first: only that part is recorded", "Kéo một khung trước, chỉ quay phần đó"),
         Setting::RecFps(i) => format!("{} fps · {}", crate::record::FPS[i.min(crate::record::FPS.len() - 1)], tr("smoother video, bigger file", "càng cao video càng mượt, file càng nặng")),
+        Setting::RecWarn(0) => t("Records on without a word", "Quay mà không nhắc gì"),
+        Setting::RecWarn(m) => format!("{} {m} {}", tr("A card says how long the video is, every", "Hiện thẻ báo video đã dài bao lâu, mỗi"), tr("min", "phút")),
         Setting::TimerFocus(m) => format!("{} {m} {}", tr("Counts down", "Đếm ngược"), tr("min, then tells you", "phút rồi báo")),
         Setting::TimerBreak(0) => t("No break: the timer stops when the time is up", "Không nghỉ: hết giờ là dừng"),
         Setting::TimerBreak(m) => format!("{} {m} {}", tr("Then a", "Sau đó nghỉ"), tr("min break", "phút")),
@@ -487,6 +490,11 @@ pub(super) fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): 
             let f = crate::record::FPS[i.min(crate::record::FPS.len() - 1)];
             c.text(&format!("{f}"), mx, y + h / 2.0 - 4.0, 22.0, 0.5, 0.5, WHITE, a);
             c.text("fps", mx, y + h / 2.0 + 16.0, 10.0, 0.5, 0.5, WHITE, a * 0.6);
+        }
+        Setting::RecWarn(m) => {
+            c.circle(mx, y + 16.0, 6.0, RED, a * if m == 0 { 0.35 } else { 1.0 });
+            let t = if m == 0 { tr("Off", "Tắt").to_string() } else { format!("{m} {}", tr("min", "phút")) };
+            c.text(&t, mx, y + 38.0, 14.0, 0.5, 0.5, WHITE, a);
         }
         Setting::RecSys => ic(c, IC_VOL, "V", mx, y + h / 2.0, 22.0, WHITE, a),
         Setting::RecMic => ic(c, '\u{E720}', "M", mx, y + h / 2.0, 22.0, WHITE, a),

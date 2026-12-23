@@ -33,6 +33,9 @@ impl App {
         }
         self.poll_keys();
         self.check_fullscreen();
+        // (before it is settled whether a full-screen app hides the island: a recording can start,
+        // and say how long it has run, over a game too)
+        self.step_recording();
         self.settle_fullscreen();
         self.step_drop_catch();
         // Debug: env ISLAND_CLOSE=<ms> (with ISLAND_SNAP) closes the panel once, that long after start
@@ -93,7 +96,7 @@ impl App {
         }
         self.step_hold();
         // popped up over a full-screen game: clicks go on to the game, except on what waits for one
-        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. } | Act::Qr { .. }, _)));
+        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. } | Act::Qr { .. } | Act::RecLong { .. }, _)));
         self.set_click_through(self.peek || (self.fs_popup && !answer));
         self.step_extras();
         if !self.shown {
@@ -104,9 +107,9 @@ impl App {
             self.act = None;
             return Motion::Still;
         }
-        // a recording's tray card waits while the cursor is on it
+        // a recording's tray card (or its "still recording" card) waits while the cursor is on it
         let over = self.mouse.is_some_and(|m| self.contains(m, 0.0));
-        if let Some((Act::Clip { .. }, until)) = &mut self.act {
+        if let Some((Act::Clip { .. } | Act::RecLong { .. }, until)) = &mut self.act {
             if over {
                 *until = (*until).max(Instant::now() + Duration::from_secs(2));
             }
@@ -295,7 +298,6 @@ impl App {
             self.hover_opened = false;
             self.tab_hover = None;
         }
-        self.step_recording();
         self.step_timer();
         self.step_shutdown();
         self.step_reminders(&info);

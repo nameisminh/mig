@@ -348,7 +348,7 @@ pub enum Hit {
     /// a picked color in the Saved list: copy it / delete it (saved::colors)
     ColorSwatch(usize),
     ColorDel(usize),
-    /// the ringing alarm: snooze (true) or stop (false)
+    /// the ringing alarm: snooze (true) or stop (false); a long recording: keep going or stop
     AlarmBtn(bool),
     /// a notification: stop showing this app's notifications
     NotifMute,
@@ -571,6 +571,8 @@ pub enum Setting {
     ShutdownIn(usize),
     /// recording: index into record::FPS
     RecFps(usize),
+    /// recording: say so every this many minutes (0: never)
+    RecWarn(u32),
     /// recording: the computer's sound on / off
     RecSys,
     /// recording: the microphone on / off
@@ -1569,6 +1571,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Bounce to the bass", "Nhún theo nhịp bass", "For lyrics, enable Eyes under Music", "Khi có lời hát, bật Mắt trong mục Nhạc"),
         ("Area", "Vùng quay", "The whole screen or a part of it", "Cả màn hình hay một vùng"),
         ("Frame rate", "Khung hình", "Smoother video, bigger files", "Mượt hơn thì file nặng hơn"),
+        ("Remind me it's recording", "Nhắc khi quay lâu", "Says how long the video is by now, over full-screen games too", "Báo video đã dài bao lâu, kể cả khi đang chơi toàn màn hình"),
         ("Computer sound", "Tiếng máy", "Record what the computer plays", "Thu âm thanh máy đang phát"),
         ("Microphone", "Mic", "Record your voice too", "Thu cả giọng bạn"),
         ("Show the song on Discord", "Hiện bài đang nghe lên Discord", "Your Discord status shows what plays", "Trạng thái Discord hiện bài đang phát"),
@@ -1966,6 +1969,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Controls buttons", "Nút ở tab Điều khiển", 4, "controls nut"),
     ("Recording area", "Vùng quay", 5, "record quay video man hinh"),
     ("Frame rate", "Khung hình", 5, "fps record"),
+    ("Remind me it's recording", "Nhắc khi quay lâu", 5, "canh bao quay video quen phut warn long"),
     ("Recording sound", "Tiếng khi quay", 5, "mic microphone am thanh"),
     ("Copy text from screen", "Copy chữ trên màn hình", 5, "ocr doc chu"),
     ("Timer", "Hẹn giờ", 5, "pomodoro bam gio dem nguoc tap trung nghi timer"),

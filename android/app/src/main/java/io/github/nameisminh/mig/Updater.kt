@@ -24,21 +24,42 @@ object Updater {
     private const val LATEST = "https://api.github.com/repos/nameisminh/mig/releases/latest"
     private const val EVERY_MS = 12 * 3600 * 1000L
 
-    fun check(a: Activity) {
+    /** [manual]: the user asked, so look now and say so when there is nothing new. */
+    fun check(a: Activity, manual: Boolean = false) {
         val prefs = a.getSharedPreferences("mig", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong("update_checked", 0) < EVERY_MS) return
+        if (!manual && now - prefs.getLong("update_checked", 0) < EVERY_MS) return
         prefs.edit().putLong("update_checked", now).apply()
         val mine = version(a)
         Thread {
-            val (tag, apk, notes) = latest() ?: return@Thread
-            if (!newer(tag, mine)) return@Thread
-            a.runOnUiThread { if (!a.isFinishing) offer(a, tag, apk, notes) }
+            val new = latest()
+            // a release that ships the very APK installed here is no update, whatever its number
+            val fresh = new != null && newer(new.tag, mine) && new.sha256 != installedHash(a)
+            a.runOnUiThread {
+                when {
+                    a.isFinishing || a.isDestroyed -> {}
+                    new != null && fresh -> offer(a, new.tag, new.apk, new.notes)
+                    manual -> Toast.makeText(
+                        a, if (new == null) a.getString(R.string.update_unknown) else a.getString(R.string.up_to_date, mine), Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }.start()
     }
 
-    /** (version without "v", mig.apk link, release notes) */
-    private fun latest(): Triple<String, String, String>? = runCatching {
+    /** [tag] without the "v"; [sha256] of mig.apk as GitHub reports it ("" if it does not). */
+    private class Release(val tag: String, val apk: String, val notes: String, val sha256: String)
+
+    private fun installedHash(ctx: Context): String? = runCatching {
+        val sum = java.security.MessageDigest.getInstance("SHA-256")
+        File(ctx.applicationInfo.sourceDir).inputStream().use { i ->
+            val buf = ByteArray(64 * 1024)
+            while (true) sum.update(buf, 0, i.read(buf).also { if (it < 0) return@use })
+        }
+        sum.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    private fun latest(): Release? = runCatching {
         val c = URL(LATEST).openConnection() as HttpURLConnection
         c.connectTimeout = 8000
         c.readTimeout = 8000
@@ -49,8 +70,11 @@ object Updater {
             val assets = j.getJSONArray("assets")
             val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
                 .firstOrNull { it.getString("name").equals("mig.apk", true) }
-                ?.getString("browser_download_url") ?: return null
-            Triple(j.getString("tag_name").trimStart('v', 'V'), apk, j.optString("body"))
+                ?: return null
+            Release(
+                j.getString("tag_name").trimStart('v', 'V'), apk.getString("browser_download_url"),
+                j.optString("body"), apk.optString("digest").removePrefix("sha256:"),
+            )
         } finally {
             c.disconnect()
         }
@@ -163,8 +187,6 @@ object Updater {
         }
         return false
     }
-
-    private const val APK = "application/vnd.android.package-archive"
 }
 
 /** What PackageInstaller says about the update. */

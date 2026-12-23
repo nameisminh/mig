@@ -261,13 +261,17 @@ pub(super) fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32)
     let right = x + w - IN;
     let mut menu = None;
 
-    card(c, x, ry, w, &[ROW_H; 2], a);
+    card(c, x, ry, w, &[ROW_H; 3], a);
     let areas = [(tr("Whole screen", "Cả màn hình"), Setting::RecRegion(false)), (tr("Pick a region", "Chọn vùng"), Setting::RecRegion(true))];
     menu = pick_row(c, cx, 20, tr("Area", "Vùng quay"), (x, ry, w), &areas, Setting::RecRegion(p.region), "", a, hits).or(menu);
     ry += ROW_H;
     let names: Vec<String> = crate::record::FPS.iter().map(|f| format!("{f} fps")).collect();
     let rates: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (n.as_str(), Setting::RecFps(i))).collect();
     menu = pick_row(c, cx, 21, tr("Frame rate", "Khung hình"), (x, ry, w), &rates, Setting::RecFps(p.fps), "", a, hits).or(menu);
+    ry += ROW_H;
+    let names: Vec<String> = crate::record::WARN.iter().map(|m| if *m == 0 { tr("Off", "Tắt").into() } else { format!("{} {m} {}", tr("Every", "Mỗi"), tr("min", "phút")) }).collect();
+    let every: Vec<(&str, Setting)> = names.iter().zip(crate::record::WARN).map(|(n, m)| (n.as_str(), Setting::RecWarn(m))).collect();
+    menu = pick_row(c, cx, 24, tr("Remind me it's recording", "Nhắc khi quay lâu"), (x, ry, w), &every, Setting::RecWarn(p.warn), "", a, hits).or(menu);
     ry += ROW_H + GAP;
 
     // each sound source on one row: its name, its volume, its switch
