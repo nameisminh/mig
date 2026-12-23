@@ -27,7 +27,8 @@ impl App {
         }
         // a press can arrive without a move first (touch, pen, a jump of the pointer): take the
         // position from the cursor itself so it hits what is under it
-        if !self.in_sw {
+        // (debug: env ISLAND_POSTED_MOUSE=1 takes it from the messages, for clicks a script sends)
+        if !self.in_sw && std::env::var_os("ISLAND_POSTED_MOUSE").is_none() {
             if let Some(p) = self.local_cursor() {
                 self.mouse = Some(p);
             }
@@ -529,6 +530,13 @@ impl App {
                 return;
             }
             if matches!(self.act, Some((Act::Rec { .. }, _))) {
+                if self.hovered() == Some(Hit::RecPause) || pressed == Some(Hit::RecPause) {
+                    if self.hovered() == pressed {
+                        record::toggle_pause();
+                        self.dirty = true;
+                    }
+                    return;
+                }
                 record::stop();
                 return;
             }
@@ -803,6 +811,15 @@ impl App {
                 self.shelf_shown = 0.0;
             }
             Hit::Timer => self.toggle_timer(),
+            Hit::OffTile => panel::OFF_OPEN.store(!panel::OFF_OPEN.load(Ordering::Relaxed), Ordering::Relaxed),
+            Hit::OffIn(m) => self.shutdown_in(m as u32),
+            Hit::OffClock(up) => {
+                // to the next quarter of an hour that way, round the clock
+                let at = panel::off_clock() as i32;
+                let to = if up { (at / 15 + 1) * 15 } else { (at + 14) / 15 * 15 - 15 };
+                reg::set_dword(reg::SETTINGS, "ShutdownClock", to.rem_euclid(24 * 60) as u32);
+            }
+            Hit::OffSet => self.shutdown_at_clock(panel::off_clock()),
             Hit::Transfer(cancel)=>transfer::control(cancel),
             Hit::Found(i) => {
                 let row = palette::rows(&self.ask_text).0.get(i).map(|r| r.what.clone());
@@ -1470,7 +1487,7 @@ impl App {
             }
             Hit::ConvCancel => self.conv = None,
             Hit::ConvBlock => {}
-            Hit::Offer(_) | Hit::QrBtn(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::ClipGif | Hit::Pin(_) => {}
+            Hit::RecPause | Hit::Offer(_) | Hit::QrBtn(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::ClipGif | Hit::Pin(_) => {}
             Hit::Phone => {
                 if remote::info().is_some() {
                     remote::stop();

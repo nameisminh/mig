@@ -2,6 +2,42 @@
 
 use super::*;
 
+/// Seconds from `now` (seconds into the day) until the clock says `at` (minutes into the day):
+/// tomorrow when that is past, or less than a minute away (no time left to call it off).
+fn until_clock(at: u32, now: u32) -> u32 {
+    let left = (at * 60 + 86_400 - now) % 86_400;
+    if left < 60 { left + 86_400 } else { left }
+}
+
+#[test]
+fn the_next_time_the_clock_says_so() {
+    assert_eq!(until_clock(23 * 60, 22 * 3600 + 30), 3600 - 30);
+    assert_eq!(until_clock(30, 23 * 3600), 5400);
+    assert_eq!(until_clock(600, 600 * 60), 86_400);
+    assert_eq!(until_clock(600, 600 * 60 - 20), 86_420);
+}
+
+/// The shutdown set before mig was closed or crashed: Windows still holds it, so it has to be
+/// shown and be possible to call off. (Windows drops it when the computer restarts.)
+pub(super) fn waiting_shutdown() -> Option<Instant> {
+    let saved = reg::get_string("ShutdownAt")?;
+    let (at, set) = saved.split_once(',')?;
+    let left = still_waiting(at.parse().ok()?, set.parse().ok()?, ai::unix_now(), widgets::uptime().as_secs() as i64)?;
+    Some(Instant::now() + Duration::from_secs(left))
+}
+
+/// Seconds left of a shutdown due `at`, asked for at `set`, if Windows has run since then.
+fn still_waiting(at: i64, set: i64, now: i64, uptime: i64) -> Option<u64> {
+    (at > now && set <= now && now - uptime <= set).then(|| (at - now) as u64)
+}
+
+#[test]
+fn a_waiting_shutdown_is_found_again() {
+    assert_eq!(still_waiting(1600, 1000, 1100, 5000), Some(500));
+    assert_eq!(still_waiting(1600, 1000, 1700, 5000), None); // past
+    assert_eq!(still_waiting(1600, 1000, 1100, 50), None); // restarted since
+}
+
 impl App {
     /// The timer: seconds left and whether this is a focus round.
     pub(super) fn timer_left(&self) -> Option<(u64, bool)> {
@@ -11,22 +47,35 @@ impl App {
     /// Shut the computer down in `minutes` (Windows' own `shutdown`, which warns before and can
     /// be called off); 0 calls off the one mig set. Any shutdown already waiting is replaced.
     pub(super) fn shutdown_in(&mut self, minutes: u32) {
+        self.shutdown_after(minutes * 60, format!("{} {minutes} {}", tr("In", "Sau"), tr("min", "phút")));
+    }
+
+    /// Shut down when the clock next says so (minutes from midnight).
+    pub(super) fn shutdown_at_clock(&mut self, at: u32) {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let now = t.wHour as u32 * 3600 + t.wMinute as u32 * 60 + t.wSecond as u32;
+        self.shutdown_after(until_clock(at, now), format!("{} {:02}:{:02}", tr("At", "Lúc"), at / 60, at % 60));
+    }
+
+    fn shutdown_after(&mut self, secs: u32, when: String) {
         use std::os::windows::process::CommandExt;
         const NO_WINDOW: u32 = 0x0800_0000;
         let run = |args: &[&str]| std::process::Command::new("shutdown.exe").args(args).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
         // one waiting shutdown at a time: drop the old one (fails quietly if there is none)
         let _ = run(&["/a"]);
-        let (state, on) = if minutes == 0 {
+        let (state, on) = if secs == 0 {
             self.shutdown_at = None;
             (tr("Called off", "Đã huỷ").to_string(), false)
-        } else if run(&["/s", "/t", &(minutes * 60).to_string(), "/c", "mig"]) {
-            self.shutdown_at = Some(Instant::now() + Duration::from_secs(minutes as u64 * 60));
+        } else if run(&["/s", "/t", &secs.to_string(), "/c", "mig"]) {
+            self.shutdown_at = Some(Instant::now() + Duration::from_secs(secs as u64));
             reg::set_bool("ShutdownUsed", true);
-            (format!("{} {minutes} {}", tr("In", "Sau"), tr("min", "phút")), true)
+            (when, true)
         } else {
             self.shutdown_at = None;
             (tr("Windows refused", "Windows không cho phép").to_string(), false)
         };
+        let now = ai::unix_now();
+        reg::set_string("ShutdownAt", &if self.shutdown_at.is_some() { format!("{},{now}", now + secs as i64) } else { String::new() });
         self.show(Act::Info { icon: '\u{E7E8}', label: tr("Shut down", "Tắt máy").into(), state, on });
         self.dirty = true;
     }
@@ -51,7 +100,14 @@ impl App {
         let Some(left) = self.shutdown_left() else { return };
         if left == 0 {
             self.shutdown_at = None;
+            self.shutdown_ask = false;
             return;
+        }
+        // a video or voice note still recording is saved while there is time (cut off, the file
+        // would not play)
+        if left <= 10 {
+            if record::since().is_some() { record::stop_from_key(); }
+            if voice::since().is_some() { voice::stop(); }
         }
         if left <= 60 && !self.shutdown_ask {
             self.show(Act::Info {

@@ -102,6 +102,30 @@ pub fn since() -> Option<Instant> {
     *SINCE.lock().unwrap()
 }
 
+/// When the running recording was paused, while it is.
+static PAUSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn paused() -> bool {
+    PAUSED.lock().unwrap().is_some()
+}
+
+/// How long the video is by now: the time it was paused does not count.
+pub fn elapsed() -> Option<Duration> {
+    let start = since()?;
+    Some(PAUSED.lock().unwrap().unwrap_or_else(Instant::now).saturating_duration_since(start))
+}
+
+/// Pause the running recording, or go on with it.
+pub fn toggle_pause() {
+    let mut start = SINCE.lock().unwrap();
+    let Some(t) = start.as_mut() else { return };
+    let mut paused = PAUSED.lock().unwrap();
+    match paused.take() {
+        Some(p) => *t += p.elapsed(),
+        None => *paused = Some(Instant::now()),
+    }
+}
+
 /// The choices for `Prefs::warn`.
 pub const WARN: [u32; 5] = [0, 5, 10, 15, 30];
 
@@ -141,6 +165,7 @@ pub fn start(monitor: isize, area: Option<(i32, i32, i32, i32)>, p: Prefs) {
     }
     STOP.store(false, Ordering::Relaxed);
     set_volumes(&p);
+    *PAUSED.lock().unwrap() = None;
     *SINCE.lock().unwrap() = Some(Instant::now());
     let fps = FPS[p.fps.min(FPS.len() - 1)];
     std::thread::spawn(move || {
@@ -161,6 +186,7 @@ pub fn start(monitor: isize, area: Option<(i32, i32, i32, i32)>, p: Prefs) {
             events::log(&format!("record: {e}"));
         }
         *SINCE.lock().unwrap() = None;
+        *PAUSED.lock().unwrap() = None;
         events::emit(Event::Recorded(r.ok()));
     });
 }
@@ -431,7 +457,8 @@ unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32
         let path = Output::reserve(&dir, "mig", "mp4")?;
         let (writer, vs, aus) = screen_writer(&path.0, cw, ch, fps, with_audio)?;
 
-        let start = Instant::now();
+        let mut start = Instant::now();
+        let mut held: Option<Instant> = None; // paused since
         let frame_hns = HNS / fps as i64;
         let mut next_frame: u64 = 0;
         let mut audio_done: u64 = 0; // stereo frames written
@@ -459,6 +486,21 @@ unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32
                     }
                 }
                 let _ = f.Close();
+            }
+
+            // paused: nothing is written and what is heard is dropped; going on, the clock starts
+            // from where it stood (the screen is still read above: it only sends what changes)
+            if paused() || held.is_some() {
+                for s in [sys.as_mut(), mic.as_mut()].into_iter().flatten() {
+                    s.drain();
+                    s.buf.clear();
+                }
+                if paused() {
+                    held.get_or_insert_with(Instant::now);
+                    std::thread::sleep(Duration::from_millis(40));
+                    continue;
+                }
+                start += held.take().map_or(Duration::ZERO, |t| t.elapsed());
             }
 
             let now = start.elapsed();
@@ -533,7 +575,7 @@ unsafe fn record(monitor: HMONITOR, area: Option<(i32, i32, i32, i32)>, fps: u32
 
 /// "Recording · 01:23" style text for the island.
 pub fn label() -> &'static str {
-    tr("Recording", "Đang quay")
+    if paused() { tr("Paused", "Tạm dừng") } else { tr("Recording", "Đang quay") }
 }
 
 #[cfg(test)]
@@ -551,6 +593,20 @@ mod capture_tests {
         assert!(told(0).is_empty());
         // asleep or busy past the mark: told late, once
         assert!(warn_due(47, 30, 10) && !warn_due(49, 47, 10));
+    }
+
+    #[test]
+    fn a_pause_does_not_count() {
+        pretend(2);
+        toggle_pause();
+        let at = elapsed().unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(paused() && elapsed().unwrap() == at);
+        toggle_pause();
+        assert!(!paused() && elapsed().unwrap() - at < Duration::from_millis(50));
+        *SINCE.lock().unwrap() = None;
+        toggle_pause(); // nothing is recorded: nothing to pause
+        assert!(!paused() && elapsed().is_none());
     }
 
     #[test]

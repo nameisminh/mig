@@ -181,10 +181,12 @@ impl App {
 
     /// "Dynamic over full screen": while a full-screen app hides the island, something happening
     /// (a notification, the volume, an alarm…) brings it up just for as long as that shows; then
-    /// it hides again (that a recording is still running shows even with this off: that is when it
-    /// is forgotten). Run every frame, so an activity that just came is never dropped unseen.
+    /// it hides again (that a recording is still running or paused, and the last minute before
+    /// a shutdown, show even with this off). Run every frame, so an activity that just came is never dropped unseen.
     pub(super) fn settle_fullscreen(&mut self) {
         let pops = self.fs_cover && (matches!(self.act, Some((Act::RecLong { .. }, _)))
+            || record::paused() && matches!(self.act, Some((Act::Rec { .. }, _)))
+            || self.shutdown_ask
             || fs_dynamic() && (self.ringing || self.act.as_ref().is_some_and(|(a, _)| pops_over_fullscreen(a))));
         if pops != self.fs_popup {
             self.fs_popup = pops;

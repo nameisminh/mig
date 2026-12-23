@@ -350,6 +350,10 @@ impl App {
         use keys::Shortcut::*;
         match shortcut {
             ScreenRecording => self.toggle_recording(true),
+            PauseRecording => {
+                record::toggle_pause();
+                self.dirty = true;
+            }
             VoiceNote => self.toggle_voice(),
             Annotate => self.start_snap(snap::Mode::Shot),
             PickColor => self.start_snap(snap::Mode::Color),

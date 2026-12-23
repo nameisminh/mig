@@ -362,6 +362,13 @@ impl App {
                                 hits.add(bx, by, bw, bh, Hit::AlarmBtn(snooze));
                             }
                         }
+                        if let Act::Rec { .. } = act {
+                            let (bx, by, br) = rec_pause_btn(r);
+                            let lit = self.hovered() == Some(Hit::RecPause);
+                            self.canvas.circle(bx, by, br, WHITE, a * if lit { 0.28 } else { 0.16 });
+                            self.canvas.icon(if record::paused() { '\u{E768}' } else { '\u{E769}' }, bx, by, 10.5, WHITE, a);
+                            hits.add(bx - br - 4.0, y, br + 28.0, h, Hit::RecPause);
+                        }
                         if let Act::Clip { .. } = act {
                             // the whole card opens the video (or drags it out); the button shows it in its folder
                             hits.add(x, r.1, w, h, Hit::ClipCard);

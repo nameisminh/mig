@@ -293,26 +293,6 @@ pub(super) fn rec_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32)
     }
     ry += GAP;
 
-    // the timer on the Controls tab: how long a round is, and the break after it; and when the
-    // computer shuts itself down
-    card(c, x, ry, w, &[ROW_H; 3], a);
-    // minutes: − / + step through the usual lengths, a click on the number types any
-    let (focus, rest) = (cx.timer_len.0 as u32, cx.timer_len.1 as u32);
-    let (dec, inc) = steps(focus, &FOCUS_MIN);
-    let text = format!("{focus} {}", tr("min", "phút"));
-    num_row(c, cx, tr("Timer", "Hẹn giờ"), (x, ry, w), N_FOCUS, &text, dec.map(|m| Setting::TimerFocus(m as usize)), inc.map(|m| Setting::TimerFocus(m as usize)), a, hits);
-    ry += ROW_H;
-    let (dec, inc) = steps(rest, &BREAK_MIN);
-    let text = if rest == 0 { tr("No break", "Không nghỉ").to_string() } else { format!("{rest} {}", tr("min", "phút")) };
-    num_row(c, cx, tr("Break after", "Nghỉ sau đó"), (x, ry, w), N_BREAK, &text, dec.map(|m| Setting::TimerBreak(m as usize)), inc.map(|m| Setting::TimerBreak(m as usize)), a, hits);
-    ry += ROW_H;
-    // shut the computer down in so many minutes (0: not); − / + from the minutes left now
-    let left = cx.shutdown_left.unwrap_or(0);
-    let (dec, inc) = steps(left, &SHUTDOWN_MIN);
-    let text = if left == 0 { tr("Off", "Tắt").to_string() } else { format!("{left} {}", tr("min", "phút")) };
-    num_row(c, cx, tr("Shut down in", "Tắt máy sau"), (x, ry, w), N_SHUTDOWN, &text, dec.map(|m| Setting::ShutdownIn(m as usize)), inc.map(|m| Setting::ShutdownIn(m as usize)), a, hits);
-    ry += ROW_H + GAP;
-
     card(c, x, ry, w, &[ROW_H; 2], a);
     row_label(c, tr("Saved to Videos\\mig", "Lưu vào Videos\\mig"), x, ry, a);
     let t = tr("Open folder", "Mở thư mục");
@@ -365,6 +345,7 @@ pub(super) const CTRL_ICONS: [(char, &str); crate::keys::CONTROLS] = [
     (IC_WIFI, "N"),
     (IC_BT, "B"),
     (IC_EQ, "E"),
+    (IC_POWER, "O"),
 ];
 
 pub(super) fn ctrl_name(id: u8) -> &'static str {
@@ -381,6 +362,7 @@ pub(super) fn ctrl_name(id: u8) -> &'static str {
         10 => "Wi-Fi",
         11 => "Bluetooth",
         12 => tr("Volume per app", "Âm lượng từng app"),
+        13 => tr("Shutdown timer", "Hẹn giờ tắt máy"),
         _ => tr("Voice note", "Ghi âm"),
     }
 }

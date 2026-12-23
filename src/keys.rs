@@ -24,7 +24,8 @@ pub const HK_VOICE: usize = 23;
 pub const HK_SNAP: usize = 26;
 pub const HK_COLOR: usize = 27;
 pub const HK_STAGE: usize = 28;
-pub const HOTKEYS: usize = 29;
+pub const HK_PAUSE: usize = 29;
+pub const HOTKEYS: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
@@ -49,6 +50,7 @@ pub enum Shortcut {
     Annotate,
     PickColor,
     Stage,
+    PauseRecording,
 }
 
 pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
@@ -76,6 +78,7 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::Annotate,
     Shortcut::PickColor,
     Shortcut::Stage,
+    Shortcut::PauseRecording,
 ];
 
 pub fn shortcut_for_message(id: usize, editing: bool, binding: impl FnOnce(usize) -> Hotkey) -> Option<Shortcut> {
@@ -100,6 +103,7 @@ pub fn shortcut_name(slot: usize) -> &'static str {
         Shortcut::Clipboard => tr("Clipboard", "Bảng tạm"),
         Shortcut::Controls => tr("Controls", "Điều khiển"),
         Shortcut::ScreenRecording => tr("Record screen", "Quay màn hình"),
+        Shortcut::PauseRecording => tr("Pause / resume recording", "Tạm dừng / quay tiếp"),
         Shortcut::VoiceNote => tr("Record voice", "Ghi âm"),
         Shortcut::Annotate => tr("Capture & annotate", "Chụp & chú thích"),
         Shortcut::PickColor => tr("Pick a color", "Hút màu"),
@@ -143,7 +147,7 @@ const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyFiles",
     "HotkeyClipboard",
     "HotkeyControls",
-    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor", "HotkeyStage",
+    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor", "HotkeyStage", "HotkeyPauseRecord",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
@@ -346,8 +350,8 @@ pub fn set_action(g: usize, i: usize) {
 // ---------------------------------------------------------------- Controls tab buttons
 
 /// Buttons of the Controls tab, by id: volume, brightness, mic, dark mode, screenshot, record,
-/// taskbar / top edge, timer, copy text, voice note, Wi-Fi, Bluetooth, each app's volume.
-pub const CONTROLS: usize = 13;
+/// taskbar / top edge, timer, copy text, voice note, Wi-Fi, Bluetooth, each app's volume, timed shutdown.
+pub const CONTROLS: usize = 14;
 
 /// The user's order of the Controls buttons, saved as "0,1,...,9"; buttons added since it was saved
 /// go at the end; anything else odd is the default order.

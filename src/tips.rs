@@ -15,7 +15,7 @@ pub const TIPS: [(char, (&str, &str), (&str, &str), u8); 8] = [
     ('\u{E72C}', ("Reopen after a crash", "Tự mở lại khi lỗi"), ("Click to turn on", "Bấm để bật"), 0),
     ('\u{E8B8}', ("Mirror: blur behind you", "Gương: làm mờ nền"), ("Click to try", "Bấm để thử"), TAB | crate::panel::T_MIRROR),
     ('\u{E8EA}', ("Phone remote", "Điều khiển bằng điện thoại"), ("Click to set up", "Bấm để cài"), crate::panel::SP_PHONE),
-    ('\u{E7E8}', ("Shutdown timer", "Hẹn giờ tắt máy"), ("Click to set", "Bấm để đặt"), 5),
+    ('\u{E7E8}', ("Shutdown timer", "Hẹn giờ tắt máy"), ("Click to set", "Bấm để đặt"), TAB | crate::panel::T_CONTROLS),
 ];
 
 /// The first-run tour, one card after another on the island: icon, title, what to do.

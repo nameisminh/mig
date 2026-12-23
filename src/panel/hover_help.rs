@@ -277,6 +277,7 @@ pub(crate) fn describe(hit: Hit) -> String {
             "Ba mức Tiết kiệm, Cân bằng và Hiệu năng áp dụng cho cả máy. Ẩn hàng này vẫn giữ nguyên chế độ nguồn.",
         ),
         Setting::Hotkey(crate::keys::HK_RECORD) => tr("Press once to record the screen, again to stop. Uses your capture area setting.", "Nhấn để quay theo vùng đã cài đặt. Nhấn lại để dừng và lưu video."),
+        Setting::Hotkey(crate::keys::HK_PAUSE) => tr("While the screen is recorded: pause, press again to go on", "Khi đang quay màn hình: nhấn để tạm dừng, nhấn lại để quay tiếp"),
         Setting::Hotkey(crate::keys::HK_VOICE) => tr("Press once to record the microphone, again to save.", "Nhấn để ghi âm từ mic. Nhấn lại để dừng và lưu bản ghi."),
         Setting::ControlsReset => tr(
             "Restore the original control buttons and order",

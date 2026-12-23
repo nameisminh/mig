@@ -25,7 +25,7 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/island-clipboard.png" alt="Clipboard"><p align="center"><b>Clipboard</b> · recent copies, search and filters</p></td>
-    <td><img src="docs/screenshots/island-controls.png" alt="Quick controls"><p align="center"><b>Quick controls</b> · the volume of each app, speakers or headphones</p></td>
+    <td><img src="docs/screenshots/island-controls.png" alt="Quick controls"><p align="center"><b>Quick controls</b> · sound, recording, Wi-Fi, shutdown timer</p></td>
   </tr>
 </table>
 
@@ -52,7 +52,7 @@
 - 🏠 **Home:** a wide music player, karaoke lyrics (**full screen** too), seek on the wave, pinned apps.
 - 📅 **Today:** events, to-dos and recent notifications in one place.
 - ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link).
-- 🎚️ **Quick controls:** volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer. **Volume of each app** and a quick switch between speakers and headphones.
+- 🎚️ **Quick controls:** volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **shut the computer down** after a while or at a set time. **Volume of each app** and a quick switch between speakers and headphones.
 - ✂️ **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or **scroll and capture a whole page**. **Color picker** (Alt+Shift+C).
 - 📋 **Clipboard:** recent copies, search, filter by text, link, picture or file, pins, drag them out into other apps.
 - 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF, **preview** Word, Excel and PowerPoint files without Office.
@@ -180,7 +180,7 @@ Open an [Issue](../../issues) with:
   </tr>
   <tr>
     <td><img src="docs/screenshots/island-clipboard.png" alt="Clipboard"><p align="center"><b>Clipboard</b> · mục vừa copy, tìm và lọc theo loại</p></td>
-    <td><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm lượng từng app, đổi loa hay tai nghe</p></td>
+    <td><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm thanh, quay màn hình, Wi-Fi, hẹn giờ tắt máy</p></td>
   </tr>
 </table>
 
@@ -212,7 +212,7 @@ Open an [Issue](../../issues) with:
 - 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke (có cả **toàn màn hình**), tua bằng thanh sóng, app ghim.
 - 📅 **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
 - ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal).
-- 🎚️ **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
+- 🎚️ **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **tắt máy** sau một lúc hoặc đúng giờ đã chọn. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
 - ✂️ **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc **chụp cuộn cả trang dài**. **Hút màu** (Alt+Shift+C).
 - 📋 **Clipboard:** các mục copy gần đây, tìm, lọc theo chữ, link, ảnh hoặc file, ghim, kéo ra thả vào app khác.
 - 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF, **xem trước** file Word, Excel, PowerPoint không cần Office.

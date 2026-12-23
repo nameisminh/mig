@@ -197,6 +197,11 @@ pub(super) fn draw_pull_hint(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32),
     c.rrect(bx, by, (bw * k).max(2.5), 2.5, 1.25, col, a * 0.9);
 }
 
+/// The recording's pause button at the right end of its pill: center and radius.
+pub(super) fn rec_pause_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32) {
+    (x + w - 24.0, y + h / 2.0, 12.0)
+}
+
 /// The ringing alarm's Snooze and Stop buttons (a long recording's Keep going and Stop), at the right end of the island.
 pub(super) fn alarm_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(bool, (f32, f32, f32, f32)); 2] {
     let bh = 34.0;
@@ -397,11 +402,14 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             c.text(&format!("{}:{:02}", secs / 60, secs % 60), right, cy, 13.0, 1.0, 0.5, RED, a);
         }
         Act::Rec { secs } => {
-            // red dot, "Recording", the time; a click stops it
-            c.circle(x + 26.0, cy, 9.0, RED, a * 0.3);
-            c.circle(x + 26.0, cy, 5.5, RED, a);
+            // red dot, "Recording", the time; a click stops it (its pause button is drawn, and hit,
+            // by the caller)
+            let col = if record::paused() { TIMER_FOCUS } else { RED };
+            c.circle(x + 26.0, cy, 9.0, col, a * 0.3);
+            c.circle(x + 26.0, cy, 5.5, col, a);
             c.text(record::label(), x + 44.0, cy, 13.0, 0.0, 0.5, WHITE, a);
-            c.text(&format!("{}:{:02}", secs / 60, secs % 60), right, cy, 13.0, 1.0, 0.5, RED, a);
+            let (bx, _, br) = rec_pause_btn((x, y, w, h));
+            c.text(&format!("{}:{:02}", secs / 60, secs % 60), bx - br - 10.0, cy, 13.0, 1.0, 0.5, col, a);
         }
         Act::RecLong { mins } => {
             // how long the video is by now, large; Keep going and Stop are drawn (and hit) by the caller

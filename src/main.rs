@@ -309,7 +309,7 @@ impl Act {
             Act::Info { .. } => (290.0, 40.0),
             Act::Event { .. } => (390.0, 76.0),
             Act::Alarm { .. } => (390.0, 76.0),
-            Act::Rec { .. } => (250.0, 40.0),
+            Act::Rec { .. } => (270.0, 40.0),
             Act::RecLong { .. } => (440.0, 76.0),
             Act::Voice { .. } => (260.0, 40.0),
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
@@ -851,7 +851,7 @@ macro_rules! panel_ctx {
                 place: ($s.align_index(), $s.drag_lock),
                 settings_page: $s.settings_page,
                 hover_mode: $s.hover_mode,
-                rec: (record::since().map(|t| t.elapsed().as_secs()), $s.rec_prefs),
+                rec: (record::elapsed().map(|t| t.as_secs()), $s.rec_prefs),
                 voice: voice::since().map(|t| t.elapsed().as_secs()),
                 page_order: &$s.page_order,
                 home: &$s.home_layout,
@@ -1227,9 +1227,11 @@ impl App {
                 record::start(mon.0 as isize, area, self.rec_prefs);
             }
         }
-        match record::since() {
+        // (the last minute before a shutdown: how to call it off stays on show)
+        let asking = self.shutdown_ask && matches!(self.act, Some((Act::Info { .. }, _)));
+        match record::elapsed() {
             Some(t) => {
-                let secs = t.elapsed().as_secs();
+                let secs = t.as_secs();
                 let mins = (secs / 60) as u32;
                 // (an open panel, an alarm or a question from the phone goes first: told after it)
                 if record::warn_due(mins, self.rec_told, self.rec_prefs.warn) && !self.open {
@@ -1240,7 +1242,7 @@ impl App {
                 }
                 let shown = matches!(self.act, Some((Act::Rec { secs: s }, _)) if s == secs);
                 // (a question from the phone waits for its answer: covered, it was taken for a "no")
-                if !shown && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
+                if !shown && !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
                     self.act = Some((Act::Rec { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -1261,7 +1263,7 @@ impl App {
         match voice::since() {
             Some(t) => {
                 let secs = t.elapsed().as_secs();
-                if !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
+                if !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
                     self.act = Some((Act::Voice { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -2641,7 +2643,7 @@ fn main() -> windows::core::Result<()> {
             lyr_shifts: load_shifts(),
             timer: None,
             timer_len: timer_lengths(),
-            shutdown_at: None,
+            shutdown_at: app_timers::waiting_shutdown(),
             shutdown_ask: false,
             tip_page: None,
             shelf_nudge: None,
@@ -2875,6 +2877,31 @@ fn main() -> windows::core::Result<()> {
                 app.step_recording();
                 app.settle_fullscreen();
                 assert!(matches!(app.act, Some((Act::Rec { .. }, _))) && app.fs_hidden);
+                // paused, it shows over the game (forgotten, the rest would be missing); a click
+                // on its button goes on, and does not stop it
+                app.hits = Hits(Vec::new());
+                app.hits.add(0., 0., 40., 40., Hit::RecPause);
+                let click = |app: &mut App| {
+                    app.mouse = Some((20., 20.));
+                    app.on_down();
+                    app.on_up();
+                };
+                click(&mut app);
+                app.step_recording();
+                app.settle_fullscreen();
+                assert!(record::paused() && !app.fs_hidden);
+                click(&mut app);
+                app.settle_fullscreen();
+                assert!(!record::paused() && record::since().is_some() && app.fs_hidden);
+                // the last minute before a shutdown (made up: nothing is scheduled): the question
+                // stays on show over the game and over the recording
+                app.shutdown_at = Some(Instant::now() + Duration::from_secs(50));
+                app.step_shutdown();
+                app.step_recording();
+                app.settle_fullscreen();
+                assert!(app.shutdown_ask && matches!(app.act, Some((Act::Info { .. }, _))) && !app.fs_hidden);
+                app.shutdown_at = None;
+                app.shutdown_ask = false;
                 // the phone asks to send a file meanwhile: the timer doesn't cover the question
                 app.show(Act::Offer { id: 1, name: "a.txt".into(), count: 1, size: 1 });
                 app.step_recording();
@@ -2909,7 +2936,11 @@ fn main() -> windows::core::Result<()> {
                 let (w,h) = if mode.contains("wide") { HOME_WIDE } else { SQUARE };
                 app.open = true;
                 app.tab = panel::T_CONTROLS;
-                if !mode.contains("buttons") { mixer::demo(); }
+                // (off | off-set: the timed shutdown instead, nothing is really scheduled)
+                let off = mode.contains("off");
+                panel::OFF_OPEN.store(off, Ordering::Relaxed);
+                if mode.contains("set") { app.shutdown_at = Some(Instant::now() + Duration::from_secs(65 * 60)); }
+                if !off && !mode.contains("buttons") { mixer::demo(); }
                 mixer::pick(mode.contains("devices"));
                 let mut canvas = Canvas::new(w,h,1.6);
                 canvas.rrect(0.,0.,w,h,22.,[23,23,27],1.);
@@ -2920,10 +2951,10 @@ fn main() -> windows::core::Result<()> {
                 ctx.pop_t = 1.;
                 panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
                 // every control answers where it is drawn
-                for r in hits.0.iter().filter(|r| matches!(r.hit, Hit::Mixer | Hit::AppVol(_) | Hit::AppMute(_) | Hit::Outputs | Hit::Output(_))) {
+                for r in hits.0.iter().filter(|r| matches!(r.hit, Hit::OffTile | Hit::OffIn(_) | Hit::OffClock(_) | Hit::OffSet | Hit::Mixer | Hit::AppVol(_) | Hit::AppMute(_) | Hit::Outputs | Hit::Output(_))) {
                     assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit, r.hit);
                 }
-                assert!(hits.0.iter().any(|r| r.hit == Hit::Mixer));
+                assert!(hits.0.iter().any(|r| r.hit == if off { Hit::OffSet } else { Hit::Mixer }));
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
                 return Ok(());
             }
@@ -3288,8 +3319,16 @@ fn main() -> windows::core::Result<()> {
                 let secs = n.first().copied().unwrap_or(5).max(1) as u64;
                 let area = (n.len() >= 5).then(|| (n[1], n[2], n[3], n[4]));
                 a.rec_at = Some((Instant::now() + Duration::from_secs(1), area));
+                // ISLAND_REC_PAUSE=<seconds>: paused for that long halfway
+                let pause = std::env::var("ISLAND_REC_PAUSE").ok().and_then(|v| v.parse().ok());
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(1 + secs));
+                    std::thread::sleep(Duration::from_secs(1) + Duration::from_secs(secs) / 2);
+                    if let Some(p) = pause {
+                        record::toggle_pause();
+                        std::thread::sleep(Duration::from_secs(p));
+                        record::toggle_pause();
+                    }
+                    std::thread::sleep(Duration::from_secs(secs) / 2);
                     record::stop();
                 });
             }

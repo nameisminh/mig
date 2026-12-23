@@ -35,7 +35,7 @@ pub(super) fn page_about(page: u8) -> &'static str {
         5 => tr("Area, frame rate, sound and where videos go", "Vùng quay, khung hình, âm thanh và nơi lưu video"),
         SP_WIDGETS => tr("The Widget tab, pinned widgets and their options", "Tab Widget, widget ghim và tuỳ chọn"),
         SP_PHONE => tr("Music, volume and files from your phone", "Nhạc, âm lượng và file từ điện thoại"),
-        SP_ALARM => tr("Alarms, breaks, water, standing up and Pomodoro", "Báo thức, nhắc nghỉ, uống nước, đứng dậy và Pomodoro"),
+        SP_ALARM => tr("Alarms, breaks, timer and shutting down", "Báo thức, nhắc nghỉ, hẹn giờ và tắt máy"),
         SP_DISCORD => tr("What your Discord status shows, player by player", "Trạng thái Discord hiện gì, bật tắt từng nguồn"),
         _ => tr("Language, startup, updates and where the island shows", "Ngôn ngữ, khởi động, cập nhật và vị trí island"),
     }
@@ -161,11 +161,11 @@ fn draw_page(c: &mut Canvas, cx: &Ctx, page: u8, (x, top, w): (f32, f32, f32), a
 fn shortcut_page(c: &mut Canvas, cx: &Ctx, (x, mut y, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
     use crate::keys;
     let order: [usize; keys::HOTKEYS] = [
-        keys::HK_RECORD, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, keys::HK_STAGE, 17, 7, keys::HK_TEXT, 24, 25,
+        keys::HK_RECORD, keys::HK_PAUSE, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, keys::HK_STAGE, 17, 7, keys::HK_TEXT, 24, 25,
         keys::HK_SNAP, keys::HK_COLOR, keys::HK_ASK, 8, 18, 19, 20, 21,
     ];
     let icons: [char; keys::HOTKEYS] = [IC_SEARCH, IC_PASTE, IC_MIC, IC_VOL, '\u{E768}', IC_PREV, IC_NEXT, IC_CAMERA, IC_HOME,
-        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}', '\u{E70F}', '\u{E790}', '\u{E740}'];
+        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}', '\u{E70F}', '\u{E790}', '\u{E740}', '\u{E769}'];
     let active = |i: usize| cx.hotkeys[i].vk != 0;
     let count = order.iter().filter(|&&i| active(i)).count();
     let adding = cx.menu == Some(210);
@@ -728,6 +728,28 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
         c.text(tr("Timer running","Đang hẹn giờ"),right,ry+17.,12.,1.,0.5,WHITE,a*0.6);
     }
     ry += 50.0;
+
+    // the timer on the Controls tab: how long a round is, and the break after it; and when the
+    // computer shuts itself down
+    caption(c, tr("Timer and shutdown", "Hẹn giờ và tắt máy"), x, ry, a);
+    ry += 16.0;
+    card(c, x, ry, w, &[ROW_H; 3], a);
+    // minutes: − / + step through the usual lengths, a click on the number types any
+    let (focus, rest) = (cx.timer_len.0 as u32, cx.timer_len.1 as u32);
+    let (dec, inc) = steps(focus, &FOCUS_MIN);
+    let text = format!("{focus} {}", tr("min", "phút"));
+    num_row(c, cx, tr("Timer", "Hẹn giờ"), (x, ry, w), N_FOCUS, &text, dec.map(|m| Setting::TimerFocus(m as usize)), inc.map(|m| Setting::TimerFocus(m as usize)), a, hits);
+    ry += ROW_H;
+    let (dec, inc) = steps(rest, &BREAK_MIN);
+    let text = if rest == 0 { tr("No break", "Không nghỉ").to_string() } else { format!("{rest} {}", tr("min", "phút")) };
+    num_row(c, cx, tr("Break after", "Nghỉ sau đó"), (x, ry, w), N_BREAK, &text, dec.map(|m| Setting::TimerBreak(m as usize)), inc.map(|m| Setting::TimerBreak(m as usize)), a, hits);
+    ry += ROW_H;
+    // shut the computer down in so many minutes (0: not); − / + from the minutes left now
+    let left = cx.shutdown_left.unwrap_or(0);
+    let (dec, inc) = steps(left, &SHUTDOWN_MIN);
+    let text = if left == 0 { tr("Off", "Tắt").to_string() } else { format!("{left} {}", tr("min", "phút")) };
+    num_row(c, cx, tr("Shut down in", "Tắt máy sau"), (x, ry, w), N_SHUTDOWN, &text, dec.map(|m| Setting::ShutdownIn(m as usize)), inc.map(|m| Setting::ShutdownIn(m as usize)), a, hits);
+    ry += ROW_H + GAP;
 
     // a Google / Outlook calendar by its private iCal link: the island tells 5 min before
     caption(c, tr("Google / Outlook calendar", "Lịch Google / Outlook"), x, ry, a);

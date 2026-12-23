@@ -191,6 +191,7 @@ const IC_TRASH: char = '\u{E74D}';
 const IC_HEADSET: char = '\u{E7F6}';
 const IC_TASKBAR: char = '\u{E7C4}'; // Task View
 const IC_TIMER: char = '\u{E916}'; // Stopwatch
+const IC_POWER: char = '\u{E7E8}';
 const IC_GEAR: char = '\u{E713}';
 const IC_PIN: char = '\u{E718}';
 const IC_VIEW: char = '\u{E890}';
@@ -348,6 +349,14 @@ pub enum Hit {
     /// a picked color in the Saved list: copy it / delete it (saved::colors)
     ColorSwatch(usize),
     ColorDel(usize),
+    /// the recording pill: pause, or go on
+    RecPause,
+    /// Controls: the timed shutdown's page (and back), in so many minutes (0: call it off), the
+    /// clock time a step later / earlier, and shut down at that time
+    OffTile,
+    OffIn(u16),
+    OffClock(bool),
+    OffSet,
     /// the ringing alarm: snooze (true) or stop (false); a long recording: keep going or stop
     AlarmBtn(bool),
     /// a notification: stop showing this app's notifications
@@ -1972,7 +1981,8 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Remind me it's recording", "Nhắc khi quay lâu", 5, "canh bao quay video quen phut warn long"),
     ("Recording sound", "Tiếng khi quay", 5, "mic microphone am thanh"),
     ("Copy text from screen", "Copy chữ trên màn hình", 5, "ocr doc chu"),
-    ("Timer", "Hẹn giờ", 5, "pomodoro bam gio dem nguoc tap trung nghi timer"),
+    ("Timer", "Hẹn giờ", SP_ALARM, "pomodoro bam gio dem nguoc tap trung nghi timer"),
+    ("Shutdown timer", "Hẹn giờ tắt máy", SP_ALARM, "shut down power off tat may tinh hen gio sleep"),
 ];
 
 /// Settings whose name (or words about them) hold every word of `q`, accents ignored: indexes

@@ -10,7 +10,19 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.2.0 · Mới nhất
+## Phiên bản 1.3.0 · Mới nhất
+
+**23 tháng 12, 2026**
+
+- **Mới** — Tạm dừng khi quay video: nút tạm dừng ở cuối viên "Đang quay", bấm lại để quay tiếp. Đoạn tạm dừng không có trong video. Đặt được phím tắt ở Cài đặt → Phím tắt.
+- **Mới** — Hẹn giờ tắt máy: nút Tắt máy ở tab Điều khiển. Chọn tắt sau 15 phút tới 3 giờ, hoặc đúng một giờ như 23:00. Trước khi tắt một phút, mig hỏi lại; bấm vào là huỷ.
+- **Cải thiện** — Hẹn giờ, Nghỉ sau đó và Tắt máy sau chuyển từ trang Quay màn hình sang trang Báo thức.
+- **Cải thiện** — Đang quay mà tới giờ tắt máy: câu hỏi huỷ không bị che nữa, và video được lưu lại 10 giây trước khi tắt.
+- **Sửa lỗi** — Mở lại mig thì lịch tắt máy đã đặt biến mất khỏi island dù Windows vẫn sẽ tắt, nên không huỷ được.
+
+---
+
+## Phiên bản 1.2.0
 
 **23 tháng 12, 2026**
 

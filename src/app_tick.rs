@@ -10,6 +10,9 @@ impl App {
             self.home_layout.qr = false;
             mixer::show(false);
         }
+        if !self.open || self.tab != panel::T_CONTROLS {
+            panel::OFF_OPEN.store(false, Ordering::Relaxed);
+        }
         palette::set_open(self.open && self.tab == panel::T_ASK && self.desk.page == 0);
         mixer::set_live(self.open && self.tab == panel::T_CONTROLS && mixer::shown());
         if let Some(failed) = self.undo.expire() {
