@@ -353,6 +353,8 @@ pub(super) fn found_list(c: &mut Canvas, cx: &Ctx, rows: &[crate::palette::Row],
             Do::Page(_) => IC_HOME,
             Do::Setting(_) => IC_GEAR,
             Do::File(_) => IC_FILE,
+            Do::Snippet(_) => IC_PASTE,
+            Do::Eject(_) => crate::IC_USB,
         };
         ic(c, icon, "*", x + 17.0, mid, 12.5, if chosen == Some(i) { cx.accent } else { WHITE }, a * 0.8);
         let note = c.fit(&r.note, 11.0, w * 0.4);
@@ -366,10 +368,11 @@ pub(super) fn found_list(c: &mut Canvas, cx: &Ctx, rows: &[crate::palette::Row],
 }
 
 /// Questions the Ask tab offers to try (main asks the one tapped).
-pub fn ask_examples() -> [&'static str; 8] {
+pub fn ask_examples() -> [&'static str; 9] {
     [
         tr("what time", "mấy giờ"),
         "/download",
+        tr("/snippet", "/mẫu"),
         "12*7",
         tr("15% of 200", "15% của 200"),
         tr("100 usd to vnd", "100 usd sang vnd"),

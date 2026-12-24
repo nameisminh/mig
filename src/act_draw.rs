@@ -314,7 +314,9 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             let txt = if *muted { tr("Muted", "Tắt").to_string() } else { format!("{}", (level * 100.0).round() as u32) };
             c.text(&txt, right, cy, 13.0, 1.0, 0.5, WHITE, a * 0.8);
         }
-        Act::Device { usb, name, state, on } => {
+        Act::Device { usb, name, state, on, eject } => {
+            // (room for its button, drawn by the caller)
+            let (w, right) = if eject.is_some() { (w - 62.0, right - 62.0) } else { (w, right) };
             if *usb {
                 usb_icon(c, x + 26.0, cy, a);
             } else {
@@ -358,12 +360,77 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             let name = c.fit(label, 12.5, room);
             c.text(&name, x + 74.0, cy + 16.0, 12.5, 0.0, 0.5, WHITE, a * 0.65);
         }
-        Act::Clip { name, info, thumb, .. } => {
+        Act::Disk { low, sure } => {
+            let col = if *sure { RED } else { TIMER_FOCUS };
+            c.circle(x + 36.0, cy, 19.0, col, a * 0.22);
+            if !c.icon(if *sure { IC_BIN } else { IC_DISK }, x + 36.0, cy, 18.0, col, a) {
+                c.circle(x + 36.0, cy, 6.0, col, a);
+            }
+            let room = disk_buttons((x, y, w, h), low, *sure)[0].1.0 - 12.0 - (x + 66.0);
+            let (head, sub) = if *sure {
+                (format!("{} {}?", tr("Delete", "Xoá hẳn"), panel::size_text(low.bin)), format!("{} {}:, {}", tr("The Recycle Bin of", "Thùng rác ổ"), low.letter, tr("for good", "không lấy lại được")))
+            } else {
+                let free = format!("{} {}", tr("Left:", "Còn"), panel::size_text(low.free));
+                let sub = if low.bin >= 10_000_000 { format!("{free} · {} {}", tr("bin:", "thùng rác"), panel::size_text(low.bin)) } else { format!("{free} / {}", panel::size_text(low.total)) };
+                (format!("{} {}: {}", tr("Drive", "Ổ"), low.letter, tr("is almost full", "sắp đầy")), sub)
+            };
+            let head = c.fit(&head, 14.0, room);
+            c.text(&head, x + 66.0, cy - 10.0, 14.0, 0.0, 0.5, WHITE, a);
+            let sub = c.fit(&sub, 11.5, room);
+            c.text(&sub, x + 66.0, cy + 11.0, 11.5, 0.0, 0.5, WHITE, a * 0.6);
+        }
+        Act::Trim { len, ends: (from, to), last, strip, shot, .. } => {
+            let l = trim_layout((x, y, w, h));
+            // the picture at the end being moved
+            let (sx, sy, sw, sh) = l.shot;
+            c.rrect(sx, sy, sw, sh, 10.0, WHITE, a * 0.10);
+            match shot {
+                Some(px) => c.image_wh(&px.0, CLIP_PX.0, CLIP_PX.1, sx, sy, sw, sh, 10.0, a),
+                None => {
+                    let _ = c.icon(IC_VIDEO, sx + sw / 2.0, sy + sh / 2.0, 18.0, WHITE, a * 0.45);
+                }
+            }
+            let (tx, room) = (sx + sw + 12.0, l.buttons[0].1.0 - 10.0 - (sx + sw + 12.0));
+            c.text(tr("Cut the video", "Cắt video"), tx, sy + 11.0, 13.5, 0.0, 0.5, WHITE, a);
+            let (t, hint) = if *len > 0.0 {
+                (format!("{} – {}  ({})", trim::clock(*from), trim::clock(*to), trim::clock(to - from)), tr("Drag the ends; wheel: 0.1 s", "Kéo hai đầu, lăn chuột: 0,1 giây"))
+            } else {
+                (tr("Reading…", "Đang đọc…").to_string(), "")
+            };
+            let t = c.fit(&t, 12.0, room);
+            c.text(&t, tx, sy + 31.0, 12.0, 0.0, 0.5, WHITE, a * 0.9);
+            let hint = c.fit(hint, 10.5, room);
+            c.text(&hint, tx, sy + 49.0, 10.5, 0.0, 0.5, WHITE, a * 0.5);
+            // the strip, what is cut off dimmed, a handle at each end
+            let (bx, by, bw, bh) = l.strip;
+            c.rrect(bx, by, bw, bh, 7.0, WHITE, a * 0.10);
+            let pw = bw / strip.len() as f32;
+            for (i, p) in strip.iter().enumerate() {
+                if let Some(p) = p {
+                    c.image_wh(&p.0, trim::STRIP_PX.0, trim::STRIP_PX.1, bx + i as f32 * pw, by, pw, bh, 0.0, a);
+                }
+            }
+            if *len > 0.0 {
+                let (x0, x1) = (bx + bw * from / len, bx + bw * to / len);
+                for (l, r) in [(bx, x0), (x1, bx + bw)] {
+                    if r - l > 0.5 {
+                        c.rrect(l, by, r - l, bh, 0.0, BLACK, a * 0.65);
+                    }
+                }
+                c.rrect(x0, by - 2.0, x1 - x0, 2.0, 0.0, TIMER_FOCUS, a);
+                c.rrect(x0, by + bh, x1 - x0, 2.0, 0.0, TIMER_FOCUS, a);
+                for (hx, on) in [(x0 - 9.0, !last), (x1, *last)] {
+                    c.rrect(hx, by - 2.0, 9.0, bh + 4.0, 3.5, TIMER_FOCUS, a);
+                    c.rrect(hx + 3.7, by + bh / 2.0 - 6.0, 1.6, 12.0, 0.8, BLACK, a * if on { 0.8 } else { 0.4 });
+                }
+            }
+        }
+        Act::Clip { title, name, info, thumb, .. } => {
             // the video's frame on the left with a play mark, what it is, the folder button on the right
             let (tw, th) = CLIP_BOX;
             let (tx, ty) = (x + 12.0, cy - th / 2.0);
             match thumb {
-                Some(px) => c.image_wh(px, CLIP_PX.0, CLIP_PX.1, tx, ty, tw, th, 10.0, a),
+                Some(px) => c.image_wh(&px.0, CLIP_PX.0, CLIP_PX.1, tx, ty, tw, th, 10.0, a),
                 None => {
                     c.rrect(tx, ty, tw, th, 10.0, WHITE, a * 0.10);
                     let _ = c.icon(IC_VIDEO, tx + tw / 2.0, cy, 20.0, WHITE, a * 0.45);
@@ -375,11 +442,11 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
                     c.circle(tx + tw / 2.0, cy, 4.0, WHITE, a);
                 }
             }
-            let (gx, ..) = clip_gif_btn((x, y, w, h));
+            let (gx, ..) = clip_trim_btn((x, y, w, h));
             let lx = tx + tw + 14.0;
             let room = gx - 12.0 - lx;
             c.circle(lx + 5.0, cy - 13.0, 4.0, GREEN, a);
-            c.text(tr("Recording saved", "Đã quay xong"), lx + 15.0, cy - 13.0, 14.0, 0.0, 0.5, WHITE, a);
+            c.text(title, lx + 15.0, cy - 13.0, 14.0, 0.0, 0.5, WHITE, a);
             let shown = c.fit(name, 12.0, room);
             c.text(&shown, lx, cy + 6.0, 12.0, 0.0, 0.5, WHITE, a * 0.75);
             let info = c.fit(info, 11.5, room);
@@ -664,6 +731,12 @@ pub(super) fn clip_folder_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, 
 pub(super) fn clip_gif_btn(r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
     let (bx, by, br) = clip_folder_btn(r);
     (bx - br - 8.0 - 42.0, by - br, 42.0, 2.0 * br)
+}
+
+/// ... and the one that cuts it shorter: its rect.
+pub(super) fn clip_trim_btn(r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let (gx, gy, _, gh) = clip_gif_btn(r);
+    (gx - 8.0 - gh, gy, gh, gh)
 }
 
 /// The "mute this app" button on a notification card: center and radius.

@@ -71,6 +71,7 @@ pub(super) fn preview_text(s: Setting) -> String {
         Setting::AutoUpdate => t("When a new version is out, mig installs it by itself while you are away from the computer, then opens again", "Có bản mới thì mig tự cài lúc bạn không dùng máy, rồi tự mở lại"),
         Setting::Tips => t("Now and then the island suggests something mig can do that is still off; click it to turn it on", "Thỉnh thoảng island gợi ý một tính năng bạn chưa bật, bấm vào để bật"),
         Setting::ShelfRemind => t("Files on the shelf you haven't opened after a day, or haven't used for a month: the island says so, once a day at most", "File trong Kệ file để một ngày chưa mở, hoặc một tháng không dùng: island nhắc, nhiều nhất mỗi ngày một lần"),
+        Setting::DiskWarn => t("A disk with under a tenth (and under 20 GB) free: the island says so, with a button to empty its Recycle Bin", "Ổ còn dưới 10% (và dưới 20 GB) thì island báo, kèm nút đổ Thùng rác của ổ đó"),
         Setting::Nap => t(
             "Left alone for a while, the island shrinks to a little pair of eyes peeking over the edge; point at it or click it and it comes back, click again to open it",
             "Không dùng một lúc thì island thu lại thành đôi mắt nhỏ bé ló ra ở mép trên; chỉ chuột hoặc bấm vào là hiện ra, bấm thêm lần nữa mới mở",
@@ -308,6 +309,10 @@ pub(super) fn preview_scene(c: &mut Canvas, cx: &Ctx, s: Setting, (x, y, w, h): 
         Setting::ShelfRemind => {
             mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
             ic(c, '\u{E8B7}', "F", mx, y + 36.0, 16.0, WHITE, a * 0.9);
+        }
+        Setting::DiskWarn => {
+            mini_notch(c, mx, y, 46.0, 14.0, BLACK, a);
+            ic(c, crate::IC_DISK, "D", mx, y + 36.0, 16.0, WHITE, a * 0.9);
         }
         Setting::Nap => {
             // the small island: just its two eyes

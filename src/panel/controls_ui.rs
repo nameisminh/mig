@@ -152,6 +152,7 @@ pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f3
     let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
     let (wifi, bt) = cx.radios;
     let radio = |v: Option<bool>| v.map_or_else(|| tr("None", "Không có").to_string(), on_off);
+    let usb = crate::drives::usb();
     // by keys::CONTROLS id; volume and brightness (0, 1) are the two sliders
     let tiles: [Option<Tile>; crate::keys::CONTROLS] = [
         None,
@@ -207,6 +208,34 @@ pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f3
             on: cx.shutdown_left.is_some(),
             col: RED,
             dim: false,
+        }),
+        Some(Tile {
+            hit: Hit::Awake,
+            icon: crate::IC_AWAKE,
+            fb: "K",
+            name: tr("No sleep", "Không ngủ").into(),
+            sub: Some(match cx.awake {
+                None => on_off(false),
+                Some(0) => tr("Until turned off", "Đến khi tắt").into(),
+                Some(m) => left_text(m),
+            }),
+            on: cx.awake.is_some(),
+            col: [255, 159, 10],
+            dim: false,
+        }),
+        Some(Tile {
+            hit: Hit::EjectUsb,
+            icon: crate::IC_USB,
+            fb: "U",
+            name: tr("Eject USB", "Rút USB").into(),
+            sub: Some(match usb.as_slice() {
+                [] => tr("None", "Không có").into(),
+                [one] => one.1.clone(),
+                more => format!("{} {}", more.len(), tr("drives", "ổ")),
+            }),
+            on: false,
+            col: GREEN,
+            dim: usb.is_empty(),
         }),
     ];
     let (order, hidden, _) = cx.ctrls;
@@ -301,6 +330,13 @@ pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f3
             None => home::bold(c, &name, nx, icy, 11.5, 0.0, 0.5, WHITE, a * dim),
         }
         hits.add(bx, by, tw, th, t.hit);
+        // the Wi-Fi's own QR code, on the end of its button
+        if t.hit == Hit::Radio(true) && t.on {
+            let (qx, r) = (bx + tw - 15.0, 11.0);
+            c.circle(qx, icy, r, WHITE, a * mix(0.10, 0.28, cx.hv(Hit::WifiQr)));
+            ic(c, crate::IC_QR, "Q", qx, icy, 11.0, WHITE, a * 0.9);
+            hits.add(qx - 15.0, by, 30.0, th, Hit::WifiQr);
+        }
     }
 
     power_row(c, cx, (x, y + body + 22.0, w, pm_h), a, hits);

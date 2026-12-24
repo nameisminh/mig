@@ -438,6 +438,68 @@ const GIF_FPS: i64 = 10;
 const GIF_SIDE: u32 = 480;
 const GIF_SECS: i64 = 20;
 
+/// A video's pictures as they come: their size, bytes a row, and whether they run bottom-up.
+pub(crate) struct Picture {
+    w: u32,
+    h: u32,
+    row: usize,
+    flip: bool,
+}
+
+impl Picture {
+    /// A picture made smaller, all of it (opaque BGRA). None: less in it than its size says.
+    unsafe fn shrunk(&self, sample: &windows::Win32::Media::MediaFoundation::IMFSample, to: (u32, u32), from: (u32, u32, u32, u32)) -> windows::core::Result<Option<Vec<u8>>> {
+        unsafe {
+            let buf = sample.ConvertToContiguousBuffer()?;
+            let mut p: *mut u8 = std::ptr::null_mut();
+            let mut len = 0u32;
+            buf.Lock(&mut p, None, Some(&mut len))?;
+            let out = (!p.is_null() && len as usize >= self.row * self.h as usize).then(|| {
+                let (x, y, w, h) = from;
+                let y = if self.flip { self.h - y - h } else { y } as usize;
+                let src = std::slice::from_raw_parts(p, len as usize);
+                shrink_bgra(&src[y * self.row + x as usize * 4..], (w, h, self.row, self.flip), to)
+            });
+            let _ = buf.Unlock();
+            Ok(out)
+        }
+    }
+
+    /// ... or its middle, as much as fills `to` without stretching.
+    pub(crate) unsafe fn filling(&self, sample: &windows::Win32::Media::MediaFoundation::IMFSample, to: (u32, u32)) -> windows::core::Result<Option<Vec<u8>>> {
+        let k = (self.w as f32 / to.0 as f32).min(self.h as f32 / to.1 as f32);
+        let (w, h) = (((to.0 as f32 * k) as u32).clamp(1, self.w), ((to.1 as f32 * k) as u32).clamp(1, self.h));
+        unsafe { self.shrunk(sample, to, ((self.w - w) / 2, (self.h - h) / 2, w, h)) }
+    }
+}
+
+/// A video to read pictures from (as BGRA), with Media Foundation (started by the caller).
+pub(crate) unsafe fn open_video(path: &str) -> Result<(windows::Win32::Media::MediaFoundation::IMFSourceReader, Picture), String> {
+    use windows::Win32::Media::MediaFoundation::*;
+    let e = |e: windows::core::Error| e.message().to_string();
+    unsafe {
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 1).map_err(e)?;
+        let attrs = attrs.ok_or("no attributes")?;
+        attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(e)?;
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs).map_err(e)?;
+        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let t = MFCreateMediaType().map_err(e)?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(e)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(e)?;
+        reader.SetCurrentMediaType(stream, None, &t).map_err(|_| tr("no video in it", "không có hình").to_string())?;
+        let cur = reader.GetCurrentMediaType(stream).map_err(e)?;
+        let size = cur.GetUINT64(&MF_MT_FRAME_SIZE).map_err(e)?;
+        let (w, h) = ((size >> 32) as u32, (size & 0xFFFF_FFFF) as u32);
+        if w == 0 || h == 0 {
+            return Err("no frame size".to_string());
+        }
+        // rows may run bottom-up (a negative stride)
+        let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * 4) as i32);
+        Ok((reader, Picture { w, h, row: stride.unsigned_abs() as usize, flip: stride < 0 }))
+    }
+}
+
 /// The frames of a video (BGRA, all the same size), read with Media Foundation.
 fn video_frames(path: &str) -> Result<(u32, u32, Vec<Vec<u8>>), String> {
     use windows::Win32::Media::MediaFoundation::*;
@@ -445,24 +507,9 @@ fn video_frames(path: &str) -> Result<(u32, u32, Vec<Vec<u8>>), String> {
     unsafe {
         MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(e)?;
         let res = (|| {
-            let mut attrs = None;
-            MFCreateAttributes(&mut attrs, 1).map_err(e)?;
-            let attrs = attrs.ok_or("no attributes")?;
-            attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(e)?;
-            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs).map_err(e)?;
+            let (reader, pic) = open_video(path)?;
             let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-            let t = MFCreateMediaType().map_err(e)?;
-            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(e)?;
-            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(e)?;
-            reader.SetCurrentMediaType(stream, None, &t).map_err(|_| tr("no video in it", "không có hình").to_string())?;
-            let cur = reader.GetCurrentMediaType(stream).map_err(e)?;
-            let size = cur.GetUINT64(&MF_MT_FRAME_SIZE).map_err(e)?;
-            let (w, h) = ((size >> 32) as u32, (size & 0xFFFF_FFFF) as u32);
-            if w == 0 || h == 0 {
-                return Err("no frame size".to_string());
-            }
-            // rows may run bottom-up (a negative stride)
-            let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * 4) as i32);
+            let (w, h) = (pic.w, pic.h);
             let k = (GIF_SIDE as f32 / w.max(h) as f32).min(1.0);
             let (ow, oh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
             let step = 10_000_000 / GIF_FPS; // 100 ns units
@@ -477,16 +524,7 @@ fn video_frames(path: &str) -> Result<(u32, u32, Vec<Vec<u8>>), String> {
                 }
                 let Some(sample) = sample.filter(|_| at >= next) else { continue };
                 next += step;
-                let buf = sample.ConvertToContiguousBuffer().map_err(e)?;
-                let mut p: *mut u8 = std::ptr::null_mut();
-                let mut len = 0u32;
-                buf.Lock(&mut p, None, Some(&mut len)).map_err(e)?;
-                let row = stride.unsigned_abs() as usize;
-                if !p.is_null() && len as usize >= row * h as usize {
-                    let src = std::slice::from_raw_parts(p, len as usize);
-                    frames.push(shrink_bgra(src, (w, h, row, stride < 0), (ow, oh)));
-                }
-                let _ = buf.Unlock();
+                frames.extend(pic.shrunk(&sample, (ow, oh), (0, 0, w, h)).map_err(e)?);
             }
             if frames.is_empty() {
                 return Err(tr("no video in it", "không có hình").to_string());
@@ -767,10 +805,10 @@ fn encode(w: u32, h: u32, mut px: Vec<u8>, opts: Opts) -> windows::core::Result<
 }
 
 /// COM for this thread (Windows imaging), released when dropped.
-struct Com(bool);
+pub(crate) struct Com(bool);
 
 impl Com {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
         Com(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }

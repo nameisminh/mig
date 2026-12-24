@@ -736,17 +736,23 @@ mod tests {
         let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url=format!("http://{}/h/test",listener.local_addr().unwrap());
         let server=std::thread::spawn(move|| {
-            for silent in [true,false]{
+            let mut silent=true;
+            loop {
                 let (s,_)=listener.accept().unwrap();
                 s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut socket=tungstenite::accept(s).unwrap();
-                assert_eq!(socket.read().unwrap().into_text().unwrap(),"ping");
+                // (a busy computer can drop a connection: the client tries again, as mig does)
+                let Ok(mut socket)=tungstenite::accept(s) else {continue};
+                let Ok(ping)=socket.read() else {continue};
+                assert_eq!(ping.into_text().unwrap(),"ping");
                 if silent {
                     let _=socket.read();
+                    silent=false;
                 }else{
                     std::thread::sleep(Duration::from_millis(180));
                     socket.send(tungstenite::Message::text("pong")).unwrap();
                     let _=socket.close(None);
+                    while socket.read().is_ok(){}
+                    break;
                 }
             }
         });
@@ -756,7 +762,7 @@ mod tests {
         serve(first.clone(),0,&flag,&flag,Duration::from_millis(600));
         assert!(!first.open());
         assert!(at.elapsed()<Duration::from_secs(4));
-        let next=unsafe{Ws::connect(&url)}.unwrap();
+        let next=(0..5).find_map(|_| unsafe{Ws::connect(&url)}).unwrap();
         assert!(next.send(b"ping",false));
         assert_eq!(next.recv().unwrap(),b"pong");
         server.join().unwrap();

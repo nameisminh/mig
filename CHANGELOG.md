@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.3.0 · Mới nhất
+## Phiên bản 1.4.0 · Mới nhất
+
+**24 tháng 12, 2026**
+
+- **Mới** — Cắt video: quay xong bấm nút kéo trên thẻ, kéo hai đầu dải hình để bỏ phần thừa rồi Lưu. Lăn chuột để chỉnh từng 0,1 giây. Video khác trong Kệ file cũng cắt được, ở bảng đổi định dạng. Bản cắt là file mới, video gốc giữ nguyên.
+- **Mới** — Giữ máy không ngủ: nút Không ngủ ở tab Điều khiển. Bấm liên tiếp để chọn 30 phút, 1 giờ, 2 giờ hoặc đến khi tắt; để một lúc rồi bấm thì tắt. Màn hình vẫn có thể tự tắt.
+- **Mới** — Rút USB an toàn: nút Rút hiện ngay khi cắm ổ USB, và có trong tab Điều khiển. Ổ đang bận thì mig báo.
+- **Mới** — Mẫu câu: trong Hỏi nhanh, gõ `/mẫu stk = nội dung` để lưu, sau đó gõ `stk` rồi Enter là copy. Gõ `/mẫu tên` để lưu chữ vừa copy, `/mẫu tên =` để xoá. Đừng lưu mật khẩu: mẫu câu nằm trong file cài đặt, không mã hoá.
+- **Mới** — Mã QR Wi-Fi: bấm biểu tượng QR trên nút Wi-Fi, người khác quét là vào mạng. Mật khẩu chỉ nằm trong mã trên màn hình, mig không lưu và không gửi đi đâu.
+- **Mới** — Báo ổ đĩa sắp đầy: khi còn dưới 10% và dưới 20 GB, mỗi ổ nhiều nhất một lần một tuần. Có nút đổ Thùng rác (hỏi lại trước khi xoá) và nút mở trang dọn dẹp của Windows. Tắt được ở Cài đặt → Chung.
+- **Sửa lỗi** — Đang chơi game hay xem phim toàn màn hình: báo thức không kêu, câu hỏi trước khi tắt máy không hiện và video đang quay không được lưu trước khi tắt. Giờ cả ba vẫn chạy đúng giờ, dù mig đang ẩn.
+- **Sửa lỗi** — Máy ngủ khi đang hẹn giờ tắt: thức dậy thì lịch được đặt lại, luôn còn ít nhất một phút để huỷ. Đã quá giờ thì huỷ luôn, máy không tự tắt lúc bạn vừa mở lên.
+- **Sửa lỗi** — Khi mig nằm trong taskbar, thẻ "Đã quay xong" bị khuất mất nửa dưới. Giờ thẻ nổi lên phía trên taskbar.
+- **Sửa lỗi** — Tắt máy sớm rồi bật lại, island vẫn đếm ngược cho lịch tắt máy mà Windows đã bỏ.
+
+---
+
+## Phiên bản 1.3.0
 
 **23 tháng 12, 2026**
 

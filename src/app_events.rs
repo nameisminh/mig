@@ -3,22 +3,15 @@
 use super::*;
 
 impl App {
-    /// The daily alarm, the break reminder and the update notice.
-    pub(super) fn step_reminders(&mut self, info: &SysInfo) {
-        // a to-do's own reminder: a short message, once (not the alarm)
-        let now = remind::unix_now();
-        if let Some(t) = self.todos.iter_mut().find(|t| t.at != 0 && t.at <= now) {
-            t.at = 0;
-            let text = t.text.clone();
-            remind::save_todos(&self.todos);
-            if !self.todos.iter().any(|t| t.text == text && t.done) {
-                self.show(Act::Info { icon: '\u{EA8F}', label: text, state: tr("Reminder", "Nhắc việc").into(), on: true });
-            }
-        }
-        let (y, m, d, _) = info.ymd;
-        let hm = |r: std::ops::Range<usize>| info.clock.get(r).and_then(|s| s.parse::<u32>().ok());
+    /// The alarms: rung over a full-screen app too.
+    pub(super) fn step_alarms(&mut self) {
+        let (day, clock) = {
+            let i = self.info.lock().unwrap();
+            ((i.ymd.0, i.ymd.1, i.ymd.2), i.clock.clone())
+        };
+        let hm = |r: std::ops::Range<usize>| clock.get(r).and_then(|s| s.parse::<u32>().ok());
         let now_min = hm(0..2).zip(hm(3..5)).map(|(h, m)| h * 60 + m);
-        if let Some(slot) = remind::next_alarm(&mut self.alarms[..self.alarm_count], (y, m, d), now_min, Instant::now(), self.ringing) {
+        if let Some(slot) = remind::next_alarm(&mut self.alarms[..self.alarm_count], day, now_min, Instant::now(), self.ringing) {
             self.ringing_slot = slot;
             self.open = false;
             self.show(Act::Alarm { label: remind::alarm_label(slot).into(), time: remind::hhmm(self.alarms[slot].at) });
@@ -31,6 +24,21 @@ impl App {
         } else if self.ringing {
             remind::ring_tick(self.alarms[self.ringing_slot].tone);
         }
+    }
+
+    /// To-dos, the break reminder and the update notice.
+    pub(super) fn step_reminders(&mut self, info: &SysInfo) {
+        // a to-do's own reminder: a short message, once (not the alarm)
+        let now = remind::unix_now();
+        if let Some(t) = self.todos.iter_mut().find(|t| t.at != 0 && t.at <= now) {
+            t.at = 0;
+            let text = t.text.clone();
+            remind::save_todos(&self.todos);
+            if !self.todos.iter().any(|t| t.text == text && t.done) {
+                self.show(Act::Info { icon: '\u{EA8F}', label: text, state: tr("Reminder", "Nhắc việc").into(), on: true });
+            }
+        }
+        let (y, m, d, _) = info.ymd;
         let today=(y,m,d);
         if y>0 && self.calendar_checked!=Some(today) && self.act.is_none() && !self.ringing
             && self.greeting.is_none() && !self.open && self.shown && !self.fs_line && self.start.elapsed()>Duration::from_secs(6) {
@@ -103,6 +111,7 @@ impl App {
             }
         }
         self.step_auto_update();
+        self.debug_card();
         // files on the shelf not opened yet, or kept long unused: at most once a day each
         if Instant::now() >= self.shelf_after && self.act.is_none() && !self.open && sys::idle_secs() < 60 {
             self.shelf_after = Instant::now() + Duration::from_secs(if std::env::var_os("ISLAND_SHELF_NUDGE").is_some() { 3600 } else { 600 });
@@ -163,6 +172,10 @@ impl App {
         }
         // ... and a question from the phone waits for its answer (a volume change can't hide it)
         if matches!(self.act, Some((Act::Offer { .. }, _))) && !matches!(act, Act::Alarm { .. } | Act::Offer { .. }) {
+            return;
+        }
+        // ... and so does a video being cut (not over the last minute before a shutdown)
+        if matches!(self.act, Some((Act::Trim { .. }, _))) && !matches!(act, Act::Alarm { .. } | Act::Offer { .. } | Act::Trim { .. }) && self.shutdown_left().is_none_or(|s| s > 60) {
             return;
         }
         // ... and so does a reply being typed to a phone notification (only an alarm goes first)
@@ -238,7 +251,7 @@ impl App {
                         }
                     }
                 });
-                self.show(Act::Device { usb: false, name, state: tr("Audio output", "Đầu ra âm thanh").into(), on: true })
+                self.show(Act::Device { usb: false, name, state: tr("Audio output", "Đầu ra âm thanh").into(), on: true, eject: None })
             }
             Event::ResetConfirmed => {
                 let msg = if reg::reset_defaults().is_err() {
@@ -272,7 +285,7 @@ impl App {
             Event::AlarmStop => self.stop_alarm(),
             Event::BtLevel { name, percent } => {
                 let state = format!("{} {percent}%", tr("Battery", "Pin"));
-                self.show(Act::Device { usb: false, name, state, on: percent >= bt::LOW })
+                self.show(Act::Device { usb: false, name, state, on: percent >= bt::LOW, eject: None })
             }
             Event::Power { charging, percent } => self.show(Act::Power { charging, percent }),
             Event::LocalAction(label,ok)=>{
@@ -602,23 +615,18 @@ impl App {
                     return;
                 };
                 // the video waits in a tray card (and on the shelf, for later)
-                shelf::add(path.clone());
-                let p = std::path::Path::new(&path);
-                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let size = std::fs::metadata(p).map_or(0, |m| m.len());
-                let info = format!("{} · {}", panel::size_text(size), tr("drag it out to send", "kéo ra để gửi"));
-                self.open = false;
-                self.show(Act::Clip { path: path.clone(), name, info, thumb: None });
-                // a frame of it: Windows may need a moment to read the new file
-                std::thread::spawn(move || {
-                    for wait in [150u64, 600, 1500] {
-                        std::thread::sleep(Duration::from_millis(wait));
-                        if let Some(px) = peek::video_frame(&path, CLIP_PX.0, CLIP_PX.1) {
-                            events::emit(Event::ClipThumb(path, px));
-                            return;
-                        }
-                    }
-                });
+                self.video_card(path, tr("Recording saved", "Đã quay xong"));
+            }
+            Event::Trimmed(Some(path)) => self.video_card(path, tr("Video cut", "Đã cắt xong")),
+            Event::Trimmed(None) => self.show(Act::Info { icon: IC_CUT, label: tr("Cut the video", "Cắt video").into(), state: tr("Failed", "Lỗi").into(), on: false }),
+            Event::TrimLen(path, secs) => self.trim_len(&path, secs),
+            Event::TrimFrame(path, slot, px) => self.trim_frame(&path, slot, px),
+            Event::Ejected(name, ok) => self.ejected(name, ok),
+            Event::UsbMany => self.pick_usb(),
+            Event::WifiCode(r) => self.wifi_code(r),
+            Event::BinEmptied(gone) => {
+                let state = if gone > 0 { format!("{} {}", tr("Freed", "Đã dọn"), panel::size_text(gone)) } else { tr("Nothing was emptied", "Chưa dọn được").into() };
+                self.show(Act::Info { icon: IC_BIN, label: tr("Recycle Bin", "Thùng rác").into(), state, on: gone > 0 });
             }
             Event::PhoneMedia(k) => {
                 // the media session the island shows, or the media key when there is none
@@ -646,7 +654,7 @@ impl App {
             Event::ClipThumb(path, px) => {
                 if let Some((Act::Clip { path: p, thumb, .. }, _)) = &mut self.act {
                     if *p == path {
-                        *thumb = Some(Arc::new(px));
+                        *thumb = Some(Px(Arc::new(px)));
                         self.dirty = true;
                     }
                 }
@@ -665,23 +673,15 @@ impl App {
         }
         let Some(bit) = (0..26).find(|b| v.unitmask & (1 << b) != 0) else { return };
         let letter = (b'A' + bit as u8) as char;
-        let mut name = format!("{} {letter}:", tr("Drive", "Ổ"));
-        if arrived {
-            let mut label = [0u16; 64];
-            let root = HSTRING::from(format!("{letter}:\\"));
-            if unsafe { GetVolumeInformationW(&root, Some(&mut label), None, None, None, None) }.is_ok() {
-                let l = String::from_utf16_lossy(&label);
-                let l = l.trim_end_matches('\0');
-                if !l.is_empty() {
-                    name = format!("{l} ({letter}:)");
-                }
-            }
-        }
+        // (gone: its label is not to be read any more)
+        let name = if arrived { drives::name(letter) } else { format!("{} {letter}:", tr("Drive", "Ổ")) };
+        drives::changed();
         self.show(Act::Device {
             usb: true,
             name,
             state: if arrived { tr("Plugged in", "Đã cắm") } else { tr("Removed", "Đã rút") }.into(),
             on: arrived,
+            eject: (arrived && drives::is_usb(letter)).then_some(letter),
         });
     }
 }

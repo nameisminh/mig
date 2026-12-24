@@ -38,6 +38,24 @@ fn a_waiting_shutdown_is_found_again() {
     assert_eq!(still_waiting(1600, 1000, 1100, 50), None); // restarted since
 }
 
+/// How long the computer has been asleep since it started.
+pub(super) fn slept() -> Duration {
+    let mut awake = 0u64; // 100 ns units
+    let _ = unsafe { windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(&mut awake) };
+    widgets::uptime().saturating_sub(Duration::from_nanos(awake * 100))
+}
+
+/// Woken with `left` seconds to the shutdown: how many to ask Windows for again (at least the
+/// minute in which it can be called off), or 0 to call it off when its time went by asleep.
+fn after_sleep(left: u64) -> u32 {
+    if left == 0 { 0 } else { left.max(60) as u32 }
+}
+
+#[test]
+fn a_shutdown_after_sleep() {
+    assert_eq!((after_sleep(0), after_sleep(5), after_sleep(900)), (0, 60, 900));
+}
+
 impl App {
     /// The timer: seconds left and whether this is a focus round.
     pub(super) fn timer_left(&self) -> Option<(u64, bool)> {
@@ -74,6 +92,7 @@ impl App {
             self.shutdown_at = None;
             (tr("Windows refused", "Windows không cho phép").to_string(), false)
         };
+        self.shutdown_slept = slept();
         let now = ai::unix_now();
         reg::set_string("ShutdownAt", &if self.shutdown_at.is_some() { format!("{},{now}", now + secs as i64) } else { String::new() });
         self.show(Act::Info { icon: '\u{E7E8}', label: tr("Shut down", "Tắt máy").into(), state, on });
@@ -98,6 +117,12 @@ impl App {
     /// A minute before the shutdown, the island asks (a click calls it off) until it happens.
     pub(super) fn step_shutdown(&mut self) {
         let Some(left) = self.shutdown_left() else { return };
+        // Windows' own count may stand still while the computer sleeps, this one does not:
+        // after a sleep, set it again (or it would shut down later, with no warning)
+        if slept().saturating_sub(self.shutdown_slept) > Duration::from_secs(2) {
+            let secs = after_sleep(left);
+            return self.shutdown_after(secs, format!("{} {} {}", tr("In", "Sau"), secs.div_ceil(60), tr("min", "phút")));
+        }
         if left == 0 {
             self.shutdown_at = None;
             self.shutdown_ask = false;

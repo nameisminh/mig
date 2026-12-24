@@ -141,6 +141,7 @@ pub(super) fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, 
         (tr("Run as administrator", "Chạy quyền admin"), crate::admin::wanted(), Setting::RunAsAdmin),
         (tr("Suggest features", "Gợi ý tính năng"), crate::tips::enabled(), Setting::Tips),
         (tr("Shelf reminders", "Nhắc file trong Kệ"), crate::shelf::remind_on(), Setting::ShelfRemind),
+        (tr("Warn when a disk is full", "Báo ổ đĩa sắp đầy"), crate::drives::warn_on(), Setting::DiskWarn),
     ];
     // one switch a row, its help under its name
     let rows = toggles.len();
@@ -346,6 +347,8 @@ pub(super) const CTRL_ICONS: [(char, &str); crate::keys::CONTROLS] = [
     (IC_BT, "B"),
     (IC_EQ, "E"),
     (IC_POWER, "O"),
+    (crate::IC_AWAKE, "K"),
+    (crate::IC_USB, "U"),
 ];
 
 pub(super) fn ctrl_name(id: u8) -> &'static str {
@@ -363,6 +366,8 @@ pub(super) fn ctrl_name(id: u8) -> &'static str {
         11 => "Bluetooth",
         12 => tr("Volume per app", "Âm lượng từng app"),
         13 => tr("Shutdown timer", "Hẹn giờ tắt máy"),
+        14 => tr("Keep awake", "Giữ máy không ngủ"),
+        15 => tr("Eject USB", "Rút USB"),
         _ => tr("Voice note", "Ghi âm"),
     }
 }

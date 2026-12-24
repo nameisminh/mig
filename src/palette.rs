@@ -20,6 +20,10 @@ pub enum Do {
     /// a line of SETTINGS_INDEX
     Setting(usize),
     File(String),
+    /// a kept text, by name (snippets)
+    Snippet(String),
+    /// take this USB drive out
+    Eject(char),
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +66,10 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 pub fn set_open(on: bool) {
     if OPEN.swap(on, Ordering::Relaxed) == on {
         return;
+    }
+    if on {
+        // (read ahead: they are listed by name)
+        crate::drives::usb();
     }
     if !on {
         *FILES.lock().unwrap() = None;
@@ -150,19 +158,51 @@ fn files(q: &str, all: &[File], n: usize) -> Vec<Row> {
         .collect()
 }
 
+/// The kept texts whose name begins with `q` (or not: has every word of it).
+fn snippets(q: &str, begins: bool) -> Vec<Row> {
+    crate::snippets::all()
+        .into_iter()
+        .filter(|(name, _)| {
+            let f = fold(name);
+            if f.starts_with(q) { begins } else { !begins && q.split_whitespace().all(|w| f.contains(w)) }
+        })
+        .map(|(name, text)| {
+            let note = text.split_whitespace().take(12).collect::<Vec<_>>().join(" ");
+            Row { what: Do::Snippet(name.clone()), title: name, note, sure: begins && !q.is_empty() }
+        })
+        .collect()
+}
+
 fn search(typed: &str) -> Vec<Row> {
+    // "/mẫu", with nothing to keep yet: the ones there are
+    if let Some(rest) = crate::snippets::command(typed) {
+        let mut out = if rest.contains('=') { Vec::new() } else { snippets(&fold(rest), true) };
+        out.truncate(ROWS);
+        return out;
+    }
     let only_apps = typed.trim_start().starts_with('>');
     let typed = typed.trim().trim_start_matches('>').trim();
     let q = fold(typed);
     if q.chars().count() < 2 || typed.starts_with('/') {
         return Vec::new();
     }
-    let mut out: Vec<Row> = crate::actions::find(typed)
+    let mut out = if only_apps { Vec::new() } else { snippets(&q, true) };
+    out.truncate(3);
+    out.extend(crate::actions::find(typed)
         .into_iter()
-        .map(|(i, name)| Row { what: Do::App(i), title: name.into(), note: tr("App", "Ứng dụng").into(), sure: only_apps || fold(name).starts_with(&q) })
-        .collect();
+        .map(|(i, name)| Row { what: Do::App(i), title: name.into(), note: tr("App", "Ứng dụng").into(), sure: only_apps || fold(name).starts_with(&q) }));
     if only_apps {
         return out;
+    }
+    out.extend(snippets(&q, false).into_iter().take(2));
+    // (a single USB drive: "Eject USB safely" below does it)
+    let usb = crate::drives::usb();
+    if usb.len() > 1 {
+        out.extend(usb.into_iter().filter_map(|(l, name)| {
+            let title = format!("{} {name}", tr("Eject", "Rút"));
+            let f = fold(&title);
+            q.split_whitespace().all(|w| f.contains(w) || w == "usb").then(|| Row { what: Do::Eject(l), title, note: "USB".into(), sure: false })
+        }));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     let fits = |name: &str| words.iter().all(|w| name.contains(w));
@@ -236,12 +276,13 @@ pub fn step(q: &str, down: bool) -> bool {
 }
 
 /// What Enter runs: the chosen row, or the first when its name begins with what is typed.
-/// `asked`: the text was a question answered here, so only an app of that name goes first.
+/// `asked`: the text was a question answered here, so only an app (or a kept text with exactly
+/// that name) goes first.
 pub fn enter(q: &str, asked: bool) -> Option<Do> {
     let (rows, chosen) = rows(q);
     match chosen {
         Some(i) => rows.get(i).map(|r| r.what.clone()),
-        None => rows.first().filter(|r| r.sure && (!asked || matches!(r.what, Do::App(_)))).map(|r| r.what.clone()),
+        None => rows.first().filter(|r| r.sure && (!asked || matches!(r.what, Do::App(_)) || (matches!(r.what, Do::Snippet(_)) && fold(&r.title) == fold(q.trim())))).map(|r| r.what.clone()),
     }
 }
 

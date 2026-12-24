@@ -52,12 +52,12 @@
 - 🏠 **Home:** a wide music player, karaoke lyrics (**full screen** too), seek on the wave, pinned apps.
 - 📅 **Today:** events, to-dos and recent notifications in one place.
 - ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link).
-- 🎚️ **Quick controls:** volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **shut the computer down** after a while or at a set time. **Volume of each app** and a quick switch between speakers and headphones.
+- 🎚️ **Quick controls:** volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **cut a recording** shorter, **shut the computer down** after a while or at a set time, **keep it awake**, **eject USB drives** safely, share your Wi-Fi as a **QR code**. **Volume of each app** and a quick switch between speakers and headphones.
 - ✂️ **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or **scroll and capture a whole page**. **Color picker** (Alt+Shift+C).
 - 📋 **Clipboard:** recent copies, search, filter by text, link, picture or file, pins, drag them out into other apps.
 - 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF, **preview** Word, Excel and PowerPoint files without Office.
 - 📱 **Phone as a remote:** scan a QR code and go; mouse, keyboard, music and volume, send files both ways, lock the PC. Works even on different networks.
-- 🔎 **Quick ask** (Alt+Space): find apps, files, settings and mig's own actions; calculations, currency, translation, web search.
+- 🔎 **Quick ask** (Alt+Space): find apps, files, settings and mig's own actions; calculations, currency, translation, web search, and **snippets**: texts you use often, copied by name.
 - 🤖 **AI and social:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… plus Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… one tile with an icon each, click to open.
 - ⏰ **Reminders:** up to 5 alarms, Pomodoro, eye-break reminders, a to-do list.
 - 🧩 **Widgets:** CPU, RAM, GPU, network, ping, running apps with icons, countdowns, world clocks, water… Drag the cards to reorder them.
@@ -212,12 +212,12 @@ Open an [Issue](../../issues) with:
 - 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke (có cả **toàn màn hình**), tua bằng thanh sóng, app ghim.
 - 📅 **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
 - ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal).
-- 🎚️ **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **tắt máy** sau một lúc hoặc đúng giờ đã chọn. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
+- 🎚️ **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **cắt ngắn video** vừa quay, **tắt máy** sau một lúc hoặc đúng giờ đã chọn, **giữ máy không ngủ**, **rút USB** an toàn, chia sẻ Wi-Fi bằng **mã QR**. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
 - ✂️ **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc **chụp cuộn cả trang dài**. **Hút màu** (Alt+Shift+C).
 - 📋 **Clipboard:** các mục copy gần đây, tìm, lọc theo chữ, link, ảnh hoặc file, ghim, kéo ra thả vào app khác.
 - 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF, **xem trước** file Word, Excel, PowerPoint không cần Office.
 - 📱 **Điện thoại làm remote:** quét QR là dùng; chuột, bàn phím, nhạc và âm lượng, gửi file hai chiều, khoá máy. Chạy được cả khi khác mạng.
-- 🔎 **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt và hành động của mig; phép tính, đổi tiền, dịch, tìm trên web.
+- 🔎 **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt và hành động của mig; phép tính, đổi tiền, dịch, tìm trên web, và **mẫu câu**: đoạn chữ hay dùng, gõ tên là copy.
 - 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
 - ⏰ **Nhắc việc:** tới 5 báo thức, Pomodoro, nhắc nghỉ mắt, danh sách việc.
 - 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, app đang chạy kèm icon, đếm ngược, giờ thế giới, uống nước… Kéo thẻ để đổi chỗ.

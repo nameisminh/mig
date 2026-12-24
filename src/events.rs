@@ -80,6 +80,20 @@ pub enum Event {
     VoiceSaved(Option<(String, u64)>),
     /// a frame of a just-recorded video for its tray card: (path, premultiplied RGBA of CLIP_W x CLIP_H)
     ClipThumb(String, Vec<u8>),
+    /// a USB drive was asked out: its name (empty: there is none), and whether it can be unplugged
+    Ejected(String, bool),
+    /// several USB drives are in: which one?
+    UsbMany,
+    /// a Recycle Bin was emptied: how many bytes went
+    BinEmptied(u64),
+    /// the Wi-Fi's QR code, or why not
+    WifiCode(Result<crate::wifi::Net, &'static str>),
+    /// the video being cut: its length in seconds (0: it can't be read)
+    TrimLen(String, f32),
+    /// a picture of it (RGBA): its place in the strip, or None for the big one
+    TrimFrame(String, Option<usize>, Vec<u8>),
+    /// the cut was saved as this file (None: it failed)
+    Trimmed(Option<String>),
     /// the ping stayed at or above the warning level (ms; 0: no answer at all)
     PingHigh(u32),
     UpdateReady { path: std::path::PathBuf, locked: std::sync::Arc<std::fs::File>, auto: bool, version: String },

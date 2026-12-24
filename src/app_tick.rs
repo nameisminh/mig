@@ -37,7 +37,15 @@ impl App {
         self.poll_keys();
         self.check_fullscreen();
         // (before it is settled whether a full-screen app hides the island: a recording can start,
-        // and say how long it has run, over a game too)
+        // and say how long it has run, an alarm ring and a shutdown ask, over a game too)
+        self.step_shutdown();
+        if !self.user_hidden {
+            self.step_alarms();
+            // (told after the full-screen app, unless the island may come up over it)
+            if !self.fs_cover || fs_dynamic() {
+                self.step_timer();
+            }
+        }
         self.step_recording();
         self.settle_fullscreen();
         self.step_drop_catch();
@@ -99,9 +107,11 @@ impl App {
         }
         self.step_hold();
         // popped up over a full-screen game: clicks go on to the game, except on what waits for one
-        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. } | Act::Qr { .. } | Act::RecLong { .. }, _)));
+        let answer = matches!(self.act, Some((Act::Alarm { .. } | Act::Offer { .. } | Act::Qr { .. } | Act::RecLong { .. } | Act::Trim { .. } | Act::Disk { .. }, _)));
         self.set_click_through(self.peek || (self.fs_popup && !answer));
         self.step_extras();
+        // (hidden too: the time to keep the computer awake runs out under a full-screen film)
+        self.step_tools();
         if !self.shown {
             self.greeting = None;
             spectrum::want(false);
@@ -112,7 +122,7 @@ impl App {
         }
         // a recording's tray card (or its "still recording" card) waits while the cursor is on it
         let over = self.mouse.is_some_and(|m| self.contains(m, 0.0));
-        if let Some((Act::Clip { .. } | Act::RecLong { .. }, until)) = &mut self.act {
+        if let Some((Act::Clip { .. } | Act::RecLong { .. } | Act::Disk { .. } | Act::Device { eject: Some(_), .. }, until)) = &mut self.act {
             if over {
                 *until = (*until).max(Instant::now() + Duration::from_secs(2));
             }
@@ -301,8 +311,6 @@ impl App {
             self.hover_opened = false;
             self.tab_hover = None;
         }
-        self.step_timer();
-        self.step_shutdown();
         self.step_reminders(&info);
         self.step_widgets(&info);
         // screen time: what plays behind counts as that app's time in the background
@@ -391,9 +399,7 @@ impl App {
             }
             // taskbar mode: activities stretch sideways inside the taskbar, pill-high
             let (w, h) = a.size();
-            // (but the drop targets lift off the taskbar like the panel: they need the room)
-            let tall = matches!(a, Act::Drop { .. } | Act::Qr { .. });
-            (View::Act(a.kind()), if self.taskbar && !tall { (w, PILL_H) } else { (w, h) })
+            (View::Act(a.kind()), if self.taskbar && !lifts(a.kind()) { (w, PILL_H) } else { (w, h) })
         } else if self.mic_since.is_some() {
             (View::Call, (PILL_CALL_W + DOT_W * info.cam as u8 as f32, PILL_H))
         } else {
@@ -414,7 +420,8 @@ impl App {
         };
 
         // taskbar mode: the open panel floats above the taskbar
-        let lift_to = if self.taskbar && matches!(target_view, View::Square | View::Act(12) | View::Act(13)) { self.float_lift() } else { 0.0 };
+        let up = match target_view { View::Square => true, View::Act(k) => lifts(k), _ => false };
+        let lift_to = if self.taskbar && up { self.float_lift() } else { 0.0 };
         let drop_to = if self.switch.is_some() { self.hide_dist() } else { 0.0 };
         // taskbar mode: a wide activity or the panel slides along the taskbar into free space
         let nudge_to = match target_view {

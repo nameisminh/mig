@@ -278,6 +278,9 @@ pub(crate) fn describe(hit: Hit) -> String {
         ),
         Setting::Hotkey(crate::keys::HK_RECORD) => tr("Press once to record the screen, again to stop. Uses your capture area setting.", "Nhấn để quay theo vùng đã cài đặt. Nhấn lại để dừng và lưu video."),
         Setting::Hotkey(crate::keys::HK_PAUSE) => tr("While the screen is recorded: pause, press again to go on", "Khi đang quay màn hình: nhấn để tạm dừng, nhấn lại để quay tiếp"),
+        Setting::Hotkey(crate::keys::HK_AWAKE) => tr("The computer won't fall asleep (its screen still can). Press again for longer, later to turn it off.", "Máy không tự ngủ (màn hình vẫn có thể tắt). Nhấn tiếp để giữ lâu hơn, để một lúc rồi nhấn để tắt."),
+        Setting::Hotkey(crate::keys::HK_EJECT) => tr("Take the USB drive out safely", "Ngắt ổ USB để rút ra an toàn"),
+        Setting::Hotkey(crate::keys::HK_WIFI) => tr("A QR code others scan to join the Wi-Fi you are on", "Hiện mã QR để người khác quét là vào Wi-Fi bạn đang dùng"),
         Setting::Hotkey(crate::keys::HK_VOICE) => tr("Press once to record the microphone, again to save.", "Nhấn để ghi âm từ mic. Nhấn lại để dừng và lưu bản ghi."),
         Setting::ControlsReset => tr(
             "Restore the original control buttons and order",

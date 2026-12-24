@@ -226,6 +226,14 @@ impl App {
         if let Some(what) = palette::enter(&self.ask_text, true) {
             return self.run_found(what);
         }
+        if let Some(rest) = snippets::command(&self.ask_text) {
+            let (answer, done) = snippets::run(rest, || clip::read_text(self.hwnd));
+            if done {
+                self.ask_text.clear();
+            }
+            self.ask_answer = answer;
+            return;
+        }
         if let Some(url)=self.ask_text.trim().strip_prefix("/download "){
             match transfer::start(url.trim()){
                 Ok(())=>{self.ask_answer.clear();self.ask_text.clear();}
@@ -248,7 +256,7 @@ impl App {
             return
         }
         if q.starts_with('/'){
-            self.ask_answer="/text · /history · /shelf · /translate · /clip · /download https://…".into();return
+            self.ask_answer="/text · /history · /shelf · /translate · /clip · /mẫu · /download https://…".into();return
         }
         recent::log(0,&self.ask_text);
         let info = self.info.lock().unwrap().clone();
@@ -355,6 +363,9 @@ impl App {
                 self.dirty = true;
             }
             VoiceNote => self.toggle_voice(),
+            KeepAwake => self.toggle_awake(),
+            EjectUsb => drives::eject_any(),
+            WifiQr => wifi::read(),
             Annotate => self.start_snap(snap::Mode::Shot),
             PickColor => self.start_snap(snap::Mode::Color),
             Stage => self.toggle_stage(),
@@ -399,6 +410,15 @@ impl App {
             Do::App(i) => {
                 self.open = false;
                 actions::launch(i);
+            }
+            Do::Snippet(name) => {
+                self.open = false;
+                let ok = snippets::text(&name).is_some_and(|t| clip::write_text(self.hwnd, &t));
+                self.show(Act::Info { icon: '\u{E77F}', label: name, state: if ok { tr("Copied, paste it", "Đã copy, dán để dùng") } else { tr("Not copied", "Chưa copy được") }.into(), on: ok });
+            }
+            Do::Eject(letter) => {
+                self.open = false;
+                drives::eject(letter);
             }
             Do::File(path) => {
                 recent::log(7, path.rsplit('\\').next().unwrap_or(&path));

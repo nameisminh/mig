@@ -10,6 +10,8 @@ pub struct ConvView {
     pub opts: crate::convert::Opts,
     /// a clipboard image has no folder: it is saved in Downloads\mig
     pub to_downloads: bool,
+    /// one video that can be cut shorter (trim)
+    pub trim: bool,
     /// video / music, not images
     pub media: bool,
     /// PDFs: pictures of their pages, or their text
@@ -29,8 +31,13 @@ pub(super) fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): 
     ic(c, if cv.pdf { '\u{E8A5}' } else if cv.media { '\u{E8B2}' } else { IC_IMAGE }, "", lx + 9.0, cy0 + 28.0, 16.0, WHITE, a);
     let title = if cv.pdf { tr("Convert PDF", "Chuyển đổi PDF") } else if cv.media { tr("Convert video / music", "Đổi định dạng video / nhạc") } else { tr("Convert image", "Chuyển đổi ảnh") };
     c.text(title, lx + 26.0, cy0 + 22.0, 15.0, 0.0, 0.5, WHITE, a);
-    let label = c.fit(&cv.label, 11.0, cw - 62.0);
+    let label = c.fit(&cv.label, 11.0, cw - if cv.trim { 150.0 } else { 62.0 });
     c.text(&label, lx + 26.0, cy0 + 40.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+    if cv.trim {
+        let label = tr("Cut…", "Cắt ngắn");
+        let bw = c.text_width(label, 11.0) + 24.0;
+        button_small(c, cx, label, right - bw, cy0 + 14.0, bw, Hit::ConvTrim, a, hits);
+    }
     let o = cv.opts;
     let row = |c: &mut Canvas, mid: f32, name: &str, dim: f32| c.text(name, lx, mid, 12.0, 0.0, 0.5, WHITE, a * 0.8 * dim);
     let go_fmt;

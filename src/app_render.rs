@@ -385,6 +385,46 @@ impl App {
                             self.canvas.rrect(gx, gy, gw, gh, gh / 2.0, WHITE, a * if lit { 0.24 } else { 0.12 });
                             self.canvas.text("GIF", gx + gw / 2.0, gy + gh / 2.0, 11.5, 0.5, 0.5, WHITE, a * if lit { 1.0 } else { 0.8 });
                             hits.add(gx - 2.0, gy - 3.0, gw + 4.0, gh + 6.0, Hit::ClipGif);
+                            // and one that cuts it shorter
+                            let (tx, ty, tw, th) = clip_trim_btn(r);
+                            let lit = self.hovered() == Some(Hit::ClipTrim);
+                            self.canvas.circle(tx + tw / 2.0, ty + th / 2.0, tw / 2.0, WHITE, a * if lit { 0.24 } else { 0.12 });
+                            if !self.canvas.icon(IC_CUT, tx + tw / 2.0, ty + th / 2.0, 13.5, WHITE, a * if lit { 1.0 } else { 0.8 }) {
+                                self.canvas.circle(tx + tw / 2.0, ty + th / 2.0, 4.0, WHITE, a * 0.8);
+                            }
+                            hits.add(tx - 2.0, ty - 3.0, tw + 4.0, th + 6.0, Hit::ClipTrim);
+                        }
+                        let hov = self.hovered();
+                        let pill = |c: &mut Canvas, hits: &mut Hits, (bx, by, bw, bh): (f32, f32, f32, f32), label: &str, col: Option<Rgb>, dim: f32, hit: Hit| {
+                            let lit = hov == Some(hit) && dim >= 1.0;
+                            c.rrect(bx, by, bw, bh, bh / 2.0, col.unwrap_or(WHITE), a * dim * if col.is_some() { if lit { 1.0 } else { 0.88 } } else if lit { 0.26 } else { 0.16 });
+                            c.text(label, bx + bw / 2.0, by + bh / 2.0, 12.0, 0.5, 0.5, if col == Some(TIMER_FOCUS) { BLACK } else { WHITE }, a * dim.max(0.5));
+                            hits.add(bx, by, bw, bh, hit);
+                        };
+                        if let Act::Device { eject: Some(_), .. } = act {
+                            pill(&mut self.canvas, &mut hits, eject_btn(r), tr("Eject", "Rút"), None, 1.0, Hit::CardBtn(0));
+                        }
+                        if let Act::Disk { low, sure } = act {
+                            for (id, at, label) in disk_buttons(r, low, *sure) {
+                                let col = match id {
+                                    DISK_DELETE => Some(RED),
+                                    DISK_BIN => Some(TIMER_FOCUS),
+                                    _ => None,
+                                };
+                                pill(&mut self.canvas, &mut hits, at, label, col, 1.0, Hit::CardBtn(id));
+                            }
+                        }
+                        if let Act::Trim { len, ends, .. } = act {
+                            let l = trim_layout(r);
+                            // Save wakes up once something is cut off
+                            let some = *len > 0.0 && ends.1 - ends.0 < len - 0.05;
+                            for (save, at) in l.buttons {
+                                let (label, col) = if save { (tr("Save", "Lưu"), Some(TIMER_FOCUS)) } else { (tr("Cancel", "Huỷ"), None) };
+                                pill(&mut self.canvas, &mut hits, at, label, col, if save && !some { 0.35 } else { 1.0 }, Hit::CardBtn(save as u8));
+                            }
+                            // (the ends can be caught a little outside the strip; `slide` takes 6 px off each side)
+                            let (bx, by, bw, bh) = l.strip;
+                            hits.add(bx - 6.0, by - 8.0, bw + 12.0, bh + 14.0, Hit::Trim);
                         }
                         if let Act::Notif { .. } = act {
                             // the bell with a slash: no more from this app (the rest of the card opens it)

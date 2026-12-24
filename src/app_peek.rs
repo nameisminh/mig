@@ -11,6 +11,7 @@ impl App {
         self.peek_scroll = 0.0;
         self.peek_stack.clear();
         self.peek_qr = None;
+        self.peek_fixed = None;
         self.peek_zoom = 1.0;
         self.peek_anchor = None;
         self.peek_drag = None;
@@ -21,7 +22,7 @@ impl App {
     pub(super) fn peek_tools(&self) -> Vec<u8> {
         use panel::*;
         let Some(PeekSrc::Clip(it)) = &self.peek_src else { return Vec::new() };
-        if !self.peek_stack.is_empty() || it.files {
+        if !self.peek_stack.is_empty() || it.files || self.peek_fixed.as_ref() == Some(&it.text) {
             return Vec::new();
         }
         if it.image.is_some() {

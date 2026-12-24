@@ -357,6 +357,15 @@ pub enum Hit {
     OffIn(u16),
     OffClock(bool),
     OffSet,
+    /// Controls: keep the computer awake (each click a longer time), take the USB drive out, the
+    /// Wi-Fi's QR code
+    Awake,
+    EjectUsb,
+    WifiQr,
+    /// a button on a card: Eject; the disk's (app_tools::DISK_*); cutting a video, 1 Save, 0 Cancel
+    CardBtn(u8),
+    /// cutting a video: its strip, with the two ends to drag
+    Trim,
     /// the ringing alarm: snooze (true) or stop (false); a long recording: keep going or stop
     AlarmBtn(bool),
     /// a notification: stop showing this app's notifications
@@ -393,6 +402,8 @@ pub enum Hit {
     ClipFolder,
     /// on that card: make a GIF of the recording
     ClipGif,
+    /// ... cut it shorter
+    ClipTrim,
     /// the lyrics come sooner (true) or later by half a second, for this song
     LyricShift(bool),
     /// open the image converter for this shelf file / clipboard image
@@ -401,6 +412,8 @@ pub enum Hit {
     /// the converter sheet: convert, cancel, and the dimmed rest of the panel (does nothing)
     ConvGo,
     ConvCancel,
+    /// ... or cut the video shorter instead
+    ConvTrim,
     ConvBlock,
     /// empty the shelf
     ShelfClear,
@@ -602,6 +615,8 @@ pub enum Setting {
     AutoUpdate,
     /// general: remind about shelf files not opened yet, or kept long unused
     ShelfRemind,
+    /// general: tell when a disk is almost full
+    DiskWarn,
     /// general: a game in a window (not full screen) leaves the island up
     FsWindowed,
     /// "Thin line" over full-screen videos and browsers, on or off
@@ -653,7 +668,7 @@ pub enum Setting {
 
 impl Hit {
     pub fn is_slider(self) -> bool {
-        matches!(self, Hit::Volume | Hit::AppVol(_) | Hit::Bright | Hit::Seek | Hit::RecVol(_) | Hit::MirrorFrost | Hit::ThemeTune(_) | Hit::EyeTune(_) | Hit::EyeShape(_))
+        matches!(self, Hit::Volume | Hit::AppVol(_) | Hit::Bright | Hit::Seek | Hit::Trim | Hit::RecVol(_) | Hit::MirrorFrost | Hit::ThemeTune(_) | Hit::EyeTune(_) | Hit::EyeShape(_))
     }
 }
 
@@ -712,6 +727,8 @@ pub struct Ctx<'a> {
     pub timer_len: (usize, usize),
     /// minutes until the computer shuts down (mig set it), None: not set
     pub shutdown_left: Option<u32>,
+    /// minutes the computer is still kept awake (0: until turned off)
+    pub awake: Option<u32>,
     /// the Widget tab's data (only while it shows)
     pub widgets: Option<WidgetView>,
     /// the field being typed into (Hit::WEdit id) and what is typed so far
@@ -1566,6 +1583,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Run as administrator", "Chạy quyền admin", "Works over apps that run as admin", "Dùng được trên app chạy quyền admin"),
         ("Suggest features", "Gợi ý tính năng", "Now and then, a tip about what mig can do", "Thỉnh thoảng gợi ý tính năng của mig"),
         ("Shelf reminders", "Nhắc file trong Kệ", "Reminds you of files left on the shelf", "Nhắc file còn để trong Kệ"),
+        ("Warn when a disk is full", "Báo ổ đĩa sắp đầy", "Under a tenth and 20 GB free, once a week", "Khi còn dưới 10% và 20 GB, mỗi tuần một lần"),
         ("Theme", "Chủ đề", "The colors of the island and this window", "Màu của island và cửa sổ này"),
         ("Accent", "Màu nhấn", "Switches, bars and highlights", "Công tắc, thanh và điểm nhấn"),
         ("Size", "Kích thước", "How big the island is", "Island to hay nhỏ"),
@@ -1947,6 +1965,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Reopen after a crash", "Tự mở lại khi lỗi", 0, "crash restart loi"),
     ("Update automatically", "Tự cập nhật", 0, "update cap nhat tu dong phien ban version moi"),
     ("Suggest features", "Gợi ý tính năng", 0, "tip goi y meo suggest"),
+    ("Warn when a disk is full", "Báo ổ đĩa sắp đầy", 0, "disk full o dia day dung luong don rac recycle bin storage"),
     ("Update", "Cập nhật", 0, "version phien ban update"),
     ("Theme colors", "Chủ đề màu", 1, "theme mau sac color"),
     ("Accent color", "Màu nhấn", 1, "accent mau"),

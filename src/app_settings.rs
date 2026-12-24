@@ -346,6 +346,7 @@ impl App {
             }
             Setting::Tips => tips::set(!tips::enabled()),
             Setting::AutoUpdate => update::set_auto(!update::auto_on()),
+            Setting::DiskWarn => reg::set_bool("DiskWarn", !drives::warn_on()),
             Setting::ShelfRemind => shelf::set_remind(!shelf::remind_on()),
             Setting::FsWindowed | Setting::FsDynamic => {
                 let windowed = matches!(s, Setting::FsWindowed);

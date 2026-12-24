@@ -134,9 +134,9 @@ pub fn warn_due(mins: u32, told: u32, every: u32) -> bool {
     every > 0 && mins / every > told / every
 }
 
-/// Debug: act as if a recording had been running for `mins` (nothing is recorded).
-pub fn pretend(mins: u64) {
-    *SINCE.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(mins * 60));
+/// Debug: act as if a recording had been running for `mins`, None: as if it ended (nothing is recorded).
+pub fn pretend(mins: Option<u64>) {
+    *SINCE.lock().unwrap() = mins.and_then(|m| Instant::now().checked_sub(Duration::from_secs(m * 60)));
 }
 
 /// The first moment of a recording, when a click on the island is taken as a second click on
@@ -359,7 +359,12 @@ impl Drop for Output {
     }
 }
 
-unsafe fn screen_writer(path: &str, cw: u32, ch: u32, fps: u32, with_audio: bool) -> Result<(IMFSinkWriter, u32, u32), String> {
+/// Enough for text to stay sharp: about 0.1 bit per pixel per frame, at least 2 Mbit/s.
+pub(crate) fn bitrate(w: u32, h: u32, fps: u32) -> u32 {
+    ((w as u64 * h as u64 * fps as u64) / 10).clamp(2_000_000, 40_000_000) as u32
+}
+
+pub(crate) unsafe fn screen_writer(path: &str, cw: u32, ch: u32, fps: u32, with_audio: bool) -> Result<(IMFSinkWriter, u32, u32), String> {
     unsafe {
         let mut attrs: Option<IMFAttributes> = None;
         MFCreateAttributes(&mut attrs, 2).map_err(e2s)?;
@@ -369,9 +374,7 @@ unsafe fn screen_writer(path: &str, cw: u32, ch: u32, fps: u32, with_audio: bool
         let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attrs).map_err(e2s)?;
 
         let out = video_type(&MFVideoFormat_H264, cw, ch, fps).map_err(e2s)?;
-        // about 0.1 bit per pixel per frame, at least 2 Mbit/s
-        let bitrate = ((cw as u64 * ch as u64 * fps as u64) / 10).clamp(2_000_000, 40_000_000) as u32;
-        out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate).map_err(e2s)?;
+        out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate(cw, ch, fps)).map_err(e2s)?;
         let vs = writer.AddStream(&out).map_err(e2s)?;
         let inp = video_type(&MFVideoFormat_RGB32, cw, ch, fps).map_err(e2s)?;
         inp.SetUINT32(&MF_MT_DEFAULT_STRIDE, cw * 4).map_err(e2s)?;
@@ -597,7 +600,7 @@ mod capture_tests {
 
     #[test]
     fn a_pause_does_not_count() {
-        pretend(2);
+        pretend(Some(2));
         toggle_pause();
         let at = elapsed().unwrap();
         std::thread::sleep(Duration::from_millis(60));

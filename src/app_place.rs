@@ -187,7 +187,8 @@ impl App {
         let pops = self.fs_cover && (matches!(self.act, Some((Act::RecLong { .. }, _)))
             || record::paused() && matches!(self.act, Some((Act::Rec { .. }, _)))
             || self.shutdown_ask
-            || fs_dynamic() && (self.ringing || self.act.as_ref().is_some_and(|(a, _)| pops_over_fullscreen(a))));
+            || self.ringing
+            || fs_dynamic() && (self.act.as_ref().is_some_and(|(a, _)| pops_over_fullscreen(a))));
         if pops != self.fs_popup {
             self.fs_popup = pops;
             self.dirty = true;

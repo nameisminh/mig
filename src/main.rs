@@ -81,6 +81,10 @@ mod widgets;
 mod vsync;
 mod usage;
 mod act_draw;
+mod drives;
+mod snippets;
+mod trim;
+mod wifi;
 mod fullscreen;
 mod glass;
 
@@ -91,6 +95,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use act_draw::*;
+use app_tools::*;
 use draw::{BLACK, Canvas, Rgb, WHITE};
 use eyes::{Eyes, Mood};
 use events::Event;
@@ -106,7 +111,6 @@ use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, SRCCOPY,
     MONITORINFO, MonitorFromRect, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
-use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
@@ -221,11 +225,29 @@ enum Motion {
     Shape,
 }
 
+/// A small picture (RGBA) on an activity's card. Told apart by where it lies in memory: activities
+/// are compared and written into the redraw key every tick, and that must not go through pixels.
+#[derive(Clone)]
+struct Px(Arc<Vec<u8>>);
+
+impl PartialEq for Px {
+    fn eq(&self, o: &Px) -> bool {
+        Arc::ptr_eq(&self.0, &o.0)
+    }
+}
+
+impl std::fmt::Debug for Px {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:p}", Arc::as_ptr(&self.0))
+    }
+}
+
 /// A short-lived "activity" the island expands to show.
 #[derive(Clone, Debug, PartialEq)]
 enum Act {
     Volume { level: f32, muted: bool },
-    Device { usb: bool, name: String, state: String, on: bool },
+    /// `eject`: a USB drive (its letter) that can be taken out again: a button does it
+    Device { usb: bool, name: String, state: String, on: bool, eject: Option<char> },
     Power { charging: bool, percent: u8 },
     Key { badge: String, label: String, state: String, on: bool },
     /// a Windows notification: `aumid` opens its app, `count` > 1 when several came from the same sender
@@ -245,8 +267,13 @@ enum Act {
     Offer { id: u32, name: String, count: usize, size: u64 },
     /// a download or a file copy (progress::DOWNLOAD / COPY): pct None = size unknown; done: finished, `path` the file
     Progress { kind: u8, name: String, pct: Option<f32>, detail: String, done: bool, path: Option<String> },
-    /// a screen recording just saved: its tray card (a frame of it, open, show in folder, drag it out)
-    Clip { path: String, name: String, info: String, thumb: Option<Arc<Vec<u8>>> },
+    /// a screen recording (or a cut of a video) just saved: its tray card (a frame of it, open, show in folder, drag it out)
+    Clip { path: String, title: &'static str, name: String, info: String, thumb: Option<Px> },
+    /// cutting a video: its length (0: not read yet), what is kept (from, to; seconds), the end moved
+    /// last (true: the last one), the strip's pictures and the one at that end
+    Trim { path: String, len: f32, ends: (f32, f32), last: bool, strip: Vec<Option<Px>>, shot: Option<Px> },
+    /// a disk almost full; `sure`: asking whether to empty its Recycle Bin for good
+    Disk { low: drives::Low, sure: bool },
     /// files dragged over the closed island: it opens into drop targets (DROP_*), each with how
     /// lit it is (0..1, the one under the pointer); `t` runs on (s) for the moving parts
     Drop { n: usize, first: String, zones: Vec<(u8, f32)>, t: f32 },
@@ -296,12 +323,22 @@ fn drop_zones(files: &[String]) -> Vec<u8> {
 
 /// The video frame on a recording's tray card: logical size, and its pixels (2x for sharp screens).
 const CLIP_BOX: (f32, f32) = (107.0, 60.0);
+/// Icons of the small helpers (app_tools): a cup, a USB plug, a QR code, a disk, a bin, scissors.
+pub(crate) const IC_AWAKE: char = '\u{EC32}';
+pub(crate) const IC_USB: char = '\u{E88E}';
+pub(crate) const IC_QR: char = '\u{ED14}';
+pub(crate) const IC_DISK: char = '\u{EDA2}';
+const IC_BIN: char = '\u{E74D}';
+const IC_CUT: char = '\u{E8C6}';
+/// The cutting card stays this long after it was last touched.
+const TRIM_SECS: u64 = 600;
 const CLIP_PX: (u32, u32) = (214, 120);
 
 impl Act {
     fn size(&self) -> (f32, f32) {
         match self {
             Act::Volume { .. } => (300.0, 40.0),
+            Act::Device { eject: Some(_), .. } => (400.0, 44.0),
             Act::Device { .. } => (330.0, 40.0),
             Act::Power { .. } => (260.0, 40.0),
             Act::Key { .. } => (250.0, 40.0),
@@ -315,7 +352,9 @@ impl Act {
             Act::Offer { .. } => (370.0, 44.0), // fits inside WIN_W
             Act::Qr { .. } => (440.0, 64.0),
             Act::Progress { .. } => (360.0, 46.0),
-            Act::Clip { .. } => (436.0, 84.0),
+            Act::Clip { .. } => (476.0, 84.0),
+            Act::Trim { .. } => (476.0, 134.0),
+            Act::Disk { .. } => (460.0, 76.0),
             Act::Drop { .. } => DROP_SIZE,
         }
     }
@@ -333,6 +372,9 @@ impl Act {
             Act::Progress { done: true, .. } => 4000,
             Act::Progress { .. } => 2500,
             Act::Clip { .. } => 9000,
+            Act::Trim { .. } => TRIM_SECS * 1000,
+            Act::Disk { .. } => 12_000,
+            Act::Device { eject: Some(_), .. } => 6000,
             Act::Drop { .. } => 120_000, // as long as the drag lasts (see on_drag)
             _ => 2200,
         })
@@ -355,8 +397,16 @@ impl Act {
             Act::Qr { .. } => 13,
             Act::Event { .. } => 14,
             Act::RecLong { .. } => 15,
+            Act::Trim { .. } => 16,
+            Act::Disk { .. } => 17,
         }
     }
+}
+
+/// Taskbar mode: the activities (`Act::kind`) that rise off the taskbar like the panel, as they
+/// need the room: a video made, drop targets, a QR code's text, cutting a video, a full disk.
+fn lifts(kind: u8) -> bool {
+    matches!(kind, 10 | 12 | 13 | 16 | 17)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -612,6 +662,7 @@ struct App {
     peek_drag: Option<((f32, f32), (f32, f32), bool)>, // dragging it: press point, pan then, moved
     phone_zoom: bool,
     peek_qr: Option<(Vec<bool>, usize)>, // the QR code of a clip, shown instead of its text
+    peek_fixed: Option<String>,        // that QR says more than this text (the Wi-Fi): no tools for it
     clip_query: String,                   // the clipboard search
     charts: bool,                         // charts on screen flow on (see tick)
     clip_scroll: usize,                   // the first clipboard entry shown
@@ -654,6 +705,10 @@ struct App {
     timer: Option<(Instant, Duration, bool)>, // the timer: ends at, length, focus round
     timer_len: (usize, usize), // the timer's focus and break lengths (panel::FOCUS_MIN, BREAK_MIN)
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
+    shutdown_slept: Duration,          // app_timers::slept() when it was set
+    awake: Option<app_tools::Awake>,   // the computer is kept from falling asleep
+    disk_after: Instant,               // the disks are looked at again then
+    trimming: bool,                    // the cutting card was up at the last tick
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
     tip_page: Option<u8>,              // the island shows a tip: the settings page a click opens
     tour: Option<usize>,               // first run: the next card of the tour (tips::TOUR)
@@ -792,6 +847,7 @@ macro_rules! panel_ctx {
                 timer_len: $s.timer_len,
                 calendar_date: $s.calendar_date,
                 pomodoro: $s.pomodoro,
+                awake: $s.awake_left(),
                 shutdown_left: $s.shutdown_at.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().div_ceil(60) as u32),
                 typing: $s.w_edit.map(|k| (k, $s.w_text.clone())),
                 widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && ($s.settings_page == panel::SP_WIDGETS || !$s.set_query.trim().is_empty()))).then(|| $s.widget_view(info)),
@@ -842,6 +898,7 @@ macro_rules! panel_ctx {
                     },
                     opts: *opts,
                     to_downloads: matches!(src, ConvSrc::Clip(_)),
+                    trim: matches!(src, ConvSrc::Files(f) if f.len() == 1 && trim::can(&f[0])),
                     media: matches!(src, ConvSrc::Files(f) if !f.is_empty() && f.iter().all(|p| convert::is_media(p))),
                     pdf: matches!(src, ConvSrc::Files(f) if !f.is_empty() && f.iter().all(|p| convert::is_pdf(p))),
                 }),
@@ -898,6 +955,7 @@ mod app_render;
 mod app_settings;
 mod app_tick;
 mod app_timers;
+mod app_tools;
 mod app_typing;
 
 thread_local! {
@@ -1167,7 +1225,7 @@ impl App {
     fn auto_update_window(&self) -> bool {
         let away = sys::idle_secs() >= AUTO_UPDATE_IDLE || std::env::var_os("ISLAND_AUTO_UPDATE_NOW").is_some();
         let quiet = !self.open
-            && !transfer::active() && !actions::archiving()
+            && !transfer::active() && !actions::archiving() && !trim::busy()
             && self.sw.is_none()
             && (self.act.is_none() || (update::busy() && matches!(self.act, Some((Act::Info { icon: remind::IC_UPDATE, .. }, _)))))
             && !self.fs_hidden
@@ -1176,6 +1234,7 @@ impl App {
             && self.mic_since.is_none()
             && self.timer.is_none()
             && self.shutdown_at.is_none()
+            && self.awake.is_none()
             && record::since().is_none()
             && voice::since().is_none();
         away && quiet && self.rec_at.is_none() && !select::active() && remote::clients() == 0 && !remote::transferring()
@@ -1242,7 +1301,7 @@ impl App {
                 }
                 let shown = matches!(self.act, Some((Act::Rec { secs: s }, _)) if s == secs);
                 // (a question from the phone waits for its answer: covered, it was taken for a "no")
-                if !shown && !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
+                if !shown && !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. } | Act::Trim { .. }, _))) {
                     self.act = Some((Act::Rec { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -1263,7 +1322,7 @@ impl App {
         match voice::since() {
             Some(t) => {
                 let secs = t.elapsed().as_secs();
-                if !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. }, _))) {
+                if !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. } | Act::Trim { .. }, _))) {
                     self.act = Some((Act::Voice { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -2216,6 +2275,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             if let Some(sw) = a.sw.as_mut() { sw.place(); sw.dirty = true; }
             a.place()
         }),
+        // Windows is closing. Turned off (not signed out, nor mig closed for an
+        // update), it drops the waiting shutdown;
+        // with Fast Startup the uptime goes on counting, so that can't tell later.
+        WM_ENDSESSION if wp.0 != 0 => {
+            usage::flush();
+            if lp.0 as u32 & (ENDSESSION_LOGOFF | ENDSESSION_CLOSEAPP) == 0 {
+                reg::set_string("ShutdownAt", "");
+            }
+        }
         WM_DESTROY => {
             usage::flush();
             tray::remove(hwnd);
@@ -2608,6 +2676,7 @@ fn main() -> windows::core::Result<()> {
             peek_drag: None,
             phone_zoom: false,
             peek_qr: None,
+            peek_fixed: None,
             clip_query: String::new(),
             charts: false,
             clip_scroll: 0,
@@ -2644,6 +2713,10 @@ fn main() -> windows::core::Result<()> {
             timer: None,
             timer_len: timer_lengths(),
             shutdown_at: app_timers::waiting_shutdown(),
+            shutdown_slept: app_timers::slept(),
+            awake: None,
+            disk_after: Instant::now() + Duration::from_secs(240),
+            trimming: false,
             shutdown_ask: false,
             tip_page: None,
             shelf_nudge: None,
@@ -2847,7 +2920,7 @@ fn main() -> windows::core::Result<()> {
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();return Ok(());
             }
             // ISLAND_WHEEL_CHECK=1: the wheel goes through every tab and every Widget page, both ways;
-            // and a long recording is told over a full-screen game
+            // a long recording is told over a full-screen game; the cards of app_tools hold
             if std::env::var_os("ISLAND_WHEEL_CHECK").is_some() {
                 app.open = true;
                 let tabs = panel::page_list(&app.page_order, app.tab_hidden);
@@ -2869,7 +2942,7 @@ fn main() -> windows::core::Result<()> {
                 app.open = false;
                 app.fs_cover = true;
                 app.rec_prefs.warn = 10;
-                record::pretend(40);
+                record::pretend(Some(40));
                 app.step_recording();
                 app.settle_fullscreen();
                 assert!(matches!(app.act, Some((Act::RecLong { mins: 40 }, _))) && !app.fs_hidden);
@@ -2906,6 +2979,49 @@ fn main() -> windows::core::Result<()> {
                 app.show(Act::Offer { id: 1, name: "a.txt".into(), count: 1, size: 1 });
                 app.step_recording();
                 assert!(matches!(app.act, Some((Act::Offer { .. }, _))));
+                // cutting a video: a volume change or the recording doesn't cover it, its ends move
+                app.act = None;
+                app.show(Act::Trim { path: String::new(), len: 10.0, ends: (0.0, 10.0), last: false, strip: Vec::new(), shot: None });
+                app.show(Act::Volume { level: 0.5, muted: false });
+                app.step_recording();
+                app.trim_grab(0.1);
+                app.trim_slide(0.2);
+                app.trim_grab(0.9);
+                app.trim_slide(0.85);
+                app.trim_wheel(-240);
+                let ends = if let Some((Act::Trim { ends, .. }, _)) = &app.act { *ends } else { panic!("the cutting card is gone") };
+                assert!((ends.0 - 2.0).abs() < 0.01 && (ends.1 - 8.3).abs() < 0.01, "{ends:?}");
+                app.trim_click(false);
+                assert!(app.act.is_none());
+                // keeping the computer awake ends on time, hidden under a full-screen film or not
+                app.toggle_awake();
+                assert_eq!(app.awake_left(), Some(30));
+                app.awake_until(Instant::now());
+                let over_game = |app: &mut App| {
+                    app.fs_cover = true;
+                    (app.fs_checked, app.fs_front) = (Instant::now(), GetForegroundWindow().0 as isize);
+                    app.tick();
+                };
+                record::pretend(None);
+                over_game(&mut app);
+                assert!(!app.shown && app.awake_left().is_none());
+                // the real loop, hidden the same way: the shutdown (made up) still asks, an alarm rings
+                app.shutdown_at = Some(Instant::now() + Duration::from_secs(50));
+                over_game(&mut app);
+                assert!(app.shutdown_ask && matches!(app.act, Some((Act::Info { .. }, _))) && !app.fs_hidden);
+                app.shutdown_at = None;
+                app.shutdown_ask = false;
+                app.act = None;
+                app.alarms[0].snooze = Some(Instant::now());
+                over_game(&mut app);
+                assert!(app.ringing && matches!(app.act, Some((Act::Alarm { .. }, _))) && !app.fs_hidden);
+                app.stop_alarm();
+                // a full disk ('?': none of this computer's): the first click only asks, "Keep" leaves it
+                app.show(Act::Disk { low: drives::Low { letter: '?', free: 1, total: 100, bin: 20_000_000 }, sure: false });
+                app.disk_click(Some(DISK_BIN));
+                assert!(matches!(app.act, Some((Act::Disk { sure: true, .. }, _))));
+                app.disk_click(Some(DISK_KEEP));
+                assert!(app.act.is_none());
                 return Ok(());
             }
             if std::env::var_os("ISLAND_CALENDAR_PREVIEW").is_some() {
@@ -3307,7 +3423,7 @@ fn main() -> windows::core::Result<()> {
             }
             // Debug: env ISLAND_REC_LONG=<minutes> acts as if a recording had run that long
             if let Some(m) = std::env::var("ISLAND_REC_LONG").ok().and_then(|v| v.parse().ok()) {
-                record::pretend(m);
+                record::pretend(Some(m));
             }
             if std::env::var("ISLAND_REC").is_ok_and(|v| v == "pick") {
                 a.rec_prefs.region = true;

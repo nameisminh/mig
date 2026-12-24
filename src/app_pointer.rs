@@ -99,6 +99,9 @@ impl App {
             unsafe {
                 SetCapture(self.cap_hwnd());
             }
+            if r.hit == Hit::Trim {
+                self.trim_grab((m.0 - (r.x + 6.0)) / (r.w - 12.0));
+            }
             self.slide(m);
         }
         self.dirty = true;
@@ -122,6 +125,7 @@ impl App {
             }
             Hit::Bright => controls::set_brightness(v),
             Hit::Seek => self.seek_drag = Some(v),
+            Hit::Trim => self.trim_slide(v),
             Hit::MirrorFrost => camera_bg::set_frost(v, false),
             Hit::EyeTune(channel) => {
                 eyes::tune(channel as usize, v);
@@ -250,6 +254,9 @@ impl App {
         }
         if !self.cursor_over(2.0) {
             return;
+        }
+        if matches!(self.act, Some((Act::Trim { .. }, _))) {
+            return self.trim_wheel(delta);
         }
         if sys::shift_down() {
             // touchpads send small steps: one track per full notch
@@ -564,6 +571,30 @@ impl App {
                 self.stop_alarm();
                 return;
             }
+            // cutting a video, a disk almost full: only their buttons do anything
+            if matches!(self.act, Some((Act::Trim { .. }, _))) {
+                if let Some(Hit::CardBtn(b)) = self.hovered().filter(|h| pressed == Some(*h)) {
+                    self.trim_click(b == 1);
+                }
+                return;
+            }
+            if matches!(self.act, Some((Act::Disk { .. }, _))) {
+                let b = match self.hovered() {
+                    Some(Hit::CardBtn(b)) if pressed == Some(Hit::CardBtn(b)) => Some(b),
+                    // let go on a button it was not pressed on
+                    Some(_) => return,
+                    None => None,
+                };
+                self.disk_click(b);
+                return;
+            }
+            if let Some((Act::Device { eject: Some(letter), .. }, _)) = self.act {
+                if let Some(Hit::CardBtn(_)) = self.hovered().filter(|h| pressed == Some(*h)) {
+                    self.act = None;
+                    drives::eject(letter);
+                    return;
+                }
+            }
             // a recording's tray card: the button shows it in its folder, the rest plays it
             if let Some((Act::Clip { path, .. }, _)) = &self.act {
                 let path = path.clone();
@@ -576,6 +607,7 @@ impl App {
                         convert::spawn_media(vec![path], convert::Opts { media: convert::GIF, ..convert::Opts::load() });
                         return;
                     }
+                    Some(Hit::ClipTrim) => return self.open_trim(path),
                     Some(Hit::ClipCard) => controls::open_url(&path),
                     _ => return,
                 }
@@ -811,6 +843,12 @@ impl App {
                 self.shelf_shown = 0.0;
             }
             Hit::Timer => self.toggle_timer(),
+            Hit::Awake => self.toggle_awake(),
+            Hit::EjectUsb => {
+                self.open = false;
+                drives::eject_any();
+            }
+            Hit::WifiQr => wifi::read(),
             Hit::OffTile => panel::OFF_OPEN.store(!panel::OFF_OPEN.load(Ordering::Relaxed), Ordering::Relaxed),
             Hit::OffIn(m) => self.shutdown_in(m as u32),
             Hit::OffClock(up) => {
@@ -921,7 +959,8 @@ impl App {
             Hit::AskTry(i) => {
                 if let Some(q) = panel::ask_examples().get(i) {
                     self.ask_text = q.to_string();
-                    if *q=="/download"{self.ask_text.push(' ');self.ask_answer.clear();}else{self.ask_submit();}
+                    let kept = snippets::command(q).is_some() && !snippets::all().is_empty();
+                    if *q=="/download" || kept {self.ask_text.push(' ');self.ask_answer.clear();}else{self.ask_submit();}
                     self.ask_focus_on();
                 }
             }
@@ -1485,9 +1524,14 @@ impl App {
                     self.tab = panel::T_SHELF;
                 }
             }
+            Hit::ConvTrim => {
+                if let Some((ConvSrc::Files(paths), _)) = self.conv.take() {
+                    if let Some(p) = paths.into_iter().next() { self.open_trim(p); }
+                }
+            }
             Hit::ConvCancel => self.conv = None,
             Hit::ConvBlock => {}
-            Hit::RecPause | Hit::Offer(_) | Hit::QrBtn(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::ClipGif | Hit::Pin(_) => {}
+            Hit::RecPause | Hit::Offer(_) | Hit::QrBtn(_) | Hit::AlarmBtn(_) | Hit::NotifMute | Hit::ClipCard | Hit::ClipFolder | Hit::ClipGif | Hit::ClipTrim | Hit::CardBtn(_) | Hit::Trim | Hit::Pin(_) => {}
             Hit::Phone => {
                 if remote::info().is_some() {
                     remote::stop();
