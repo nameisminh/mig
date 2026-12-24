@@ -167,12 +167,13 @@ pub(super) fn todo_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f
         let now = crate::remind::unix_now();
         let bx = right - 34.0;
         let when = (t.at > now).then(|| crate::remind::left_text(t.at, now));
+        let again = when.is_some() && t.every != crate::say_when::Every::No;
         let rw = when.as_ref().map_or(22.0, |s| c.text_width(s, 10.0) + 28.0);
         let rx = bx - rw - 5.0;
         if hov || when.is_some() {
             let on = when.is_some();
             c.rrect(rx, mid - 10.0, rw, 20.0, 10.0, if on { [255, 200, 80] } else { WHITE }, a * if on { 0.9 } else { mix(0.06, 0.16, cx.hv(Hit::TodoRemind(i))) });
-            ic(c, '\u{EA8F}', "R", rx + 11.0, mid, 10.0, if on { BLACK } else { WHITE }, a * 0.9);
+            ic(c, if again { '\u{E8EE}' } else { '\u{EA8F}' }, "R", rx + 11.0, mid, 10.0, if on { BLACK } else { WHITE }, a * 0.9);
             if let Some(s) = &when {
                 c.text(s, rx + 20.0, mid, 10.0, 0.0, 0.5, BLACK, a);
             }

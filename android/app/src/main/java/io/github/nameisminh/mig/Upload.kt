@@ -108,7 +108,10 @@ object Upload {
         progress: (Long, Long) -> Unit,
     ) {
         val cr = ctx.contentResolver
-        val (name, reported) = describe(ctx, uri)
+        val (name, said) = describe(ctx, uri)
+        // the open file knows best: some apps report an old size, and the file came out cut short
+        val reported = runCatching { cr.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()
+            ?.takeIf { it >= 0 } ?: said
         // the server needs the length up front; if the app does not say it, copy the file first
         var tmp: File? = null
         val size = if (reported >= 0) reported else {

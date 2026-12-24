@@ -142,6 +142,7 @@ pub(super) fn general_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, 
         (tr("Suggest features", "Gợi ý tính năng"), crate::tips::enabled(), Setting::Tips),
         (tr("Shelf reminders", "Nhắc file trong Kệ"), crate::shelf::remind_on(), Setting::ShelfRemind),
         (tr("Warn when a disk is full", "Báo ổ đĩa sắp đầy"), crate::drives::warn_on(), Setting::DiskWarn),
+        (tr("Warn before it rains", "Báo sắp mưa"), crate::weather::rain_on(), Setting::RainWarn),
     ];
     // one switch a row, its help under its name
     let rows = toggles.len();
@@ -349,6 +350,7 @@ pub(super) const CTRL_ICONS: [(char, &str); crate::keys::CONTROLS] = [
     (IC_POWER, "O"),
     (crate::IC_AWAKE, "K"),
     (crate::IC_USB, "U"),
+    (IC_PIN, "G"),
 ];
 
 pub(super) fn ctrl_name(id: u8) -> &'static str {
@@ -368,12 +370,13 @@ pub(super) fn ctrl_name(id: u8) -> &'static str {
         13 => tr("Shutdown timer", "Hẹn giờ tắt máy"),
         14 => tr("Keep awake", "Giữ máy không ngủ"),
         15 => tr("Eject USB", "Rút USB"),
+        16 => tr("Keep window on top", "Ghim cửa sổ lên trên"),
         _ => tr("Voice note", "Ghi âm"),
     }
 }
 
 /// A row of icon chips in a card: tap one to hide / show it, drag it to move it.
-pub(super) fn chip_row(c: &mut Canvas, cx: &Ctx, (x, ry, w): (f32, f32, f32), icons: &[(char, &str, u16, Hit)], held: Option<Hit>, a: f32, hits: &mut Hits) {
+pub(super) fn chip_row(c: &mut Canvas, cx: &Ctx, (x, ry, w): (f32, f32, f32), icons: &[(char, &str, u32, Hit)], held: Option<Hit>, a: f32, hits: &mut Hits) {
     let n = icons.len() as f32;
     let step = ((w - 2.0 * IN + 4.0) / n).min(42.0);
     let cw = step - 4.0;
@@ -436,7 +439,7 @@ pub(super) fn buttons_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, 
     hits.add(right - tw - 6.0, ry - 4.0, tw + 12.0, 20.0, Hit::Set(Setting::ControlsReset));
     ry += 18.0;
     card(c, x, ry, w, &[40.0], a);
-    let chips: Vec<(char, &str, u16, Hit)> = order
+    let chips: Vec<(char, &str, u32, Hit)> = order
         .iter()
         .map(|id| {
             let (code, fb) = CTRL_ICONS[*id as usize];

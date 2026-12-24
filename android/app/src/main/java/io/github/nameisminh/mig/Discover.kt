@@ -9,6 +9,8 @@ import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InterfaceAddress
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.Executors
@@ -26,16 +28,23 @@ object Discover {
     private const val PORT = 8765
     private val PORTS = 8765..8768
 
-    /**
-     * Blocking. A way in that answers (see Pairing): the saved Wi-Fi address, the computer's new
-     * one (UDP), the relay (any network), and last the slow sweep of the Wi-Fi. Null if none.
-     * Save `Pairing.merge(saved, result)` after.
-     */
+    /** Wi-Fi, a cable, the phone's own hotspot, USB or Bluetooth tethering. Not the mobile network. */
+    private val NEAR = Regex("^(wlan|swlan|mlan|ap|softap|eth|rndis|usb|ncm|bt-pan)")
+
+    /** A computer can be on the phone's own network: Wi-Fi, or a hotspot the phone gives out. */
     fun localNetwork(ctx: Context): Boolean = runCatching {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-    }.getOrDefault(false)
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true || caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+    }.getOrDefault(false) || near().isNotEmpty()
+
+    /** The phone's IPv4 addresses on the networks around it (never the mobile one). */
+    private fun near(): List<InterfaceAddress> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && NEAR.containsMatchIn(it.name) }
+            .flatMap { it.interfaceAddresses }
+            .filter { it.address is Inet4Address }
+    }.getOrDefault(emptyList())
 
     /** File transfers only need HTTP. Cellular goes straight to the paired relay. */
     fun fileRoute(ctx: Context, saved: String, cancelled: () -> Boolean): String? {
@@ -49,9 +58,14 @@ object Discover {
         if (cancelled() || !localNetwork(ctx)) return null
         if (checkSaved && ping(Pairing.host(lan), key, 1500)) return lan
         if (cancelled()) return null
-        return udp(ctx).firstOrNull { !cancelled() && ping(it, key, 1500) }?.let { Pairing.at(lan, it) }
+        return udp().firstOrNull { !cancelled() && ping(it, key, 1500) }?.let { Pairing.at(lan, it) }
     }
 
+    /**
+     * Blocking. A way in that answers (see Pairing): the saved Wi-Fi address, the computer's new
+     * one (UDP), the relay (any network), and last the slow sweep of the Wi-Fi. Null if none.
+     * Save `Pairing.merge(saved, result)` after.
+     */
     fun find(ctx: Context, saved: String, checkSaved: Boolean = true, cancelled: () -> Boolean = { false }): String? {
         val key = Pairing.key(saved) ?: return null
         val lan = Pairing.lan(saved)
@@ -72,7 +86,7 @@ object Discover {
             }
         }
         if (lan == null || cancelled() || !localNetwork(ctx)) return null
-        return scan(ctx, key)?.let { Pairing.at(lan, it) }
+        return scan(key)?.let { Pairing.at(lan, it) }
     }
 
     fun ping(host: String, key: String, timeout: Int): Boolean = get("http://$host/ping?k=$key", timeout)
@@ -80,6 +94,7 @@ object Discover {
     /** The relay passes /ping down to the computer: 200 only while it is online. */
     fun reachable(base: String, timeout: Int): Boolean = relayStatus(base, timeout) == 200
 
+    /** 200, 403 (another key), a relay's 502-504, 0: no answer. `base`: a relay or a Wi-Fi address. */
     fun relayStatus(base: String, timeout: Int): Int = probe(Pairing.endpoint(base, "/ping"), timeout)
 
     private fun get(url: String, timeout: Int): Boolean = probe(url, timeout) == 200
@@ -99,14 +114,14 @@ object Discover {
     }.getOrDefault(0)
 
     /** "ip:port" of every island that answered within ~1.5 s. */
-    private fun udp(ctx: Context): List<String> {
+    private fun udp(): List<String> {
         val found = LinkedHashSet<String>()
         runCatching {
             DatagramSocket().use { s ->
                 s.broadcast = true
                 s.soTimeout = 400
                 val msg = "mig?".toByteArray()
-                val targets = listOfNotNull(GROUP, "255.255.255.255", subnetBroadcast(ctx))
+                val targets = listOf(GROUP, "255.255.255.255") + near().mapNotNull { it.broadcast?.hostAddress }
                 repeat(2) {
                     for (t in targets) runCatching { s.send(DatagramPacket(msg, msg.size, InetAddress.getByName(t), PORT)) }
                     val until = System.currentTimeMillis() + 450
@@ -126,8 +141,8 @@ object Discover {
     }
 
     /** Try every address of the phone's /24 network, the remote's first port first. */
-    private fun scan(ctx: Context, key: String): String? {
-        val me = myIp(ctx) ?: return null
+    private fun scan(key: String): String? {
+        val me = near().firstOrNull()?.address?.hostAddress ?: return null
         val prefix = me.substringBeforeLast('.')
         val pool = Executors.newFixedThreadPool(128)
         val hit = AtomicReference<String?>(null)
@@ -149,19 +164,4 @@ object Discover {
         }
         return hit.get()
     }
-
-    private fun link(ctx: Context) = (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
-        .let { cm -> cm.activeNetwork?.let(cm::getLinkProperties) }
-
-    private fun myIp(ctx: Context): String? = runCatching {
-        link(ctx)?.linkAddresses?.map { it.address }?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
-    }.getOrNull()
-
-    private fun subnetBroadcast(ctx: Context): String? = runCatching {
-        val la = link(ctx)?.linkAddresses?.firstOrNull { it.address is Inet4Address } ?: return null
-        val ip = la.address.address.fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xFF) }
-        val mask = if (la.prefixLength == 0) 0L else (0xFFFFFFFFL shl (32 - la.prefixLength)) and 0xFFFFFFFFL
-        val b = (ip and mask) or (mask.inv() and 0xFFFFFFFFL)
-        "${(b shr 24) and 255}.${(b shr 16) and 255}.${(b shr 8) and 255}.${b and 255}"
-    }.getOrNull()
 }

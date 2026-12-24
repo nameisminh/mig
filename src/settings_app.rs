@@ -149,6 +149,7 @@ impl App {
         let hover = sw.mouse.and_then(|m| sw.hits.at(m)).map(|r| r.hit);
         let mut hits = Hits(Vec::new());
         setwin::set_dim_now(sw.dim);
+        sw.canvas.heard = reader::listening().then(Vec::new);
         let t0 = Instant::now();
         sw.grow_glass();
         let tg = Instant::now();
@@ -179,6 +180,9 @@ impl App {
         }
         let jumped = sw.glide;
         sw.hits = hits;
+        if let Some(said) = sw.canvas.heard.take() {
+            reader::publish(1, sw.hwnd, said, &sw.hits.0, (0.0, 0.0, panel::SW_W, panel::SW_H), sw.canvas.scale, (0, 0), None, false);
+        }
         let ts = Instant::now();
         // cut to the panel's outline: the island's shape while it grows out of it
         sw.shape(sw.open_k);
@@ -359,6 +363,16 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         (((lp.0 & 0xffff) as i16 as f32) / s, (((lp.0 >> 16) & 0xffff) as i16 as f32) / s)
     };
     match msg {
+        WM_GETOBJECT => {
+            if let Some(r) = reader::on_ask(hwnd, wp, lp) {
+                return r;
+            }
+        }
+        WM_DESTROY => reader::closed(hwnd),
+        reader::WM_READER => {
+            with_app(|a| a.reader_press(wp.0 as i32, true));
+            return LRESULT(0);
+        }
         WM_MOUSEMOVE => {
             with_app(|a| {
                 let m = at(a);

@@ -6,6 +6,10 @@ use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 static VI: AtomicBool = AtomicBool::new(false);
 
+/// Tests that switch the language hold this while they do.
+#[cfg(test)]
+pub static LANGUAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn is_vi() -> bool {
     VI.load(Ordering::Relaxed)
 }

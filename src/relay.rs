@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Networking::WinHttp::*;
 use windows::core::{PCWSTR, w};
 
-const OPEN: u8 = 1;
-const DATA: u8 = 2;
+pub const OPEN: u8 = 1;
+pub const DATA: u8 = 2;
 const WSOPEN: u8 = 4;
-const WSMSG: u8 = 5;
-const CLOSE: u8 = 6;
+pub const WSMSG: u8 = 5;
+pub const CLOSE: u8 = 6;
 const ACK: u8 = 7;
 
 /// Response frames in flight to one phone before waiting for the relay's ACKs (16 × 64 KB).
@@ -98,7 +98,11 @@ pub fn phone_url(key: &str, lan: &str) -> Option<String> {
     Some(format!("{}/r/{}/?k={key}&l={lan}", url()?, room()))
 }
 
-const STALE_AFTER:Duration=Duration::from_secs(24);
+/// How often a quiet connection says it is still there. (The relay counts each one against its
+/// free 100,000 a day, for everyone on it.)
+pub const PING:Duration=Duration::from_secs(10);
+/// Gone: three of them in a row without an answer.
+pub const STALE_AFTER:Duration=Duration::from_secs(34);
 
 fn retry_delay(failures:u32)->u32 {
     1 << failures.min(3)
@@ -173,13 +177,37 @@ struct Tunnel {
     phones: Mutex<HashMap<u32, Sender<String>>>,
 }
 
+/// A frame up to the relay.
+pub fn frame(kind: u8, cid: u32, payload: &[u8]) -> Vec<u8> {
+    let mut f = Vec::with_capacity(5 + payload.len());
+    f.push(kind);
+    f.extend_from_slice(&cid.to_be_bytes());
+    f.extend_from_slice(payload);
+    f
+}
+
+/// A frame from the relay: what, whose, its payload. None: a "pong".
+pub fn unframe(msg: &[u8]) -> Option<(u8, u32, &[u8])> {
+    (msg.len() >= 5).then(|| (msg[0], u32::from_be_bytes([msg[1], msg[2], msg[3], msg[4]]), &msg[5..]))
+}
+
+/// Close the connection once it is to stop, or nothing came for `stale_after`. Apart from the
+/// sender: a congested send can hold the write lock.
+pub fn watch(ws: Arc<Ws>, alive: Arc<AtomicBool>, last_rx: Arc<Mutex<Instant>>, stops: Vec<Arc<AtomicBool>>, stale_after: Duration) {
+    std::thread::spawn(move || {
+        while alive.load(Ordering::Relaxed) {
+            if stops.iter().any(|s| s.load(Ordering::Relaxed)) || last_rx.lock().unwrap().elapsed() >= stale_after {
+                ws.close();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+}
+
 impl Tunnel {
     fn send(&self, kind: u8, cid: u32, payload: &[u8]) -> bool {
-        let mut f = Vec::with_capacity(5 + payload.len());
-        f.push(kind);
-        f.extend_from_slice(&cid.to_be_bytes());
-        f.extend_from_slice(payload);
-        self.ws.send(&f, true)
+        self.ws.send(&frame(kind, cid, payload), true)
     }
 
     fn drop_http(&self, cid: u32) {
@@ -202,20 +230,7 @@ fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<Atomi
     });
     let alive = Arc::new(AtomicBool::new(true));
     let last_rx=Arc::new(Mutex::new(Instant::now()));
-    // Separate from the sender: a congested send can hold the write lock.
-    {
-        let (ws,alive,last_rx,stop,server_stop)=(ws.clone(),alive.clone(),last_rx.clone(),stop.clone(),server_stop.clone());
-        std::thread::spawn(move || {
-            while alive.load(Ordering::Relaxed) {
-                if stop.load(Ordering::Relaxed) || server_stop.load(Ordering::Relaxed)
-                    || last_rx.lock().unwrap().elapsed()>=stale_after {
-                    ws.close();
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        });
-    }
+    watch(ws.clone(),alive.clone(),last_rx.clone(),vec![stop.clone(),server_stop.clone()],stale_after);
     {
         let (ws,alive)=(ws.clone(),alive.clone());
         std::thread::spawn(move || {
@@ -224,7 +239,7 @@ fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<Atomi
                     ws.close();
                     break;
                 }
-                for _ in 0..28 {
+                for _ in 0..PING.as_millis()/250 {
                     std::thread::sleep(Duration::from_millis(250));
                     if !alive.load(Ordering::Relaxed){return}
                 }
@@ -240,7 +255,7 @@ fn serve(ws: Arc<Ws>, port: u16, stop: &Arc<AtomicBool>, server_stop: &Arc<Atomi
             mark_online(stop,true);
             crate::events::log("relay: online");
         }
-        let Some((kind, cid, body)) = (msg.len() >= 5).then(|| (msg[0], u32::from_be_bytes([msg[1], msg[2], msg[3], msg[4]]), &msg[5..])) else {
+        let Some((kind, cid, body)) = unframe(&msg) else {
             continue; // "pong"
         };
         match kind {
@@ -386,7 +401,7 @@ unsafe impl Send for Handle {}
 unsafe impl Sync for Handle {}
 
 /// A client WebSocket over WinHTTP (Windows' TLS and proxy settings, no extra crates).
-struct Ws {
+pub struct Ws {
     session: Handle,
     conn: Handle,
     ws: Mutex<Option<Handle>>,
@@ -398,7 +413,7 @@ unsafe impl Send for Ws {}
 unsafe impl Sync for Ws {}
 
 impl Ws {
-    unsafe fn connect(url: &str) -> Option<Ws> {
+    pub unsafe fn connect(url: &str) -> Option<Ws> {
         unsafe {
             let session = WinHttpOpen(w!("mig"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
             if session.is_null() {
@@ -478,7 +493,7 @@ impl Ws {
         self.ws.lock().unwrap().is_some()
     }
 
-    fn send(&self, data: &[u8], binary: bool) -> bool {
+    pub fn send(&self, data: &[u8], binary: bool) -> bool {
         let _one = self.sending.lock().unwrap();
         if !self.open() {
             return false;
@@ -488,7 +503,7 @@ impl Ws {
     }
 
     /// One whole message, or None when the connection is over.
-    fn recv(&self) -> Option<Vec<u8>> {
+    pub fn recv(&self) -> Option<Vec<u8>> {
         let mut msg = Vec::new();
         let mut buf = vec![0u8; CHUNK];
         loop {
@@ -512,7 +527,7 @@ impl Ws {
     }
 
     /// Closing the handle also cancels a receive waiting on it.
-    fn close(&self) {
+    pub fn close(&self) {
         if let Some(h) = self.ws.lock().unwrap().take() {
             unsafe {
                 let _ = WinHttpCloseHandle(h.0);
@@ -772,6 +787,7 @@ mod tests {
     fn retry_after_weak_network_drop(){
         assert_eq!((0..6).map(retry_delay).collect::<Vec<_>>(),[1,2,4,8,8,8]);
         assert!(STALE_AFTER+Duration::from_secs(retry_delay(0) as u64)<Duration::from_secs(65));
+        assert!(STALE_AFTER>PING*3);
     }
 
     #[test]

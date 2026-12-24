@@ -21,6 +21,9 @@
     <string name="ok">OK</string>
     <string name="cancel">Huỷ</string>
     <string name="close">Đóng</string>
+    <string name="pair_ask">Ghép với máy tính này?</string>
+    <string name="pair_ask_text">%1$s\n\nChỉ đồng ý nếu bạn vừa quét mã QR trên máy tính của mình. File và thông báo sẽ được gửi tới máy này.</string>
+    <string name="pair_yes">Ghép</string>
     <string name="bad_qr">Đây không phải mã QR của mig. Hãy quét mã ở tab Điện thoại của island.</string>
     <string name="key_changed">Máy tính đã đổi mã. Hãy quét lại mã QR.</string>
 

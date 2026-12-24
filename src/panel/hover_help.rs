@@ -92,10 +92,23 @@ pub(crate) fn describe(hit: Hit) -> String {
                 Hit::Calendar(None) => tr("Today", "Về hôm nay"),
                 Hit::Calendar(Some(_)) => tr("Select date", "Chọn ngày"),
                 Hit::CalendarPin(_) => tr("Set countdown widget", "Ghim vào widget đếm ngược"),
+                Hit::CalendarRepeat(_) => tr("Once, every year (birthday) or every lunar year", "Một lần, hằng năm (sinh nhật) hoặc hằng năm theo âm lịch (giỗ)"),
                 Hit::WEdit(crate::calendar::EDIT) => tr("Enter to save, clear to remove", "Enter để lưu, xóa hết chữ để bỏ tên"),
                 Hit::AlarmDay(_) => tr("Choose repeat days", "Chọn ngày lặp"),
                 Hit::AlarmTone(_) => tr("Choose a sound", "Chọn tiếng chuông"),
                 Hit::AlarmDelay(_) => tr("Snooze length", "Thời gian báo lại"),
+                Hit::LovePic(_) => tr("Choose a picture", "Chọn ảnh"),
+                Hit::LoveTouch(what @ crate::love::KISS..=crate::love::MISS) => {
+                    let all = crate::love::touches((0, 0, 0)).1[what as usize - 1];
+                    return format!("{all} {}", tr("so far", "lần tới giờ"));
+                }
+                Hit::LoveTouch(crate::love::WORDS) => tr("Sweet words to copy and send", "Lời yêu để chép và gửi"),
+                Hit::LoveTouch(crate::love::IDEA) => tr("Something to do together", "Gợi ý một việc làm cùng nhau"),
+                Hit::LoveDays(true) => tr("First kiss, birthdays, the wedding…", "Nụ hôn đầu, sinh nhật, ngày cưới…"),
+                Hit::LoveDayDel(_) => tr("Remove this day", "Xoá ngày này"),
+                Hit::LoveLink(true) => tr("Join with your love: a kiss here shows on their phone or computer", "Nối với người ấy: hôn bên này, điện thoại hay máy bên kia hiện lên"),
+                Hit::LovePin => tr("The count stays beside the clock on the closed island", "Số ngày nằm cạnh đồng hồ khi island thu gọn"),
+                Hit::Noise(_) => tr("Plays until you turn it off, or until “stop music in…” does", "Phát đến khi bạn tắt, hoặc đến giờ hẹn dừng nhạc"),
                 Hit::Pomodoro => tr("Four 25-minute rounds with 5-minute breaks", "4 vòng tập trung 25 phút, nghỉ 5 phút giữa các vòng"),
                 Hit::AlarmStep(true) => tr("Move alarm later", "Chỉnh báo thức muộn hơn"),
                 Hit::AlarmStep(false) => tr("Move alarm earlier", "Chỉnh báo thức sớm hơn"),
@@ -143,6 +156,7 @@ pub(crate) fn describe(hit: Hit) -> String {
                     "Chọn khoảng thời gian thống kê",
                 ),
                 Hit::WUsageReport => tr("View the usage report", "Xem báo cáo sử dụng"),
+                Hit::AppLimit(_) => tr("Click to set how long you want to use it a day", "Bấm để đặt mỗi ngày dùng tối đa bao lâu"),
                 Hit::WEndApp(_) => tr(
                     "Close this app. Save your work first.",
                     "Đóng ứng dụng này. Hãy lưu công việc trước.",
@@ -280,6 +294,7 @@ pub(crate) fn describe(hit: Hit) -> String {
         Setting::Hotkey(crate::keys::HK_PAUSE) => tr("While the screen is recorded: pause, press again to go on", "Khi đang quay màn hình: nhấn để tạm dừng, nhấn lại để quay tiếp"),
         Setting::Hotkey(crate::keys::HK_AWAKE) => tr("The computer won't fall asleep (its screen still can). Press again for longer, later to turn it off.", "Máy không tự ngủ (màn hình vẫn có thể tắt). Nhấn tiếp để giữ lâu hơn, để một lúc rồi nhấn để tắt."),
         Setting::Hotkey(crate::keys::HK_EJECT) => tr("Take the USB drive out safely", "Ngắt ổ USB để rút ra an toàn"),
+        Setting::Hotkey(crate::keys::HK_ONTOP) => tr("The window you are working in stays above the others. Press again to let it go.", "Cửa sổ đang dùng luôn nằm trên các cửa sổ khác. Nhấn lần nữa để bỏ ghim."),
         Setting::Hotkey(crate::keys::HK_WIFI) => tr("A QR code others scan to join the Wi-Fi you are on", "Hiện mã QR để người khác quét là vào Wi-Fi bạn đang dùng"),
         Setting::Hotkey(crate::keys::HK_VOICE) => tr("Press once to record the microphone, again to save.", "Nhấn để ghi âm từ mic. Nhấn lại để dừng và lưu bản ghi."),
         Setting::ControlsReset => tr(

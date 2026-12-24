@@ -22,6 +22,42 @@ pub struct Weather {
     pub days: Vec<(u16, u32, f32, f32)>,
     /// the place's clock, seconds ahead of UTC
     pub offset: i64,
+    /// the hours to come: when each starts (the place's own time, s since 1970), the chance of
+    /// rain in it (percent) and how much (mm)
+    pub rain: Vec<(i64, u8, f32)>,
+}
+
+/// Settings → General → "Warn before it rains".
+pub fn rain_on() -> bool {
+    crate::reg::get_bool("RainWarn", true)
+}
+
+impl Weather {
+    /// The first hour it will likely rain in, when it is dry now: its start on the clock
+    /// (minutes; the hour under way too), seconds until then, the chance.
+    pub fn rain_ahead(&self, now: i64) -> Option<(u32, i64, u8)> {
+        let now = now + self.offset;
+        if self.code >= 51 {
+            return None;
+        }
+        let (at, chance, _) = *self.rain.iter().find(|r| r.0 + 3600 > now && r.1 >= 60 && r.2 >= 0.2)?;
+        Some(((at.rem_euclid(86400) / 60) as u32, (at - now).max(0), chance))
+    }
+}
+
+/// Open-Meteo's hours: each one's rain is what fell in the hour before its time.
+fn hours(v: &serde_json::Value) -> Option<Vec<(i64, u8, f32)>> {
+    let h = v.get("hourly")?;
+    let list = |k: &str| h.get(k)?.as_array();
+    let (time, chance, much) = (list("time")?, list("precipitation_probability")?, list("precipitation")?);
+    Some(time.iter().zip(chance).zip(much).filter_map(|((t, p), mm)| {
+        // "2026-12-24T14:00"
+        let (date, clock) = t.as_str()?.split_once('T')?;
+        let mut d = date.split('-').map(|n| n.parse::<i64>().ok());
+        let (y, m, d) = (d.next()??, d.next()??, d.next()??);
+        let hour: i64 = clock.get(..2)?.parse().ok()?;
+        Some((crate::widgets::days_from_civil(y as i32, m as u32, d as u32) * 86400 + (hour - 1) * 3600, p.as_f64()?.clamp(0.0, 100.0) as u8, mm.as_f64()? as f32))
+    }).collect())
 }
 
 /// Hit::WEdit's id for the city search on the Weather page: its list is open while typing there.
@@ -278,6 +314,7 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}\
          &current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset\
+         &hourly=precipitation_probability,precipitation&forecast_hours=12\
          &timezone=auto&forecast_days=5"
     );
     let (status, body) = net::get(&url)?;
@@ -311,6 +348,7 @@ fn fetch(lat: f64, lon: f64, city: &str) -> Option<Weather> {
         city: city.to_string(),
         offset: v.get("utc_offset_seconds").and_then(|o| o.as_i64()).unwrap_or_else(crate::ai::local_offset),
         sun: minutes("sunrise").zip(minutes("sunset")),
+        rain: hours(&v).unwrap_or_default(),
     })
 }
 
@@ -328,6 +366,31 @@ mod tests {
         let back = Spot::read(&got[0].line()).unwrap();
         assert_eq!((back.name.as_str(), back.area.as_str(), back.lat), ("Đà Nẵng", "Da Nang, Việt Nam", 16.0678));
         assert_eq!(Spot::read(""), None);
+    }
+
+    #[test]
+    fn rain_ahead_of_time() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"hourly":{"time":["2026-12-24T14:00","2026-12-24T15:00","2026-12-24T16:00","2026-12-24T17:00"],"precipitation_probability":[10,40,85,null],"precipitation":[0.0,0.1,2.4,1.0]}}"#).unwrap();
+        let mut w = Weather { temp: 27.0, code: 3, day: true, hi: 30.0, lo: 24.0, city: String::new(), sun: None, days: vec![], offset: 7 * 3600, rain: hours(&v).unwrap() };
+        assert_eq!(w.rain.len(), 3);
+        // 13:40 there: the rain between 15:00 and 16:00 is 80 minutes away
+        let now = crate::widgets::days_from_civil(2026, 12, 24) * 86400 + (13 * 60 + 40) * 60 - w.offset;
+        assert_eq!(w.rain_ahead(now), Some((15 * 60, 80 * 60, 85)));
+        assert_eq!(w.rain_ahead(now + 100 * 60), Some((15 * 60, 0, 85)));
+        assert_eq!(w.rain_ahead(now + 150 * 60), None);
+        // raining already
+        w.code = 61;
+        assert_eq!(w.rain_ahead(now), None);
+        assert!(hours(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    #[ignore = "asks Open-Meteo"]
+    fn the_hours_come_too() {
+        let w = fetch(21.03, 105.85, "Hà Nội").unwrap();
+        println!("{:?}", w.rain);
+        let now = crate::ai::unix_now() + w.offset;
+        assert!(w.rain.len() >= 11 && (w.rain[0].0 - now).abs() <= 2 * 3600);
     }
 
     #[test]

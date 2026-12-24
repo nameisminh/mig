@@ -56,6 +56,11 @@ class Notifs : NotificationListenerService() {
         }
     }
 
+    /** Gone from the phone: the same words again are a new message (a second missed call). */
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        last.remove(sbn.key)
+    }
+
     private fun post(base: String, json: String, wait: Boolean): String {
         val bytes = json.toByteArray(Charsets.UTF_8)
         val c = URL(Pairing.endpoint(base, "/notif")).openConnection() as HttpURLConnection
@@ -89,7 +94,9 @@ class Notifs : NotificationListenerService() {
                 ?.contains(ComponentName(ctx, Notifs::class.java).flattenToString()) == true
 
         /** Android's own page where the user turns notification access on or off. */
-        fun openSettings(ctx: Context) =
-            ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun openSettings(ctx: Context) {
+            // (a few phones have no such page)
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
     }
 }

@@ -51,17 +51,19 @@
 **Click the island: a row of tabs**
 - 🏠 **Home:** a wide music player, karaoke lyrics (**full screen** too), seek on the wave, pinned apps.
 - 📅 **Today:** events, to-dos and recent notifications in one place.
-- ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link).
-- 🎚️ **Quick controls:** volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **cut a recording** shorter, **shut the computer down** after a while or at a set time, **keep it awake**, **eject USB drives** safely, share your Wi-Fi as a **QR code**. **Volume of each app** and a quick switch between speakers and headphones.
+- ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link) with a **Join** button for online meetings, birthdays that come back every year.
+- 💞 **Love days, single days:** count either or both, with names, pictures, your own days to remember and the number beside the clock. Send your love a link: a kiss clicked here shows on their phone (nothing to install) or their computer.
+- 🎚️ **Quick controls** (hide or move any button right there): volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **cut a recording** shorter, **shut the computer down** after a while or at a set time, **stop the music** on a timer, **keep it awake**, **keep a window on top**, **eject USB drives** safely, share your Wi-Fi as a **QR code**. **Volume of each app** and a quick switch between speakers and headphones.
 - ✂️ **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or **scroll and capture a whole page**. **Color picker** (Alt+Shift+C).
 - 📋 **Clipboard:** recent copies, search, filter by text, link, picture or file, pins, drag them out into other apps.
-- 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF, **preview** Word, Excel and PowerPoint files without Office.
+- 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF, **shrink a video** to fit in 10 / 25 / 50 MB or a picture under 1 MB / 200 KB, **preview** Word, Excel and PowerPoint files without Office.
 - 📱 **Phone as a remote:** scan a QR code and go; mouse, keyboard, music and volume, send files both ways, lock the PC. Works even on different networks.
-- 🔎 **Quick ask** (Alt+Space): find apps, files, settings and mig's own actions; calculations, currency, translation, web search, and **snippets**: texts you use often, copied by name.
+- 🔎 **Quick ask** (Alt+Space): find apps, files, settings and mig's own actions; calculations, currency, translation, web search, dates and the lunar calendar (`days until christmas`), a new password, **snippets** (texts you use often, copied by name) and **reminders in a sentence**, once or repeating: `remind me 20m tea`.
 - 🤖 **AI and social:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… plus Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… one tile with an icon each, click to open.
-- ⏰ **Reminders:** up to 5 alarms, Pomodoro, eye-break reminders, a to-do list.
+- ⏰ **Reminders:** up to 5 alarms, Pomodoro, eye-break reminders, a to-do list, rain on its way, **background sounds** (rain, sea, brown noise).
 - 🧩 **Widgets:** CPU, RAM, GPU, network, ping, running apps with icons, countdowns, world clocks, water… Drag the cards to reorder them.
-- 📊 **Stats:** today, 7 or 30 days, a chart by day, top apps with icons and background time.
+- 📊 **Stats:** today, 7 or 30 days, a chart by day, top apps with icons and background time, a **daily limit** for any app.
+- ♿ **Screen readers** (Narrator, NVDA) read the panel, press its buttons and hear the cards.
 
 **Look**
 - A Windows 11 style Settings window, **frosted glass** by default (switch to solid in Settings → General).
@@ -113,6 +115,7 @@ mig has no accounts and no tracking. Data only leaves your PC for these:
 | AI tab | The AI and social sites' domains to Google's favicon service, once, for their icons |
 | Copying Vietnamese text | The Tesseract pack from GitHub, once |
 | Remote over the internet | Remote traffic goes through the relay (see above) |
+| Love days (only once you join with someone) | The name you typed on the page, the day, your days to remember, kisses and words, through the same relay. Encrypted between the two of you with a key that is only in the link, so the relay passes it on unread. A phone gets its page through the relay too: in principle whoever runs the relay could change that page. Pictures are not sent |
 | Phone notifications (when you turn them on in the mig app) | App name, sender, the notification's text and the reply you type, straight from the phone to the PC **on the same Wi-Fi**; never through the relay |
 | Update check | Asks [api.github.com](https://api.github.com) for the latest version, at start and every 12 hours |
 | Discord (when on) | Title, artist and cover to Discord on your PC; title and artist to [iTunes Search](https://itunes.apple.com) and YouTube to find the cover and video |
@@ -211,17 +214,19 @@ Open an [Issue](../../issues) with:
 **Bấm vào island: một hàng tab**
 - 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke (có cả **toàn màn hình**), tua bằng thanh sóng, app ghim.
 - 📅 **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
-- ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal).
-- 🎚️ **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **cắt ngắn video** vừa quay, **tắt máy** sau một lúc hoặc đúng giờ đã chọn, **giữ máy không ngủ**, **rút USB** an toàn, chia sẻ Wi-Fi bằng **mã QR**. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
+- ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal) kèm nút **Vào họp**, sinh nhật và **giỗ theo âm lịch** nhắc hằng năm.
+- 💞 **Ngày yêu, ngày độc thân:** đếm một trong hai hoặc cả hai, có tên, ảnh, các ngày quan trọng của hai người và số ngày nằm cạnh đồng hồ. Gửi link cho người ấy: bấm hôn ở đây là hiện trên điện thoại (không cần cài gì) hoặc máy tính bên kia.
+- 🎚️ **Điều khiển nhanh** (ẩn hoặc đổi chỗ nút ngay tại đó): âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **cắt ngắn video** vừa quay, **tắt máy** sau một lúc hoặc đúng giờ đã chọn, **hẹn giờ dừng nhạc**, **giữ máy không ngủ**, **ghim cửa sổ** lên trên cùng, **rút USB** an toàn, chia sẻ Wi-Fi bằng **mã QR**. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
 - ✂️ **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc **chụp cuộn cả trang dài**. **Hút màu** (Alt+Shift+C).
 - 📋 **Clipboard:** các mục copy gần đây, tìm, lọc theo chữ, link, ảnh hoặc file, ghim, kéo ra thả vào app khác.
-- 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF, **xem trước** file Word, Excel, PowerPoint không cần Office.
+- 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF, **nén video** vừa 10 / 25 / 50 MB hoặc ảnh dưới 1 MB / 200 KB, **xem trước** file Word, Excel, PowerPoint không cần Office.
 - 📱 **Điện thoại làm remote:** quét QR là dùng; chuột, bàn phím, nhạc và âm lượng, gửi file hai chiều, khoá máy. Chạy được cả khi khác mạng.
-- 🔎 **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt và hành động của mig; phép tính, đổi tiền, dịch, tìm trên web, và **mẫu câu**: đoạn chữ hay dùng, gõ tên là copy.
+- 🔎 **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt và hành động của mig; phép tính, đổi tiền, dịch, tìm trên web, ngày tháng và âm lịch (`bao nhiêu ngày đến tết`), tạo mật khẩu, **mẫu câu** (đoạn chữ hay dùng, gõ tên là copy) và **nhắc việc bằng một câu**, một lần hoặc lặp lại: `nhắc 20p lấy đồ`.
 - 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
-- ⏰ **Nhắc việc:** tới 5 báo thức, Pomodoro, nhắc nghỉ mắt, danh sách việc.
+- ⏰ **Nhắc việc:** tới 5 báo thức, Pomodoro, nhắc nghỉ mắt, danh sách việc, báo sắp mưa, **tiếng nền** (mưa, sóng biển, ồn nâu).
 - 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, app đang chạy kèm icon, đếm ngược, giờ thế giới, uống nước… Kéo thẻ để đổi chỗ.
-- 📊 **Thống kê:** hôm nay, 7 ngày hoặc 30 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền.
+- 📊 **Thống kê:** hôm nay, 7 ngày hoặc 30 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền, **giới hạn giờ dùng** từng app.
+- ♿ **Trình đọc màn hình** (Narrator, NVDA) đọc được bảng, bấm được nút và nghe được các thẻ.
 
 **Giao diện**
 - Cửa sổ Cài đặt kiểu Windows 11, **nền kính mờ** mặc định (đổi sang nền đặc trong Cài đặt → Chung).
@@ -273,6 +278,7 @@ mig không có tài khoản, không theo dõi. Dữ liệu chỉ ra ngoài cho c
 | Tab AI | Tên miền các trang AI và mạng xã hội tới dịch vụ favicon của Google, một lần, để lấy icon |
 | Copy chữ tiếng Việt | Tải gói Tesseract từ GitHub, một lần |
 | Remote qua internet | Lưu lượng remote đi qua relay (xem trên) |
+| Ngày yêu (chỉ khi bạn nối với người ấy) | Tên bạn ghi trên trang, ngày yêu, các ngày quan trọng, cái hôn và lời yêu, qua cùng relay đó. Mã hoá giữa hai người bằng khoá chỉ nằm trong link, relay chuyển đi mà không đọc được. Trang trên điện thoại cũng đi qua relay: về lý thuyết người giữ relay có thể sửa trang đó. Ảnh không gửi đi |
 | Thông báo điện thoại (khi bạn bật trong app mig) | Tên app, người gửi, nội dung thông báo và câu trả lời bạn gõ, đi thẳng từ điện thoại tới máy tính **trong cùng Wi-Fi**; không bao giờ qua relay |
 | Kiểm tra bản mới | Hỏi [api.github.com](https://api.github.com) bản mới nhất, lúc mở app và mỗi 12 giờ |
 | Discord (khi bật) | Tên bài, ca sĩ, ảnh bìa tới Discord trên máy bạn; tên bài và ca sĩ tới [iTunes Search](https://itunes.apple.com) và YouTube để tìm ảnh bìa và video |

@@ -36,18 +36,19 @@ pub const MOON: usize = 14;
 pub const BATTERY: usize = 15;
 pub const ITEMS: usize = 16;
 
-/// More cards, numbered after the items: these only show in the tab, but the lunar date
-/// pins too (see pinnable).
+/// More cards, numbered after the items: these only show in the tab, but the lunar date and
+/// the love days pin too (see pinnable).
 pub const DRIVES: usize = 16;
 pub const POWER: usize = 17;
 pub const PROGRESS: usize = 18;
 pub const IP: usize = 19;
 pub const LUNAR: usize = 20;
-pub const CARDS: usize = 21;
+pub const LOVE: usize = 21;
+pub const CARDS: usize = 22;
 
 /// Can this card sit on the closed island?
 pub fn pinnable(card: usize) -> bool {
-    card < ITEMS || card == LUNAR
+    card < ITEMS || card == LUNAR || card == LOVE
 }
 
 /// How an item shows on the closed island: not at all, a small icon, or a number.
@@ -778,8 +779,10 @@ pub fn water_goal() -> u8 {
 /// Page 2's tools, in the order they fill its grid.
 pub const TOOL_CARDS: [usize; 6] = [WATCH, WATER, DRIVES, POWER, PROGRESS, IP];
 /// The pages, in order, and the cards on each.
-pub const PAGE_NAMES: [(&str, &str); 7] = [("Performance", "Hiệu năng"), ("Time and notes", "Thời gian và ghi chú"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Week & battery", "Tuần và pin"), ("Screen time", "Thời gian dùng"), ("Sun", "Mặt trời")];
-pub const PAGES: [&[usize]; 7] = [&[CPU, RAM, GPU, NET], &[COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR], &[WEEK, MOON, BATTERY], &[], &[]];
+pub const PAGE_NAMES: [(&str, &str); 8] = [("Performance", "Hiệu năng"), ("Time and notes", "Thời gian và ghi chú"), ("Handy tools", "Tiện ích"), ("AI & network", "AI & mạng"), ("Week & battery", "Tuần và pin"), ("Screen time", "Thời gian dùng"), ("Sun", "Mặt trời"), ("Love & single days", "Ngày yêu, độc thân")];
+pub const PAGES: [&[usize]; 8] = [&[CPU, RAM, GPU, NET], &[COUNT, CLOCK, NOTE, BT], &TOOL_CARDS, &[CLAUDE, CODEX, PING, LUNAR], &[WEEK, MOON, BATTERY], &[], &[], &[LOVE]];
+/// the days together or single (love.rs)
+pub const LOVE_PAGE: u8 = 7;
 /// the sun's path today: a page of its own, always on (it has no cards)
 pub const SUN_PAGE: u8 = 6;
 /// how the computer was used: today, 7 or 30 days (usage.rs)
@@ -816,12 +819,13 @@ pub fn card_name(id: usize) -> &'static str {
         ("Progress", "Tiến độ"),
         ("Local address", "Địa chỉ IP"),
         ("Lunar calendar", "Âm lịch"),
+        ("Love days", "Ngày yêu"),
     ];
     let (en, vi) = N[id.min(CARDS - 1)];
     tr(en, vi)
 }
 pub fn card_icon(id: usize) -> char {
-    const I: [char; CARDS] = [IC_CPU, IC_RAM, IC_GPU, IC_NET, IC_CAL, IC_GLOBE, IC_NOTE, IC_BT, IC_WATCH, IC_WATER, IC_AI, IC_CODE, IC_PING, IC_WEEK, IC_MOON, IC_BATT, IC_DISK, IC_POWER, IC_PROGRESS, IC_IP, IC_MOON];
+    const I: [char; CARDS] = [IC_CPU, IC_RAM, IC_GPU, IC_NET, IC_CAL, IC_GLOBE, IC_NOTE, IC_BT, IC_WATCH, IC_WATER, IC_AI, IC_CODE, IC_PING, IC_WEEK, IC_MOON, IC_BATT, IC_DISK, IC_POWER, IC_PROGRESS, IC_IP, IC_MOON, crate::love::IC_HEART];
     I[id.min(CARDS - 1)]
 }
 pub fn card_color(id: usize) -> Rgb {
@@ -831,6 +835,7 @@ pub fn card_color(id: usize) -> Rgb {
         POWER => [255, 170, 90],
         PROGRESS => [120, 220, 170],
         IP => [140, 200, 255],
+        LOVE => crate::love::COLOR,
         _ => [255, 205, 110],
     }
 }
@@ -1290,6 +1295,15 @@ pub fn pins(p: &[u8; CARDS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(
                 let _ = new;
                 (if num { Pin::Text(IC_MOON, format!("{d}/{m}"), WHITE) } else { Pin::Glyph(IC_MOON, col) }, tip)
             }
+            LOVE => {
+                // (both counted: one each, while they go on)
+                if today.0 > 0 {
+                    for (kind, n, tip) in crate::love::pins(today) {
+                        sides.push((on_left, (if num { Pin::Text(kind.icon(), n, kind.color()) } else { Pin::Glyph(kind.icon(), kind.color()) }, tip)));
+                    }
+                }
+                continue;
+            }
             PING => {
                 let Some(u) = ai.as_ref() else { continue };
                 let (v, c) = match u.ping {
@@ -1469,4 +1483,4 @@ pub fn move_card(grid: usize, card: u8, to: u8) {
     crate::reg::set_string(GRIDS[grid].0, &v.iter().map(u8::to_string).collect::<Vec<_>>().join(","));
 }
 #[test]
-fn widget_order_recovers_missing_pages(){assert_eq!(parse_order("6,2,2,9,b"), [6,2,0,1,3,4,5]);}
+fn widget_order_recovers_missing_pages(){assert_eq!(parse_order("6,2,2,9,b"), [6,2,0,1,3,4,5,7]);}

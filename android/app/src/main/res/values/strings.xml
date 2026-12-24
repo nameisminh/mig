@@ -23,6 +23,9 @@
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
+    <string name="pair_ask">Pair with this computer?</string>
+    <string name="pair_ask_text">%1$s\n\nOnly agree if you just scanned the QR code on your own computer. Files and notifications will go to it.</string>
+    <string name="pair_yes">Pair</string>
     <string name="bad_qr">That is not a mig QR code. Scan the one in the island\'s Phone tab.</string>
     <string name="key_changed">The computer made a new code. Scan the QR code again.</string>
 

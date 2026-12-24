@@ -162,10 +162,10 @@ fn shortcut_page(c: &mut Canvas, cx: &Ctx, (x, mut y, w): (f32, f32, f32), a: f3
     use crate::keys;
     let order: [usize; keys::HOTKEYS] = [
         keys::HK_RECORD, keys::HK_PAUSE, keys::HK_VOICE, keys::HK_MIC, 3, 9, 10, 4, 5, 6, 15, 11, 12, 13, 14, 16, keys::HK_STAGE, 17, 7, keys::HK_TEXT, 24, 25,
-        keys::HK_SNAP, keys::HK_COLOR, keys::HK_ASK, keys::HK_AWAKE, keys::HK_EJECT, keys::HK_WIFI, 8, 18, 19, 20, 21,
+        keys::HK_SNAP, keys::HK_COLOR, keys::HK_ASK, keys::HK_AWAKE, keys::HK_EJECT, keys::HK_WIFI, keys::HK_ONTOP, keys::HK_NOISE, 8, 18, 19, 20, 21,
     ];
     let icons: [char; keys::HOTKEYS] = [IC_SEARCH, IC_PASTE, IC_MIC, IC_VOL, '\u{E768}', IC_PREV, IC_NEXT, IC_CAMERA, IC_HOME,
-        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}', '\u{E70F}', '\u{E790}', '\u{E740}', '\u{E769}', crate::IC_AWAKE, crate::IC_USB, crate::IC_QR];
+        '\u{E995}', '\u{E993}', '\u{E892}', '\u{E893}', '\u{E8B1}', '\u{E8EE}', '\u{E8AB}', '\u{E8D2}', '\u{E8D6}', '\u{E8B7}', '\u{E77F}', '\u{E9E9}', '\u{E713}', IC_RECORD, IC_MIC, '\u{F2B7}', '\u{ED14}', '\u{E70F}', '\u{E790}', '\u{E740}', '\u{E769}', crate::IC_AWAKE, crate::IC_USB, crate::IC_QR, IC_PIN, crate::IC_NOISE];
     let active = |i: usize| cx.hotkeys[i].vk != 0;
     let count = order.iter().filter(|&&i| active(i)).count();
     let adding = cx.menu == Some(210);
@@ -726,6 +726,13 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
         alarm_option(c,cx,hits,Hit::Pomodoro,if stop {tr("Stop","Dừng")}else{tr("Start","Bắt đầu")},true,(x+w-110.,ry+4.,110.),a);
     } else {
         c.text(tr("Timer running","Đang hẹn giờ"),right,ry+17.,12.,1.,0.5,WHITE,a*0.6);
+    }
+    ry += 36.0;
+    // something to hear while working, or falling asleep
+    c.text(tr("Background sound", "Tiếng nền"), x + IN, ry + 17.0, 12.5, 0.0, 0.5, WHITE, a * 0.9);
+    let bw = (x + w - left + 4.0) / crate::noise::KINDS.len() as f32;
+    for k in crate::noise::KINDS {
+        alarm_option(c, cx, hits, Hit::Noise(k), crate::noise::name(k), crate::noise::now() == k, (left + k as f32 * bw, ry + 4.0, bw - 4.0), a);
     }
     ry += 50.0;
 

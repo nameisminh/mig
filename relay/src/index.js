@@ -41,10 +41,11 @@ function headEnd(b) {
 }
 
 const OFFLINE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<meta http-equiv=refresh content=5><title>mig</title>
+<title>mig</title>
 <body style="background:#000;color:#fff;font:16px system-ui;display:grid;place-items:center;height:90vh;text-align:center">
 <div><div style="font-size:42px">💤</div><p><b>Máy tính đang offline</b><br>The computer is offline</p>
-<p style="opacity:.55;font-size:14px">Bật mig và remote điện thoại trên máy · tự thử lại sau 5 giây</p></div>`;
+<p style="opacity:.55;font-size:14px">Bật mig trên máy tính · tự thử lại sau 5 giây</p></div>
+<script>setTimeout(()=>location.reload(),5000)</script>`; // (a refresh by meta does nothing for an address with a # in it)
 
 export class Room {
   constructor(ctx) {

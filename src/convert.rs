@@ -56,12 +56,44 @@ pub struct Opts {
     pub media: usize,
     /// index into PDF_TO: what a PDF becomes
     pub pdf: usize,
+    /// index into FIT: the most an MP4 may weigh
+    pub fit: usize,
+    /// index into IMG_FIT: the most a JPG or WEBP may weigh (then `quality` is not asked)
+    pub img_fit: usize,
+}
+
+/// Kilobytes a picture is made to fit in (0: as its quality has it): what most forms take.
+pub const IMG_FIT: [usize; 3] = [0, 1000, 200];
+
+/// Megabytes a video is made to fit in (0: as it comes): what Discord takes, what a mail takes.
+pub const FIT: [u64; 4] = [0, 10, 25, 50];
+/// The sound of a video made to fit, bits a second (the least Windows' AAC encoder makes).
+const FIT_SOUND: u32 = 96_000;
+const TOO_LONG: &str = "too long to fit";
+
+/// The bits a second left for the picture of a video of `secs` made to fit in `mb` megabytes.
+/// None: so little that nothing could be made out.
+fn fit_rate(mb: u64, secs: f64) -> Option<u32> {
+    // (a part goes to the file's own tables, and the encoder is not exact)
+    let all = (mb * 8_000_000) as f64 * 0.94 / secs.max(1.0);
+    (all >= (FIT_SOUND + 120_000) as f64).then(|| (all - FIT_SOUND as f64).min(20_000_000.0) as u32)
+}
+
+/// The most lines (its shorter side) a picture of so many bits a second looks right with.
+fn fit_lines(rate: u32) -> u32 {
+    match rate {
+        3_500_000.. => 1080,
+        1_500_000.. => 720,
+        600_000.. => 480,
+        300_000.. => 360,
+        _ => 240,
+    }
 }
 
 impl Opts {
     pub fn load() -> Self {
         let g = |k: &str, n: usize, d: u32| (crate::reg::get_dword(crate::reg::SETTINGS, k).unwrap_or(d) as usize).min(n - 1);
-        Opts { format: g("ConvFormat", FORMATS.len(), 0), size: g("ConvSize", SIZES, 0), quality: g("ConvQuality", 3, 0), media: g("ConvMedia", MEDIA.len(), 0), pdf: g("ConvPdf", PDF_TO.len(), 0) }
+        Opts { format: g("ConvFormat", FORMATS.len(), 0), size: g("ConvSize", SIZES, 0), quality: g("ConvQuality", 3, 0), media: g("ConvMedia", MEDIA.len(), 0), pdf: g("ConvPdf", PDF_TO.len(), 0), fit: g("ConvFit", FIT.len(), 0), img_fit: g("ConvImgFit", IMG_FIT.len(), 0) }
     }
 
     pub fn save(&self) {
@@ -70,6 +102,8 @@ impl Opts {
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvQuality", self.quality as u32);
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvMedia", self.media as u32);
         crate::reg::set_dword(crate::reg::SETTINGS, "ConvPdf", self.pdf as u32);
+        crate::reg::set_dword(crate::reg::SETTINGS, "ConvFit", self.fit as u32);
+        crate::reg::set_dword(crate::reg::SETTINGS, "ConvImgFit", self.img_fit as u32);
     }
 }
 
@@ -103,7 +137,7 @@ pub fn spawn(paths: Vec<String>, opts: Opts) {
                     failed = paths.len();
                 }
             }
-            crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[PDF] });
+            crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[PDF], why: None });
             return;
         }
         for p in &paths {
@@ -115,7 +149,7 @@ pub fn spawn(paths: Vec<String>, opts: Opts) {
                 }
             }
         }
-        crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[opts.format] });
+        crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[opts.format], why: None });
     });
 }
 
@@ -129,7 +163,7 @@ pub fn spawn_pixels(w: u32, h: u32, rgba: Vec<u8>, opts: Opts) {
                 TXT => crate::ocr::image_text(w, h, rgba).map_err(|e| e.to_string())?.into_bytes(),
                 PDF => {
                     let (w, h, px) = fit(w, h, rgba, opts.size);
-                    pdf(&[(w, h, encode(w, h, px, Opts { format: 1, ..opts }).map_err(|e| e.to_string())?)])
+                    pdf(&[(w, h, encode(w, h, px, Opts { format: 1, img_fit: 0, ..opts }).map_err(|e| e.to_string())?)])
                 }
                 _ => {
                     let (w, h, px) = fit(w, h, rgba, opts.size);
@@ -146,7 +180,7 @@ pub fn spawn_pixels(w: u32, h: u32, rgba: Vec<u8>, opts: Opts) {
                 (Vec::new(), 1)
             }
         };
-        crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[opts.format] });
+        crate::events::emit(crate::events::Event::Converted { done, failed, format: FORMATS[opts.format], why: None });
     });
 }
 
@@ -173,7 +207,7 @@ fn to_pdf(paths: &[String], opts: Opts) -> Result<String, String> {
     for p in paths {
         let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
         let (w, h, px) = decode(&bytes, opts.size).or_else(|e| decode_webp(&bytes, opts.size).ok_or(e))?;
-        pages.push((w, h, encode(w, h, px, Opts { format: 1, ..opts }).map_err(|e| e.to_string())?));
+        pages.push((w, h, encode(w, h, px, Opts { format: 1, img_fit: 0, ..opts }).map_err(|e| e.to_string())?));
     }
     let first = Path::new(paths.first().ok_or("no images")?);
     let dir = first.parent().ok_or("no folder")?;
@@ -271,7 +305,7 @@ pub fn spawn_pdf(paths: Vec<String>, opts: Opts) {
                 }
             }
         }
-        crate::events::emit(crate::events::Event::Converted { done, failed, format: PDF_TO[opts.pdf.min(PDF_TO.len() - 1)] });
+        crate::events::emit(crate::events::Event::Converted { done, failed, format: PDF_TO[opts.pdf.min(PDF_TO.len() - 1)], why: None });
     });
 }
 
@@ -356,17 +390,20 @@ pub fn spawn_media(paths: Vec<String>, opts: Opts) {
     std::thread::spawn(move || {
         let _com = Com::new();
         let mut done = Vec::new();
-        let mut failed = 0;
+        let (mut failed, mut why) = (0, None);
         for p in &paths {
             match transcode(p, opts) {
                 Ok(out) => done.push(out),
                 Err(e) => {
                     crate::events::log(&format!("convert: {p}: {e}"));
                     failed += 1;
+                    if e == TOO_LONG {
+                        why = Some(tr("Too long for that size", "Video quá dài để vừa mức đó"));
+                    }
                 }
             }
         }
-        crate::events::emit(crate::events::Event::Converted { done, failed, format: MEDIA[opts.media.min(MEDIA.len() - 1)] });
+        crate::events::emit(crate::events::Event::Converted { done, failed, format: MEDIA[opts.media.min(MEDIA.len() - 1)], why });
     });
 }
 
@@ -388,14 +425,33 @@ fn transcode(path: &str, opts: Opts) -> Result<String, String> {
     let src = StorageFile::GetFileFromPathAsync(&HSTRING::from(path)).and_then(|o| o.join()).map_err(e)?;
     let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir.to_string_lossy().as_ref())).and_then(|o| o.join()).map_err(e)?;
     let aq = [AudioEncodingQuality::High, AudioEncodingQuality::Medium, AudioEncodingQuality::Low][q];
-    let profile = match fmt {
+    let video = if fmt == 0 { src.Properties().and_then(|pr| pr.GetVideoPropertiesAsync()).and_then(|o| o.join()).ok() } else { None };
+    // made to fit in so many megabytes: the bits a second its picture may have
+    let most = if fmt == 0 { FIT[opts.fit.min(FIT.len() - 1)] } else { 0 };
+    let mut rate = match most {
+        0 => None,
+        mb => {
+            let secs = video.as_ref().and_then(|v| v.Duration().ok()).map_or(0.0, |d| d.duration as f64 / 1e7);
+            if secs <= 0.0 {
+                return Err("no length".into());
+            }
+            Some(fit_rate(mb, secs).ok_or(TOO_LONG)?)
+        }
+    };
+    let profile = |rate: Option<u32>| Ok::<_, String>(match fmt {
         0 => {
             let p = MediaEncodingProfile::CreateMp4([VideoEncodingQuality::HD1080p, VideoEncodingQuality::HD720p, VideoEncodingQuality::Vga][q]).map_err(e)?;
+            if let Some(r) = rate {
+                // (never more than it would have had)
+                let vp = p.Video().map_err(e)?;
+                vp.SetBitrate(r.min(vp.Bitrate().map_err(e)?)).map_err(e)?;
+                p.Audio().and_then(|s| s.SetBitrate(FIT_SOUND)).map_err(e)?;
+            }
             // keep the video's own shape, only made smaller to fit the quality's height
-            if let Ok(v) = src.Properties().and_then(|pr| pr.GetVideoPropertiesAsync()).and_then(|o| o.join()) {
+            if let Some(v) = &video {
                 let (w, h) = (v.Width().unwrap_or(0), v.Height().unwrap_or(0));
                 if w > 0 && h > 0 {
-                    let cap = [1080u32, 720, 480][q];
+                    let cap = [1080u32, 720, 480][q].min(rate.map_or(u32::MAX, fit_lines));
                     let short = w.min(h);
                     let k = if short > cap { cap as f32 / short as f32 } else { 1.0 };
                     let even = |x: f32| ((x / 2.0).round() as u32 * 2).max(2);
@@ -412,23 +468,29 @@ fn transcode(path: &str, opts: Opts) -> Result<String, String> {
         3 => MediaEncodingProfile::CreateWav(aq).map_err(e)?,
         // FLAC is lossless: the quality only picks the sample rate it keeps
         _ => MediaEncodingProfile::CreateFlac(aq).map_err(e)?,
-    };
+    });
     let name = format!("{stem}.{}", ["mp4", "mp3", "m4a", "wav", "flac"][fmt]);
-    let dst = folder.CreateFileAsync(&HSTRING::from(name), CreationCollisionOption::GenerateUniqueName).and_then(|o| o.join()).map_err(e)?;
-    let out = dst.Path().map_err(e)?.to_string_lossy();
-    let res = (|| -> Result<(), String> {
-        let tc = MediaTranscoder::new().map_err(e)?;
-        let prep = tc.PrepareFileTranscodeAsync(&src, &dst, &profile).and_then(|o| o.join()).map_err(e)?;
-        if !prep.CanTranscode().map_err(e)? {
-            return Err(format!("cannot transcode: {:?}", prep.FailureReason().map_err(e)?));
+    // (an encoder may overshoot the rate asked of it: then again, with that much less)
+    for _ in 0..3 {
+        let dst = folder.CreateFileAsync(&HSTRING::from(&name), CreationCollisionOption::GenerateUniqueName).and_then(|o| o.join()).map_err(e)?;
+        let out = dst.Path().map_err(e)?.to_string_lossy();
+        let res = (|| -> Result<(), String> {
+            let tc = MediaTranscoder::new().map_err(e)?;
+            let prep = tc.PrepareFileTranscodeAsync(&src, &dst, &profile(rate)?).and_then(|o| o.join()).map_err(e)?;
+            if !prep.CanTranscode().map_err(e)? {
+                return Err(format!("cannot transcode: {:?}", prep.FailureReason().map_err(e)?));
+            }
+            prep.TranscodeAsync().and_then(|o| o.join()).map_err(e)
+        })();
+        let size = std::fs::metadata(&out).map_or(0, |m| m.len());
+        if res.is_ok() && (most == 0 || size <= most * 1_000_000) {
+            return Ok(out);
         }
-        prep.TranscodeAsync().and_then(|o| o.join()).map_err(e)
-    })();
-    if let Err(err) = res {
         let _ = std::fs::remove_file(&out);
-        return Err(err);
+        res?;
+        rate = rate.map(|r| (r as f64 * 0.92 * (most * 1_000_000) as f64 / size as f64) as u32);
     }
-    Ok(out)
+    Err(TOO_LONG.into())
 }
 
 
@@ -709,7 +771,7 @@ pub(crate) fn decode(bytes: &[u8], size: usize) -> Result<(u32, u32, Vec<u8>), S
 }
 
 /// WEBP without the Windows codec (Windows N, Server...).
-fn decode_webp(bytes: &[u8], size: usize) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn decode_webp(bytes: &[u8], size: usize) -> Option<(u32, u32, Vec<u8>)> {
     let img = webp::Decoder::new(bytes).decode()?;
     let (w, h) = (img.width(), img.height());
     let px: Vec<u8> = if img.is_alpha() {
@@ -726,6 +788,11 @@ fn fit(w: u32, h: u32, px: Vec<u8>, size: usize) -> (u32, u32, Vec<u8>) {
     if (tw, th) == (w, h) || tw > w {
         return (w, h, px);
     }
+    (tw, th, shrink(w, h, &px, tw, th))
+}
+
+/// The pixels made smaller, each the mean of those it covers.
+pub(crate) fn shrink(w: u32, h: u32, px: &[u8], tw: u32, th: u32) -> Vec<u8> {
     let mut out = vec![0u8; (tw * th * 4) as usize];
     let (kx, ky) = (w as f64 / tw as f64, h as f64 / th as f64);
     for y in 0..th {
@@ -755,12 +822,40 @@ fn fit(w: u32, h: u32, px: Vec<u8>, size: usize) -> (u32, u32, Vec<u8>) {
             out[o + 3] = (acc[3] / n.max(1)) as u8;
         }
     }
-    (tw, th, out)
+    out
 }
 
-fn encode(w: u32, h: u32, mut px: Vec<u8>, opts: Opts) -> windows::core::Result<Vec<u8>> {
-    let q = QUALITY[opts.quality.min(2)];
-    match opts.format {
+/// Encode under so many bytes: a lower quality first, then a smaller picture.
+fn encode_under(w: u32, h: u32, px: Vec<u8>, format: usize, most: usize) -> windows::core::Result<Vec<u8>> {
+    let mut last = Vec::new();
+    for q in [0.92, 0.82, 0.7, 0.58] {
+        last = encode_at(w, h, px.clone(), format, q)?;
+        if last.len() <= most {
+            return Ok(last);
+        }
+    }
+    let mut k = 1.0;
+    for _ in 0..8 {
+        // (its weight goes a little slower than its area)
+        k *= (most as f64 / last.len() as f64).sqrt().min(1.0) * 0.96;
+        let (tw, th) = (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1));
+        last = encode_at(tw, th, shrink(w, h, &px, tw, th), format, 0.7)?;
+        if last.len() <= most {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+fn encode(w: u32, h: u32, px: Vec<u8>, opts: Opts) -> windows::core::Result<Vec<u8>> {
+    match IMG_FIT[opts.img_fit.min(IMG_FIT.len() - 1)] {
+        kb if kb > 0 && matches!(opts.format, 1 | 2) => encode_under(w, h, px, opts.format, kb * 1000),
+        _ => encode_at(w, h, px, opts.format, QUALITY[opts.quality.min(2)]),
+    }
+}
+
+fn encode_at(w: u32, h: u32, mut px: Vec<u8>, format: usize, q: f32) -> windows::core::Result<Vec<u8>> {
+    match format {
         2 => {
             let mem = webp::Encoder::from_rgba(&px, w, h).encode(q * 100.0);
             Ok(mem.to_vec())
@@ -866,6 +961,29 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_made_to_fit() {
+        let _com = Com::new();
+        // noise: nothing is harder to press together
+        let (w, h) = (1400u32, 1000u32);
+        let mut n = 7u32;
+        let px: Vec<u8> = (0..w * h).flat_map(|_| { n = n.wrapping_mul(1664525).wrapping_add(1013904223); let b = n.to_le_bytes(); [b[1], b[2], b[3], 255] }).collect();
+        for format in [1, 2] {
+            for (i, kb) in IMG_FIT.iter().enumerate().skip(1) {
+                let o = Opts { format, size: 0, quality: 0, media: 0, pdf: 0, fit: 0, img_fit: i };
+                let out = encode(w, h, px.clone(), o).unwrap();
+                let (tw, th, _) = decode(&out, 0).or_else(|e| decode_webp(&out, 0).ok_or(e)).unwrap();
+                println!("{} {kb} kB: {} bytes, {tw}x{th}", FORMATS[format], out.len());
+                assert!(out.len() <= kb * 1000 && out.len() > kb * 500 && tw <= w);
+                assert!((tw as f64 / th as f64 - 1.4).abs() < 0.02);
+            }
+        }
+        // a small one stays as it is, at the best quality
+        let o = Opts { format: 1, size: 0, quality: 2, media: 0, pdf: 0, fit: 0, img_fit: 2 };
+        let small = encode(64, 48, vec![200; 64 * 48 * 4], o).unwrap();
+        assert_eq!(decode(&small, 0).map(|d| (d.0, d.1)).unwrap(), (64, 48));
+    }
+
+    #[test]
     fn half_size_keeps_edges_and_alpha() {
         // 4x2: left half opaque red, right half transparent
         let mut px = Vec::new();
@@ -897,12 +1015,12 @@ mod tests {
         let src = dir.join("ảnh thử.webp");
         std::fs::write(&src, &*webp::Encoder::from_rgba(&px, w, h).encode_lossless()).unwrap();
         let src = src.to_string_lossy().into_owned();
-        let png = convert(&src, Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0 }).unwrap();
+        let png = convert(&src, Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0, fit: 0, img_fit: 0 }).unwrap();
         assert!(png.ends_with("ảnh thử.png"), "{png}");
-        let again = convert(&src, Opts { format: 0, size: 1, quality: 0, media: 0, pdf: 0 }).unwrap();
+        let again = convert(&src, Opts { format: 0, size: 1, quality: 0, media: 0, pdf: 0, fit: 0, img_fit: 0 }).unwrap();
         assert!(again.ends_with("ảnh thử (2).png"), "{again}");
-        let jpg = convert(&png, Opts { format: 1, size: 0, quality: 1, media: 0, pdf: 0 }).unwrap();
-        let back = convert(&jpg, Opts { format: 2, size: 0, quality: 1, media: 0, pdf: 0 }).unwrap();
+        let jpg = convert(&png, Opts { format: 1, size: 0, quality: 1, media: 0, pdf: 0, fit: 0, img_fit: 0 }).unwrap();
+        let back = convert(&jpg, Opts { format: 2, size: 0, quality: 1, media: 0, pdf: 0, fit: 0, img_fit: 0 }).unwrap();
         // read each result back: right size, PNG kept the transparent corner exactly
         let (pw, ph, p) = decode(&std::fs::read(&png).unwrap(), 0).unwrap();
         assert_eq!((pw, ph), (w, h));
@@ -926,13 +1044,45 @@ mod real {
     use super::*;
 
     #[test]
+    fn what_fits_in_a_message() {
+        // a minute in 10 MB: 720 lines; ten minutes: only in 25 MB; two hours: in none
+        assert_eq!(fit_rate(10, 60.0).map(fit_lines), Some(480));
+        assert_eq!(fit_rate(10, 40.0).map(fit_lines), Some(720));
+        assert_eq!(fit_rate(50, 60.0).map(fit_lines), Some(1080));
+        assert_eq!(fit_rate(10, 600.0), None);
+        assert!(fit_rate(25, 600.0).is_some());
+        assert_eq!(fit_rate(50, 7200.0), None);
+        // picture and sound together stay under the size
+        for mb in &FIT[1..] {
+            for secs in [1.0, 30.0, 300.0] {
+                if let Some(r) = fit_rate(*mb, secs) {
+                    assert!((r + FIT_SOUND) as f64 * secs / 8.0 < (*mb * 1_000_000) as f64);
+                }
+            }
+        }
+    }
+
+    /// By hand: `MIG_FIT_VIDEO=<a long.mp4>` (the results go beside it).
+    #[test]
+    #[ignore]
+    fn a_video_made_to_fit() {
+        let _com = Com::new();
+        let path = std::env::var("MIG_FIT_VIDEO").expect("MIG_FIT_VIDEO");
+        for fit in 1..FIT.len() {
+            let t = std::time::Instant::now();
+            let out = transcode(&path, Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0, fit, img_fit: 0 });
+            println!("{} MB: {out:?} {:?} bytes in {:?}", FIT[fit], out.as_ref().ok().map(|o| std::fs::metadata(o).unwrap().len()), t.elapsed());
+        }
+    }
+
+    #[test]
     #[ignore]
     fn real_files() {
         let dir = std::env::var("MIG_CONV_DIR").expect("MIG_CONV_DIR");
         let _com = Com::new();
         let png = format!("{dir}/a.png");
         let mp4 = format!("{dir}/v.mp4");
-        let o = Opts { format: TXT, size: 0, quality: 2, media: 0, pdf: 0 };
+        let o = Opts { format: TXT, size: 0, quality: 2, media: 0, pdf: 0, fit: 0, img_fit: 0 };
         let txt = convert(&png, o).unwrap();
         println!("txt: {txt}: {:?}", std::fs::read_to_string(&txt).unwrap());
         let pdf = to_pdf(&[png.clone(), png.clone()], Opts { format: PDF, ..o }).unwrap();
@@ -963,9 +1113,9 @@ mod more_formats {
             p[1] = 90;
         }
         let png = dir.join("a.png");
-        std::fs::write(&png, encode(w, h, px.clone(), Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0 }).unwrap()).unwrap();
+        std::fs::write(&png, encode(w, h, px.clone(), Opts { format: 0, size: 0, quality: 0, media: 0, pdf: 0, fit: 0, img_fit: 0 }).unwrap()).unwrap();
         let png = png.to_string_lossy().into_owned();
-        let o = Opts { format: TIFF, size: 0, quality: 0, media: 0, pdf: 0 };
+        let o = Opts { format: TIFF, size: 0, quality: 0, media: 0, pdf: 0, fit: 0, img_fit: 0 };
         for f in [TIFF, BMP] {
             let out = convert(&png, Opts { format: f, ..o }).unwrap();
             assert!(out.ends_with(EXT[f]), "{out}");

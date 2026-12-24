@@ -35,6 +35,14 @@ enum Source {
     Proc(String),
     /// a site's icon (fetched once, then kept beside the settings)
     Site(String),
+    /// one of the couple's pictures (love::picture)
+    Love(bool),
+}
+
+/// One of the two on the love page, if a picture was chosen.
+pub(super) fn love_picture(second: bool) -> Option<Pic> {
+    let version = crate::love::PICTURES.load(std::sync::atomic::Ordering::Relaxed);
+    pic(&format!("love:{second}:{version}"), || Some(Source::Love(second)))
 }
 
 /// The picture for `key`, asked for in the background the first time.
@@ -130,9 +138,10 @@ fn load_pics() {
                 crate::pins::read_icon(&path)
             }),
             Source::Site(domain) => site_icon(domain),
+            Source::Love(second) => tiny_skia::Pixmap::load_png(crate::love::picture(*second)).ok().map(|p| (p.width(), p.height(), p.take())),
         };
         if let Some(m) = PICS.lock().unwrap().as_mut() {
-            if got.is_none() && !matches!(&src, Source::App(n) if matches!(n.to_lowercase().as_str(), "com surrogate" | "setup/uninstall")) {
+            if got.is_none() && !matches!(src, Source::Love(_)) && !matches!(&src, Source::App(n) if matches!(n.to_lowercase().as_str(), "com surrogate" | "setup/uninstall")) {
                 RETRY.lock().unwrap().push((key.clone(), std::time::Instant::now()));
             }
             m.insert(key.clone(), got.map(Arc::new));
@@ -385,6 +394,13 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
     for (i, (app, t)) in s.apps.iter().take(fit).enumerate() {
         let ry = ay + i as f32 * row;
         let mid = ry + 13.0;
+        // a click sets how long it may be used a day; the cursor on it shows what it is set to
+        let hit = Hit::AppLimit(crate::widgets::app_key(app));
+        if cx.hv(hit) > 0.0 {
+            c.rrect(ax - 6.0, ry - 3.0, aw + 12.0, row - 2.0, 9.0, WHITE, a * 0.06 * cx.hv(hit));
+        }
+        hits.add(ax - 6.0, ry - 3.0, aw + 12.0, row, hit);
+        let limit = crate::usage::limit(app);
         usage_badge(c, app, ax, mid, a);
         let tx = ax + 32.0;
         let behind = s.behind.get(app).copied().unwrap_or(0);
@@ -397,7 +413,14 @@ pub(super) fn stats_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, 
         let bw = (aw - 32.0) * 0.62;
         c.rrect(tx, mid + 8.0, bw, 3.0, 1.5, WHITE, a * 0.08);
         c.rrect(tx, mid + 8.0, (bw * *t as f32 / top).max(3.0), 3.0, 1.5, accent, a * (1.0 - i as f32 * 0.1).max(0.45));
-        if behind >= 60 {
+        if limit > 0 || cx.hv(hit) > 0.0 {
+            let used = if days == 1 { *t } else { 0 };
+            let (b, col) = match limit {
+                0 => (tr("No limit", "Không giới hạn").to_string(), WHITE),
+                m => (format!("{} {}", tr("limit", "giới hạn"), span(m as u64 * 60)), if used >= m as u64 * 60 { RED } else { crate::TIMER_FOCUS }),
+            };
+            c.text(&b, ax + aw, mid + 10.0, 10.0, 1.0, 0.5, col, a * if limit > 0 { 0.95 } else { 0.55 * cx.hv(hit) });
+        } else if behind >= 60 {
             let b = format!("+{} {}", span(behind), tr("background", "chạy nền"));
             c.text(&b, ax + aw, mid + 10.0, 10.0, 1.0, 0.5, WHITE, a * 0.45);
         }

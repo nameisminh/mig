@@ -46,10 +46,13 @@ impl App {
         if self.w_edit == Some(which) {
             return; // already typing here
         }
+        // another field: what was typed there is kept
+        self.widget_save();
         self.w_text = match which {
             // a number starts empty: its value shows dimmed until the first digit
             n if n >= panel::N_VOL => String::new(),
-            calendar::EDIT => calendar::note(*self.calendar_date.get_or_insert(today)),
+            calendar::EDIT => calendar::entry(*self.calendar_date.get_or_insert(today)).1,
+            k if love::is_field(k) => love::text(k),
             0 => self.w_note.clone(),
             1 => name,
             3 => ai::ping_target().1,
@@ -176,9 +179,15 @@ impl App {
             1 if !t.trim().is_empty() => reg::set_string("CountName", t.trim()),
             calendar::EDIT => if let Some(date)=self.calendar_date {
                 let name:String=t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(64).collect();
-                reg::set_string(&calendar::key(date),&name);
+                calendar::rename(date,&name);
                 self.calendar_checked=None;
             },
+            k if love::is_field(k) => {
+                if let Err(why) = love::save(k, &t) {
+                    self.show(Act::Info { icon: love::IC_HEART, label: tr("Day count", "Đếm ngày").into(), state: why.into(), on: false });
+                }
+                self.love_checked = None;
+            }
             3 => reg::set_string("PingHost", t.trim()),
             crate::ical::EDIT => reg::set_string(crate::ical::KEY, t.trim()),
             panel::home::GREETING => reg::set_string("GreetingText", &t.trim().chars().take(32).collect::<String>()),
@@ -230,6 +239,7 @@ impl App {
         } else {
             (Vec::new(), 0)
         };
+
         if pinned != self.w_pinned || left != self.w_left {
             self.w_pinned = pinned;
             self.w_left = left;

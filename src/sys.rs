@@ -83,6 +83,8 @@ pub enum MediaCmd {
     Repeat,
     /// follow the next open player (several playing at once)
     Switch,
+    /// every player that plays stops (the sleep timer)
+    Pause,
 }
 
 #[path="player_shuffle.rs"]
@@ -390,7 +392,22 @@ pub(crate) fn window_titles() -> Vec<String> {
 /// The island shows a Facebook reel read from its page (no Windows player): its commands go there.
 static PAGE_REEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Pause everything Windows says is playing, whether or not the island follows it.
+fn pause_all(m: &Manager) {
+    for s in m.GetSessions().into_iter().flatten() {
+        if s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|st| st == Status::Playing) {
+            let _ = s.TryPauseAsync().and_then(|op| op.join());
+        }
+    }
+}
+
 fn dispatch(manager:Option<&Manager>,cmd:MediaCmd){
+    if cmd == MediaCmd::Pause {
+        if let Some(m) = manager { pause_all(m); }
+        // (the flag is only up while the reel plays)
+        if PAGE_REEL.load(std::sync::atomic::Ordering::Relaxed) { facebook_toggle(); }
+        return;
+    }
     if PAGE_REEL.load(std::sync::atomic::Ordering::Relaxed) {
         if cmd == MediaCmd::Toggle {
             facebook_toggle();
@@ -434,7 +451,7 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
             let start = s.GetTimelineProperties()?.StartTime()?.duration;
             s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?.join()?
         }
-        MediaCmd::Shuffle => unreachable!("handled by dispatch"),
+        MediaCmd::Shuffle | MediaCmd::Pause => unreachable!("handled by dispatch"),
         MediaCmd::Repeat => {
             // off → the whole list → this song → off, like the players' own button
             let now = s.GetPlaybackInfo()?.AutoRepeatMode().and_then(|v| v.Value()).unwrap_or(Repeat::None);

@@ -10,7 +10,39 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.4.0 · Mới nhất
+## Phiên bản 1.5.0 · Mới nhất
+
+**24 tháng 12, 2026**
+
+- **Mới** — Trang Ngày yêu, độc thân: đếm số ngày đang yêu, số ngày độc thân hoặc cả hai, mỗi bên một ngày riêng. Chọn cả hai thì bên bắt đầu trước dừng lại đúng ngày bên kia bắt đầu. Ngày chưa tới thì đếm ngược. Có tên và ảnh hai người, các mốc sắp tới (100 ngày, tròn năm, Valentine, 20/10, 11/11) và mig nhắc trước 7 ngày, trước 1 ngày, đúng ngày. Bật "Hiện trên island" để số ngày nằm cạnh đồng hồ.
+- **Mới** — Ngày quan trọng của hai người: gõ `Nụ hôn đầu 20/3/2023` hoặc `Sinh nhật Lan 12/1/2003` là có. Năm nào cũng nhắc, kèm số năm hoặc số tuổi.
+- **Mới** — Tương tác trên trang Ngày yêu: hôn, ôm, nhớ, thả tim, một câu nói ngọt để gửi đi và gợi ý việc làm cùng nhau. Trang cũng có bản widget và ô ở Trang chính.
+- **Mới** — Nối với người ấy: bấm nút mắt xích ở trang Ngày yêu, tạo link mời rồi gửi đi. Người ấy mở link (hoặc quét mã QR) bằng điện thoại, không cần cài gì, hay dán link vào mig trên máy tính khác. Bấm hôn, ôm, nhớ hay gửi lời yêu bên này thì bên kia hiện lên; bên kia đang tắt thì hiện khi mở lại. Trên điện thoại nhắn được câu tự gõ. Ngày yêu và các ngày quan trọng giống nhau ở hai bên. Nội dung được mã hoá giữa hai người, ảnh không gửi đi. Chưa nối thì mọi thứ chỉ nằm trên máy bạn. Máy tính bên kia cần bản 1.5.0.
+- **Mới** — Sắp xếp nút ngay trên bảng: tab Điều khiển có nút Sắp xếp nút. Kéo để đổi chỗ, bấm để ẩn hoặc hiện. Mục Các trang chỉnh cả hàng tab phía trên.
+- **Mới** — Nhắc việc bằng một câu: trong Hỏi nhanh, gõ `nhắc 20p lấy đồ`, `nhắc mai 8h họp` hoặc `nhắc thứ sáu 14h30 gửi báo cáo` rồi Enter. Tới giờ thẻ nhắc hiện lên và chờ đến khi bạn quay lại máy. Lời nhắc nằm trong Việc cần làm.
+- **Mới** — Nhắc lặp lại: `nhắc mỗi ngày 21h uống thuốc`, `nhắc thứ hai hằng tuần 8h họp`, `nhắc ngày 5 hằng tháng đóng tiền nhà`. Thẻ nhắc có nút 10 phút nữa và Xong.
+- **Mới** — Chép mã OTP: thông báo có mã xác nhận thì hiện nút Chép. Mã không nằm lại trong lịch sử clipboard.
+- **Mới** — Báo sắp mưa: trước tối đa 90 phút, mỗi trận một lần. Tắt được ở Cài đặt → Chung.
+- **Mới** — Giới hạn giờ dùng app: ở trang Thống kê, bấm vào một app để chọn mỗi ngày dùng tối đa từ 30 phút tới 3 giờ. Hết giờ mig nhắc, dùng tiếp thì cứ 15 phút nhắc lại. mig không chặn app.
+- **Mới** — Tiếng nền để tập trung hoặc dễ ngủ: tiếng mưa, sóng biển, ồn nâu, ở Cài đặt → Báo thức. Hẹn giờ dừng nhạc cũng tắt luôn tiếng nền.
+- **Mới** — Hỏi nhanh trả lời thêm: `bao nhiêu ngày đến tết`, `100 ngày nữa là ngày mấy`, `15/8 âm là ngày nào`, `2027 là năm con gì`, `giờ tokyo`, `mật khẩu mới`, `tung xúc xắc`.
+- **Mới** — Nén ảnh JPG, WEBP xuống dưới 1 MB hoặc 200 KB để nộp hồ sơ, gửi email.
+- **Mới** — Dùng được với trình đọc màn hình (Narrator, NVDA): đọc tên và trạng thái từng nút trong bảng và cửa sổ Cài đặt, bấm được nút, tự đọc thẻ thông báo khi hiện lên.
+- **Mới** — Ngày lặp hằng năm: đặt tên cho một ngày trong lịch rồi bấm nút bên cạnh để chọn Một lần, Hằng năm (sinh nhật) hoặc Âm lịch, hằng năm (giỗ). mig nhắc trước 3 ngày, trước 1 ngày và đúng ngày. Những ngày này cũng hiện ở trang Hôm nay.
+- **Mới** — Ghim cửa sổ: nút Ghim app ở tab Điều khiển giữ cửa sổ bạn vừa dùng luôn nằm trên các cửa sổ khác. Bấm lần nữa để bỏ. Đặt được phím tắt.
+- **Mới** — Nén video vừa 10, 25 hoặc 50 MB để gửi Discord, email: chọn ở bảng đổi định dạng, dòng Nén vừa. Video quá dài thì mig báo thay vì nén ra hình không xem nổi.
+- **Mới** — Nút Vào họp: sự kiện có link Google Meet, Zoom, Teams hoặc Webex thì thẻ nhắc và trang Hôm nay có nút mở thẳng cuộc họp. Tới đúng giờ thẻ hiện thêm một lần.
+- **Mới** — Hẹn giờ dừng nhạc: ở trang Tắt máy trong tab Điều khiển, chọn Dừng nhạc. Hết giờ mig tạm dừng nhạc và video, máy vẫn chạy.
+- **Cải thiện** — App Android tìm được máy tính cả khi máy tính bắt Wi-Fi phát từ chính điện thoại, hoặc nối qua dây USB.
+- **Cải thiện** — App Android hỏi lại trước khi ghép với một máy tính khác từ link bên ngoài.
+- **Sửa lỗi** — Gửi file từ điện thoại lúc mạng chập chờn có thể làm hỏng file. Gửi nhiều file qua mạng chậm thì bị từ chối giữa chừng.
+- **Sửa lỗi** — Xoay điện thoại lúc đang chia sẻ thì file bị gửi hai lần.
+- **Sửa lỗi** — Đặt lại cài đặt làm mất các mẫu câu đã lưu. Giờ mẫu câu được giữ lại.
+- **Sửa lỗi** — Ở bảng gọn, chữ "Định dạng" bị nút MP4 đè lên khi đổi định dạng video.
+
+---
+
+## Phiên bản 1.4.0
 
 **24 tháng 12, 2026**
 

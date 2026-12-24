@@ -71,12 +71,125 @@ pub fn holiday((_, m, d): Date) -> Option<&'static str> {
     })
 }
 
+/// `n` days after a date.
+pub fn ahead(date: Date, n: u16) -> Date {
+    (0..n).fold(date, |d, _| tomorrow(d))
+}
+
 pub fn key((y, m, d): Date) -> String {
     format!("CalendarEvent{y:04}{m:02}{d:02}")
 }
-pub fn note(date: Date) -> String {
-    reg::get_string(&key(date)).unwrap_or_default()
+
+/// How a day the user named comes back: a birthday every year, a death anniversary (giỗ) every
+/// year of the lunar calendar.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Repeat {
+    Once,
+    Year,
+    Lunar,
 }
+
+/// The days that come back, in one setting: "S0308" (8 March) or "L0115" (the 15th of the first
+/// lunar month), MID, the name; SEP between two of them. (One that does not is under `key`.)
+const YEARLY: &str = "YearlyDays";
+const SEP: char = '\u{1E}';
+const MID: char = '\u{1F}';
+
+fn yearly() -> Vec<(String, String)> {
+    let kept = reg::get_string(YEARLY).unwrap_or_default();
+    kept.split(SEP).filter_map(|s| s.split_once(MID)).map(|(k, n)| (k.into(), n.into())).collect()
+}
+
+fn save_yearly(list: &[(String, String)]) {
+    let all: Vec<String> = list.iter().map(|(k, n)| format!("{k}{MID}{n}")).collect();
+    reg::set_string(YEARLY, &all.join(&SEP.to_string()));
+}
+
+/// A date in the lunar calendar: (day, month, year, leap month).
+pub fn lunar((y, m, d): Date) -> (i64, i64, i64, bool) {
+    crate::lunar::to_lunar(d.into(), m.into(), y.into())
+}
+
+fn slot(date: Date, repeat: Repeat) -> String {
+    let (d, m, ..) = lunar(date);
+    match repeat {
+        Repeat::Lunar => format!("L{m:02}{d:02}"),
+        _ => format!("S{:02}{:02}", date.1, date.2),
+    }
+}
+
+/// Whether the yearly day `slot` falls on a date. The 29th of February, and the 30th of a lunar
+/// month that has 29 days this time, are kept a day early; a leap lunar month has none (they were
+/// in the month before).
+fn falls(slot: &str, date: Date) -> bool {
+    let Some((m, d)) = slot.get(1..3).zip(slot.get(3..5)).and_then(|(m, d)| Some((m.parse::<u16>().ok()?, d.parse::<u16>().ok()?))) else { return false };
+    if slot.starts_with('S') {
+        return (m, d) == (date.1, date.2) || ((m, d) == (2, 29) && (date.1, date.2) == (2, 28) && days(date.0, 2) == 28);
+    }
+    let (ld, lm, _, leap) = lunar(date);
+    !leap && lm == m as i64 && (ld == d as i64 || (d == 30 && ld == 29 && lunar(tomorrow(date)).0 == 1))
+}
+
+/// The user's names for a date: how each comes back, the name, where it is kept.
+fn names(date: Date) -> Vec<(Repeat, String, String)> {
+    let once = reg::get_string(&key(date)).filter(|n| !n.is_empty()).map(|n| (Repeat::Once, n, key(date)));
+    let back = yearly().into_iter().filter(|(k, _)| falls(k, date)).map(|(k, n)| (if k.starts_with('L') { Repeat::Lunar } else { Repeat::Year }, n, k));
+    once.into_iter().chain(back).collect()
+}
+
+pub fn note(date: Date) -> String {
+    names(date).into_iter().map(|n| n.1).collect::<Vec<_>>().join(" · ")
+}
+
+/// The name shown to be changed, and how it comes back.
+pub fn entry(date: Date) -> (Repeat, String) {
+    names(date).into_iter().next().map_or((Repeat::Once, String::new()), |n| (n.0, n.1))
+}
+
+/// Give the date's entry another name (empty: remove it).
+pub fn rename(date: Date, name: &str) {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    match names(date).into_iter().next() {
+        Some((r, _, k)) if r != Repeat::Once => {
+            let mut list = yearly();
+            if let Some(i) = list.iter().position(|e| e.0 == k) {
+                if name.is_empty() {
+                    list.remove(i);
+                } else {
+                    list[i].1 = name;
+                }
+            }
+            save_yearly(&list);
+        }
+        _ => reg::set_string(&key(date), &name),
+    }
+}
+
+/// The date's entry: once, then every year, then every lunar year, then once again.
+pub fn cycle(date: Date) {
+    let Some((repeat, name, at)) = names(date).into_iter().next() else { return };
+    let mut list = yearly();
+    let next = match repeat {
+        Repeat::Once => Repeat::Year,
+        // (a leap month's day has no lunar year of its own: `falls`)
+        Repeat::Year if !lunar(date).3 => Repeat::Lunar,
+        Repeat::Year => Repeat::Once,
+        Repeat::Lunar => Repeat::Once,
+    };
+    if repeat == Repeat::Once {
+        reg::set_string(&at, "");
+    } else if let Some(i) = list.iter().position(|e| e.0 == at && e.1 == name) {
+        list.remove(i);
+    }
+    if next == Repeat::Once {
+        reg::set_string(&key(date), &name);
+    } else {
+        // (first: it stays the one shown)
+        list.insert(0, (slot(date, next), name));
+    }
+    save_yearly(&list);
+}
+
 pub fn title(date: Date) -> String {
     let name = note(date);
     match holiday(date) {
@@ -100,6 +213,32 @@ pub fn pin((y, m, d): Date) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn days_that_come_back() {
+        // Christmas Eve 2026 is 16/11 in the lunar calendar
+        assert_eq!(slot((2026, 12, 24), Repeat::Year), "S1224");
+        assert_eq!(slot((2026, 12, 24), Repeat::Lunar), "L1116");
+        assert!(falls("S1224", (2030, 12, 24)) && !falls("S1224", (2030, 12, 25)));
+        // Tết and mid-autumn
+        assert!(falls("L0101", (2026, 2, 17)) && falls("L0101", (2025, 1, 29)) && !falls("L0101", (2026, 1, 1)));
+        assert!(falls("L0815", (2025, 10, 6)));
+        // born on a 29 February
+        assert!(falls("S0229", (2028, 2, 29)) && !falls("S0229", (2028, 2, 28)) && falls("S0229", (2027, 2, 28)));
+        assert!(!falls("S02", (2027, 2, 28)) && !falls("", (2027, 2, 28)));
+        // every lunar day of the year, the 30th too, comes exactly once in each lunar year
+        // (2025 had a leap month, its sixth)
+        for (from, to) in [((2025, 1, 29), (2026, 2, 17)), ((2026, 2, 17), (2027, 2, 6))] {
+            for s in ["L0101", "L0130", "L0230", "L0610", "L0630", "L0730", "L1130", "L1223"] {
+                let (mut d, mut n) = (from, 0);
+                while d != to {
+                    n += falls(s, d) as u32;
+                    d = tomorrow(d);
+                }
+                assert_eq!(n, 1, "{s} from {from:?}");
+            }
+        }
+    }
+
     #[test]
     fn month_edges() {
         assert_eq!(tomorrow((2024, 2, 28)), (2024, 2, 29));

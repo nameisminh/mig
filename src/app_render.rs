@@ -5,6 +5,7 @@ use super::*;
 impl App {
     pub(super) fn render(&mut self, info: &SysInfo) {
         studio::POINT.set(None);
+        self.canvas.heard = reader::listening().then(Vec::new);
         // Debug: with ISLAND_LYRICS_DEMO a made-up song plays (to see the music card)
         let demo;
         let info = if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
@@ -404,6 +405,15 @@ impl App {
                         if let Act::Device { eject: Some(_), .. } = act {
                             pill(&mut self.canvas, &mut hits, eject_btn(r), tr("Eject", "Rút"), None, 1.0, Hit::CardBtn(0));
                         }
+                        if let Act::Remind { .. } = act {
+                            for (id, at) in remind_buttons(r) {
+                                let (label, col) = if id == REMIND_DONE { (tr("Done", "Xong").into(), Some(TIMER_FOCUS)) } else { (format!("{REMIND_AGAIN} {}", tr("min more", "phút nữa")), None) };
+                                pill(&mut self.canvas, &mut hits, at, &label, col, 1.0, Hit::CardBtn(id));
+                            }
+                        }
+                        if let Act::Event { link: Some(_), .. } = act {
+                            pill(&mut self.canvas, &mut hits, join_btn(r), tr("Join", "Vào họp"), Some(TIMER_FOCUS), 1.0, Hit::CardBtn(0));
+                        }
                         if let Act::Disk { low, sure } = act {
                             for (id, at, label) in disk_buttons(r, low, *sure) {
                                 let col = match id {
@@ -426,7 +436,10 @@ impl App {
                             let (bx, by, bw, bh) = l.strip;
                             hits.add(bx - 6.0, by - 8.0, bw + 12.0, bh + 14.0, Hit::Trim);
                         }
-                        if let Act::Notif { .. } = act {
+                        if let Act::Notif { title, body, .. } = act {
+                            if let Some(code) = otp::code(title, body) {
+                                pill(&mut self.canvas, &mut hits, code_btn(r), &format!("{} {code}", tr("Copy", "Chép")), Some(TIMER_FOCUS), 1.0, Hit::CardBtn(0));
+                            }
                             // the bell with a slash: no more from this app (the rest of the card opens it)
                             let (bx, by, br) = notif_mute_btn(r);
                             let lit = self.hovered() == Some(Hit::NotifMute);
@@ -472,6 +485,11 @@ impl App {
         }
         // hit rects only count once the content is (almost) in place
         self.hits = if a > 0.6 { hits } else { Hits(Vec::new()) };
+        if let Some(said) = self.canvas.heard.take() {
+            // a card that came up is read out (not one that only counts, like the volume)
+            let news = a > 0.6 && !self.open && self.act.as_ref().is_some_and(|x| !matches!(x.0, Act::Volume { .. } | Act::Rec { .. } | Act::Voice { .. } | Act::Progress { done: false, .. } | Act::Trim { .. } | Act::Drop { .. }));
+            reader::publish(0, self.hwnd, said, &self.hits.0, shape_now, self.canvas.scale, self.crop.get(), Some(self.open), news);
+        }
     }
 
     /// Copy the RGBA (premultiplied) canvas into the DIB as BGRA and push it to the layered window.
@@ -516,6 +534,7 @@ impl App {
         let (x0, y0, cw, ch) = if x1 < 0 { (0, 0, 1, 1) } else { (x0, y0, x1 - x0 + 1, y1 - y0 + 1) };
         self.crop.set((x0, y0));
         self.crop_size.set((cw, ch));
+        reader::moved(self.hwnd, (x0, y0));
         // the same pixels as on screen (a redraw that changed nothing visible): push() skips
         // the copy to the screen unless the window moved or faded
         self.changed.set((top, end));

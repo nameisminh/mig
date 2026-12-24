@@ -470,7 +470,7 @@ impl Layout {
     }
 }
 
-pub const TOOLS: [(char, &str, &str, &str); 14] = [
+pub const TOOLS: [(char, &str, &str, &str); 15] = [
     ('\u{E7A8}', "[]", "Region", "Chụp vùng"),
     ('\u{E740}', "F", "Full screen", "Cả màn hình"),
     ('\u{E8D2}', "T", "Text from screen", "Chữ từ màn hình"),
@@ -486,13 +486,16 @@ pub const TOOLS: [(char, &str, &str, &str); 14] = [
     ('+', "+", "Empty", "Để trống"),
     // (saved by place: new tools go after Empty)
     ('\u{F2B7}', "T", "Translate", "Dịch"),
+    (crate::love::IC_HEART, "\u{2665}", "Love days", "Ngày yêu"),
 ];
+/// ... the days together or single, counted right on the tile.
+pub const LOVE: u8 = 14;
 
 /// Each tool's own color (its icon and the square behind it), by its place in TOOLS.
 fn tool_color(id: u8) -> Rgb {
-    const C: [Rgb; 14] = [
+    const C: [Rgb; 15] = [
         [10, 132, 255], [90, 200, 250], [48, 209, 88], [255, 214, 10], [191, 90, 242], [102, 212, 207], [255, 69, 58],
-        [94, 92, 230], [255, 159, 10], [255, 55, 95], [52, 199, 89], [48, 176, 199], [152, 152, 162], [138, 180, 248],
+        [94, 92, 230], [255, 159, 10], [255, 55, 95], [52, 199, 89], [48, 176, 199], [152, 152, 162], [138, 180, 248], crate::love::COLOR,
     ];
     C.get(id as usize).copied().unwrap_or(WHITE)
 }
@@ -514,12 +517,12 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         bold(c, &title, x+4., y+11., 11.5, 0., 0.5, WHITE, a);
         for (i, &(_,_,en,vi)) in TOOLS.iter().enumerate() {
             let px = x + (i % 2) as f32 * 127.;
-            let py = y + 28. + (i / 2) as f32 * 22.;
+            let py = y + 27. + (i / 2) as f32 * 20.;
             let hit = Hit::HomePick(i as u8);
             let on = cx.home.slots[slot] == i as u8;
-            c.rrect(px,py,123.,20.,7.,if on { acc } else { WHITE },a * if on { 0.32 } else { 0.08+0.09*cx.hv(hit) });
-            c.text(tr(en,vi),px+61.5,py+10.,10.5,0.5,0.5,WHITE,a*0.95);
-            hits.add(px,py,123.,20.,hit);
+            c.rrect(px,py,123.,18.,7.,if on { acc } else { WHITE },a * if on { 0.32 } else { 0.08+0.09*cx.hv(hit) });
+            c.text(tr(en,vi),px+61.5,py+9.,10.5,0.5,0.5,WHITE,a*0.95);
+            hits.add(px,py,123.,18.,hit);
         }
     } else {
     let mut chx = x;
@@ -600,8 +603,14 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         ic(c, *code, fb, tx + 20.0, ty + 20.0, 13.0 * k, tc, a);
         let name = tr(en, vi);
         let room = tw - 44.0;
-        if (8..=11).contains(&id) {
+        if (8..=11).contains(&id) || id == LOVE {
+            let love = (id == LOVE).then(|| crate::love::pins((cx.info.ymd.0, cx.info.ymd.1, cx.info.ymd.2)).into_iter().next()).flatten();
+            let name = match &love {
+                Some((crate::love::Kind::Single, ..)) => tr("Single", "Độc thân"),
+                _ => name,
+            };
             let value = match id {
+                LOVE => love.map(|(_, n, _)| format!("{n} {}", tr("days", "ngày"))),
                 8 | 9 => stats.as_ref().map(|s| format!("{:.0}%",100.*if id == 8 {s.cpu} else {s.ram})),
                 10 => cx.info.battery.as_ref().map(|b| format!("{}%", b.percent)),
                 _ => Some(crate::remote::battery().map(|v| format!("● {v}%"))

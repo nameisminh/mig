@@ -24,6 +24,8 @@ pub enum Do {
     Snippet(String),
     /// take this USB drive out
     Eject(char),
+    /// the reminder this line asks for (say_when)
+    Remind(String),
 }
 
 #[derive(Clone, Debug)]
@@ -174,6 +176,10 @@ fn snippets(q: &str, begins: bool) -> Vec<Row> {
 }
 
 fn search(typed: &str) -> Vec<Row> {
+    // "nhắc 20p lấy đồ": what it will remind of and when, for Enter to set
+    if let Some((text, at, every)) = crate::say_when::typed(typed) {
+        return vec![Row { what: Do::Remind(typed.into()), title: text, note: crate::say_when::say_every(at, every), sure: true }];
+    }
     // "/mẫu", with nothing to keep yet: the ones there are
     if let Some(rest) = crate::snippets::command(typed) {
         let mut out = if rest.contains('=') { Vec::new() } else { snippets(&fold(rest), true) };
@@ -282,7 +288,7 @@ pub fn enter(q: &str, asked: bool) -> Option<Do> {
     let (rows, chosen) = rows(q);
     match chosen {
         Some(i) => rows.get(i).map(|r| r.what.clone()),
-        None => rows.first().filter(|r| r.sure && (!asked || matches!(r.what, Do::App(_)) || (matches!(r.what, Do::Snippet(_)) && fold(&r.title) == fold(q.trim())))).map(|r| r.what.clone()),
+        None => rows.first().filter(|r| r.sure && (!asked || matches!(r.what, Do::App(_) | Do::Remind(_)) || (matches!(r.what, Do::Snippet(_)) && fold(&r.title) == fold(q.trim())))).map(|r| r.what.clone()),
     }
 }
 

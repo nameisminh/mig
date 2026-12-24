@@ -41,6 +41,9 @@ class Home(private val a: MainActivity) {
     private var visible = false
     private var asking = false
     private var misses = 0
+    /** The search ended without the computer: look again when the app comes back (MainActivity). */
+    var lost = false
+        private set
     private var volumeTouched = 0L
     private var volumeSent = -1
     private var volumeWaits = false
@@ -96,6 +99,7 @@ class Home(private val a: MainActivity) {
 
     /** What the search for the computer says. */
     fun say(text: String, color: Int) {
+        lost = color == Ui.WARN
         status.text = text
         dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
     }

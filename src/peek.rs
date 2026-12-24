@@ -162,7 +162,7 @@ fn link_of(t: &str) -> Option<(&'static str, String)> {
 }
 
 /// 12345 -> "12.345" in Vietnamese, "12,345" in English.
-fn group(n: u64) -> String {
+pub fn group(n: u64) -> String {
     let s = n.to_string();
     let sep = if crate::i18n::is_vi() { '.' } else { ',' };
     let mut out = String::new();
@@ -858,9 +858,12 @@ mod tests {
 
     #[test]
     fn groups_digits() {
+        let _one = crate::i18n::LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let vi = crate::i18n::is_vi();
         crate::i18n::set_vi(true);
         assert_eq!(group(1234567), "1.234.567");
         assert_eq!(group(12), "12");
+        crate::i18n::set_vi(vi);
     }
 
     #[test]

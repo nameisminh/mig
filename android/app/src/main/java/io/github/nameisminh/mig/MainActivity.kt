@@ -67,16 +67,19 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        adopt(intent)
         show()
-        if (savedInstanceState == null) shortcut(intent)
+        // not again when Android brings the app back: the address may be an old one by now
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            adopt(intent)
+            shortcut(intent)
+        }
         runCatching { networks?.registerDefaultNetworkCallback(networkListener) }
         if (packageName == "io.github.nameisminh.mig") Updater.check(this)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (adopt(intent)) show()
+        adopt(intent)
         shortcut(intent)
     }
 
@@ -138,7 +141,11 @@ class MainActivity : Activity() {
             val local = found != null
             val result = when {
                 local -> R.string.pc_local
-                relay == null -> if (Discover.localNetwork(this)) R.string.cant_reach_hint else R.string.need_relay
+                relay == null -> when {
+                    !Discover.localNetwork(this) -> R.string.need_relay
+                    lan != null && Discover.relayStatus(lan, 1500) == 403 -> R.string.key_changed
+                    else -> R.string.cant_reach_hint
+                }
                 else -> when (Discover.relayStatus(relay, 8000)) {
                     200 -> R.string.via_internet
                     403 -> R.string.key_changed
@@ -199,11 +206,21 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** Opened from the island's QR code via the camera app: pair with that computer. */
-    private fun adopt(i: Intent?): Boolean {
-        val url = i?.dataString?.let(Pairing::parse) ?: return false
-        Pairing.save(this, url)
-        return true
+    /**
+     * Opened from the island's QR code via the camera app: pair with that computer. Any web page
+     * can open such a link too, and the files and notifications sent later would go to its
+     * computer, so another one than the one known has to be agreed to.
+     */
+    private fun adopt(i: Intent?) {
+        val url = i?.dataString?.let(Pairing::parse) ?: return
+        val known = Pairing.url(this)
+        if (known != null && Pairing.key(known) == Pairing.key(url)) return pairWith(url)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pair_ask)
+            .setMessage(getString(R.string.pair_ask_text, Pairing.host(url)))
+            .setPositiveButton(R.string.pair_yes) { _, _ -> pairWith(url) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     fun control() = Pairing.url(this)?.let(::connect) ?: pairScreen(null)
@@ -691,7 +708,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         web?.onResume()
-        home?.resume()
+        home?.let { if (it.lost) show() else it.resume() }
     }
 
     override fun onPause() {

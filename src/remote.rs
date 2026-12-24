@@ -129,7 +129,7 @@ fn offer(name: String, count: usize, size: u64) -> Option<String> {
     let t = token();
     let mut grants = GRANTS.lock().unwrap();
     grants.retain(|g| g.2 > Instant::now());
-    grants.push((t.clone(), count.max(1), Instant::now() + Duration::from_secs(30 * 60)));
+    grants.push((t.clone(), count.max(1), Instant::now() + GRANT));
     Some(t)
 }
 
@@ -144,9 +144,20 @@ fn use_grant(t: Option<&str>) -> bool {
     match grants.iter_mut().find(|g| g.0 == t) {
         Some(g) => {
             g.1 -= 1;
+            g.2 = Instant::now() + GRANT;
             true
         }
         None => false,
+    }
+}
+
+/// A yes lasts this long after the last piece that came under it: many files over a slow line
+/// take longer than any fixed time from the yes itself.
+const GRANT: Duration = Duration::from_secs(30 * 60);
+
+fn renew_grant(t: Option<&str>) {
+    if let Some(g) = GRANTS.lock().unwrap().iter_mut().find(|g| Some(g.0.as_str()) == t) {
+        g.2 = Instant::now() + GRANT;
     }
 }
 
@@ -918,10 +929,16 @@ fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u6
         }
         p.tmp.clone()
     };
-    // append what arrives; a piece cut off halfway still keeps the bytes that came
+    renew_grant(query(target, "t"));
+    // A piece cut off halfway still keeps the bytes that came. Written at its own place, never
+    // appended: after a lost line the phone sends again while the old request may still be
+    // waiting here with bytes written and not counted, and both must land on the same spot.
     let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
     let mut wrote = 0u64;
-    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&tmp) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&tmp).and_then(|mut f| {
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(off))?;
+        Ok(f)
+    }) {
         let mut buf = vec![0u8; 64 * 1024];
         let mut body = r.take(len);
         loop {
@@ -941,7 +958,7 @@ fn piece(s: &mut TcpStream, r: &mut impl Read, target: &str, post: bool, len: u6
         drop(parts);
         return respond(s, "409 Conflict", "text/plain", b"gone", None);
     };
-    parts[i].got += wrote;
+    parts[i].got = parts[i].got.max(off + wrote);
     parts[i].at = Instant::now();
     let got = parts[i].got;
     if got < parts[i].total {
@@ -1351,6 +1368,55 @@ mod tests {
         assert!(out.ends_with(r#"{"r":"ok nhé"}"#), "{out}");
         assert!(REPLIES.lock().unwrap().is_empty());
         assert!(!reply(999_999, "late".into()));
+    }
+
+    /// A line lost in the middle of a piece: the phone sends it again while the first request
+    /// still hangs here. The file must come out as it was.
+    #[test]
+    fn a_piece_sent_twice_does_not_spoil_the_file() {
+        let dir = std::env::temp_dir().join(format!("mig-up-{}", token()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TEST_DOWNLOADS.get_or_init(|| dir).clone();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                std::thread::spawn(move || handle(s, "abc"));
+            }
+        });
+        let grant = token();
+        GRANTS.lock().unwrap().push((grant.clone(), 1, Instant::now() + GRANT));
+        let body: Vec<u8> = (0..600_000u32).map(|i| (i * 7 + i / 251) as u8).collect();
+        let (id, name) = (token(), format!("{}.bin", token()));
+        let open = |off: usize, len: usize| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let q = format!("/up?k=abc&t={grant}&u={id}&z={}&n={name}&o={off}", body.len());
+            s.write_all(format!("POST {q} HTTP/1.1\r\nHost: x\r\nContent-Length: {len}\r\n\r\n").as_bytes()).unwrap();
+            s
+        };
+        let answer = |mut s: TcpStream| {
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        // 200 KB of a 400 KB piece, then silence
+        let mut hung = open(0, 400_000);
+        hung.write_all(&body[..200_000]).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        // the phone gave up on it and starts that piece again
+        let mut again = open(0, 400_000);
+        again.write_all(&body[..400_000]).unwrap();
+        let r = answer(again);
+        assert!(r.contains("\"o\":400000"), "{r}");
+        drop(hung);
+        std::thread::sleep(Duration::from_millis(300));
+        let mut last = open(400_000, 200_000);
+        last.write_all(&body[400_000..]).unwrap();
+        let r = answer(last);
+        assert!(r.contains("\"ok\":true"), "{r}");
+        let saved = dir.join(&name);
+        assert!(std::fs::read(&saved).unwrap() == body, "the file is not what was sent");
+        let _ = std::fs::remove_file(saved);
     }
 
     #[test]

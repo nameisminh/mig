@@ -82,6 +82,23 @@ pub(super) fn eject_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f
     (x + w - 12.0 - 58.0, y + h / 2.0 - 13.0, 58.0, 26.0)
 }
 
+/// A reminder's buttons, and how many minutes "later" is.
+pub(super) const REMIND_LATER: u8 = 0;
+pub(super) const REMIND_DONE: u8 = 1;
+pub(super) const REMIND_AGAIN: u64 = 10;
+
+pub(super) fn remind_buttons((x, y, w, h): (f32, f32, f32, f32)) -> [(u8, (f32, f32, f32, f32)); 2] {
+    let (bw, bh) = (98.0, 27.0);
+    let (bx, top) = (x + w - 16.0 - bw, y + (h - 2.0 * bh - 6.0) / 2.0);
+    [(REMIND_DONE, (bx, top, bw, bh)), (REMIND_LATER, (bx, top + bh + 6.0, bw, bh))]
+}
+
+/// The "Join" button on the card of an event with a meeting link.
+pub(super) fn join_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let (bw, bh, pad) = if h >= 50.0 { (82.0, 34.0, 16.0) } else { (66.0, 24.0, 10.0) };
+    (x + w - pad - bw, y + (h - bh) / 2.0, bw, bh)
+}
+
 /// The cutting card: the picture, the strip, Save and Cancel.
 pub(super) struct TrimLayout {
     pub(super) shot: (f32, f32, f32, f32),
@@ -100,6 +117,15 @@ pub(super) fn trim_layout((x, y, w, _h): (f32, f32, f32, f32)) -> TrimLayout {
 
 impl App {
     /// The Keep awake button or hotkey.
+    /// Rain, the sea… (0: silence).
+    pub(super) fn set_noise(&mut self, kind: u8) {
+        noise::set(kind);
+        self.dirty = true;
+        if !self.open {
+            self.show(Act::Info { icon: IC_NOISE, label: tr("Background sound", "Tiếng nền").into(), state: noise::name(kind).into(), on: kind > 0 });
+        }
+    }
+
     pub(super) fn toggle_awake(&mut self) {
         let now = self.awake;
         let again = now.is_some_and(|a| a.clicked.elapsed() < Duration::from_secs(5));
@@ -135,6 +161,27 @@ impl App {
         }
     }
 
+    /// Pin the window last worked in above the others, or let it go.
+    pub(super) fn toggle_on_top(&mut self) {
+        let h = HWND(self.front as _);
+        let (label, state, on) = match ontop::look(h) {
+            None => (tr("Pin on top", "Ghim cửa sổ").to_string(), tr("Open a window first", "Chưa mở cửa sổ nào"), false),
+            Some((title, _)) => match ontop::toggle(h) {
+                Some(true) => (title, tr("Always on top", "Luôn ở trên cùng"), true),
+                Some(false) => (title, tr("No longer on top", "Đã bỏ ghim"), true),
+                None => (title, tr("Windows refused", "Windows không cho phép"), false),
+            },
+        };
+        // (the pinned window came up over the island too)
+        self.raise_over_taskbar();
+        self.dirty = true;
+        // the button itself shows it
+        if !self.open || !on {
+            self.open = false;
+            self.show(Act::Info { icon: '\u{E718}', label, state: state.into(), on });
+        }
+    }
+
     pub(super) fn step_tools(&mut self) {
         if self.awake.and_then(|a| a.until).is_some_and(|t| Instant::now() >= t) {
             self.awake = None;
@@ -154,6 +201,19 @@ impl App {
                 self.show(Act::Disk { low, sure: false });
                 if matches!(self.act, Some((Act::Disk { .. }, _))) {
                     drives::mark(low.letter, ai::unix_now());
+                }
+            }
+        }
+        // rain on its way: once, not again for the same rain
+        if self.shown && self.act.is_none() && !self.open && self.rain_after <= Instant::now() && sys::idle_secs() < 60 && weather::rain_on() {
+            self.rain_after = Instant::now() + Duration::from_secs(60);
+            let ahead = self.weather.lock().unwrap().as_ref().and_then(|w| w.rain_ahead(ai::unix_now()));
+            if let Some((at, secs, chance)) = ahead.filter(|a| a.1 <= 90 * 60) {
+                self.rain_after = Instant::now() + Duration::from_secs(6 * 3600);
+                let when = if secs == 0 { tr("any moment", "lúc nào cũng có thể").to_string() } else { format!("{} {}", tr("around", "khoảng"), remind::hhmm(at)) };
+                self.show(Act::Info { icon: IC_RAIN, label: tr("Rain soon", "Sắp mưa").into(), state: format!("{when} · {chance}%"), on: false });
+                if let Some((Act::Info { .. }, until)) = self.act.as_mut() {
+                    *until = Instant::now() + Duration::from_secs(6);
                 }
             }
         }

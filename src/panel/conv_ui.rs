@@ -72,7 +72,8 @@ pub(super) fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): 
         let mid = cy0 + 76.0;
         row(c, mid, tr("Format", "Định dạng"), 1.0);
         let f: Vec<(&str, Setting)> = MEDIA.iter().enumerate().map(|(i, n)| (*n, Setting::ConvMedia(i))).collect();
-        segments(c, cx, right, mid, 46.0, &f, Setting::ConvMedia(o.media), a, hits);
+        let seg = ((right - lx - 66.0) / MEDIA.len() as f32).min(46.0);
+        segments(c, cx, right, mid, seg, &f, Setting::ConvMedia(o.media), a, hits);
         let mid = cy0 + 112.0;
         // a GIF has one size and speed (convert::GIF_*): no quality to pick
         if o.media != crate::convert::GIF {
@@ -84,7 +85,13 @@ pub(super) fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): 
         let what = if o.media == crate::convert::GIF {
             tr("A looping clip: the first 20 s, 10 frames a second, 480 px", "Ảnh động lặp lại: 20 giây đầu, 10 hình/giây, 480 px")
         } else if o.media == 0 {
-            tr("Picture and sound, never bigger than it is; 480p for a small file", "Giữ hình và tiếng, không phóng to; chọn 480p để file nhỏ")
+            // small enough to send: its size instead of a line of words
+            let mid = cy0 + 148.0;
+            row(c, mid, tr("Fit in", "Nén vừa"), 1.0);
+            let names = [tr("Any size", "Tuỳ ý"), "10 MB", "25 MB", "50 MB"];
+            let f: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvFit(i))).collect();
+            segments(c, cx, right, mid, 58.0, &f, Setting::ConvFit(o.fit), a, hits);
+            ""
         } else if o.media == 3 {
             tr("Only the sound, uncompressed (a big file)", "Chỉ lấy tiếng, không nén (file lớn)")
         } else if o.media == 4 {
@@ -94,7 +101,11 @@ pub(super) fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): 
         };
         let what = c.fit(what, 11.0, cw - 36.0);
         c.text(&what, lx, cy0 + 148.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
-        note = tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên");
+        note = if o.media == 0 && o.fit > 0 {
+            tr("To send on Discord or by mail; a long one gets a smaller picture", "Để gửi Discord, email; video càng dài hình càng nhỏ")
+        } else {
+            tr("Saved next to the original, which stays as it is", "Lưu cạnh file gốc, file gốc giữ nguyên")
+        };
         go_fmt = MEDIA[o.media.min(MEDIA.len() - 1)];
     } else {
         let mid = cy0 + 76.0;
@@ -123,10 +134,19 @@ pub(super) fn conv_sheet(c: &mut Canvas, cx: &Ctx, cv: &ConvView, (x, y, w, h): 
             c.text(t, right, mid, 11.0, 1.0, 0.5, WHITE, a * 0.4);
         } else {
             let names = quality_names();
-            let q: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvQuality(i))).collect();
-            segments(c, cx, right, mid, 52.0, &q, Setting::ConvQuality(o.quality), a, hits);
+            let mut q: Vec<(&str, Setting)> = names.iter().enumerate().map(|(i, n)| (*n, Setting::ConvQuality(i))).collect();
+            let mut chosen = Setting::ConvQuality(o.quality);
+            // ... or whatever quality is under a size
+            if o.format != PDF {
+                q.extend([("1 MB", Setting::ConvImgFit(1)), ("200 K", Setting::ConvImgFit(2))]);
+                if o.img_fit > 0 {
+                    chosen = Setting::ConvImgFit(o.img_fit);
+                }
+            }
+            segments(c, cx, right, mid, ((right - lx - 72.0) / q.len() as f32).min(52.0), &q, chosen, a, hits);
         }
         note = match o.format {
+            1 | 2 if o.img_fit > 0 => tr("Under that size, to attach to a form or a mail", "Nhỏ hơn mức đó, để nộp hồ sơ hoặc gửi email"),
             PDF => tr("All the images in one PDF, a page each", "Các ảnh gộp thành một file PDF, mỗi ảnh một trang"),
             TXT => tr("The text in the image, saved as a .txt file", "Đọc chữ trong ảnh, lưu ra file .txt"),
             _ if cv.to_downloads => tr("Saved in Downloads\\mig, and put on the shelf", "Lưu vào Downloads\\mig và lên kệ"),

@@ -12,6 +12,8 @@ pub const WM_WAKE: u32 = WM_APP + 1;
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// from the other computer's love page
+    Love(crate::together::News),
     MicChanged(Option<bool>),
     Volume { level: f32, muted: bool },
     AudioDevice(String),
@@ -35,13 +37,15 @@ pub enum Event {
     /// the phone's play / next / prev buttons (sent to the media session)
     PhoneMedia(String),
     /// images converted (convert.rs): the new files, how many failed, the format
-    Converted { done: Vec<String>, failed: usize, format: &'static str },
+    Converted { done: Vec<String>, failed: usize, format: &'static str, why: Option<&'static str> },
     /// screenshot finished (saved or copied)
     Screenshot(bool),
     /// a page captured whole (its height, px); None: it could not be scrolled
     LongShot(Option<u32>),
-    /// a calendar event (ical) starts within ical::AHEAD
-    CalendarSoon { title: String, start: i64 },
+    /// a calendar event (ical) starts within ical::AHEAD, or now; `link`: its meeting
+    CalendarSoon { title: String, start: i64, link: Option<String> },
+    /// an app was used as long today (s) as the limit set for it (minutes), or well past it
+    AppLimit { app: String, used: u64, limit: u32 },
     /// a Bluetooth device's battery dropped below bt::LOW
     BtLow { name: String, percent: u8 },
     /// a Bluetooth audio device just connected, and its battery

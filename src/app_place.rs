@@ -88,9 +88,10 @@ impl App {
         }
     }
 
-    /// Taskbars win the z-order when clicked; put the island back on top of it.
+    /// Taskbars win the z-order when clicked, and so does a window pinned on top; put the island
+    /// back on top of it.
     pub(super) fn raise_over_taskbar(&self) {
-        if self.taskbar && self.shown {
+        if (self.taskbar || ontop::pinned(HWND(self.front as _))) && self.shown {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(shelf::island_top()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 // the settings panel stays over the island

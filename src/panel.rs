@@ -10,10 +10,14 @@ use crate::{CAM_GREEN, GREEN, MIC_ORANGE, RED, audio, remote, shelf, weather};
 
 pub(crate) mod home;
 mod hub;
-pub use hub::{set_stats_days, site, stats_clear_click};
+pub use hub::{set_stats_days, site, stats_clear_click, stats_days};
 mod sun;
 mod tiles;
 mod today;
+mod love_ui;
+mod arrange;
+pub use arrange::{PAGES_SET, arrange, arranging};
+pub use love_ui::{love_copied, love_days, love_days_on, love_got, love_leave, love_line, love_link, love_touch, love_words};
 mod setwin;
 mod widget;
 mod desk;
@@ -47,7 +51,7 @@ use preview::*;
 pub use shelf_ui::*;
 use todo_ui::*;
 
-pub const TABS: u8 = 16;
+pub const TABS: u8 = 17;
 pub const T_HOME: u8 = 0;
 pub const T_WEATHER: u8 = 1;
 pub const T_CONTROLS: u8 = 2;
@@ -80,6 +84,10 @@ pub const T_STATS: u8 = 13;
 pub const T_AI: u8 = 14;
 /// a translator like Google Translate (beside Ask)
 pub const T_TRANSLATE: u8 = 15;
+/// a couple's days (beside Weather)
+pub const T_LOVE: u8 = 16;
+/// How many pages there are numbers for.
+const PAGE_IDS: usize = TABS as usize;
 /// size setting choices, percent
 /// The island's size range and step (Settings → Look), percent.
 pub const SIZE_MIN: u32 = 80;
@@ -88,7 +96,7 @@ pub const SIZE_STEP: u32 = 5;
 
 /// Groups control visibility. Each page can move independently, except the fixed settings gear.
 pub const GROUPS: usize = 6;
-pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_TODAY, T_WEATHER], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TRANSLATE, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
+pub const G_PAGES: [&[u8]; GROUPS] = [&[T_HOME, T_TODAY, T_WEATHER, T_LOVE], &[T_CONTROLS, T_LAUNCH, T_MIRROR], &[T_CLIP, T_SHELF], &[T_PHONE], &[T_ASK, T_TRANSLATE, T_AI, T_TODO], &[T_WIDGET, T_STATS]];
 const IC_WIDGETS: char = '\u{ECA5}';
 /// The tab bar's order before the user changes it: Widgets third.
 pub const DEFAULT_ORDER: [u8; GROUPS] = [0, 5, 1, 2, 3, 4];
@@ -114,11 +122,11 @@ pub fn page_order(groups: &[u8; GROUPS], saved: &str) -> Vec<u8> {
     order
 }
 
-pub fn page_list(order: &[u8], hidden: u16) -> Vec<u8> {
+pub fn page_list(order: &[u8], hidden: u32) -> Vec<u8> {
     order.iter().copied().filter(|&p| hidden & (1 << p) == 0).collect()
 }
 
-pub fn expanded_hidden(groups: u8) -> u16 {
+pub fn expanded_hidden(groups: u8) -> u32 {
     G_PAGES.iter().enumerate().filter(|(g, _)| groups & (1 << g) != 0)
         .flat_map(|(_, pages)| pages.iter()).fold(0, |mask, p| mask | (1 << p))
 }
@@ -135,7 +143,7 @@ pub fn group_of(page: u8) -> u8 {
     G_PAGES.iter().position(|p| p.contains(&page)).map_or(G_SETTINGS, |g| g as u8)
 }
 
-fn page_name(p: u8) -> &'static str {
+pub(crate) fn page_name(p: u8) -> &'static str {
     match p {
         T_HOME => tr("Home","Trang chính"),
         T_TODAY => tr("Today","Hôm nay"),
@@ -151,6 +159,7 @@ fn page_name(p: u8) -> &'static str {
         T_WIDGET => tr("Widgets","Tiện ích"),
         T_STATS => tr("Stats","Thống kê"),
         T_TRANSLATE => tr("Translate","Dịch"),
+        T_LOVE => tr("Love & single days","Ngày yêu, độc thân"),
         _ => "AI",
     }
 }
@@ -354,15 +363,53 @@ pub enum Hit {
     /// Controls: the timed shutdown's page (and back), in so many minutes (0: call it off), the
     /// clock time a step later / earlier, and shut down at that time
     OffTile,
+    /// ... the computer (false) or only the music (true)
+    OffKind(bool),
     OffIn(u16),
     OffClock(bool),
     OffSet,
+    /// the love page: the heart, a kiss, a hug… (love::HEART); a picture (of the second?); the
+    /// count on the closed island; the first day is day 1
+    LoveTouch(u8),
+    LovePic(bool),
+    LovePin,
+    LoveFirst,
+    /// ... what is counted (love::mode)
+    LoveMode(u8),
+    /// ... the words on show: copied, or put away; the couple's own days: their sheet, its next
+    /// part, a name to begin with, add the one typed, take one away
+    LoveLine(bool),
+    LoveDays(bool),
+    LoveDaysMore,
+    LoveDayName(u8),
+    LoveDayAdd,
+    LoveDayDel(u8),
+    /// the love widget: to its page
+    LoveOpen,
+    /// two pages joined: the sheet for it, an invitation made (or copied again), the pasted one
+    /// taken, alone again
+    LoveLink(bool),
+    LoveInvite,
+    LoveJoin,
+    LoveLeave,
+    /// arranging the Controls page's buttons or the pages (arrange::NOW), and all as at first
+    Arrange(u8),
+    ArrangeReset,
+    /// alarms page: a sound to work by (noise::KINDS)
+    Noise(u8),
+    /// Screen time: an app's limit a day (widgets::app_key of its name)
+    AppLimit(u32),
     /// Controls: keep the computer awake (each click a longer time), take the USB drive out, the
     /// Wi-Fi's QR code
     Awake,
     EjectUsb,
     WifiQr,
-    /// a button on a card: Eject; the disk's (app_tools::DISK_*); cutting a video, 1 Save, 0 Cancel
+    /// ... keep the window worked in above the others
+    OnTop,
+    /// Today: join the meeting of that event (index into ical::upcoming)
+    Join(usize),
+    /// a button on a card: Eject; the disk's (app_tools::DISK_*); cutting a video, 1 Save, 0 Cancel;
+    /// join the event's meeting
     CardBtn(u8),
     /// cutting a video: its strip, with the two ends to drag
     Trim,
@@ -465,6 +512,8 @@ pub enum Hit {
     /// ticking / deleting a to-do
     Calendar(Option<crate::calendar::Date>),
     CalendarPin(crate::calendar::Date),
+    /// how the day's name comes back: once, every year, every lunar year
+    CalendarRepeat(crate::calendar::Date),
     AlarmDay(u8),
     AlarmTone(usize),
     AlarmDelay(u32),
@@ -617,6 +666,8 @@ pub enum Setting {
     ShelfRemind,
     /// general: tell when a disk is almost full
     DiskWarn,
+    /// general: tell when it is about to rain
+    RainWarn,
     /// general: a game in a window (not full screen) leaves the island up
     FsWindowed,
     /// "Thin line" over full-screen videos and browsers, on or off
@@ -656,6 +707,9 @@ pub enum Setting {
     ConvMedia(usize),
     /// what a PDF goes to (convert::PDF_TO)
     ConvPdf(usize),
+    /// what a video is made to fit in (convert::FIT), and a picture (convert::IMG_FIT)
+    ConvFit(usize),
+    ConvImgFit(usize),
     /// settings: open (or close) the drop-down list of a choice row, by row id
     Menu(u8),
     /// settings: close the open drop-down list (a click beside it)
@@ -729,6 +783,10 @@ pub struct Ctx<'a> {
     pub shutdown_left: Option<u32>,
     /// minutes the computer is still kept awake (0: until turned off)
     pub awake: Option<u32>,
+    /// minutes until the music stops
+    pub music_left: Option<u32>,
+    /// the app window last worked in: its title, pinned on top or not
+    pub front: Option<(String, bool)>,
     /// the Widget tab's data (only while it shows)
     pub widgets: Option<WidgetView>,
     /// the field being typed into (Hit::WEdit id) and what is typed so far
@@ -802,13 +860,13 @@ pub struct Ctx<'a> {
     pub rec: (Option<u64>, crate::record::Prefs),
     /// a voice note running: seconds so far
     pub voice: Option<u64>,
-    pub hidden_pages: u16,
+    pub hidden_pages: u32,
     pub dragging_chip: Option<u8>,
     pub page_order: &'a [u8],
     pub home: &'a home::Layout,
     pub dragged_page: Option<u8>,
     /// Controls tab: button order, hidden buttons (bit per button), the chip being dragged
-    pub ctrls: ([u8; crate::keys::CONTROLS], u16, Option<u8>),
+    pub ctrls: ([u8; crate::keys::CONTROLS], u32, Option<u8>),
     /// the hotkeys, the slot waiting for a key press, a slot whose new keys another app holds
     pub hotkeys: [crate::keys::Hotkey; crate::keys::HOTKEYS],
     pub hk_edit: Option<usize>,
@@ -869,6 +927,7 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
         T_STATS => ('\u{E9D9}', "S"),
         T_AI => ('\u{E99A}', "A"),
         T_TRANSLATE => ('\u{F2B7}', "T"),
+        T_LOVE => (crate::love::IC_HEART, "\u{2665}"),
         _ => (IC_GEAR, "*"),
     }
 }
@@ -884,13 +943,13 @@ const TAB_PALETTE: [Rgb; 17] = [
 
 /// Whether the tab bar is in color, and the colors chosen per page (none: its own).
 /// Kept as "TabColorsOn" and "TabColors" ("page:rrggbb,...").
-pub fn tab_colors() -> (bool, [Option<Rgb>; 16]) {
+pub fn tab_colors() -> (bool, [Option<Rgb>; PAGE_IDS]) {
 
     *TAB_COLORS.lock().unwrap().get_or_insert_with(|| {
-        let mut own = [None; 16];
+        let mut own = [None; PAGE_IDS];
         for (p, hex) in crate::reg::get_string("TabColors").unwrap_or_default().split(',').filter_map(|e| e.split_once(':')) {
             if let (Ok(p), Ok(v)) = (p.trim().parse::<usize>(), u32::from_str_radix(hex.trim(), 16)) {
-                if p < 16 && hex.trim().len() == 6 {
+                if p < PAGE_IDS && hex.trim().len() == 6 {
                     own[p] = Some([(v >> 16) as u8, (v >> 8) as u8, v as u8]);
                 }
             }
@@ -900,13 +959,13 @@ pub fn tab_colors() -> (bool, [Option<Rgb>; 16]) {
 }
 
 /// Save the tab bar's colors (and use them from now on).
-fn set_tab_colors(on: bool, own: [Option<Rgb>; 16]) {
+fn set_tab_colors(on: bool, own: [Option<Rgb>; PAGE_IDS]) {
     crate::reg::set_bool("TabColorsOn", on);
     let s: Vec<String> = own.iter().enumerate().filter_map(|(p, c)| c.map(|c| format!("{p}:{:02x}{:02x}{:02x}", c[0], c[1], c[2]))).collect();
     crate::reg::set_string("TabColors", &s.join(","));
     *TAB_COLORS.lock().unwrap() = Some((on, own));
 }
-static TAB_COLORS: std::sync::Mutex<Option<(bool, [Option<Rgb>; 16])>> = std::sync::Mutex::new(None);
+static TAB_COLORS: std::sync::Mutex<Option<(bool, [Option<Rgb>; PAGE_IDS])>> = std::sync::Mutex::new(None);
 
 /// Settings clicks on the tab bar's colors: 13 on / off, 14 all back to their own, and
 /// TAB_COLOR_HIT + page the next color for that page. False: not one of these.
@@ -914,8 +973,8 @@ pub fn tab_color_click(id: u8) -> bool {
     let (on, mut own) = tab_colors();
     match id {
         13 => set_tab_colors(!on, own),
-        14 => set_tab_colors(on, [None; 16]),
-        _ if (TAB_COLOR_HIT..TAB_COLOR_HIT + 16).contains(&id) => {
+        14 => set_tab_colors(on, [None; PAGE_IDS]),
+        _ if (TAB_COLOR_HIT..TAB_COLOR_HIT + PAGE_IDS as u8).contains(&id) => {
             let p = id - TAB_COLOR_HIT;
             let now = page_color(p);
             let i = TAB_PALETTE.iter().position(|c| *c == now).map_or(0, |i| (i + 1) % TAB_PALETTE.len());
@@ -956,6 +1015,7 @@ fn default_page_color(page: u8) -> Rgb {
         T_STATS => [48, 176, 199],
         T_AI => [218, 143, 255],
         T_TRANSLATE => [138, 180, 248],
+        T_LOVE => crate::love::COLOR,
         _ => [152, 152, 162],
     }
 }
@@ -1031,6 +1091,7 @@ pub fn draw(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
         T_STATS => hub::stats_tab(c, cx, area, a, hits),
         T_AI => hub::ai_tab(c, cx, area, a, hits),
         T_TRANSLATE => translator(c, cx, area, a, hits),
+        T_LOVE => love_ui::love_tab(c, cx, area, a, hits),
         _ => home_tab(c, cx, area, a, hits),
     }
     if let Some(cv) = &cx.conv {
@@ -1143,7 +1204,11 @@ fn sky_card(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     city_name(c, cx, &c.fit(&wt.city, 12.5, w - 48.0), left, y + 20.0, 12.5, a, hits);
     tiles::sky_icon(c, wt.code, wt.day, (right - 28.0, y + 64.0, 28.0), grow, a);
     home::bold(c, &format!("{:.0}°", wt.temp), left - 2.0, y + 60.0, 46.0, 0.0, 0.5, WHITE, a);
-    c.text(&c.fit(i18n::weather_text(wt.code), 13.0, w - 32.0), left, y + 98.0, 13.0, 0.0, 0.5, WHITE, a * 0.92);
+    let rain = wt.rain_ahead(crate::ai::unix_now()).map(|(at, secs, _)| match secs {
+        0 => tr(" · rain any moment", " · sắp mưa").to_string(),
+        _ => format!(" · {} {}", tr("rain", "mưa"), crate::remind::hhmm(at)),
+    });
+    c.text(&c.fit(&format!("{}{}", i18n::weather_text(wt.code), rain.unwrap_or_default()), 13.0, w - 32.0), left, y + 98.0, 13.0, 0.0, 0.5, WHITE, a * 0.92);
     let range = format!("{} {:.0}°   {} {:.0}°", tr("High", "Cao"), wt.hi, tr("Low", "Thấp"), wt.lo);
     c.text(&range, left, y + 117.0, 11.5, 0.0, 0.5, WHITE, a * 0.6);
 
@@ -1214,7 +1279,7 @@ fn month_part(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
         hits.add(px-col/2.,py-step/2.,col,step,hit);
     }
     let title=cal::title(selected);
-    let name=cal::note(selected);
+    let (repeat,name)=cal::entry(selected);
     let label=cal::holiday(selected).unwrap_or(tr("Personal event","Sự kiện cá nhân"));
     let day:Vec<_>=synced.iter().filter(|e| e.0==selected).collect();
     // today: the next one still to come (all over: the last)
@@ -1227,10 +1292,34 @@ fn month_part(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
         }
         None => label.to_string(),
     };
-    let line=c.fit(&format!("{dd:02}/{mm:02} · {label}"),11.5,w-4.);
-    c.text(&line,x+2.,y+h-34.,11.5,0.,0.5,WHITE,a*0.78);
     let mid=y+h-11.;
-    let pin=!title.is_empty() || cx.typing.as_ref().is_some_and(|(id,t)| *id==cal::EDIT && !t.trim().is_empty());
+    let named=!name.is_empty() || cx.typing.as_ref().is_some_and(|(id,t)| *id==cal::EDIT && !t.trim().is_empty());
+    let pin=!title.is_empty() || named;
+    // whether the name comes back (a click: every year, every lunar year, once)
+    let mut room=w-4.;
+    if named {
+        let text=match repeat {
+            cal::Repeat::Once=>tr("Once","Một lần"),
+            cal::Repeat::Year=>tr("Every year","Hằng năm"),
+            cal::Repeat::Lunar=>tr("Lunar, yearly","Âm lịch, hằng năm"),
+        };
+        let hit=Hit::CalendarRepeat(selected);
+        let on=repeat!=cal::Repeat::Once;
+        let cw=c.text_width(text,11.)+32.;
+        let left=x+w-cw;
+        c.rrect(left,y+h-44.,cw,20.,7.,if on {crate::TIMER_FOCUS}else{WHITE},a*(if on {0.18}else{0.08}+0.08*cx.hv(hit)));
+        ic(c,'\u{E8EE}',"R",left+13.,y+h-34.,10.,if on {crate::TIMER_FOCUS}else{WHITE},a*0.85);
+        c.text(text,left+24.,y+h-34.,11.,0.,0.5,if on {crate::TIMER_FOCUS}else{WHITE},a*0.95);
+        hits.add(left,y+h-46.,cw,24.,hit);
+        room-=cw+6.;
+    }
+    // (the lunar day too: it is the one to look for when a giỗ is set)
+    let lunar=if i18n::is_vi() || repeat==cal::Repeat::Lunar {
+        let (ld,lm,_,leap)=cal::lunar(selected);
+        format!(" ({ld}/{lm}{} {})",if leap {tr(" leap"," nhuận")}else{""},tr("lunar","âm"))
+    }else{String::new()};
+    let line=c.fit(&format!("{dd:02}/{mm:02}{lunar} · {label}"),11.5,room);
+    c.text(&line,x+2.,y+h-34.,11.5,0.,0.5,WHITE,a*0.78);
     let field=if pin {w-92.}else{w};
     c.rrect(x,mid-11.,field,22.,7.,WHITE,a*0.08);
     widget::edit_text(c,cx,cal::EDIT,&name,tr("Name this day","Đặt tên cho ngày này"),(x+7.,mid,field-14.),11.5,1.,a,hits);
@@ -1584,6 +1673,7 @@ fn row_hint(label: &str) -> Option<&'static str> {
         ("Suggest features", "Gợi ý tính năng", "Now and then, a tip about what mig can do", "Thỉnh thoảng gợi ý tính năng của mig"),
         ("Shelf reminders", "Nhắc file trong Kệ", "Reminds you of files left on the shelf", "Nhắc file còn để trong Kệ"),
         ("Warn when a disk is full", "Báo ổ đĩa sắp đầy", "Under a tenth and 20 GB free, once a week", "Khi còn dưới 10% và 20 GB, mỗi tuần một lần"),
+        ("Warn before it rains", "Báo sắp mưa", "Up to an hour and a half ahead, where the weather is shown", "Trước tối đa 90 phút, ở nơi đang xem thời tiết"),
         ("Theme", "Chủ đề", "The colors of the island and this window", "Màu của island và cửa sổ này"),
         ("Accent", "Màu nhấn", "Switches, bars and highlights", "Công tắc, thanh và điểm nhấn"),
         ("Size", "Kích thước", "How big the island is", "Island to hay nhỏ"),
@@ -1872,8 +1962,10 @@ fn segments(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, seg_w: f32, items: &
         let sx = x0 + seg_w * i as f32;
         let on = *set == chosen;
         let k = chosen_k(pos, i, shown);
-        let t = c.fit(text, 11.0, seg_w - 8.0);
-        c.text(&t, sx + seg_w / 2.0, mid, 11.0, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(0.75, 1.0, k));
+        // (a word too wide is written a little smaller before it is cut)
+        let size = if c.text_width(text, 11.0) > seg_w - 8.0 { 10.0 } else { 11.0 };
+        let t = c.fit(text, size, seg_w - if size < 11.0 { 3.0 } else { 8.0 });
+        c.text(&t, sx + seg_w / 2.0, mid, size, 0.5, 0.5, mix_rgb(WHITE, BLACK, k), a * mix(0.75, 1.0, k));
         if !on {
             hits.add(sx, mid - h / 2.0 - 4.0, seg_w, h + 8.0, Hit::Set(*set));
         }
@@ -1912,6 +2004,9 @@ fn switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, set: Setting
 
 /// An on / off switch: the knob slides over (a little past, then back) as the green fills in.
 fn knob_switch(c: &mut Canvas, cx: &Ctx, right: f32, mid: f32, on: bool, hit: Hit, a: f32) {
+    if a > 0.01 {
+        c.say(crate::reader::state(on), right - 28.0, mid, 20.0);
+    }
     if BUTTONS.with(|b| b.get()) {
         return wide_switch(c, cx, right, mid, on, hit, a);
     }
@@ -1966,6 +2061,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Update automatically", "Tự cập nhật", 0, "update cap nhat tu dong phien ban version moi"),
     ("Suggest features", "Gợi ý tính năng", 0, "tip goi y meo suggest"),
     ("Warn when a disk is full", "Báo ổ đĩa sắp đầy", 0, "disk full o dia day dung luong don rac recycle bin storage"),
+    ("Warn before it rains", "Báo sắp mưa", 0, "rain umbrella weather mua o du thoi tiet"),
     ("Update", "Cập nhật", 0, "version phien ban update"),
     ("Theme colors", "Chủ đề màu", 1, "theme mau sac color"),
     ("Accent color", "Màu nhấn", 1, "accent mau"),
@@ -2000,6 +2096,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Remind me it's recording", "Nhắc khi quay lâu", 5, "canh bao quay video quen phut warn long"),
     ("Recording sound", "Tiếng khi quay", 5, "mic microphone am thanh"),
     ("Copy text from screen", "Copy chữ trên màn hình", 5, "ocr doc chu"),
+    ("Background sound", "Tiếng nền", SP_ALARM, "rain sea waves brown white noise sleep focus tieng mua song bien on nau on trang ngu tap trung"),
     ("Timer", "Hẹn giờ", SP_ALARM, "pomodoro bam gio dem nguoc tap trung nghi timer"),
     ("Shutdown timer", "Hẹn giờ tắt máy", SP_ALARM, "shut down power off tat may tinh hen gio sleep"),
 ];
@@ -2062,7 +2159,7 @@ mod tab_color_tests {
     use super::*;
     #[test]
     fn tab_colors_cycle_save_and_come_back() {
-        set_tab_colors(true, [None; 16]);
+        set_tab_colors(true, [None; PAGE_IDS]);
         assert_eq!(page_color(T_HOME), [255, 214, 10]);
         // every page's own color is in the round, so a full round brings it back
         for p in 0..16 {

@@ -355,6 +355,7 @@ pub(super) fn found_list(c: &mut Canvas, cx: &Ctx, rows: &[crate::palette::Row],
             Do::File(_) => IC_FILE,
             Do::Snippet(_) => IC_PASTE,
             Do::Eject(_) => crate::IC_USB,
+            Do::Remind(_) => crate::say_when::IC_BELL,
         };
         ic(c, icon, "*", x + 17.0, mid, 12.5, if chosen == Some(i) { cx.accent } else { WHITE }, a * 0.8);
         let note = c.fit(&r.note, 11.0, w * 0.4);
@@ -368,13 +369,16 @@ pub(super) fn found_list(c: &mut Canvas, cx: &Ctx, rows: &[crate::palette::Row],
 }
 
 /// Questions the Ask tab offers to try (main asks the one tapped).
-pub fn ask_examples() -> [&'static str; 9] {
+pub fn ask_examples() -> [&'static str; 12] {
     [
         tr("what time", "mấy giờ"),
+        tr("remind", "nhắc"),
         "/download",
         tr("/snippet", "/mẫu"),
         "12*7",
         tr("15% of 200", "15% của 200"),
+        tr("days until christmas", "bao nhiêu ngày đến tết"),
+        tr("new password", "mật khẩu mới"),
         tr("100 usd to vnd", "100 usd sang vnd"),
         tr("5 km to miles", "5 km sang dặm"),
         tr("translate hello", "dịch hello"),
@@ -384,7 +388,7 @@ pub fn ask_examples() -> [&'static str; 9] {
 
 /// Break `s` into at most `max` lines of width `w` at spaces (a last line that does not fit
 /// ends with "…").
-pub(super) fn wrap(c: &Canvas, s: &str, px: f32, w: f32, max: usize) -> Vec<String> {
+pub(crate) fn wrap(c: &Canvas, s: &str, px: f32, w: f32, max: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for word in s.split_whitespace() {

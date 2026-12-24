@@ -25,6 +25,8 @@ pub struct Todo {
     /// when to remind of it once (seconds since 1970; 0: never): a short message on the
     /// island, not the alarm
     pub at: u64,
+    /// ... and again, each time after
+    pub every: crate::say_when::Every,
 }
 
 /// The "remind me" choices on a to-do, minutes from now; a click steps to the next.
@@ -45,10 +47,12 @@ pub fn next_remind(at: u64, now: u64) -> u64 {
     }
 }
 
-/// How long until it: "12'" , "1h05".
+/// How long until it: "12'" , "1h05", "3 days".
 pub fn left_text(at: u64, now: u64) -> String {
     let m = at.saturating_sub(now).div_ceil(60);
-    if m >= 60 {
+    if m >= 48 * 60 {
+        format!("{} {}", m / (24 * 60), crate::i18n::tr("days", "ngày"))
+    } else if m >= 60 {
         format!("{}h{:02}", m / 60, m % 60)
     } else {
         format!("{m}'")
@@ -288,7 +292,7 @@ pub fn nudge_text(kind: usize) -> (&'static str, &'static str) {
 }
 
 /// The to-do list: one item per line, "1\t" (done) or "0\t" before the text, then (newer)
-/// "\t1" when pinned and "\t<when>" to remind of it.
+/// "\t1" when pinned, "\t<when>" to remind of it and "\t<Every::code>" when that comes back.
 pub fn todos() -> Vec<Todo> {
     reg::get_string("Todos")
         .unwrap_or_default()
@@ -298,11 +302,13 @@ pub fn todos() -> Vec<Todo> {
             let (flag, text) = (f.next()?, f.next()?);
             let pin = f.next() == Some("1");
             let at = f.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            let every = f.next().map(crate::say_when::Every::read).unwrap_or_default();
             (!text.is_empty()).then(|| Todo {
                 text: text.to_string(),
                 done: flag == "1",
                 pin,
                 at,
+                every,
             })
         })
         .take(MAX_TODOS)
@@ -314,11 +320,12 @@ pub fn save_todos(list: &[Todo]) {
         .iter()
         .map(|t| {
             format!(
-                "{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}",
                 t.done as u8,
                 t.text.replace(['\t', '\n', '\r'], " "),
                 t.pin as u8,
-                t.at
+                t.at,
+                t.every.code()
             )
         })
         .collect();

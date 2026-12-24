@@ -9,6 +9,19 @@ fn until_clock(at: u32, now: u32) -> u32 {
     if left < 60 { left + 86_400 } else { left }
 }
 
+/// Seconds until the clock next says `at` (minutes from midnight).
+fn secs_until(at: u32) -> u32 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    until_clock(at, t.wHour as u32 * 3600 + t.wMinute as u32 * 60 + t.wSecond as u32)
+}
+
+fn at_text(at: u32) -> String {
+    format!("{} {:02}:{:02}", tr("At", "Lúc"), at / 60, at % 60)
+}
+
+/// A music note.
+const IC_NOTE: char = '\u{E8D6}';
+
 #[test]
 fn the_next_time_the_clock_says_so() {
     assert_eq!(until_clock(23 * 60, 22 * 3600 + 30), 3600 - 30);
@@ -70,9 +83,34 @@ impl App {
 
     /// Shut down when the clock next says so (minutes from midnight).
     pub(super) fn shutdown_at_clock(&mut self, at: u32) {
-        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-        let now = t.wHour as u32 * 3600 + t.wMinute as u32 * 60 + t.wSecond as u32;
-        self.shutdown_after(until_clock(at, now), format!("{} {:02}:{:02}", tr("At", "Lúc"), at / 60, at % 60));
+        self.shutdown_after(secs_until(at), at_text(at));
+    }
+
+    /// Stop the music in so many minutes (0: call that off), or when the clock says so.
+    pub(super) fn music_off_in(&mut self, minutes: u32) {
+        self.music_off_after(minutes * 60, format!("{} {minutes} {}", tr("In", "Sau"), tr("min", "phút")));
+    }
+
+    pub(super) fn music_off_at(&mut self, at: u32) {
+        self.music_off_after(secs_until(at), at_text(at));
+    }
+
+    fn music_off_after(&mut self, secs: u32, when: String) {
+        let on = secs > 0;
+        self.music_off = on.then(|| Instant::now() + Duration::from_secs(secs as u64));
+        self.show(Act::Info { icon: IC_NOTE, label: tr("Stop music", "Dừng nhạc").into(), state: if on { when } else { tr("Called off", "Đã huỷ").into() }, on });
+        self.dirty = true;
+    }
+
+    /// The time for the music to stop has come.
+    pub(super) fn step_music_off(&mut self) {
+        if self.music_off.is_some_and(|t| Instant::now() >= t) {
+            self.music_off = None;
+            let _ = self.cmd.send(MediaCmd::Pause);
+            noise::set(0);
+            self.show(Act::Info { icon: IC_NOTE, label: tr("Music stopped", "Đã dừng nhạc").into(), state: tr("Time's up", "Hết giờ").into(), on: true });
+            self.dirty = true;
+        }
     }
 
     fn shutdown_after(&mut self, secs: u32, when: String) {

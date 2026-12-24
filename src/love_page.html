@@ -1,0 +1,229 @@
+<!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14070b"><meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>mig</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ff6086' d='M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z'/%3E%3C/svg%3E">
+<style>
+:root{--pink:#ff6086;--mut:rgba(255,255,255,.55);--card:rgba(255,255,255,.055);--line:rgba(255,255,255,.08)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#0c0508;color:#fff;font:16px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+body{min-height:100dvh;max-width:520px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;
+ background:radial-gradient(120% 420px at 50% -60px,rgba(255,96,134,.34),rgba(255,96,134,0)) no-repeat}
+button{border:0;font:inherit;color:#fff;background:none;touch-action:manipulation;cursor:pointer;padding:0}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.st{align-self:center;display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 14px;border-radius:99px;background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--mut);text-align:center}
+.st b{flex:none;width:8px;height:8px;border-radius:50%;background:#9696a0}
+.st.on{color:#fff}.st.on b{background:#30d158}
+.two{display:flex;justify-content:center;align-items:flex-start;gap:18px;position:relative}
+.who{width:112px;text-align:center;transition:transform .42s cubic-bezier(.3,1.3,.5,1)}
+.face{width:84px;height:84px;margin:0 auto 8px;border-radius:50%;border:2.5px solid var(--pink);background:rgba(255,96,134,.2);display:grid;place-items:center;font-size:34px;font-weight:600}
+.who input,.who span{display:block;width:100%;font-size:16px;font-weight:600;text-align:center;border:0;border-bottom:1px solid transparent;background:none;color:#fff;height:31px;line-height:28px;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who input{border-radius:0;border-bottom:1px dashed rgba(255,255,255,.25)}
+.who input::placeholder{color:var(--mut);font-weight:400}
+#heart{width:56px;height:84px;display:grid;place-items:center;font-size:0;transition:transform .15s}
+#heart:active{transform:scale(1.25)}
+#heart svg{width:44px;height:44px;fill:var(--pink)}
+.meet .l{transform:translateX(38px)}.meet .r{transform:translateX(-38px)}
+.near .l{transform:translateX(52px)}.near .r{transform:translateX(-52px)}
+.fly{position:absolute;left:50%;top:30px;pointer-events:none;color:var(--pink);animation:up 1.7s ease-out forwards}
+@keyframes up{0%{opacity:0;transform:translate(-50%,0) scale(.6)}15%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--x)),-120px) scale(1.15)}}
+.count{text-align:center}
+.count .n{font-size:58px;font-weight:700;letter-spacing:-2px;line-height:1.05}
+.count .n small{font-size:17px;font-weight:400;letter-spacing:0;color:var(--mut);margin-left:8px}
+.count .s{color:var(--pink);font-weight:600}.count .f{font-size:14px;color:var(--mut);margin-top:3px}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.acts button{background:rgba(255,96,134,.17);border-radius:20px;padding:13px 0 11px;font-size:14.5px;transition:transform .12s,background .15s}
+.acts button:active{transform:scale(.94);background:rgba(255,96,134,.34)}
+.acts i{display:block;font-style:normal;font-size:31px;line-height:1.25}
+form{display:flex;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 6px 6px 18px;align-items:center}
+form input{flex:1;min-width:0;border:0;outline:0;background:none;color:#fff;font-size:16px}
+form input::placeholder{color:var(--mut)}
+form button{flex:none;width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.1);font-size:19px}
+form button.go{background:var(--pink)}
+form svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+h2{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--mut)}
+#log>div,#days>div{display:flex;align-items:baseline;gap:12px;background:var(--card);border-radius:16px;padding:11px 15px;margin-bottom:7px}
+#log>div.me{background:none;border:1px solid var(--line);color:rgba(255,255,255,.75)}
+#log p,#days p{margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+#log time,#days time{flex:none;font-size:12.5px;color:var(--mut)}
+#days>div.now{background:rgba(255,96,134,.3)}#days>div.now time{color:#fff}
+.note{font-size:12.5px;color:var(--mut);text-align:center;margin:0 6px}
+#stop{flex:1;display:none;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:10px;padding:20px}
+#stop i{font-style:normal;font-size:46px}
+.off>*:not(#stop){display:none!important}.off #stop{display:flex}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.fly{display:none}}
+</style></head><body>
+<div class="st" id="st" role="status"><b></b><span></span></div>
+<div class="two" id="two">
+ <div class="who l"><div class="face" id="fa" aria-hidden="true"></div><span id="na"></span></div>
+ <button id="heart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button>
+ <div class="who r"><div class="face" id="fb" aria-hidden="true"></div><input id="nb" maxlength="24" autocomplete="given-name" enterkeyhint="done"></div>
+</div>
+<div class="count" id="count"><div class="n"></div><div class="s"></div><div class="f"></div></div>
+<div class="acts" id="acts"></div>
+<form id="say"><input id="text" maxlength="200" autocomplete="off" enterkeyhint="send"><button type="button" id="dice">🎲</button><button class="go" id="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5.500 11.500 12 5l6.500 6.500"/></svg></button></form>
+<section id="logs"><h2></h2><div id="log" aria-live="polite"></div></section>
+<section id="next"><h2></h2><div id="days"></div></section>
+<p class="note" id="note"></p>
+<div id="stop"><i>💗</i><b></b><span class="note"></span></div>
+<script>
+'use strict';
+const VI=document.documentElement.lang=='vi',T=(e,v)=>VI?v:e,$=i=>document.getElementById(i);
+const HEART=0,KISS=1,HUG=2,MISS=3,WORDS=4,IDEA=5,SAY={{SAY}};
+// The key to everything said here is in the link after the #: a browser never sends that part.
+const code=((location.hash.match(/mig-([0-9a-f-]{35})/i)||[])[1]||'').replace(/-/g,'').toLowerCase();
+const room=location.pathname.split('/')[2],store='love-'+room;
+const blank=()=>({name:'',out:[],seen:[],log:[],st:null});
+let key,S=blank(),ws=null,met=false,last=0,wait=1000,timer,dead=false,tried=false;
+
+// ---- sealed the way together.rs does it: AES-256-GCM, hex of nonce, tag, text
+const enc=new TextEncoder(),hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+const how=(iv,host)=>({name:'AES-GCM',iv,additionalData:enc.encode(host?'mig love 1 host ':'mig love 1 guest')});
+async function seal(o){
+ const iv=rnd(12),b=new Uint8Array(await crypto.subtle.encrypt(how(iv,false),key,enc.encode(JSON.stringify(o)))),t=b.length-16;
+ return hex(iv)+hex(b.subarray(t))+hex(b.subarray(0,t));
+}
+async function unseal(s,host){
+ const a=Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16)),b=new Uint8Array(a.length-12);
+ b.set(a.subarray(28));b.set(a.subarray(12,28),a.length-28);
+ return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(how(a.subarray(0,12),host),key,b)));
+}
+// (kept sealed too: other pages of the relay share this storage)
+let saving=Promise.resolve();
+const save=()=>saving=saving.then(()=>seal(S)).then(s=>localStorage.setItem(store,s)).catch(()=>{});
+
+// ---- the line to the computer
+async function say(o){const w=ws,s=await seal(o);if(w&&w.readyState==1)w.send(s)}
+const me=t=>({t,id:'phone-web',name:S.name,since:'',one:true,days:'',at:0});
+function connect(){
+ clearTimeout(timer);
+ if(dead||ws)return;
+ const w=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/r/'+room+'/love');
+ let chain=Promise.resolve();
+ w.onopen=()=>{last=Date.now();say(me('hi'))};
+ w.onmessage=e=>{last=Date.now();if(e.data!='pong')chain=chain.then(()=>unseal(e.data,true)).then(v=>ws==w&&heard(v)).catch(()=>{})};
+ w.onclose=()=>drop(w);
+}
+function drop(w){
+ if(ws!=w||!w)return;
+ ws=null;met=false;tried=true;w.onclose=null;try{w.close()}catch{}
+ if(!dead){timer=setTimeout(connect,wait);wait=Math.min(wait*2,30000)}
+ draw();
+}
+setInterval(()=>{const w=ws;if(!w||w.readyState!=1)return;if(Date.now()-last>35000)drop(w);else w.send('ping')},12000);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)return;
+ document.title=T('Love days','Ngày yêu');wait=1000;
+ const w=ws,at=Date.now();
+ if(!w)return connect();
+ // (a phone that slept keeps a dead line: ask, and do not wait long)
+ if(w.readyState==1)w.send('ping');
+ setTimeout(()=>{if(ws==w&&last<at){drop(w);connect()}},3000);
+});
+async function heard(v){
+ if(v.t=='hi'){met=true;wait=1000;S.st=v;for(const o of [...S.out])await say(o)}
+ else if(v.t=='state')S.st=v;
+ else if(v.t=='ok')S.out=S.out.filter(o=>o.i!=v.i);
+ else if(v.t=='no'){if(!met)return stop(T('This link is already used on another computer.','Link này đã được dùng ở một máy tính khác.'))}
+ else if(v.t=='bye'){S=blank();localStorage.removeItem(store);return stop(T('Not joined any more.','Hai bên đã ngắt kết nối.'))}
+ else if(v.t=='do'){
+  say({t:'ok',i:v.i});
+  if(S.seen.includes(v.i))return;
+  S.seen=[...S.seen,v.i].slice(-64);got(v.w,String(v.x||''));
+ }
+ save();draw();
+}
+function stop(why){dead=true;$('stop').children[1].textContent=why;$('stop').children[2].textContent=T('Ask for a new link from mig on the computer.','Xin link mới từ mig trên máy tính nhé.');document.body.classList.add('off');if(ws)ws.close()}
+
+// ---- kisses and words
+const did=(w,n)=>[T('heart','thả tim'),T('kiss','hôn'),T('hug','ôm'),T('missing you','nhớ')][w]+(n>1?' ×'+n:'');
+function note(mine,w,x){
+ const l=S.log[0],now=Date.now();
+ if(w<WORDS&&l&&l.m==mine&&l.w==w&&now-l.at<6e5){l.n++;l.at=now}else S.log=[{m:mine,w,x,n:1,at:now},...S.log].slice(0,30);
+}
+function act(w,x=''){
+ const o={t:'do',i:hex(rnd(6)),w,x};
+ S.out=[...S.out,o].slice(-50);note(true,w,x);save();
+ if(met)say(o);else{wait=1000;connect()}
+ play(w);draw();
+}
+function got(w,x){
+ note(false,w,x);play(w);
+ if(navigator.vibrate)navigator.vibrate(w==HUG?300:[60,60,60]);
+ if(document.hidden)document.title=(w<WORDS?['💗','💋','🤗','💭'][w]:'💌')+' '+him();
+}
+let far;
+function play(w){
+ if(w>=WORDS)w=HEART;
+ const two=$('two');clearTimeout(far);two.classList.remove('meet','near');
+ if(w==KISS||w==HUG){two.classList.add(w==KISS?'meet':'near');far=setTimeout(()=>two.classList.remove('meet','near'),1300)}
+ for(let i=0;i<9;i++){
+  const h=document.createElement('span');h.className='fly';h.textContent=w==MISS?'💭':'❤';
+  h.style.setProperty('--x',(i*61.8%100-50)*1.8+'px');h.style.animationDelay=i*70+'ms';h.style.fontSize=15+i%3*7+'px';h.style.opacity=0;
+  h.onanimationend=()=>h.remove();two.append(h);
+ }
+ // (no motion wanted: nothing ends, so nothing would go away)
+ setTimeout(()=>two.querySelectorAll('.fly').forEach(h=>h.getAnimations?.().length||h.remove()),2600);
+}
+
+// ---- the page
+const him=()=>S.st?.name||T('Your love','Người ấy'),mine=()=>S.name||S.st?.you||'';
+const num=(y,m,d)=>Date.UTC(y,m-1,d)/864e5,here=()=>{const t=new Date();return[t.getFullYear(),t.getMonth()+1,t.getDate()]};
+const left=n=>n==0?T('today','hôm nay'):n==1?T('tomorrow','ngày mai'):T(`in ${n} days`,`còn ${n} ngày`);
+function span([y,m,d],[Y,M,D]){
+ let k=Y*12+M-y*12-m;const at=k=>{const q=y*12+m-1+k,a=Math.floor(q/12),b=q%12+1;return num(a,b,Math.min(d,new Date(Date.UTC(a,b,0)).getUTCDate()))};
+ if(at(k)>num(Y,M,D))k--;
+ const part=(n,o,v)=>n?[n+' '+T(o+(n>1?'s':''),v)]:[];
+ return[...part(Math.floor(k/12),'year','năm'),...part(k%12,'month','tháng'),...part(num(Y,M,D)-at(k),'day','ngày')].join(' ');
+}
+function row(text,time,cls){const d=document.createElement('div'),p=document.createElement('p'),t=document.createElement('time');p.textContent=text;t.textContent=time;d.className=cls;d.append(p,t);return d}
+function draw(){
+ if(dead)return;
+ const st=S.st,today=here(),now=num(...today),wait_=S.out.length;
+ $('st').className='st'+(met?' on':'');
+ $('st').lastChild.textContent=met?S.st?.name?T(`${him()}'s computer is on`,`Máy của ${him()} đang mở`):T('The computer is on','Máy tính đang mở'):!tried?T('Looking for the computer…','Đang tìm máy tính…')
+  :wait_?T('The computer is off. What you sent waits here.','Máy tính đang tắt. Tin của bạn sẽ gửi khi máy mở.'):T('The computer is off now','Máy tính đang tắt');
+ $('na').textContent=him();$('fa').textContent=(him()[0]||'♥').toUpperCase();$('fb').textContent=(mine()[0]||'♥').toUpperCase();
+ if(document.activeElement!=$('nb'))$('nb').value=mine();
+ const s=(st?.since||'').split('/').map(Number),c=$('count').children;
+ $('count').hidden=s.length!=3;
+ if(s.length==3){
+  const f=[s[2],s[1],s[0]],n=now-num(...f);
+  c[0].textContent=Math.abs(n<0?n:n+(st.one?1:0)).toLocaleString(VI?'vi-VN':'en-US');
+  const u=document.createElement('small');u.textContent=n<0?T('days to go','ngày nữa'):T('days','ngày yêu');c[0].append(u);
+  c[1].textContent=n<0?'':span(f,today);c[2].textContent=(n<0?T('from ','vào '):T('since ','từ '))+st.since;
+ }
+ const days=(st?.next||[]).map(([t,d])=>[t,num(...d.split('-').map(Number))-now]).filter(d=>d[1]>=0).slice(0,6);
+ $('next').hidden=!days.length;
+ $('days').replaceChildren(...days.map(([t,n])=>row(t,left(n),n?'':'now')));
+ $('logs').hidden=!S.log.length;
+ $('log').replaceChildren(...S.log.map(l=>row((l.m?T('You','Bạn'):him())+(l.w<WORDS?' '+did(l.w,l.n):l.w==IDEA?T(' has an idea: ',' rủ: ')+l.x:': '+l.x),
+  new Date(l.at).toLocaleString(VI?'vi-VN':'en-GB',now-num(...(t=>[t.getFullYear(),t.getMonth()+1,t.getDate()])(new Date(l.at)))?{day:'numeric',month:'numeric'}:{hour:'2-digit',minute:'2-digit'}),l.m?'me':'')));
+}
+[[KISS,'💋',T('Kiss','Hôn')],[HUG,'🤗',T('Hug','Ôm')],[MISS,'💭',T('Miss you','Nhớ')]].forEach(([w,e,t])=>{
+ const b=document.createElement('button'),i=document.createElement('i');i.textContent=e;i.setAttribute('aria-hidden','true');b.append(i,t);b.onclick=()=>act(w);$('acts').append(b);
+});
+$('heart').onclick=()=>act(HEART);$('heart').setAttribute('aria-label',T('Send a heart','Thả tim'));
+$('text').placeholder=T('Say something sweet…','Nhắn một câu…');$('text').setAttribute('aria-label',$('text').placeholder);
+$('dice').setAttribute('aria-label',T('Another line','Gợi ý một câu'));$('go').setAttribute('aria-label',T('Send','Gửi'));
+$('dice').onclick=()=>{const now=$('text').value;let t;do t=SAY[Math.floor(Math.random()*SAY.length)];while(t==now&&SAY.length>1);$('text').value=t};
+$('say').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t){$('text').value='';act(WORDS,t)}};
+$('nb').placeholder=T('Your name','Tên bạn');$('nb').setAttribute('aria-label',$('nb').placeholder);
+$('nb').onkeydown=e=>{if(e.key=='Enter')e.target.blur()};
+$('nb').onchange=e=>{S.name=e.target.value.trim();save();if(met)say(me('state'));draw()};
+$('logs').firstChild.textContent=T('Between you two','Giữa hai người');$('next').firstChild.textContent=T('Days to remember','Ngày quan trọng');
+$('note').textContent=T('Add this page to your home screen to open it fast. While it is closed, what is sent to you waits on the computer. Everything is encrypted between the two of you.','Thêm trang này vào màn hình chính để mở cho nhanh. Khi bạn đóng trang, tin gửi cho bạn chờ sẵn ở máy tính. Tin được mã hoá giữa hai người.');
+document.title=T('Love days','Ngày yêu');
+// (the whole link opened after half of it: only the part after the # differs)
+window.onhashchange=()=>location.reload();
+(async()=>{
+ if(code.length!=32)return stop(T('This page needs the whole link.','Link bị thiếu một phần.'));
+ if(!crypto.subtle)return stop(T('This browser cannot open it: the link has to start with https.','Trình duyệt này không mở được: link phải bắt đầu bằng https.'));
+ key=await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode('mig love key '+code)),'AES-GCM',false,['encrypt','decrypt']);
+ try{S={...blank(),...await unseal(localStorage.getItem(store)||'',false)}}catch{}
+ draw();connect();
+ setInterval(draw,6e4);
+})();
+</script></body></html>

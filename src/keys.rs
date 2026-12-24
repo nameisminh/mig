@@ -28,7 +28,9 @@ pub const HK_PAUSE: usize = 29;
 pub const HK_AWAKE: usize = 30;
 pub const HK_EJECT: usize = 31;
 pub const HK_WIFI: usize = 32;
-pub const HOTKEYS: usize = 33;
+pub const HK_ONTOP: usize = 33;
+pub const HK_NOISE: usize = 34;
+pub const HOTKEYS: usize = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
@@ -57,6 +59,8 @@ pub enum Shortcut {
     KeepAwake,
     EjectUsb,
     WifiQr,
+    OnTop,
+    Noise,
 }
 
 pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
@@ -88,6 +92,8 @@ pub const SHORTCUTS: [Shortcut; HOTKEYS] = [
     Shortcut::KeepAwake,
     Shortcut::EjectUsb,
     Shortcut::WifiQr,
+    Shortcut::OnTop,
+    Shortcut::Noise,
 ];
 
 pub fn shortcut_for_message(id: usize, editing: bool, binding: impl FnOnce(usize) -> Hotkey) -> Option<Shortcut> {
@@ -116,6 +122,8 @@ pub fn shortcut_name(slot: usize) -> &'static str {
         Shortcut::KeepAwake => tr("Keep awake", "Giữ máy không ngủ"),
         Shortcut::EjectUsb => tr("Eject USB safely", "Rút USB an toàn"),
         Shortcut::WifiQr => tr("Wi-Fi QR code", "Mã QR Wi-Fi"),
+        Shortcut::OnTop => tr("Keep window on top", "Ghim cửa sổ lên trên"),
+        Shortcut::Noise => tr("Rain and sea sounds", "Tiếng mưa, sóng biển"),
         Shortcut::VoiceNote => tr("Record voice", "Ghi âm"),
         Shortcut::Annotate => tr("Capture & annotate", "Chụp & chú thích"),
         Shortcut::PickColor => tr("Pick a color", "Hút màu"),
@@ -159,7 +167,7 @@ const KEY_NAME: [&str; HOTKEYS] = [
     "HotkeyFiles",
     "HotkeyClipboard",
     "HotkeyControls",
-    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor", "HotkeyStage", "HotkeyPauseRecord", "HotkeyAwake", "HotkeyEject", "HotkeyWifiQr",
+    "HotkeySettings", "HotkeyRecord", "HotkeyVoice", "HotkeyTranslate", "HotkeyScanQr", "HotkeySnap", "HotkeyColor", "HotkeyStage", "HotkeyPauseRecord", "HotkeyAwake", "HotkeyEject", "HotkeyWifiQr", "HotkeyOnTop", "HotkeyNoise",
 ];
 
 static HOTKEY: Mutex<Option<[Hotkey; HOTKEYS]>> = Mutex::new(None);
@@ -363,8 +371,8 @@ pub fn set_action(g: usize, i: usize) {
 
 /// Buttons of the Controls tab, by id: volume, brightness, mic, dark mode, screenshot, record,
 /// taskbar / top edge, timer, copy text, voice note, Wi-Fi, Bluetooth, each app's volume, timed shutdown,
-/// keep awake, eject USB.
-pub const CONTROLS: usize = 16;
+/// keep awake, eject USB, pin a window on top.
+pub const CONTROLS: usize = 17;
 
 /// The user's order of the Controls buttons, saved as "0,1,...,9"; buttons added since it was saved
 /// go at the end; anything else odd is the default order.
@@ -393,12 +401,12 @@ pub fn save_control_order(order: &[u8; CONTROLS]) {
 }
 
 /// Hidden Controls buttons, a bit each.
-pub fn control_hidden() -> u16 {
-    reg::get_dword(reg::SETTINGS, "ControlHidden").unwrap_or(0) as u16
+pub fn control_hidden() -> u32 {
+    reg::get_dword(reg::SETTINGS, "ControlHidden").unwrap_or(0)
 }
 
-pub fn save_control_hidden(bits: u16) {
-    reg::set_dword(reg::SETTINGS, "ControlHidden", bits as u32);
+pub fn save_control_hidden(bits: u32) {
+    reg::set_dword(reg::SETTINGS, "ControlHidden", bits);
 }
 
 #[cfg(test)]

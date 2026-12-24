@@ -123,7 +123,18 @@ fn events(c: &mut Canvas, cx: &Ctx, r: Area, a: f32, hits: &mut Hits) {
         c.rrect(x, mid - 7.0, 3.0, 14.0, 1.5, col, a * if i == 0 { 1.0 } else { 0.3 });
         c.text(&when, x + w, mid, 11.5, 1.0, 0.5, col, a * if i == 0 { 1.0 } else { 0.6 });
         let title = if e.title.is_empty() { tr("Event", "Sự kiện") } else { &e.title };
-        let title = c.fit(title, 12.5, w - 20.0 - c.text_width(&when, 11.5));
+        let mut room = w - 20.0 - c.text_width(&when, 11.5);
+        // its online meeting
+        if e.link.is_some() {
+            let (label, hit) = (tr("Join", "Vào họp"), Hit::Join(i));
+            let bw = c.text_width(label, 10.5) + 14.0;
+            let bx = x + 11.0 + room - bw;
+            c.rrect(bx, mid - 9.0, bw, 18.0, 9.0, crate::TIMER_FOCUS, a * mix(0.2, 0.4, cx.hv(hit)));
+            c.text(label, bx + bw / 2.0, mid, 10.5, 0.5, 0.5, crate::TIMER_FOCUS, a);
+            hits.add(bx - 2.0, mid - ROW / 2.0, bw + 4.0, ROW, hit);
+            room -= bw + 6.0;
+        }
+        let title = c.fit(title, 12.5, room);
         c.text(&title, x + 11.0, mid, 12.5, 0.0, 0.5, WHITE, a * 0.92);
     }
 }

@@ -5,12 +5,15 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::ask_more::More;
 use crate::events::{Event, emit};
 use crate::i18n::{is_vi, tr};
 
 pub enum Reply {
     /// answered right away
     Text(String),
+    /// a new password: shown, and copied without the clipboard's histories keeping it
+    Secret(String),
     /// being fetched (rates, a translation); shows this until the answer arrives via `take_result`
     Pending(&'static str),
     /// nothing local: search the web for it
@@ -69,6 +72,25 @@ pub fn reply(q: &str, clock: &str, ymd: (u16, u16, u16, u16)) -> Reply {
             emit(Event::Redraw);
         });
         return Reply::Pending(tr("Translating…", "Đang dịch…"));
+    }
+    match crate::ask_more::answer(q, (ymd.0, ymd.1, ymd.2)) {
+        Some(More::Text(t)) => return Reply::Text(t),
+        Some(More::Secret(p)) => return Reply::Secret(p),
+        Some(More::City(i)) => {
+            std::thread::spawn(move || {
+                // (the first time, Windows' time zones are looked through first)
+                let at = (0..40).find_map(|_| crate::widgets::city_time(i).or_else(|| { std::thread::sleep(Duration::from_millis(50)); None }));
+                let c = crate::widgets::CITIES[i];
+                let text = at.map_or(tr("Could not read that clock", "Không xem được giờ nơi đó").into(), |(h, m, day)| {
+                    let day = match day { 1 => tr("tomorrow there", "bên đó đã sang ngày mai"), -1 => tr("still yesterday there", "bên đó vẫn là hôm qua"), _ => tr("the same day", "cùng ngày") };
+                    format!("{} {h}:{m:02} · {day}", tr(c.0, c.1))
+                });
+                *RESULT.lock().unwrap() = Some((text, false));
+                emit(Event::Redraw);
+            });
+            return Reply::Pending("…");
+        }
+        None => {}
     }
     if let Some(v) = calc(&low) {
         return Reply::Text(format!("= {}", number(v)));
@@ -584,6 +606,7 @@ mod tests {
 
     #[test]
     fn unit_conversions() {
+        let _one = crate::i18n::LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         let vi = crate::i18n::is_vi();
         crate::i18n::set_vi(false);
         assert_eq!(units("5 km to miles").as_deref(), Some("5 km = 3.11 mi"));

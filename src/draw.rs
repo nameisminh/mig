@@ -65,6 +65,8 @@ pub struct Canvas {
     /// while Some: text is noted here (string, y) instead of drawn (the settings search reads
     /// what each page says this way)
     pub record: Option<Vec<(String, f32)>>,
+    /// while Some: what is drawn is noted too, for a screen reader (see reader)
+    pub heard: Option<Vec<crate::reader::Said>>,
 }
 
 /// Segoe UI Symbol, Segoe UI Emoji, then the scripts Segoe UI lacks (song titles and lyrics in
@@ -83,7 +85,7 @@ impl Canvas {
         let pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
         let font = system_font("segoeui.ttf").or_else(|| system_font("arial.ttf")).expect("font");
         let icons = system_font("SegoeIcons.ttf").or_else(|| system_font("segmdl2.ttf"));
-        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default(), glyphs: Default::default(), record: None }
+        Self { pm, scale, font, icons, fallback: Default::default(), widths: Default::default(), glyphs: Default::default(), record: None, heard: None }
     }
 
     /// New pixel size after a DPI / display change (keeps the loaded font).
@@ -839,6 +841,7 @@ impl Canvas {
         let baseline = y * scale - line_h * va + sf.ascent();
         let (laid, width) = self.layout(s, ppx);
         let x0 = x * scale - width * ha;
+        self.say(s, x0 / scale, y + line_h * (0.5 - va) / scale, width / scale);
         for fi in 0..=FALLBACK.len() {
             let glyphs: Vec<_> = laid
                 .iter()
@@ -849,6 +852,13 @@ impl Canvas {
                 let font = if fi == 0 { &self.font } else { self.fallback[fi - 1].get().and_then(|f| f.as_ref()).unwrap_or(&self.font) };
                 blit(&mut self.pm, &self.glyphs, fi as u8, font, glyphs, c, a);
             }
+        }
+    }
+
+    /// Words for a screen reader: from `x` on, `w` wide, `y` the middle of their line.
+    pub fn say(&mut self, text: &str, x: f32, y: f32, w: f32) {
+        if let Some(h) = self.heard.as_mut() {
+            h.push(crate::reader::Said { text: text.to_string(), x, y, w });
         }
     }
 
@@ -869,6 +879,7 @@ impl Canvas {
         let baseline = y * scale - line_h * va + sf.ascent();
         let (laid, width) = self.layout(s, ppx);
         let x0 = x * scale - width * ha;
+        self.say(s, x0 / scale, y + line_h * (0.5 - va) / scale, width / scale);
         let cut = width * k;
         for (n, &(fi, id, gx)) in laid.iter().enumerate() {
             let right = laid.get(n + 1).map_or(width, |g| g.2).max(gx + 0.5);

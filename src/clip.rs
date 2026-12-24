@@ -459,6 +459,15 @@ pub fn write_text(hwnd: HWND, s: &str) -> bool {
     put(hwnd, CF_UNICODETEXT.0 as u32, bytes)
 }
 
+/// ... a code or a password: Windows' own history, its cloud and the clipboard watchers (mig's
+/// too) are asked to leave it alone.
+pub fn write_secret(hwnd: HWND, s: &str) -> bool {
+    let wide: Vec<u8> = s.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect();
+    let no = 0u32.to_le_bytes();
+    let [watch, history, cloud] = [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")].map(|n| unsafe { RegisterClipboardFormatW(n) });
+    put_all(hwnd, &[(watch, &no), (history, &no), (cloud, &no), (CF_UNICODETEXT.0 as u32, &wide)])
+}
+
 /// Put a top-down BGRA image on the clipboard as a DIB.
 /// Top-down straight RGBA made crisper (an unsharp mask: each pixel pushed away from the mean of
 /// its 3x3 neighbours), as top-down BGRA for `write_image`. Alpha is kept.

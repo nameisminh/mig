@@ -88,6 +88,12 @@ class ShareActivity : Activity() {
         }
     }
 
+    /** Built anew by Android (another font size, say): the new card sends, this one must not too. */
+    override fun onDestroy() {
+        if (isChangingConfigurations) cancel.set(true)
+        super.onDestroy()
+    }
+
     private fun send(saved: String, uris: List<Uri>, text: String?) {
         if (text != null) {
             title.text = getString(R.string.copy_title)

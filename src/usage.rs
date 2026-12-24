@@ -375,7 +375,13 @@ pub fn start() {
                 *day.behind.entry(m).or_default() += gone;
             }
             if let Some(app) = app {
-                *day.apps.entry(app).or_default() += gone;
+                let used = day.apps.entry(app.clone()).or_default();
+                let before = *used;
+                *used += gone;
+                let limit = limit(&app);
+                if over(before, *used, limit as u64 * 60) {
+                    crate::events::emit(crate::events::Event::AppLimit { app, used: *used, limit });
+                }
             }
             while data.len() > DAYS {
                 let first = data.keys().next().cloned().unwrap_or_default();
@@ -387,6 +393,39 @@ pub fn start() {
             }
         }
     });
+}
+
+/// How long an app may be used a day before mig says so, minutes (a click on it in Screen time
+/// goes to the next; 0: as long as one likes).
+pub const LIMITS: [u32; 6] = [0, 30, 60, 90, 120, 180];
+/// ... and again after so long over it.
+const OVER: u64 = 15 * 60;
+
+/// The apps with a limit, by name: kept as "name TAB minutes", a line each.
+fn limits() -> BTreeMap<String, u32> {
+    let s = crate::reg::get_string("AppLimits").unwrap_or_default();
+    s.lines().filter_map(|l| l.rsplit_once('\t')).filter_map(|(a, m)| Some((a.to_string(), m.parse().ok().filter(|m| *m > 0)?))).collect()
+}
+
+pub fn limit(app: &str) -> u32 {
+    limits().get(app).copied().unwrap_or(0)
+}
+
+/// The next choice for an app.
+pub fn next_limit(app: &str) {
+    let mut all = limits();
+    let now = all.remove(app).unwrap_or(0);
+    let next = LIMITS.iter().copied().find(|m| *m > now).unwrap_or(0);
+    if next > 0 {
+        all.insert(app.replace(['\t', '\n', '\r'], " "), next);
+    }
+    crate::reg::set_string("AppLimits", &all.iter().map(|(a, m)| format!("{a}\t{m}")).collect::<Vec<_>>().join("\n"));
+}
+
+/// Whether to speak up as an app's time today goes from `before` to `after` (s).
+fn over(before: u64, after: u64, limit: u64) -> bool {
+    let steps = |t: u64| if t < limit { 0 } else { (t - limit) / OVER + 1 };
+    limit > 0 && steps(after) > steps(before)
 }
 
 /// Forget what was counted over the last `days` days (1: today).
@@ -484,6 +523,17 @@ pub fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaks_up_at_the_limit_and_past_it() {
+        let hour = 3600;
+        assert!(!over(hour - 20, hour - 10, hour));
+        assert!(over(hour - 5, hour + 5, hour) && !over(hour + 5, hour + 15, hour));
+        assert!(over(hour + 895, hour + 905, hour) && !over(hour + 905, hour + 915, hour));
+        // set when the app was used for long already: not a word until the next quarter
+        assert!(!over(5 * hour, 5 * hour + 10, 0));
+        assert_eq!((0..7200).step_by(10).filter(|&t| over(t, t + 10, hour)).count(), 5);
+    }
 
     #[test]
     fn dates() {

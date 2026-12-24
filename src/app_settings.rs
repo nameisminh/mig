@@ -320,14 +320,16 @@ impl App {
                 self.dirty=true;
             }
             Setting::SetGlass(g) => { setwin::set_glass(g); self.dirty = true; }
-            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) | Setting::ConvPdf(i) => {
+            Setting::ConvFormat(i) | Setting::ConvSize(i) | Setting::ConvQuality(i) | Setting::ConvMedia(i) | Setting::ConvPdf(i) | Setting::ConvFit(i) | Setting::ConvImgFit(i) => {
                 if let Some((_, o)) = self.conv.as_mut() {
                     match s {
                         Setting::ConvFormat(_) => o.format = i,
                         Setting::ConvSize(_) => o.size = i,
                         Setting::ConvMedia(_) => o.media = i,
                         Setting::ConvPdf(_) => o.pdf = i,
-                        _ => o.quality = i,
+                        Setting::ConvFit(_) => o.fit = i,
+                        Setting::ConvImgFit(_) => o.img_fit = i,
+                        _ => (o.quality, o.img_fit) = (i, 0),
                     }
                 }
             }
@@ -347,6 +349,7 @@ impl App {
             Setting::Tips => tips::set(!tips::enabled()),
             Setting::AutoUpdate => update::set_auto(!update::auto_on()),
             Setting::DiskWarn => reg::set_bool("DiskWarn", !drives::warn_on()),
+            Setting::RainWarn => reg::set_bool("RainWarn", !weather::rain_on()),
             Setting::ShelfRemind => shelf::set_remind(!shelf::remind_on()),
             Setting::FsWindowed | Setting::FsDynamic => {
                 let windowed = matches!(s, Setting::FsWindowed);

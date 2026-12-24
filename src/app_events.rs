@@ -26,26 +26,79 @@ impl App {
         }
     }
 
-    /// To-dos, the break reminder and the update notice.
-    pub(super) fn step_reminders(&mut self, info: &SysInfo) {
-        // a to-do's own reminder: a short message, once (not the alarm)
+    /// A to-do's own reminder: a card, once and without a sound (not the alarm). It stays until
+    /// someone is there to see it.
+    pub(super) fn step_todos(&mut self) {
+        let showing = matches!(self.act, Some((Act::Remind { .. }, _)));
+        if let Some((_, until)) = self.act.as_mut().filter(|_| showing && sys::idle_secs() > 10) {
+            *until = (*until).max(Instant::now() + Duration::from_secs(10));
+        }
         let now = remind::unix_now();
-        if let Some(t) = self.todos.iter_mut().find(|t| t.at != 0 && t.at <= now) {
-            t.at = 0;
-            let text = t.text.clone();
-            remind::save_todos(&self.todos);
-            if !self.todos.iter().any(|t| t.text == text && t.done) {
-                self.show(Act::Info { icon: '\u{EA8F}', label: text, state: tr("Reminder", "Nhắc việc").into(), on: true });
+        // (one after the other)
+        let room = !showing && self.greeting.is_none();
+        let head = tr("Reminder", "Nhắc việc");
+        let up = |app: &mut App, text: &str, when: String| {
+            app.show(Act::Remind { text: text.into(), when });
+            // (an alarm or a question kept its place: again on the next step)
+            matches!(app.act, Some((Act::Remind { .. }, _)))
+        };
+        if let Some(i) = self.todo_later.iter().position(|l| l.1 <= now).filter(|_| room) {
+            let text = self.todo_later[i].0.clone();
+            if up(self, &text, format!("{head} · {}", tr("again", "nhắc lại"))) {
+                self.todo_later.remove(i);
+            }
+            return;
+        }
+        let Some(i) = self.todos.iter().position(|t| t.at != 0 && t.at <= now) else { return };
+        let t = self.todos[i].clone();
+        let again = t.every != say_when::Every::No;
+        // one that comes back, long missed (the computer was off): the next one will do
+        if if again { now - t.at < 3 * 3600 } else { !t.done } {
+            let every = if again { format!(" · {}", t.every.name()) } else { String::new() };
+            if !room || !up(self, &t.text, format!("{head} · {}{every}", ical::hhmm(t.at as i64))) {
+                return;
             }
         }
+        if again {
+            self.todos[i].done = false;
+            self.todos[i].at = t.every.after(t.at as i64, now as i64) as u64;
+        } else {
+            self.todos[i].at = 0;
+        }
+        remind::save_todos(&self.todos);
+    }
+
+    /// A click on a reminder's card: done, in ten minutes again, or (beside them) the list.
+    pub(super) fn remind_click(&mut self, button: Option<u8>) {
+        let Some((Act::Remind { text, .. }, _)) = self.act.take() else { return };
+        self.dirty = true;
+        let todo = self.todos.iter_mut().find(|t| t.text == text);
+        match (button, todo) {
+            (Some(REMIND_DONE), Some(t)) => t.done = true,
+            (Some(REMIND_LATER), Some(t)) if t.every == say_when::Every::No => t.at = remind::unix_now() + REMIND_AGAIN * 60,
+            // (its own time stays; put off only until mig closes)
+            (Some(REMIND_LATER), _) => self.todo_later.push((text, remind::unix_now() + REMIND_AGAIN * 60)),
+            (Some(_), _) => {}
+            (None, _) => {
+                self.open = true;
+                self.tab = panel::T_TODO;
+            }
+        }
+        remind::save_todos(&self.todos);
+    }
+
+    /// The calendar's days, the break reminder and the update notice.
+    pub(super) fn step_reminders(&mut self, info: &SysInfo) {
         let (y, m, d, _) = info.ymd;
         let today=(y,m,d);
         if y>0 && self.calendar_checked!=Some(today) && self.act.is_none() && !self.ringing
             && self.greeting.is_none() && !self.open && self.shown && !self.fs_line && self.start.elapsed()>Duration::from_secs(6) {
             let mut done=true;
             for (date,key,when) in [(today,"CalendarShown",tr("Today","Hôm nay")),
-                (calendar::tomorrow(today),"CalendarAhead",tr("Tomorrow","Ngày mai"))] {
-                let title=calendar::title(date);
+                (calendar::tomorrow(today),"CalendarAhead",tr("Tomorrow","Ngày mai")),
+                (calendar::ahead(today,3),"CalendarAhead3",tr("In 3 days","3 ngày nữa"))] {
+                // (days ahead only the user's own: there may be a present to buy)
+                let title=if key=="CalendarAhead3" {calendar::note(date)}else{calendar::title(date)};
                 let stamp=format!("{}:{title}",calendar::key(date));
                 if !title.is_empty() && reg::get_string(key).as_deref()!=Some(stamp.as_str()) {
                     self.show(Act::Info { icon:widgets::IC_CAL, label:title, state:when.into(), on:true });
@@ -55,6 +108,21 @@ impl App {
                 }
             }
             if done { self.calendar_checked=Some(today); }
+        }
+        // a day for the couple to celebrate: today, tomorrow, in a week (said once)
+        if y > 0 && self.love_checked != Some(today) && self.calendar_checked == Some(today) && self.act.is_none() && !self.ringing && !self.open && self.shown && !self.fs_line {
+            // (one after the other, each once a day: "2026-12-24 TAB what TAB what")
+            let day = format!("{y}-{m}-{d}");
+            let said = reg::get_string("LoveSaid").filter(|s| s.split('\t').next() == Some(day.as_str())).unwrap_or(day);
+            match love::news(today).into_iter().find(|n| !said.split('\t').any(|s| s == n.1.0)) {
+                Some((kind, (what, _, left))) => {
+                    reg::set_string("LoveSaid", &format!("{said}\t{what}"));
+                    self.show(Act::Info { icon: kind.icon(), label: what, state: love::left_text(left), on: true });
+                    if let Some((Act::Info { .. }, until)) = self.act.as_mut() { *until = Instant::now() + Duration::from_secs(8); }
+                    if kind == love::Kind::Love { self.emote(Mood::Love, 11_000); }
+                }
+                None => self.love_checked = Some(today),
+            }
         }
         if self.break_every > 0 {
             if sys::idle_secs() > 300 {
@@ -178,6 +246,10 @@ impl App {
         if matches!(self.act, Some((Act::Trim { .. }, _))) && !matches!(act, Act::Alarm { .. } | Act::Offer { .. } | Act::Trim { .. }) && self.shutdown_left().is_none_or(|s| s > 60) {
             return;
         }
+        // ... and a reminder, for its moment (not over the last minute before a shutdown)
+        if matches!(self.act, Some((Act::Remind { .. }, _))) && !matches!(act, Act::Alarm { .. } | Act::Offer { .. } | Act::Trim { .. } | Act::Remind { .. }) && self.shutdown_left().is_none_or(|s| s > 60) {
+            return;
+        }
         // ... and so does a reply being typed to a phone notification (only an alarm goes first)
         if self.reply.is_some() && !matches!(act, Act::Alarm { .. }) {
             return;
@@ -217,6 +289,68 @@ impl App {
                 .filter(|it| !it.copying && shelf::passes(it,self.shelf_filter,at)).map(|i| i.id).collect();
             sel.ids.retain(|id| available.contains(id));
             if before != sel.ids.len() { sel.confirm = false; }
+        }
+    }
+
+    /// What the other computer's love page sent: on the page if that is open, else a card, once
+    /// someone is there to see it.
+    pub(super) fn step_love(&mut self) {
+        let page = self.open && self.tab == panel::T_LOVE && love::mode() != 1;
+        if self.love_in.is_empty() || self.open && !page || modes::quiet() || self.act.is_some() || self.ringing || !self.shown || self.fs_line || self.fs_hidden || self.greeting.is_some() || sys::idle_secs() > 60 {
+            return;
+        }
+        let (what, text, n) = self.love_in.remove(0);
+        let who = together::mate();
+        self.dirty = true;
+        self.emote(Mood::Love, 5000);
+        let did = love::got_text(what, n);
+        if page || what < love::WORDS { panel::love_got(what, &text, &format!("{who} {did}")); }
+        if what < love::WORDS {
+            self.show(Act::Info { icon: love::IC_HEART, label: who, state: did, on: true });
+            if let Some((Act::Info { .. }, until)) = self.act.as_mut() { *until = Instant::now() + Duration::from_secs(if page { 4 } else { 6 }); }
+        } else if !page {
+            let app = love::app().to_string();
+            if !self.notif_muted.contains(&app) {
+                let title = if what == love::IDEA { format!("{who} {}", tr("has an idea", "rủ bạn")) } else { who };
+                self.show_notif(Act::Notif { app, title, body: text, icon: None, aumid: "love".into(), count: 1 }, 12);
+            }
+        }
+    }
+
+    /// The two computers: joined, parted, or something came over.
+    fn love_news(&mut self, news: together::News) {
+        use together::News;
+        self.dirty = true;
+        // (the day may have changed: the closed island, the days to celebrate)
+        self.love_checked = None;
+        self.w_pinned_at = Instant::now() - Duration::from_secs(1);
+        let (state, on) = match news {
+            News::Changed => return,
+            News::Got { what, text } => {
+                // (three kisses in a row are one card)
+                let same = self.love_in.last_mut().filter(|l| l.0 == what && what < love::WORDS);
+                if let Some(l) = same { l.2 += 1 } else if self.love_in.len() < 30 { self.love_in.push((what, text, 1)) }
+                return;
+            }
+            News::Joined => {
+                // (no longer only the days single)
+                if love::mode() == 1 { love::set_mode(0); }
+                (tr("is joined with you", "đã nối với bạn"), true)
+            }
+            News::Left => (tr("not joined any more", "đã ngắt kết nối"), false),
+            News::Refused => (tr("that link is taken", "link này đã có người dùng"), false),
+        };
+        self.show(Act::Info { icon: love::IC_HEART, label: together::mate(), state: state.into(), on });
+        if on { self.emote(Mood::Love, 5000); }
+    }
+
+    /// A notification's card; with a one-time code in it, long enough to reach its button.
+    fn show_notif(&mut self, act: Act, secs: u64) {
+        let Act::Notif { title, body, .. } = &act else { return };
+        let secs = if otp::code(title, body).is_some() { secs.max(12) } else { secs };
+        self.show(act);
+        if let Some((Act::Notif { .. }, until)) = self.act.as_mut().filter(|_| secs > 0) {
+            *until = Instant::now() + Duration::from_secs(secs);
         }
     }
 
@@ -334,7 +468,7 @@ impl App {
                 studio::remember(&app, &title, &body, icon.clone(), &aumid);
                 self.dirty = true;
                 if modes::quiet() { return; }
-                self.show(Act::Notif { app, title, body, icon, aumid, count });
+                self.show_notif(Act::Notif { app, title, body, icon, aumid, count }, 0);
             }
             Event::Phone(on) => {
                 if !self.open {
@@ -373,14 +507,14 @@ impl App {
                     self.act = None;
                 }
             }
-            Event::Converted { done, failed, format } => {
+            Event::Converted { done, failed, format, why } => {
                 for p in &done {
                     shelf::keep(p.clone());
                 }
                 let state = match (done.len(), failed) {
                     (n, 0) if n == 1 => std::path::Path::new(&done[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                     (n, 0) => format!("{n} {}", tr("files", "tệp")),
-                    (0, _) => tr("Could not convert it", "Không chuyển được").into(),
+                    (0, _) => why.unwrap_or(tr("Could not convert it", "Không chuyển được")).into(),
                     (n, f) => format!("{n} ✓ · {f} {}", tr("failed", "lỗi")),
                 };
                 self.show(Act::Info {
@@ -406,12 +540,7 @@ impl App {
                 }
                 // "phone:<id>": a click answers it from here; "phone": nothing to open on the PC
                 let aumid = if reply { format!("phone:{id}") } else { "phone".into() };
-                self.show(Act::Notif { app, title, body, icon: None, aumid, count: 1 });
-                if reply {
-                    if let Some((_, u)) = self.act.as_mut() {
-                        *u = Instant::now() + Duration::from_secs(10);
-                    }
-                }
+                self.show_notif(Act::Notif { app, title, body, icon: None, aumid, count: 1 }, if reply { 10 } else { 0 });
             }
             Event::PhoneText(text) => {
                 let ok = clip::write_text(self.hwnd, &text);
@@ -440,10 +569,23 @@ impl App {
                 },
                 on: tall.is_some(),
             }),
-            Event::CalendarSoon { title, start } => {
+            Event::CalendarSoon { title, start, link } => {
                 let mins = ((start - ai::unix_now()) as f32 / 60.0).ceil().max(0.0) as i64;
                 let when = if mins == 0 { tr("Now", "Bây giờ").to_string() } else { format!("{} {mins} {}", tr("In", "Sau"), tr("min", "phút")) };
-                self.show(Act::Event { title: if title.is_empty() { tr("Event", "Sự kiện").into() } else { title }, time: ical::hhmm(start), when });
+                let join = link.is_some() && mins == 0;
+                self.show(Act::Event { title: if title.is_empty() { tr("Event", "Sự kiện").into() } else { title }, time: ical::hhmm(start), when, link });
+                // the meeting has begun: time enough to reach for its button
+                if let (true, Some((Act::Event { .. }, until))) = (join, self.act.as_mut()) {
+                    *until = Instant::now() + Duration::from_secs(45);
+                }
+            }
+            Event::Love(news) => self.love_news(news),
+            Event::AppLimit { app, used, limit } => {
+                let state = if used < limit as u64 * 60 + 60 { tr("time's up for today", "hết giờ hôm nay") } else { tr("over your limit", "quá giới hạn rồi") };
+                self.show(Act::Info { icon: '\u{E916}', label: app, state: format!("{} · {state}", usage::hm(used)), on: false });
+                if let Some((Act::Info { .. }, until)) = self.act.as_mut() {
+                    *until = Instant::now() + Duration::from_secs(8);
+                }
             }
             Event::BtLow { name, percent } => self.show(Act::Info {
                 icon: '\u{E851}', // battery almost empty

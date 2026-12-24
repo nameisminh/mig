@@ -262,11 +262,20 @@ impl App {
         let info = self.info.lock().unwrap().clone();
         match ask::reply(&self.ask_text, &info.clock, info.ymd) {
             ask::Reply::Text(t) => self.ask_answer = t,
+            ask::Reply::Secret(p) => {
+                let copied = clip::write_secret(self.hwnd, &p);
+                self.ask_answer = if copied { format!("{p}  ·  {}", tr("copied", "đã chép")) } else { p };
+            }
             ask::Reply::Pending(wait) => self.ask_answer = wait.into(),
             ask::Reply::Web => {
                 // (one of mig's own actions or pages, by its name)
                 if let Some(what) = palette::enter(&self.ask_text, false) {
                     return self.run_found(what);
+                }
+                // ("nhac …" without its accents may be music, for the web)
+                if !self.ask_text.trim().to_lowercase().starts_with("nhac") && say_when::asked(&self.ask_text).is_some() {
+                    self.ask_answer = say_when::usage();
+                    return;
                 }
                 ask::search_web(&self.ask_text);
                 self.ask_answer = tr("Opened a web search", "Đã mở tìm kiếm trên trình duyệt").into();
@@ -347,7 +356,17 @@ impl App {
     pub(super) fn toggle_page(&mut self, page: u8) {
         self.tab_hidden ^= 1 << page;
         reg::set_dword(reg::SETTINGS, "PageHidden", self.tab_hidden as u32);
-        if self.tab == page && self.tab_hidden & (1 << page) != 0 {
+        // (while arranging, the page they are arranged on stays until that is done)
+        if self.tab == page && self.tab_hidden & (1 << page) != 0 && panel::arranging() == 0 {
+            self.tab = panel::page_list(&self.page_order, self.tab_hidden).first().copied().unwrap_or(panel::T_HOME);
+        }
+        self.dirty = true;
+    }
+
+    /// Arrange the Controls page's buttons, the pages, or (0) no more.
+    pub(super) fn arrange(&mut self, what: u8) {
+        panel::arrange(what);
+        if what == 0 && self.tab_hidden & (1 << self.tab) != 0 {
             self.tab = panel::page_list(&self.page_order, self.tab_hidden).first().copied().unwrap_or(panel::T_HOME);
         }
         self.dirty = true;
@@ -366,6 +385,8 @@ impl App {
             KeepAwake => self.toggle_awake(),
             EjectUsb => drives::eject_any(),
             WifiQr => wifi::read(),
+            OnTop => self.toggle_on_top(),
+            Noise => self.set_noise((noise::now() + 1) % noise::KINDS.len() as u8),
             Annotate => self.start_snap(snap::Mode::Shot),
             PickColor => self.start_snap(snap::Mode::Color),
             Stage => self.toggle_stage(),
@@ -419,6 +440,10 @@ impl App {
             Do::Eject(letter) => {
                 self.open = false;
                 drives::eject(letter);
+            }
+            Do::Remind(line) => {
+                self.open = false;
+                self.set_reminder(&line);
             }
             Do::File(path) => {
                 recent::log(7, path.rsplit('\\').next().unwrap_or(&path));
@@ -556,7 +581,7 @@ impl App {
         }
         if self.set_find && self.sw_typing {
             &mut self.set_query
-        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING || k == panel::home::QR_EDIT || k == calendar::EDIT || k == weather::EDIT) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
+        } else if self.w_edit.is_some_and(|k| k >= panel::N_VOL || k == panel::home::GREETING || k == panel::home::QR_EDIT || k == calendar::EDIT || k == weather::EDIT || love::is_field(k)) || (self.w_edit.is_some() && (self.tab == panel::T_WIDGET || self.sw_typing)) {
             &mut self.w_text
         } else if self.label_edit {
             &mut self.alarm_text
@@ -612,10 +637,31 @@ impl App {
     pub(super) fn todo_submit(&mut self) {
         let t = self.todo_text.trim().to_string();
         if !t.is_empty() && self.todos.len() < remind::MAX_TODOS {
-            self.todos.push(remind::Todo { text: t, done: false, pin: false, at: 0 });
+            self.todos.push(remind::Todo { text: t, done: false, pin: false, at: 0, every: Default::default() });
             remind::save_todos(&self.todos);
         }
         self.todo_text.clear();
+    }
+
+    /// A reminder typed as a sentence: onto the to-do list, with its time.
+    pub(super) fn set_reminder(&mut self, line: &str) {
+        let Some((text, at, every)) = say_when::typed(line) else { return };
+        // a full list: what is done makes room
+        if self.todos.len() >= remind::MAX_TODOS {
+            self.todos.retain(|t| !t.done);
+        }
+        let room = self.todos.len() < remind::MAX_TODOS;
+        let state = if room {
+            self.todos.push(remind::Todo { text: text.clone(), done: false, pin: false, at: at as u64, every });
+            remind::save_todos(&self.todos);
+            say_when::say_every(at, every)
+        } else {
+            tr("The to-do list is full", "Danh sách việc đã đầy").into()
+        };
+        self.show(Act::Info { icon: say_when::IC_BELL, label: text, state, on: room });
+        if let Some((Act::Info { .. }, until)) = self.act.as_mut() {
+            *until = Instant::now() + Duration::from_secs(4);
+        }
     }
 
     /// Caps Lock and keyboard-language changes (cheap enough to poll every tick).
@@ -631,8 +677,11 @@ impl App {
         }
         self.caps = Some(caps);
 
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.0 as isize != self.front && ontop::is_app(fg) {
+            self.front = fg.0 as isize;
+        }
         let lang = unsafe {
-            let fg = GetForegroundWindow();
             let tid = GetWindowThreadProcessId(fg, None);
             (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
         };

@@ -333,14 +333,16 @@ impl App {
         // Insert a page at the hovered slot. Settings chips swap whole groups or controls.
         if let Some((chip, x0, moved)) = self.chip_drag {
             // (cards lie in a grid: they are pulled up and down too)
-            let dy = self.press.filter(|_| matches!(chip, Hit::WCard(..))).map_or(0.0, |(_, p)| m.1 - p.1);
+            let dy = self.press.filter(|_| matches!(chip, Hit::WCard(..) | Hit::CtrlChip(_) | Hit::TabChip(_))).map_or(0.0, |(_, p)| m.1 - p.1);
             if !moved && (m.0 - x0).abs() < 6.0 && dy.abs() < 6.0 {
                 return;
             }
             self.chip_drag = Some((chip, x0, true));
             let over = self.hits.0.iter().find_map(|r| {
                 let same_row = std::mem::discriminant(&r.hit) == std::mem::discriminant(&chip);
-                (same_row && r.hit != chip && m.0 >= r.x && m.0 < r.x + r.w && (m.1 - (r.y + r.h / 2.0)).abs() < 40.0).then_some(r.hit)
+                // (buttons being arranged lie in rows close together)
+                let near = if panel::arranging() > 0 { r.h / 2.0 + 3.0 } else { 40.0 };
+                (same_row && r.hit != chip && m.0 >= r.x && m.0 < r.x + r.w && (m.1 - (r.y + r.h / 2.0)).abs() < near).then_some(r.hit)
             });
             let swap = |order: &mut [u8], a: u8, b: u8| {
                 if let (Some(i), Some(j)) = (order.iter().position(|x| *x == a), order.iter().position(|x| *x == b)) {
@@ -388,6 +390,31 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A screen reader pressed something (reader::WM_READER): a click at its place.
+    pub(super) fn reader_press(&mut self, id: i32, sw: bool) {
+        self.dirty = true;
+        if let Some(w) = self.sw.as_mut() {
+            w.dirty = true;
+        }
+        if id == reader::OPEN {
+            if self.open { self.open = false } else { self.island_action(keys::Action::Open) }
+            return;
+        }
+        let Some(p) = self.sw_hwnd.filter(|_| sw).or((!sw).then_some(self.hwnd)).and_then(|h| reader::point(h, id)) else { return };
+        let click = |a: &mut App| {
+            a.mouse = Some(p);
+            let Some(r) = a.hits.at(p) else { return };
+            a.press = Some((r.hit, p));
+            a.press_at = Instant::now();
+            if matches!(r.hit, Hit::Tab(_) | Hit::TabChip(_) | Hit::WidgetChip(_) | Hit::CtrlChip(_) | Hit::WCard(..)) {
+                a.chip_drag = Some((r.hit, p.0, false));
+            }
+            a.on_up();
+            a.mouse = None;
+        };
+        if sw { self.with_sw(false, click) } else { click(self) }
     }
 
     pub(super) fn on_up(&mut self) {
@@ -678,8 +705,25 @@ impl App {
                 }
                 return;
             }
-            // a calendar event about to start: what else is on today
-            if matches!(self.act, Some((Act::Event { .. }, _))) {
+            // a reminder: done, later, or the list it is on
+            if matches!(self.act, Some((Act::Remind { .. }, _))) {
+                let b = match self.hovered() {
+                    Some(Hit::CardBtn(b)) if pressed == Some(Hit::CardBtn(b)) => Some(b),
+                    // let go on a button it was not pressed on
+                    Some(_) => return,
+                    None => None,
+                };
+                self.remind_click(b);
+                return;
+            }
+            // a calendar event about to start: its meeting, or what else is on today
+            if let Some((Act::Event { link, .. }, _)) = &self.act {
+                if let (Some(link), Some(Hit::CardBtn(_))) = (link, self.hovered().filter(|h| pressed == Some(*h))) {
+                    controls::open_url(link);
+                    self.act = None;
+                    self.dirty = true;
+                    return;
+                }
                 self.act = None;
                 self.open = true;
                 self.tab = panel::T_TODAY;
@@ -687,8 +731,14 @@ impl App {
                 return;
             }
             // a notification: the bell button turns its app off, anywhere else opens the app
-            if let Some((Act::Notif { app, aumid, .. }, _)) = &self.act {
+            if let Some((Act::Notif { app, aumid, title, body, .. }, _)) = &self.act {
                 let (app, aumid) = (app.clone(), aumid.clone());
+                if let (Some(Hit::CardBtn(_)), Some(code)) = (self.hovered().filter(|h| pressed == Some(*h)), otp::code(title, body)) {
+                    let ok = clip::write_secret(self.hwnd, &code);
+                    self.act = None;
+                    self.show(Act::Info { icon: '\u{E8C8}', label: tr("Code copied", "Đã chép mã").into(), state: if ok { code } else { tr("Failed", "Lỗi").into() }, on: ok });
+                    return;
+                }
                 if self.hovered().filter(|h| pressed == Some(*h)) == Some(Hit::NotifMute) {
                     if !self.notif_muted.contains(&app) {
                         studio::HISTORY.with_borrow_mut(|q| q.retain(|n| n.app != app));
@@ -710,6 +760,15 @@ impl App {
                         self.ask_focus_on();
                         self.sync_reply();
                     }
+                    return;
+                }
+                if aumid == "love" {
+                    // words from the other computer: whole, on the page
+                    panel::love_words(&body.clone());
+                    self.act = None;
+                    self.open = true;
+                    self.tab = panel::T_LOVE;
+                    self.dirty = true;
                     return;
                 }
                 if !aumid.is_empty() && !aumid.starts_with("phone") {
@@ -849,7 +908,16 @@ impl App {
                 drives::eject_any();
             }
             Hit::WifiQr => wifi::read(),
+            Hit::OnTop => self.toggle_on_top(),
+            Hit::Join(i) => {
+                if let Some(link) = ical::upcoming().get(i).and_then(|e| e.link.clone()) {
+                    self.open = false;
+                    controls::open_url(&link);
+                }
+            }
             Hit::OffTile => panel::OFF_OPEN.store(!panel::OFF_OPEN.load(Ordering::Relaxed), Ordering::Relaxed),
+            Hit::OffKind(music) => panel::OFF_MUSIC.store(music, Ordering::Relaxed),
+            Hit::OffIn(m) if panel::OFF_MUSIC.load(Ordering::Relaxed) => self.music_off_in(m as u32),
             Hit::OffIn(m) => self.shutdown_in(m as u32),
             Hit::OffClock(up) => {
                 // to the next quarter of an hour that way, round the clock
@@ -857,6 +925,7 @@ impl App {
                 let to = if up { (at / 15 + 1) * 15 } else { (at + 14) / 15 * 15 - 15 };
                 reg::set_dword(reg::SETTINGS, "ShutdownClock", to.rem_euclid(24 * 60) as u32);
             }
+            Hit::OffSet if panel::OFF_MUSIC.load(Ordering::Relaxed) => self.music_off_at(panel::off_clock()),
             Hit::OffSet => self.shutdown_at_clock(panel::off_clock()),
             Hit::Transfer(cancel)=>transfer::control(cancel),
             Hit::Found(i) => {
@@ -986,6 +1055,9 @@ impl App {
             }
             Hit::StatsDays(d) => panel::set_stats_days(d as u32),
             Hit::StatsClear => panel::stats_clear_click(),
+            Hit::AppLimit(key) => {
+                if let Some((app, _)) = usage::summary(panel::stats_days()).apps.iter().find(|a| widgets::app_key(&a.0) == key) { usage::next_limit(app); }
+            }
             Hit::Ai(i) => {
                 if let Some(site) = panel::site(i as usize) {
                     controls::open_url(site.1);
@@ -1053,7 +1125,9 @@ impl App {
             }
             Hit::TodoRemind(i) => {
                 if let Some(t) = self.todos.get_mut(i) {
-                    t.at = remind::next_remind(t.at, remind::unix_now());
+                    // (one that comes back: a click turns it off)
+                    let again = std::mem::take(&mut t.every) != say_when::Every::No;
+                    t.at = if again { 0 } else { remind::next_remind(t.at, remind::unix_now()) };
                     remind::save_todos(&self.todos);
                 }
             }
@@ -1073,6 +1147,13 @@ impl App {
                 calendar::pin(date);
                 self.dirty=true;
             }
+            Hit::CalendarRepeat(date) => {
+                // (a name still being typed is kept first)
+                if self.w_edit==Some(calendar::EDIT) { self.ask_blur(); }
+                calendar::cycle(date);
+                self.calendar_checked=None;
+                self.dirty=true;
+            }
             Hit::AlarmDay(day) => {
                 let alarm=&mut self.alarms[self.alarm_slot];
                 alarm.repeat=match day { 7=>0, 8=>127, _=>alarm.repeat^(1<<day) };
@@ -1088,6 +1169,80 @@ impl App {
                 alarm.tone=tone;
                 alarm.save_options(self.alarm_slot);
             }
+            Hit::LoveTouch(what) => {
+                panel::love_touch(what);
+                if what < love::WORDS {
+                    let (y, m, d, _) = self.info.lock().unwrap().ymd;
+                    love::touch(what, (y, m, d));
+                    together::send(what, "");
+                    self.emote(Mood::Love, 2500);
+                }
+            }
+            Hit::LoveLine(take) => {
+                if let Some((what, text, send)) = panel::love_line(take).filter(|_| take) {
+                    if send { together::send(what, &text) } else { clip::write_text(self.hwnd, &text); }
+                }
+            }
+            Hit::LoveLink(open) => {
+                self.ask_blur();
+                panel::love_link(open);
+                if open { together::wake(); }
+            }
+            Hit::LoveInvite => {
+                self.ask_blur();
+                let link = if together::status() == together::Status::Off { together::invite() } else { together::link() };
+                // (it opens the way to the page: not into the clipboard's history)
+                if link.is_some_and(|l| clip::write_secret(self.hwnd, &l)) { panel::love_copied(); }
+            }
+            Hit::LoveJoin => {
+                self.ask_blur();
+                if together::status() == together::Status::Off { self.widget_edit(together::CODE); }
+            }
+            Hit::LoveLeave => if panel::love_leave() { together::leave(); },
+            Hit::LoveDays(open) => {
+                self.ask_blur();
+                // (from the widget: the page has it)
+                self.tab = panel::T_LOVE;
+                panel::love_days(open);
+            }
+            Hit::LoveDaysMore => panel::love_days_on(),
+            Hit::LoveDayName(i) => {
+                self.widget_edit(love::NEW_DAY);
+                self.w_text = format!("{} ", love::names()[i as usize % love::names().len()]);
+            }
+            Hit::LoveDayAdd => {
+                // (keep the one typed; then the next, or the same one to be put right)
+                self.ask_blur();
+                self.widget_edit(love::NEW_DAY);
+            }
+            Hit::LoveDayDel(i) => love::remove_day(i as usize),
+            Hit::LoveOpen => self.tab = panel::T_LOVE,
+            Hit::LovePic(second) => self.love_pick_rx = Some((second, pick_picture(self.cap_hwnd().0 as isize, tr("A picture for the love page", "Chọn ảnh cho trang Ngày yêu")))),
+            Hit::LovePin => {
+                // (on the left at first; Settings → Widgets has the other side)
+                let pin = &mut self.w_pins[widgets::LOVE];
+                *pin = if *pin == widgets::OFF { widgets::set_left(widgets::LOVE, true); widgets::NUMBER } else { widgets::OFF };
+                widgets::save_pins(&self.w_pins);
+                self.w_pinned_at = Instant::now() - Duration::from_secs(1);
+            }
+            Hit::LoveMode(m) => {
+                love::set_mode(m);
+                self.love_checked = None;
+                self.w_pinned_at = Instant::now() - Duration::from_secs(1);
+            }
+            Hit::LoveFirst => {
+                reg::set_bool("LoveFromOne", !love::from_one());
+                together::changed(true);
+            }
+            Hit::Arrange(what) => self.arrange(what),
+            Hit::ArrangeReset if panel::arranging() == panel::PAGES_SET => {
+                self.tab_hidden = 0;
+                reg::set_dword(reg::SETTINGS, "PageHidden", 0);
+                self.page_order = panel::page_order(&panel::DEFAULT_ORDER, "");
+                save_page_order(&self.page_order);
+            }
+            Hit::ArrangeReset => self.apply_setting(panel::Setting::ControlsReset),
+            Hit::Noise(kind) => self.set_noise(kind),
             Hit::Pomodoro => {
                 if self.pomodoro>0 {
                     self.pomodoro=0;

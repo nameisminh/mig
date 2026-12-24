@@ -4,6 +4,11 @@
 //! so it needs no GPU driver and stays very light on RAM.
 
 mod ask;
+mod ask_more;
+mod noise;
+mod reader;
+mod love;
+mod together;
 mod ical;
 mod audio;
 mod backdrop;
@@ -85,6 +90,9 @@ mod drives;
 mod snippets;
 mod trim;
 mod wifi;
+mod say_when;
+mod ontop;
+mod otp;
 mod fullscreen;
 mod glass;
 
@@ -253,8 +261,10 @@ enum Act {
     /// a Windows notification: `aumid` opens its app, `count` > 1 when several came from the same sender
     Notif { app: String, title: String, body: String, icon: Option<Arc<Vec<u8>>>, aumid: String, count: u32 },
     Info { icon: char, label: String, state: String, on: bool },
-    /// a calendar event about to start: when it does, and how long until then
-    Event { title: String, time: String, when: String },
+    /// a calendar event about to start: when it does, how long until then, its meeting to join
+    Event { title: String, time: String, when: String, link: Option<String> },
+    /// a to-do whose time has come: "Reminder · 21:00 · every day"
+    Remind { text: String, when: String },
     /// the daily alarm, ringing until clicked
     Alarm { label: String, time: String },
     /// a screen recording is running: seconds so far (click to stop)
@@ -323,7 +333,9 @@ fn drop_zones(files: &[String]) -> Vec<u8> {
 
 /// The video frame on a recording's tray card: logical size, and its pixels (2x for sharp screens).
 const CLIP_BOX: (f32, f32) = (107.0, 60.0);
-/// Icons of the small helpers (app_tools): a cup, a USB plug, a QR code, a disk, a bin, scissors.
+/// Icons of the small helpers (app_tools): a speaker with waves, a drop, a cup, a USB plug, a QR code, a disk, a bin, scissors.
+pub(crate) const IC_NOISE: char = '\u{E767}';
+pub(crate) const IC_RAIN: char = '\u{EB42}';
 pub(crate) const IC_AWAKE: char = '\u{EC32}';
 pub(crate) const IC_USB: char = '\u{E88E}';
 pub(crate) const IC_QR: char = '\u{ED14}';
@@ -343,7 +355,9 @@ impl Act {
             Act::Power { .. } => (260.0, 40.0),
             Act::Key { .. } => (250.0, 40.0),
             Act::Notif { .. } => (370.0, 76.0),
-            Act::Info { .. } => (290.0, 40.0),
+            // (long words get more room, about 7 px a letter)
+            Act::Info { label, state, .. } => ((94.0 + (label.chars().count() + state.chars().count()) as f32 * 7.0).clamp(290.0, 440.0), 40.0),
+            Act::Event { link: Some(_), .. } | Act::Remind { .. } => (440.0, 76.0),
             Act::Event { .. } => (390.0, 76.0),
             Act::Alarm { .. } => (390.0, 76.0),
             Act::Rec { .. } => (270.0, 40.0),
@@ -363,6 +377,7 @@ impl Act {
             Act::Volume { .. } => 1600,
             Act::Notif { .. } => 4500,
             Act::Event { .. } | Act::RecLong { .. } => 10_000,
+            Act::Remind { .. } => 15_000,
             Act::Alarm { .. } => remind::RING_SECS * 1000,
             Act::Rec { .. } => 24 * 3600 * 1000,
             Act::Voice { .. } => 24 * 3600 * 1000,
@@ -399,14 +414,16 @@ impl Act {
             Act::RecLong { .. } => 15,
             Act::Trim { .. } => 16,
             Act::Disk { .. } => 17,
+            Act::Remind { .. } => 18,
         }
     }
 }
 
 /// Taskbar mode: the activities (`Act::kind`) that rise off the taskbar like the panel, as they
-/// need the room: a video made, drop targets, a QR code's text, cutting a video, a full disk.
+/// need the room: a video made, drop targets, a QR code's text, cutting a video, a full disk, a
+/// reminder.
 fn lifts(kind: u8) -> bool {
-    matches!(kind, 10 | 12 | 13 | 16 | 17)
+    matches!(kind, 10 | 12 | 13 | 16 | 17 | 18)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -596,10 +613,10 @@ struct App {
     page_order: Vec<u8>, // individual icons, including temporarily hidden groups
     home_layout: panel::home::Layout,
     undo: undo::History,
-    tab_hidden: u16, // one bit per page
+    tab_hidden: u32, // one bit per page
     chip_drag: Option<(Hit, f32, bool)>, // page icon or settings chip (hit, start x, moved)
     ctrl_order: [u8; keys::CONTROLS],   // Controls tab buttons in the user's order
-    ctrl_hidden: u16,                   // hidden Controls buttons, a bit each
+    ctrl_hidden: u32,                   // hidden Controls buttons, a bit each
     hk_edit: Option<usize>,             // settings: the hotkey slot waiting for a new key press
     hk_fail: Option<(usize, Instant)>,  // a hotkey another app holds: shown for a moment
     menu: Option<u8>,                   // settings: the choice row whose drop-down list is open
@@ -638,6 +655,10 @@ struct App {
     pick_rx: Option<Receiver<String>>,
     /// the mirror's background picture, picked in the file dialog
     mirror_pick_rx: Option<Receiver<String>>,
+    /// a picture for the love page: the second of the two, where it comes in
+    love_pick_rx: Option<(bool, Receiver<String>)>,
+    love_checked: Option<calendar::Date>, // the day it was looked for something to celebrate
+    love_in: Vec<(u8, String, u32)>, // from the other computer, not shown yet: love::KISS…, words, how many
     conv_rx: Option<Receiver<String>>, // a picture picked for the converter
     pin_rx: Option<Receiver<String>>,  // an app picked to pin on the wide Home page
     send_rx: Option<Receiver<Vec<String>>>, // files picked (tray menu, the shelf's "To phone") to send to the phone
@@ -707,6 +728,10 @@ struct App {
     shutdown_at: Option<Instant>,      // when mig set the computer to shut down
     shutdown_slept: Duration,          // app_timers::slept() when it was set
     awake: Option<app_tools::Awake>,   // the computer is kept from falling asleep
+    todo_later: Vec<(String, u64)>,    // reminders that come back, put off for now: which, until when
+    rain_after: Instant,               // no word about rain before then
+    music_off: Option<Instant>,        // when the music is to stop
+    front: isize,                      // the app window last worked in (ontop)
     disk_after: Instant,               // the disks are looked at again then
     trimming: bool,                    // the cutting card was up at the last tick
     shutdown_ask: bool,                // the island shows "shutting down in a minute": a click calls it off
@@ -848,6 +873,8 @@ macro_rules! panel_ctx {
                 calendar_date: $s.calendar_date,
                 pomodoro: $s.pomodoro,
                 awake: $s.awake_left(),
+                music_left: $s.music_off.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().div_ceil(60) as u32),
+                front: if $s.open && $s.tab == panel::T_CONTROLS { ontop::look(HWND($s.front as _)) } else { None },
                 shutdown_left: $s.shutdown_at.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().div_ceil(60) as u32),
                 typing: $s.w_edit.map(|k| (k, $s.w_text.clone())),
                 widgets: (tab == panel::T_WIDGET || (tab == panel::T_SETTINGS && ($s.settings_page == panel::SP_WIDGETS || !$s.set_query.trim().is_empty()))).then(|| $s.widget_view(info)),
@@ -1234,6 +1261,7 @@ impl App {
             && self.mic_since.is_none()
             && self.timer.is_none()
             && self.shutdown_at.is_none()
+            && self.music_off.is_none()
             && self.awake.is_none()
             && record::since().is_none()
             && voice::since().is_none();
@@ -1301,7 +1329,7 @@ impl App {
                 }
                 let shown = matches!(self.act, Some((Act::Rec { secs: s }, _)) if s == secs);
                 // (a question from the phone waits for its answer: covered, it was taken for a "no")
-                if !shown && !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. } | Act::Trim { .. }, _))) {
+                if !shown && !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::RecLong { .. } | Act::Offer { .. } | Act::Trim { .. } | Act::Remind { .. }, _))) {
                     self.act = Some((Act::Rec { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -1313,7 +1341,8 @@ impl App {
                 }
             }
         }
-        let card = matches!(self.act, Some((Act::RecLong { .. }, _)));
+        // (the user's own words are not for the video either)
+        let card = matches!(self.act, Some((Act::RecLong { .. }, _))) || record::since().is_some() && matches!(self.act, Some((Act::Remind { .. }, _)));
         if card != self.rec_card {
             self.rec_card = card;
             set_capture(self.hwnd, self.capture && !self.mirror_private && !card);
@@ -1322,7 +1351,7 @@ impl App {
         match voice::since() {
             Some(t) => {
                 let secs = t.elapsed().as_secs();
-                if !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. } | Act::Trim { .. }, _))) {
+                if !asking && !matches!(self.act, Some((Act::Alarm { .. } | Act::Rec { .. } | Act::RecLong { .. } | Act::Offer { .. } | Act::Trim { .. } | Act::Remind { .. }, _))) {
                     self.act = Some((Act::Voice { secs }, Instant::now() + Duration::from_secs(24 * 3600)));
                     self.dirty = true;
                 }
@@ -1418,6 +1447,7 @@ impl App {
             6 => self.toggle_recording(false),
             8..=10 => self.tab = panel::T_WIDGET,
             11 => self.tab = panel::T_PHONE,
+            panel::home::LOVE => self.tab = panel::T_LOVE,
             _ => {
                 self.tab = panel::T_ASK;
                 self.ask_focus_on();
@@ -2186,6 +2216,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.dirty = true;
             }
         }),
+        WM_GETOBJECT => {
+            if let Some(r) = reader::on_ask(hwnd, wp, lp) {
+                return r;
+            }
+        }
+        reader::WM_READER => with_app(|a| a.reader_press(wp.0 as i32, false)),
         WM_CHAR => with_app(|a| a.on_char(wp.0 as u32)),
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let mut taken = false;
@@ -2285,6 +2321,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
         }
         WM_DESTROY => {
+            reader::closed(hwnd);
             usage::flush();
             tray::remove(hwnd);
             unsafe { PostQuitMessage(0) };
@@ -2507,7 +2544,7 @@ fn main() -> windows::core::Result<()> {
 
         let tab_order = load_tab_order();
         let page_order = panel::page_order(&tab_order, &reg::get_string("PageOrder").unwrap_or_default());
-        let tab_hidden = reg::get_dword(reg::SETTINGS, "PageHidden").map(|m| m as u16)
+        let tab_hidden = reg::get_dword(reg::SETTINGS, "PageHidden")
             .unwrap_or_else(|| panel::expanded_hidden(reg::get_dword(reg::SETTINGS, "TabHidden").unwrap_or(0) as u8));
         let first_tab = if tab_hidden & (1 << panel::T_HOME) == 0 { panel::T_HOME }
             else { panel::page_list(&page_order, tab_hidden).first().copied().unwrap_or(panel::T_HOME) };
@@ -2655,6 +2692,9 @@ fn main() -> windows::core::Result<()> {
             fx_on: false,
             pick_rx: None,
             mirror_pick_rx: None,
+            love_pick_rx: None,
+            love_checked: None,
+            love_in: Vec::new(),
             conv_rx: None,
             pin_rx: None,
             send_rx: None,
@@ -2715,6 +2755,10 @@ fn main() -> windows::core::Result<()> {
             shutdown_at: app_timers::waiting_shutdown(),
             shutdown_slept: app_timers::slept(),
             awake: None,
+            todo_later: Vec::new(),
+            rain_after: Instant::now() + Duration::from_secs(20),
+            music_off: None,
+            front: 0,
             disk_after: Instant::now() + Duration::from_secs(240),
             trimming: false,
             shutdown_ask: false,
@@ -2920,8 +2964,12 @@ fn main() -> windows::core::Result<()> {
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();return Ok(());
             }
             // ISLAND_WHEEL_CHECK=1: the wheel goes through every tab and every Widget page, both ways;
-            // a long recording is told over a full-screen game; the cards of app_tools hold
+            // a long recording is told over a full-screen game; the cards of app_tools hold.
+            // Run it with `--island`: without, the watcher ends with 0 even when a check fails
             if std::env::var_os("ISLAND_WHEEL_CHECK").is_some() {
+                // (the clicks below are made up: where they are, not where the cursor is)
+                std::env::set_var("ISLAND_POSTED_MOUSE", "1");
+                app.greeting = None;
                 app.open = true;
                 let tabs = panel::page_list(&app.page_order, app.tab_hidden);
                 let want: Vec<(u8, u8)> = tabs.iter().flat_map(|&t| if t == panel::T_WIDGET { widgets::pages_on() } else { vec![0] }.into_iter().map(move |p| (t, p))).collect();
@@ -2953,9 +3001,10 @@ fn main() -> windows::core::Result<()> {
                 // paused, it shows over the game (forgotten, the rest would be missing); a click
                 // on its button goes on, and does not stop it
                 app.hits = Hits(Vec::new());
-                app.hits.add(0., 0., 40., 40., Hit::RecPause);
+                app.hits.add(0., 0., WIN_W, WIN_H, Hit::RecPause);
                 let click = |app: &mut App| {
-                    app.mouse = Some((20., 20.));
+                    let (x, y, w, h) = app.shape();
+                    app.mouse = Some((x + w / 2., y + h / 2.));
                     app.on_down();
                     app.on_up();
                 };
@@ -3022,9 +3071,204 @@ fn main() -> windows::core::Result<()> {
                 assert!(matches!(app.act, Some((Act::Disk { sure: true, .. }, _))));
                 app.disk_click(Some(DISK_KEEP));
                 assert!(app.act.is_none());
+                // two to-dos due at once: one card after the other, neither lost, neither twice
+                app.greeting = None;
+                let kept = std::mem::take(&mut app.todos);
+                app.set_reminder(&format!("{} mig 1", tr("remind 30m", "nhắc 30p")));
+                app.set_reminder(&format!("{} mig 2", tr("remind me 45m", "nhắc 45 phút")));
+                assert!(app.todos.len() == 2 && app.todos.iter().all(|t| t.at > remind::unix_now() + 1700));
+                app.act = None;
+                for t in app.todos.iter_mut() { t.at = 1; }
+                for (left, name) in [(1, "mig 1"), (1, "mig 1"), (0, "mig 2")] {
+                    if left == 0 { app.act = None; }
+                    app.step_todos();
+                    assert_eq!(app.todos.iter().filter(|t| t.at != 0).count(), left);
+                    assert!(matches!(&app.act, Some((Act::Remind { text, .. }, _)) if text == name));
+                }
+                // ... a volume change doesn't hide it; put off, it comes back; done, it is ticked
+                app.show(Act::Volume { level: 0.5, muted: false });
+                app.remind_click(Some(REMIND_LATER));
+                assert!(app.act.is_none() && app.todos.iter().any(|t| t.text == "mig 2" && !t.done && t.at > remind::unix_now() + 500));
+                app.todos.iter_mut().for_each(|t| t.at = (t.text == "mig 2") as u64);
+                app.step_todos();
+                app.remind_click(Some(REMIND_DONE));
+                assert!(app.act.is_none() && app.todos.iter().any(|t| t.text == "mig 2" && t.done && t.at == 0));
+                // one that comes back: the next one is set at once, putting this one off leaves it there
+                app.set_reminder(&format!("{} mig 3", tr("remind every day 9pm", "nhắc mỗi ngày 21h")));
+                (app.todos[2].at, app.todos[2].done) = (remind::unix_now() - 60, true);
+                app.step_todos();
+                let next = app.todos[2].at;
+                assert!(!app.todos[2].done && next > remind::unix_now() + 86000);
+                app.remind_click(Some(REMIND_LATER));
+                assert!(app.todos[2].at == next && app.todo_later.len() == 1);
+                app.todo_later[0].1 = 1;
+                app.step_todos();
+                assert!(app.todo_later.is_empty() && matches!(&app.act, Some((Act::Remind { text, .. }, _)) if text == "mig 3"));
+                app.remind_click(Some(REMIND_DONE));
+                assert!(app.todos[2].done && app.todos[2].at == next);
+                app.todos.retain(|t| t.text != "mig 3");
+                app.act = None;
+                app.step_todos();
+                assert!(app.act.is_none());
+                app.todos = kept;
+                remind::save_todos(&app.todos);
+                let press = |app: &mut App, hit: Hit| {
+                    app.open = true;
+                    app.act = None;
+                    app.hits = Hits(Vec::new());
+                    app.hits.add(0., 0., WIN_W, WIN_H, hit);
+                    click(app);
+                };
+                // a birthday: once, every year, every lunar year, and gone
+                let day = (2099, 3, 8);
+                calendar::rename(day, "mig");
+                for (repeat, next_year) in [(calendar::Repeat::Once, ""), (calendar::Repeat::Year, "mig"), (calendar::Repeat::Lunar, ""), (calendar::Repeat::Once, "")] {
+                    assert_eq!(calendar::entry(day), (repeat, "mig".into()));
+                    assert_eq!(calendar::note((2100, 3, 8)), next_year);
+                    press(&mut app, Hit::CalendarRepeat(day));
+                }
+                calendar::rename(day, "");
+                assert!(calendar::note(day).is_empty() && calendar::note((2100, 3, 8)).is_empty());
+                // the music's timer, called off (its end would pause what the user listens to)
+                press(&mut app, Hit::OffKind(true));
+                press(&mut app, Hit::OffIn(30));
+                assert!(app.music_off.is_some() && app.shutdown_at.is_none());
+                press(&mut app, Hit::OffIn(0));
+                press(&mut app, Hit::OffKind(false));
+                assert!(app.music_off.is_none());
+                // the days together and single: typed, counted, shown on the closed island
+                press(&mut app, Hit::LoveMode(2));
+                for (field, day) in [(love::SINCE_LOVE, "1/1/2024"), (love::SINCE_SINGLE, "01.02.2025"), (love::NAME_A, " mig ")] {
+                    app.tab = panel::T_LOVE;
+                    press(&mut app, Hit::WEdit(field));
+                    app.w_text = day.into();
+                    app.widget_save();
+                }
+                assert_eq!((love::Kind::Love.since(), love::Kind::Single.since(), love::text(love::NAME_A).as_str()), (Some((2024, 1, 1)), Some((2025, 2, 1)), "mig"));
+                // (one is either: the count begun first ends as the other begins)
+                let shown = |day| love::pins(day).iter().map(|p| p.1.clone()).collect::<Vec<_>>();
+                assert_eq!((shown((2025, 1, 31)), shown((2025, 2, 1))), (vec!["397".to_string(), "−1".into()], vec!["1".to_string()]));
+                assert_eq!((love::Kind::Love.now((2026, 1, 1)), love::Kind::Single.now((2025, 2, 10))), (Some((397, Some((2025, 2, 1)))), Some((10, None))));
+                // a day of their own: one that cannot be read is kept to be put right
+                press(&mut app, Hit::LoveMode(0));
+                press(&mut app, Hit::LoveDayName(0));
+                assert_eq!(app.w_edit, Some(love::NEW_DAY));
+                app.w_text += "20.3";
+                app.w_text += "x3";
+                press(&mut app, Hit::LoveDayAdd);
+                assert!(love::days().is_empty() && app.w_text.ends_with("20.3x3"));
+                app.w_text = "mig 20/3/2023".into();
+                press(&mut app, Hit::LoveDayAdd);
+                assert!(app.w_text.is_empty() && love::days().len() == 1 && love::all_coming((2026, 3, 19)).iter().any(|p| p.1.0.starts_with("mig") && p.1.2 == 1));
+                assert!(love::news((2026, 3, 19)).iter().any(|p| p.1.0.starts_with("mig")));
+                press(&mut app, Hit::LoveDayDel(0));
+                assert!(love::days().is_empty());
+                press(&mut app, Hit::LoveDays(false));
+                // a kiss is counted; sweet words are copied only when asked to
+                let today = { let (y, m, d, _) = app.info.lock().unwrap().ymd; (y, m, d) };
+                let was = love::touches(today);
+                press(&mut app, Hit::LoveTouch(love::KISS));
+                press(&mut app, Hit::LoveTouch(love::HEART));
+                assert_eq!(love::touches(today), ([was.0[0] + 1, was.0[1], was.0[2]], [was.1[0] + 1, was.1[1], was.1[2]]));
+                press(&mut app, Hit::LoveTouch(love::WORDS));
+                assert!(panel::love_line(false).is_some() && panel::love_line(true).is_none());
+                // on the closed island and off again
+                press(&mut app, Hit::LovePin);
+                assert!(widgets::load_pins()[widgets::LOVE] == widgets::NUMBER && widgets::left() & (1 << widgets::LOVE) != 0);
+                press(&mut app, Hit::LovePin);
+                assert!(widgets::load_pins()[widgets::LOVE] == widgets::OFF);
+                // two computers: a code (for a relay that is not there), called off with a second click
+                let relay = reg::get_string("RelayUrl").unwrap_or_default();
+                reg::set_string("RelayUrl", "http://127.0.0.1:9");
+                assert!(together::invite().is_some() && together::status() == together::Status::Waiting);
+                press(&mut app, Hit::LoveLeave);
+                assert_eq!(together::status(), together::Status::Waiting);
+                press(&mut app, Hit::LoveLeave);
+                assert_eq!(together::status(), together::Status::Off);
+                reg::set_string("RelayUrl", &relay);
+                // three kisses from over there: one card, once nothing else is on show
+                app.love_in.clear();
+                for _ in 0..3 { app.on_event(Event::Love(together::News::Got { what: love::KISS, text: String::new() })); }
+                app.on_event(Event::Love(together::News::Got { what: love::WORDS, text: "mig".into() }));
+                assert!(app.love_in.len() == 2 && app.love_in[0].2 == 3);
+                (app.open, app.act) = (true, None);
+                app.tab = panel::T_HOME;
+                app.step_love();
+                assert_eq!(app.love_in.len(), 2);
+                app.tab = panel::T_LOVE;
+                app.step_love();
+                app.act = None;
+                app.step_love();
+                if sys::idle_secs() < 50 {
+                    assert!(app.love_in.is_empty() && panel::love_line(false).is_some_and(|l| l.1 == "mig" && !l.2));
+                }
+                app.love_in.clear();
+                app.act = None;
+                press(&mut app, Hit::LoveMode(2));
+                press(&mut app, Hit::WEdit(love::SINCE_LOVE));
+                app.w_text = "tomorrow".into();
+                app.widget_save();
+                assert!(love::Kind::Love.since() == Some((2024, 1, 1)) && matches!(app.act, Some((Act::Info { on: false, .. }, _))));
+                for field in [love::SINCE_LOVE, love::SINCE_SINGLE, love::NAME_A] {
+                    app.widget_edit(field);
+                    app.w_text.clear();
+                    app.widget_save();
+                }
+                assert!(love::pins((2025, 2, 1)).is_empty());
+                reg::set_string("LoveTouch", "");
+                press(&mut app, Hit::LoveMode(0));
+                // arranging: a button dragged onto another changes places, a click hides it
+                app.tab = panel::T_CONTROLS;
+                press(&mut app, Hit::ArrangeReset);
+                press(&mut app, Hit::Arrange(1));
+                let was = app.ctrl_order;
+                app.hits = Hits(Vec::new());
+                let (x, y, _, _) = app.shape();
+                app.hits.add(x + 20., y + 60., 100., 40., Hit::CtrlChip(was[2]));
+                app.hits.add(x + 20., y + 106., 100., 40., Hit::CtrlChip(was[5]));
+                app.mouse = Some((x + 60., y + 80.));
+                app.on_down();
+                app.on_move((x + 60., y + 100.));
+                app.on_move((x + 60., y + 126.));
+                app.on_up();
+                assert!(app.ctrl_order[2] == was[5] && app.ctrl_order[5] == was[2] && app.ctrl_hidden == 0);
+                press(&mut app, Hit::CtrlChip(was[2]));
+                assert_eq!(app.ctrl_hidden, 1 << was[2]);
+                press(&mut app, Hit::ArrangeReset);
+                assert!(app.ctrl_order == std::array::from_fn(|i| i as u8) && app.ctrl_hidden == 0);
+                // the page they are arranged on, hidden: it goes once that is done
+                press(&mut app, Hit::Arrange(panel::PAGES_SET));
+                press(&mut app, Hit::TabChip(panel::T_CONTROLS));
+                assert!(app.tab == panel::T_CONTROLS && app.tab_hidden == 1 << panel::T_CONTROLS);
+                press(&mut app, Hit::Arrange(0));
+                assert!(app.tab != panel::T_CONTROLS && panel::arranging() == 0);
+                panel::arrange(panel::PAGES_SET);
+                press(&mut app, Hit::ArrangeReset);
+                press(&mut app, Hit::Arrange(0));
+                assert_eq!(app.tab_hidden, 0);
+                // a screen reader's press: the island opens and folds
+                app.open = false;
+                app.reader_press(reader::OPEN, false);
+                assert!(app.open);
+                app.reader_press(reader::OPEN, false);
+                assert!(!app.open);
+                // no window to pin
+                app.front = 0;
+                app.act = None;
+                app.toggle_on_top();
+                assert!(matches!(app.act, Some((Act::Info { on: false, .. }, _))));
+                events::log("self-check passed");
                 return Ok(());
             }
-            if std::env::var_os("ISLAND_CALENDAR_PREVIEW").is_some() {
+            // =year | lunar: a day that comes back; =conv: the converter over a video instead
+            if let Ok(mode) = std::env::var("ISLAND_CALENDAR_PREVIEW") {
+                calendar::rename((2026,3,8), "");
+                if mode=="year" || mode=="lunar" {
+                    calendar::rename((2026,3,8), if mode=="year" {"Sinh nhật mẹ"} else {"Giỗ ông"});
+                    for _ in 0..if mode=="year" {1} else {2} { calendar::cycle((2026,3,8)); }
+                }
+                if mode=="conv-img" { app.conv=Some((ConvSrc::Files(vec!["C:\\Pictures\\Ảnh thẻ 3x4.png".into()]), convert::Opts { format:1, quality:1, img_fit:2, ..convert::Opts::load() })); }
+                if mode=="conv" { app.conv=Some((ConvSrc::Files(vec!["C:\\Video\\Chuyến đi Đà Lạt.mp4".into()]), convert::Opts { media:0, quality:1, fit:1, ..convert::Opts::load() })); }
                 let page=panel::T_WEATHER;
                 app.open=true;
                 app.tab=page;
@@ -3039,8 +3283,13 @@ fn main() -> windows::core::Result<()> {
                 ctx.tab_anim=(page,1.);
                 ctx.pop_t=1.;
                 panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
-                for hit in (1..=31).map(|d|Hit::Calendar(Some((2026,3,d))))
-                    .chain([Hit::CalendarPin((2026,3,8)),Hit::WEdit(calendar::EDIT)]) {
+                let days=(1..=31).map(|d|Hit::Calendar(Some((2026,3,d)))).chain([Hit::CalendarPin((2026,3,8)),Hit::WEdit(calendar::EDIT)]);
+                for hit in match mode.as_str() {
+                    "conv"=>[0,2,3].into_iter().map(|i|Hit::Set(panel::Setting::ConvFit(i))).chain([Hit::ConvGo]).collect::<Vec<_>>(),
+                    "conv-img"=>vec![Hit::Set(panel::Setting::ConvImgFit(1)),Hit::Set(panel::Setting::ConvQuality(1)),Hit::ConvGo],
+                    "year"|"lunar"=>days.chain([Hit::CalendarRepeat((2026,3,8))]).collect(),
+                    _=>days.collect(),
+                } {
                     let r=hits.0.iter().find(|r| r.hit==hit).expect("calendar button");
                     assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit,hit);
                 }
@@ -3052,11 +3301,18 @@ fn main() -> windows::core::Result<()> {
                 let (w,h) = if mode.contains("wide") { HOME_WIDE } else { SQUARE };
                 app.open = true;
                 app.tab = panel::T_CONTROLS;
-                // (off | off-set: the timed shutdown instead, nothing is really scheduled)
+                // (off | off-set | off-music: the timed shutdown instead, nothing is really scheduled)
                 let off = mode.contains("off");
+                panel::OFF_MUSIC.store(mode.contains("music"), Ordering::Relaxed);
+                if mode.contains("music") { app.music_off = Some(Instant::now() + Duration::from_secs(29 * 60)); }
                 panel::OFF_OPEN.store(off, Ordering::Relaxed);
+                // (arrange | arrange-pages: the buttons, the pages, being arranged)
+                if mode.contains("arrange") {
+                    panel::arrange(if mode.contains("pages") { panel::PAGES_SET } else { 1 });
+                    (app.ctrl_hidden, app.tab_hidden) = (1 << 9 | 1 << 15, 1 << panel::T_MIRROR);
+                }
                 if mode.contains("set") { app.shutdown_at = Some(Instant::now() + Duration::from_secs(65 * 60)); }
-                if !off && !mode.contains("buttons") { mixer::demo(); }
+                if !off && !mode.contains("buttons") && !mode.contains("arrange") { mixer::demo(); }
                 mixer::pick(mode.contains("devices"));
                 let mut canvas = Canvas::new(w,h,1.6);
                 canvas.rrect(0.,0.,w,h,22.,[23,23,27],1.);
@@ -3065,12 +3321,19 @@ fn main() -> windows::core::Result<()> {
                 let mut ctx = panel_ctx!(app,&info,&[],None,None,[159,219,240],&[],panel::T_CONTROLS);
                 ctx.tab_anim = (panel::T_CONTROLS,1.);
                 ctx.pop_t = 1.;
+                ctx.front = Some(("Báo cáo quý 4 - Word".into(), true));
                 panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
                 // every control answers where it is drawn
-                for r in hits.0.iter().filter(|r| matches!(r.hit, Hit::OffTile | Hit::OffIn(_) | Hit::OffClock(_) | Hit::OffSet | Hit::Mixer | Hit::AppVol(_) | Hit::AppMute(_) | Hit::Outputs | Hit::Output(_))) {
+                for r in hits.0.iter().filter(|r| matches!(r.hit, Hit::Arrange(_) | Hit::ArrangeReset | Hit::CtrlChip(_) | Hit::TabChip(_) | Hit::OnTop | Hit::OffKind(_) | Hit::OffTile | Hit::OffIn(_) | Hit::OffClock(_) | Hit::OffSet | Hit::Mixer | Hit::AppVol(_) | Hit::AppMute(_) | Hit::Outputs | Hit::Output(_))) {
                     assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit, r.hit);
                 }
-                assert!(hits.0.iter().any(|r| r.hit == if off { Hit::OffSet } else { Hit::Mixer }));
+                let must = match mode.as_str() {
+                    m if m.contains("pages") => Hit::TabChip(panel::T_LOVE),
+                    m if m.contains("arrange") => Hit::CtrlChip(16),
+                    _ if off => Hit::OffSet,
+                    _ => Hit::Mixer,
+                };
+                assert!(hits.0.iter().any(|r| r.hit == must) && hits.0.iter().any(|r| matches!(r.hit, Hit::Arrange(_))));
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
                 return Ok(());
             }
@@ -3279,7 +3542,7 @@ fn main() -> windows::core::Result<()> {
                     a.open_settings(Some(p));
                 }
                 if a.tab == panel::T_WIDGET {
-                    a.w_page = a.settings_page.min(widgets::SUN_PAGE) as _;
+                    a.w_page = a.settings_page.min(widgets::LOVE_PAGE) as _;
                 }
                 a.menu = it.next().and_then(|m| m.checked_sub(1));
             }
@@ -3359,12 +3622,28 @@ fn main() -> windows::core::Result<()> {
             if let Ok(v) = std::env::var("ISLAND_TODAY") {
                 let now = ai::unix_now();
                 if v == "soon" {
-                    events::emit(Event::CalendarSoon { title: "Họp nhóm thiết kế tuần này".into(), start: now + 290 });
+                    events::emit(Event::CalendarSoon { title: "Họp nhóm thiết kế tuần này".into(), start: now + 290, link: Some("https://meet.google.com/abc-defg-hij".into()) });
                 }
                 for (app, title, body) in [("Outlook", "Phòng nhân sự", "Lịch nghỉ Tết đã có, mời xem"), ("Telegram", "Nhóm du lịch", "Ai mang máy ảnh?"), ("Discord", "minh", "ê tối nay leo rank không? 5 người rồi đó"), ("Zalo", "Mẹ", "Cuối tuần con có về không?"), ("Slack", "#design", "Bản mới xong rồi, xem giúp mình nhé")] {
                     studio::remember(app, title, body, None, "");
                 }
-                a.todos = [("Gửi báo giá cho khách", false), ("Mua vé tàu về quê", false), ("Đọc 20 trang sách", false), ("Tưới cây", true)].map(|(t, done)| remind::Todo { text: t.into(), done, pin: false, at: 0 }).to_vec();
+                a.todos = [("Gửi báo giá cho khách", false), ("Mua vé tàu về quê", false), ("Đọc 20 trang sách", false), ("Tưới cây", true)].map(|(t, done)| remind::Todo { text: t.into(), done, pin: false, at: 0, every: Default::default() }).to_vec();
+                if v == "remind" {
+                    a.todos[1].at = remind::unix_now() + 5 * 86400;
+                    (a.todos[2].at, a.todos[2].every) = (remind::unix_now() + 3600, say_when::Every::Day);
+                    a.show(Act::Remind { text: "Đọc 20 trang sách".into(), when: format!("{} · 21:00 · {}", tr("Reminder", "Nhắc việc"), say_when::Every::Day.name()) });
+                }
+                // (=otp | rain | limit: those cards)
+                let card = match v.as_str() {
+                    "otp" => Some(Act::Notif { app: "Tin nhắn".into(), title: "Ngân hàng ABC".into(), body: "Mã OTP của bạn là 482913, có hiệu lực trong 3 phút.".into(), icon: None, aumid: String::new(), count: 1 }),
+                    "rain" => Some(Act::Info { icon: IC_RAIN, label: tr("Rain soon", "Sắp mưa").into(), state: "khoảng 15:00 · 80%".into(), on: false }),
+                    "limit" => Some(Act::Info { icon: '\u{E916}', label: "Google Chrome".into(), state: format!("{} · {}", usage::hm(7200), tr("time's up for today", "hết giờ hôm nay")), on: false }),
+                    _ => None,
+                };
+                if let Some(card) = card {
+                    a.show(card);
+                    if let Some((_, until)) = a.act.as_mut() { *until = Instant::now() + Duration::from_secs(30); }
+                }
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(1));
                     let ev = |t: i64, name: &str| {
@@ -3372,8 +3651,28 @@ fn main() -> windows::core::Result<()> {
                         let s = t.rem_euclid(86400);
                         format!("BEGIN:VEVENT\r\nDTSTART:{y:04}{m:02}{d:02}T{:02}{:02}00Z\r\nSUMMARY:{name}\r\nEND:VEVENT\r\n", s / 3600, s / 60 % 60)
                     };
-                    let list = [ev(now + 1500, "Họp nhóm thiết kế"), ev(now + 86400, "Khám răng"), ev(now + 3 * 86400, "Sinh nhật Lan")].concat();
+                    let list = [ev(now + 1500, "Họp nhóm thiết kế\r\nLOCATION:https://meet.google.com/abc-defg-hij"), ev(now + 86400, "Khám răng"), ev(now + 3 * 86400, "Sinh nhật Lan")].concat();
                     ical::demo(&format!("BEGIN:VCALENDAR\r\n{list}END:VCALENDAR\r\n"));
+                    events::emit(Event::Redraw);
+                });
+            }
+            // Debug: env ISLAND_LOVE=<n> clicks that button of the love page (love::KISS…) after two seconds; =days, =link open
+            // its sheets; =got, =said: kisses or words come from the other one; =send: they go there, every 8 seconds
+            if let Ok(v) = std::env::var("ISLAND_LOVE") {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    match v.parse() {
+                        Ok(what) => panel::love_touch(what),
+                        _ if v == "link" => panel::love_link(true),
+                        _ if v == "got" => for _ in 0..3 { events::emit(Event::Love(together::News::Got { what: love::KISS, text: String::new() })); },
+                        _ if v == "send" => for n in 0.. {
+                            let (what, text) = [(love::KISS, ""), (love::WORDS, love::line(false, None).1), (love::HUG, "")][n % 3];
+                            together::send(what, text);
+                            std::thread::sleep(Duration::from_secs(8));
+                        },
+                        _ if v == "said" => events::emit(Event::Love(together::News::Got { what: love::WORDS, text: love::line(false, None).1.into() })),
+                        _ => panel::love_days(true),
+                    }
                     events::emit(Event::Redraw);
                 });
             }
@@ -3462,6 +3761,7 @@ fn main() -> windows::core::Result<()> {
         shelf::register(hwnd);
         // the phone remote comes back on if it was on (the mig phone app stays paired)
         remote::resume();
+        together::start();
         let _ = AddClipboardFormatListener(hwnd);
 
         // The silent installer waits for this version's island, not just its watcher.

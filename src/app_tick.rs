@@ -12,6 +12,10 @@ impl App {
         }
         if !self.open || self.tab != panel::T_CONTROLS {
             panel::OFF_OPEN.store(false, Ordering::Relaxed);
+            if panel::arranging() > 0 { self.arrange(0); }
+        }
+        if !self.open || self.tab != panel::T_LOVE {
+            panel::love_days(false);
         }
         palette::set_open(self.open && self.tab == panel::T_ASK && self.desk.page == 0);
         mixer::set_live(self.open && self.tab == panel::T_CONTROLS && mixer::shown());
@@ -39,11 +43,14 @@ impl App {
         // (before it is settled whether a full-screen app hides the island: a recording can start,
         // and say how long it has run, an alarm ring and a shutdown ask, over a game too)
         self.step_shutdown();
+        self.step_music_off();
         if !self.user_hidden {
             self.step_alarms();
             // (told after the full-screen app, unless the island may come up over it)
             if !self.fs_cover || fs_dynamic() {
                 self.step_timer();
+                self.step_todos();
+                self.step_love();
             }
         }
         self.step_recording();
@@ -129,6 +136,7 @@ impl App {
         }
         if self.act.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
             self.act = None;
+            self.dirty = true;
         }
         // Ask box: typing ends when the panel closes or leaves the tab; collect a late answer
         // (waiting for a new hotkey on the settings page holds the keyboard too)
@@ -137,10 +145,12 @@ impl App {
             if matches!(self.w_edit, Some(panel::home::GREETING | panel::home::QR_EDIT)) { self.ask_blur(); }
         }
         if matches!(self.w_edit, Some(calendar::EDIT | weather::EDIT)) && self.tab!=panel::T_WEATHER { self.ask_blur(); }
+        if self.w_edit.is_some_and(love::is_field) && !matches!(self.tab, panel::T_LOVE | panel::T_WIDGET) { self.ask_blur(); }
         if self.w_edit == Some(weather::EDIT) { weather::search(&self.w_text); }
         let typing_tab = matches!(self.tab, panel::T_ASK | panel::T_TRANSLATE | panel::T_TODO | panel::T_CLIP | panel::T_WIDGET)
             || matches!(self.w_edit, Some(panel::home::GREETING | panel::home::QR_EDIT))
             || (self.tab == panel::T_WEATHER && matches!(self.w_edit, Some(calendar::EDIT | weather::EDIT)))
+            || (self.tab == panel::T_LOVE && self.w_edit.is_some_and(love::is_field))
             || (self.tab == panel::T_SETTINGS && self.hk_edit.is_some())
             // a number field (volume, size, the timer...) can be on any page
             || self.w_edit.is_some_and(|k| k >= panel::N_VOL);
@@ -223,6 +233,16 @@ impl App {
         if let Some(path) = self.conv_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.conv_rx = None;
             self.open_converter(vec![path]);
+            self.open = true;
+            self.dirty = true;
+        }
+        if let Some((second, path)) = self.love_pick_rx.as_ref().and_then(|(second, rx)| Some((*second, rx.try_recv().ok()?))) {
+            self.love_pick_rx = None;
+            if let Err(e) = love::keep_picture(second, &path) {
+                events::log(&format!("love picture: {e}"));
+                self.show(Act::Info { icon: love::IC_HEART, label: tr("Day count", "Đếm ngày").into(), state: tr("Could not read that picture", "Không đọc được ảnh này").into(), on: false });
+            }
+            // (choosing the picture took the island's place: back to the page)
             self.open = true;
             self.dirty = true;
         }

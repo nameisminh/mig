@@ -577,7 +577,7 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             c.text(&label, x + 54.0, cy, 13.0, 0.0, 0.5, WHITE, a);
             c.text(state, right, cy, 12.0, 1.0, 0.5, if *on { GREEN } else { WHITE }, a * if *on { 1.0 } else { 0.55 });
         }
-        Act::Event { title, time, when } => {
+        Act::Event { title, time, when, link } => {
             // a page off a calendar, what it is and how long until it, its time large on the right
             let tall = h >= 50.0;
             let s = if tall { 44.0 } else { 24.0 };
@@ -588,8 +588,15 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
                 c.circle(ix + s / 2.0, cy, s * 0.14, TIMER_FOCUS, a);
             }
             let (tx, px) = (ix + s + if tall { 14.0 } else { 8.0 }, if tall { 25.0 } else { 14.0 });
-            c.text(time, right, cy, px, 1.0, 0.5, WHITE, a);
-            let end = right - c.text_width(time, px) - 14.0;
+            // (with a meeting to join, its button is at the right end, the time beside the rest)
+            let (mut end, mut when) = (right - c.text_width(time, px) - 14.0, when.clone());
+            if link.is_some() {
+                end = join_btn((x, y, w, h)).0 - 12.0;
+                when = if tall { format!("{when} · {time}") } else { time.clone() };
+            } else {
+                c.text(time, right, cy, px, 1.0, 0.5, WHITE, a);
+            }
+            let when = &when;
             if tall {
                 c.text(&c.fit(title, 15.0, end - tx), tx, cy - 10.0, 15.0, 0.0, 0.5, WHITE, a);
                 c.text(when, tx, cy + 12.0, 12.5, 0.0, 0.5, TIMER_FOCUS, a);
@@ -599,13 +606,31 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
                 c.text(&c.fit(title, 13.0, end - tx), tx, cy, 13.0, 0.0, 0.5, WHITE, a);
             }
         }
+        Act::Remind { text, when } => {
+            // the bell, what it is (two lines when long), and its time under it
+            let (s, ix) = (44.0, x + 18.0);
+            c.rrect(ix, cy - s / 2.0, s, s, s * 0.26, TIMER_FOCUS, a * 0.2);
+            if !c.icon(say_when::IC_BELL, ix + s / 2.0, cy, s * 0.5, TIMER_FOCUS, a) {
+                c.circle(ix + s / 2.0, cy, s * 0.14, TIMER_FOCUS, a);
+            }
+            let tx = ix + s + 14.0;
+            let room = remind_buttons((x, y, w, h))[0].1.0 - 12.0 - tx;
+            let lines = panel::wrap(c, text, 14.0, room, 2);
+            let top = cy - if lines.len() > 1 { 20.0 } else { 10.0 };
+            for (i, l) in lines.iter().enumerate() {
+                c.text(&c.fit(l, 14.0, room), tx, top + i as f32 * 17.0, 14.0, 0.0, 0.5, WHITE, a);
+            }
+            let when = c.fit(when, 11.5, room);
+            c.text(&when, tx, if lines.len() > 1 { cy + 19.0 } else { cy + 12.0 }, 11.5, 0.0, 0.5, TIMER_FOCUS, a);
+        }
         Act::Notif { app, title, body, icon, count, .. } if h < 50.0 => {
             // one line (taskbar mode): app badge, title, then as much of the body as fits
             let ax = x + 22.0;
             app_badge(c, app, icon.as_deref(), ax, cy, 11.0, 12.0, a);
             count_dot(c, *count, ax + 9.0, cy - 8.0, a);
             let tx = x + 42.0;
-            let end = x + w - 40.0; // the mute button sits at the end
+            // the mute button sits at the end, before it the one that copies a code
+            let end = if otp::code(title, body).is_some() { code_btn((x, y, w, h)).0 - 8.0 } else { x + w - 40.0 };
             let title = c.fit(if title.is_empty() { app } else { title }, 13.0, (end - tx) * 0.55);
             c.text(&title, tx, cy, 13.0, 0.0, 0.5, WHITE, a);
             let bx = tx + c.text_width(&title, 13.0) + 8.0;
@@ -617,7 +642,7 @@ pub(super) fn draw_act(c: &mut Canvas, act: &Act, (x, y, w, h): (f32, f32, f32, 
             app_badge(c, app, icon.as_deref(), ax, acy, 18.0, 17.0, a);
             count_dot(c, *count, ax + 15.0, acy - 14.0, a);
             let tx = x + 62.0;
-            let tw = x + w - 48.0 - tx;
+            let tw = if otp::code(title, body).is_some() { code_btn((x, y, w, h)).0 - 10.0 } else { x + w - 48.0 } - tx;
             let app_txt = c.fit(app, 11.0, tw);
             let title = c.fit(title, 14.0, tw);
             let body = c.fit(body, 12.0, tw);
@@ -702,6 +727,10 @@ pub(super) fn icon(c: &mut Canvas, cmd: MediaCmd, playing: bool, x: f32, y: f32,
 pub(super) fn app_badge(c: &mut Canvas, app: &str, icon: Option<&Vec<u8>>, x: f32, y: f32, r: f32, px: f32, a: f32) {
     match icon {
         Some(img) => c.image(img, notify::ICON_PX, x - r, y - r, 2.0 * r, 2.0 * r, r * 0.3, a),
+        None if app == crate::love::app() => {
+            c.circle(x, y, r, crate::love::COLOR, a * 0.25);
+            c.icon(crate::love::IC_HEART, x, y, r * 1.05, crate::love::COLOR, a);
+        }
         None => {
             c.circle(x, y, r, app_color(app), a);
             let initial: String = app.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
@@ -740,6 +769,11 @@ pub(super) fn clip_trim_btn(r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
 }
 
 /// The "mute this app" button on a notification card: center and radius.
+/// The button that copies a notification's one-time code.
+pub(super) fn code_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    if h < 50.0 { (x + w - 40.0 - 108.0, y + (h - 24.0) / 2.0, 108.0, 24.0) } else { (x + w - 50.0 - 116.0, y + (h - 32.0) / 2.0, 116.0, 32.0) }
+}
+
 pub(super) fn notif_mute_btn((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32) {
     if h < 50.0 { (x + w - 22.0, y + h / 2.0, 11.0) } else { (x + w - 28.0, y + h / 2.0, 13.0) }
 }

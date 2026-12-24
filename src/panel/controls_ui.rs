@@ -147,6 +147,11 @@ pub(super) fn on_off(on: bool) -> String {
 }
 
 pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    if arranging() > 0 {
+        return arrange::sheet(c, cx, (x, y, w, h), a, hits);
+    }
+    // at the foot, clear of the power modes
+    arrange::way_in(c, cx, x + w, y + h - 22.0, a, hits);
     let muted = cx.audio.muted;
     let mic_muted = cx.audio.mic_muted;
     let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
@@ -204,8 +209,12 @@ pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f3
             icon: IC_POWER,
             fb: "O",
             name: tr("Shut down", "Tắt máy").into(),
-            sub: Some(cx.shutdown_left.map_or_else(|| tr("Set a time", "Hẹn giờ").into(), left_text)),
-            on: cx.shutdown_left.is_some(),
+            sub: Some(match (cx.shutdown_left, cx.music_left) {
+                (Some(m), _) => left_text(m),
+                (None, Some(m)) => format!("{} {}", tr("Music", "Nhạc"), left_text(m)),
+                (None, None) => tr("Set a time", "Hẹn giờ").into(),
+            }),
+            on: cx.shutdown_left.is_some() || cx.music_left.is_some(),
             col: RED,
             dim: false,
         }),
@@ -237,11 +246,21 @@ pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f3
             col: GREEN,
             dim: usb.is_empty(),
         }),
+        Some(Tile {
+            hit: Hit::OnTop,
+            icon: IC_PIN,
+            fb: "G",
+            name: tr("On top", "Ghim app").into(),
+            sub: Some(cx.front.as_ref().map_or_else(|| tr("None", "Không có").into(), |f| f.0.clone())),
+            on: cx.front.as_ref().is_some_and(|f| f.1),
+            col: [94, 92, 230],
+            dim: cx.front.is_none(),
+        }),
     ];
     let (order, hidden, _) = cx.ctrls;
     let shown: Vec<u8> = order.iter().copied().filter(|id| hidden & (1 << id) == 0).collect();
     if shown.is_empty() {
-        let t = tr("Every button is hidden: Settings → Buttons", "Mọi nút đang ẩn: bật lại ở Cài đặt → Nút");
+        let t = tr("Every button is hidden: bring them back below", "Mọi nút đang ẩn: bật lại ở nút bên dưới");
         c.text(t, x + w / 2.0, y + 60.0, 12.5, 0.5, 0.5, WHITE, a * 0.45);
         return;
     }
@@ -344,6 +363,8 @@ pub(super) fn controls_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f3
 
 /// The timed shutdown takes the buttons' place (its tile opens it, leaving the tab closes it).
 pub static OFF_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// ... and there, only the music is to stop, not the computer.
+pub static OFF_MUSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The clock time offered for it, minutes from midnight.
 pub fn off_clock() -> u32 {
@@ -356,13 +377,23 @@ fn left_text(min: u32) -> String {
     format!("{} {t}", tr("in", "còn"))
 }
 
-/// Shut the computer down after a while or at a clock time, or call that off.
+/// Shut the computer down (or stop the music) after a while or at a clock time, or call that off.
 fn off_page(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
+    let music = OFF_MUSIC.load(std::sync::atomic::Ordering::Relaxed);
     let back = Hit::OffTile;
-    c.rrect(x, y, w, 26.0, 9.0, WHITE, a * mix(0.0, 0.08, cx.hv(back)));
+    c.rrect(x, y, 26.0, 26.0, 9.0, WHITE, a * mix(0.0, 0.08, cx.hv(back)));
     ic(c, IC_BACK, "<", x + 13.0, y + 13.0, 11.0, WHITE, a * 0.85);
-    home::bold(c, tr("Shut the computer down", "Hẹn giờ tắt máy"), x + 27.0, y + 13.0, 12.5, 0.0, 0.5, WHITE, a);
-    hits.add(x, y, w, 26.0, back);
+    hits.add(x, y, 28.0, 26.0, back);
+    // which of the two
+    let (kx, kw) = (x + 30.0, (w - 30.0) / 2.0);
+    c.rrect(kx, y, kw * 2.0, 26.0, 13.0, WHITE, a * 0.07);
+    let (pos, lit) = pill(mkey("off", 0), Some(music as usize));
+    c.rrect(kx + kw * pos + 2.0, y + 2.0, kw - 4.0, 22.0, 11.0, WHITE, a * 0.2 * lit);
+    for (i, t) in [tr("Shut down", "Tắt máy"), tr("Stop music", "Dừng nhạc")].into_iter().enumerate() {
+        let hit = Hit::OffKind(i == 1);
+        home::bold(c, t, kx + kw * (i as f32 + 0.5), y + 13.0, 12.0, 0.5, 0.5, WHITE, a * if music == (i == 1) { 1.0 } else { mix(0.55, 0.85, cx.hv(hit)) });
+        hits.add(kx + kw * i as f32, y, kw, 26.0, hit);
+    }
     let button = |c: &mut Canvas, hits: &mut Hits, (bx, by, bw): (f32, f32, f32), t: &str, col: Option<Rgb>, hit: Hit| {
         c.rrect(bx, by, bw, 30.0, 10.0, col.unwrap_or(WHITE), a * if col.is_some() { mix(0.85, 1.0, cx.hv(hit)) } else { mix(0.08, 0.16, cx.hv(hit)) });
         home::bold(c, t, bx + bw / 2.0, by + 15.0, 11.5, 0.5, 0.5, WHITE, a);
@@ -370,13 +401,13 @@ fn off_page(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     };
     // after so long
     let choices = [(15, "15'"), (30, "30'"), (45, "45'"), (60, tr("1 h", "1 giờ")), (120, tr("2 h", "2 giờ")), (180, tr("3 h", "3 giờ"))];
-    c.text(tr("After", "Tắt sau"), x + 4.0, y + 40.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
+    c.text(tr("After", "Sau"), x + 4.0, y + 40.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
     let bw = (w - 6.0 * 5.0) / 6.0;
     for (i, (m, t)) in choices.into_iter().enumerate() {
         button(c, hits, (x + i as f32 * (bw + 6.0), y + 50.0, bw), t, None, Hit::OffIn(m));
     }
     // or at a time
-    c.text(tr("Or at", "Hoặc tắt lúc"), x + 4.0, y + 96.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
+    c.text(tr("Or at", "Hoặc lúc"), x + 4.0, y + 96.0, 11.0, 0.0, 0.5, WHITE, a * 0.6);
     let (by, at) = (y + 106.0, off_clock());
     // (the compact panel has half the room)
     let (sw, tw, px) = if w > 230.0 { (34.0, 82.0, 19.0) } else { (26.0, 54.0, 16.0) };
@@ -387,13 +418,17 @@ fn off_page(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     button(c, hits, (x + sx, by, w - sx), tr("Set", "Đặt"), Some([10, 132, 255]), Hit::OffSet);
     // what is set, and calling it off
     let by = y + h.min(190.0) - 32.0;
-    match cx.shutdown_left {
+    match if music { cx.music_left } else { cx.shutdown_left } {
         Some(m) => {
-            c.text(&c.fit(&format!("{} {}", tr("Shuts down", "Tắt máy"), left_text(m)), 12.5, w - 76.0), x + 4.0, by + 15.0, 12.5, 0.0, 0.5, WHITE, a);
+            // (what it is for is lit above)
+            let left = left_text(m);
+            let left = left.chars().next().into_iter().flat_map(char::to_uppercase).chain(left.chars().skip(1)).collect::<String>();
+            c.text(&c.fit(&left, 12.5, w - 76.0), x + 4.0, by + 15.0, 12.5, 0.0, 0.5, WHITE, a);
             button(c, hits, (x + w - 70.0, by, 70.0), tr("Call off", "Huỷ"), Some(RED), Hit::OffIn(0));
         }
         None => {
-            let t = c.fit(tr("All apps get closed: save first", "App sẽ bị đóng, nhớ lưu trước"), 11.0, w - 8.0);
+            let t = if music { tr("Pauses the music or video playing", "Tạm dừng nhạc, video đang phát") } else { tr("All apps get closed: save first", "App sẽ bị đóng, nhớ lưu trước") };
+            let t = c.fit(t, 11.0, w - 8.0);
             c.text(&t, x + 4.0, by + 15.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
         }
     }

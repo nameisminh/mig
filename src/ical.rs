@@ -26,6 +26,8 @@ pub struct Item {
     /// how many days an all-day event lasts (1 for any other)
     pub days: i64,
     pub title: String,
+    /// its online meeting (Meet, Zoom, Teams, Webex)
+    pub link: Option<String>,
     pub repeat: Option<Repeat>,
     /// the series it belongs to, and the times of it that were deleted or moved
     pub uid: String,
@@ -81,6 +83,7 @@ pub struct Found {
     pub at: i64,
     pub all_day: bool,
     pub title: String,
+    pub link: Option<String>,
 }
 
 /// The calendar was read, and the last error.
@@ -122,9 +125,23 @@ pub fn month(y: u16, m: u16) -> Vec<(crate::calendar::Date, Found)> {
         .collect()
 }
 
-/// Today's all-day events, then what is still to come within a week, soonest first.
+/// Today's all-day events, then what is still to come within a week, soonest first; the days the
+/// user named are among them.
 pub fn upcoming() -> Vec<Found> {
-    soon(&ITEMS.lock().unwrap(), crate::ai::unix_now())
+    let now = crate::ai::unix_now();
+    let mut out = soon(&ITEMS.lock().unwrap(), now);
+    let today = (now + local_offset(now)).div_euclid(86400);
+    let (y, m, d) = civil_from_days(today);
+    let mut date = (y as u16, m as u16, d as u16);
+    for day in today..today + 7 {
+        let title = crate::calendar::note(date);
+        if !title.is_empty() {
+            out.push(Found { at: When { day, secs: None, zone: Zone::Here }.unix(), all_day: true, title, link: None });
+        }
+        date = crate::calendar::tomorrow(date);
+    }
+    out.sort_by_key(|f| (f.at, !f.all_day));
+    out
 }
 
 fn soon(items: &[Item], now: i64) -> Vec<Found> {
@@ -184,9 +201,15 @@ pub fn spawn() {
                 emit(Event::Redraw);
             }
             let now = crate::ai::unix_now();
-            for Found { at: start, title, .. } in occurrences(&ITEMS.lock().unwrap(), now, now + AHEAD).into_iter().filter(|f| !f.all_day) {
+            for Found { at: start, title, link, .. } in occurrences(&ITEMS.lock().unwrap(), now, now + AHEAD).into_iter().filter(|f| !f.all_day) {
                 if told.insert((start, title.clone())) {
-                    emit(Event::CalendarSoon { title, start });
+                    emit(Event::CalendarSoon { title, start, link });
+                }
+            }
+            // a meeting to join: again when it begins (this looks every 30 s)
+            for Found { at: start, title, link, .. } in occurrences(&ITEMS.lock().unwrap(), now - 45, now).into_iter().filter(|f| f.link.is_some()) {
+                if told.insert((start, format!("{title}\n"))) {
+                    emit(Event::CalendarSoon { title, start, link });
                 }
             }
             told.retain(|(s, _)| *s > now - 3600);
@@ -249,11 +272,12 @@ pub fn parse(text: &str) -> Vec<Item> {
                     _ => 1,
                 };
                 let repeat = d.rule.and_then(|r| rule(&r, &start));
-                out.push(Item { start, days, title: d.title, repeat, uid: d.uid, skip: d.skip.iter().map(When::unix).collect() });
+                out.push(Item { start, days, title: d.title, link: d.link, repeat, uid: d.uid, skip: d.skip.iter().map(When::unix).collect() });
             }
             ("DTSTART", Some(e)) => e.start = when(value, params, &mut zones),
             ("DTEND", Some(e)) => e.end = when(value, params, &mut zones),
             ("SUMMARY", Some(e)) => e.title = value.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\N", " ").replace("\\\\", "\\"),
+            ("LOCATION" | "DESCRIPTION" | "URL" | "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL", Some(e)) if e.link.is_none() => e.link = meeting(value),
             ("RRULE", Some(e)) => e.rule = Some(value.to_string()),
             ("UID", Some(e)) => e.uid = value.to_string(),
             ("EXDATE", Some(e)) => e.skip.extend(value.split(',').filter_map(|v| when(v, params, &mut zones))),
@@ -276,12 +300,36 @@ struct Draft {
     start: Option<When>,
     end: Option<When>,
     title: String,
+    link: Option<String>,
     rule: Option<String>,
     uid: String,
     skip: Vec<When>,
     /// it replaces the series' time that was to be then
     instead_of: Option<When>,
     cancelled: bool,
+}
+
+/// The first link to an online meeting in an event's text. Only the sites of the meeting apps:
+/// anyone can send an invitation, and its other links are not for a button of the island.
+fn meeting(text: &str) -> Option<String> {
+    text.match_indices("https://").find_map(|(i, _)| {
+        let end = text[i..].find(|c: char| c.is_whitespace() || c.is_control() || "\\\"'<>()[]{},;".contains(c)).map_or(text.len(), |n| i + n);
+        let mut link = &text[i..end];
+        // (inside another address: what comes after "&" is that one's)
+        if !link.contains('?') {
+            link = link.split('&').next().unwrap_or(link);
+        }
+        let link = link.trim_end_matches('.');
+        let (host, path) = link["https://".len()..].split_once('/')?;
+        let host = host.to_ascii_lowercase();
+        let ours = match host.as_str() {
+            "meet.google.com" => true,
+            "teams.microsoft.com" | "teams.live.com" => path.starts_with("l/meetup-join") || path.starts_with("meet"),
+            h if h == "zoom.us" || h.ends_with(".zoom.us") => ["j/", "my/", "w/", "s/"].iter().any(|p| path.starts_with(p)),
+            h => h.ends_with(".webex.com"),
+        };
+        (ours && path.len() > 2).then(|| link.to_string())
+    })
 }
 
 /// "NAME;PARAM=...:value" at its colon (one inside quotes, like TZID="(UTC+07:00) Hanoi", is not it).
@@ -400,7 +448,7 @@ impl When {
 }
 
 /// How far ahead of UTC the computer's clock is at (about) that time (s).
-fn local_offset(at: i64) -> i64 {
+pub fn local_offset(at: i64) -> i64 {
     use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
     let mut local = SYSTEMTIME::default();
     match unsafe { SystemTimeToTzSpecificLocalTime(None, &system_time(at.div_euclid(86400), at.rem_euclid(86400)), &mut local) } {
@@ -541,7 +589,7 @@ pub fn occurrences(items: &[Item], from: i64, to: i64) -> Vec<Found> {
             for n in 0..it.days {
                 let at = if n == 0 { t } else { it.start.on(day + n) };
                 if at > from && at <= to {
-                    out.push(Found { at, all_day: it.start.all_day(), title: it.title.clone() });
+                    out.push(Found { at, all_day: it.start.all_day(), title: it.title.clone(), link: it.link.clone() });
                 }
             }
         }
@@ -553,6 +601,21 @@ pub fn occurrences(items: &[Item], from: i64, to: i64) -> Vec<Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_meetings_own_link() {
+        let link = |s: &str| meeting(s).unwrap_or_default();
+        assert_eq!(link("Vào đây: https://meet.google.com/abc-defg-hij\\nHẹn gặp"), "https://meet.google.com/abc-defg-hij");
+        assert_eq!(link("https://us02web.zoom.us/j/8912345678?pwd=aB3.1."), "https://us02web.zoom.us/j/8912345678?pwd=aB3.1");
+        assert_eq!(link("<https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%7d>"), "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%7d");
+        assert_eq!(link("https://www.google.com/url?q=https://meet.google.com/abc-defg-hij&sa=D"), "https://meet.google.com/abc-defg-hij");
+        // not theirs, or no meeting
+        for bad in ["https://meet.google.com@evil.com/abc", "https://meet.google.com.evil.com/abc", "https://evilzoom.us/j/1234", "https://zoom.us/pricing", "http://meet.google.com/abc-defg-hij", "https://meet.google.com/", "https://drive.google.com/x", "Phòng 302"] {
+            assert_eq!(link(bad), "", "{bad}");
+        }
+        let ics = "BEGIN:VEVENT\r\nDTSTART:20261221T090000Z\r\nSUMMARY:Họp\r\nLOCATION:Phòng 302\r\nDESCRIPTION:Link https://meet.goo\r\n gle.com/abc-defg-hij\\nMang máy\r\nEND:VEVENT\r\n";
+        assert_eq!(parse(ics)[0].link.as_deref(), Some("https://meet.google.com/abc-defg-hij"));
+    }
 
     const ICS: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261221T090000Z\r\nSUMMARY:Họp nhóm\\, tuần\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20261222\r\nSUMMARY:Cả ngày\r\nEND:VEVENT\r\n\

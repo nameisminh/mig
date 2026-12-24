@@ -53,7 +53,7 @@ impl WidgetView {
 
 /// The small chip in a widget's corner: how it shows on the closed island. A click moves it on
 /// (off → icon → number).
-fn pin_chip(c: &mut Canvas, cx: &Ctx, item: usize, mode: u8, right: f32, mid: f32, a: f32, hits: &mut Hits) {
+pub(super) fn pin_chip(c: &mut Canvas, cx: &Ctx, item: usize, mode: u8, right: f32, mid: f32, a: f32, hits: &mut Hits) {
     use crate::widgets::{ICON, NUMBER};
     let hit = Hit::WPin(item);
     let hov = cx.hv(hit);
@@ -152,6 +152,10 @@ pub(super) fn widget_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32,
     hits.add(gx - 13.0, mid - 13.0, 26.0, 26.0, hit);
     if v.page == wd::SUN_PAGE {
         super::sun::sun_tab(c, cx, (x, y, w, h - 26.0), a);
+        return;
+    }
+    if v.page == wd::LOVE_PAGE {
+        super::love_ui::love_card(c, cx, v.pins[wd::LOVE], (x, y, w, h - 26.0), a, hits);
         return;
     }
     if v.page == wd::USAGE_PAGE {
@@ -330,7 +334,7 @@ fn page_shows(v: &WidgetView, p: usize) -> bool {
 }
 
 /// A widget card's head: icon and name in its color (pin chip drawn by the caller).
-fn widget_head(c: &mut Canvas, icon: char, name: &str, col: Rgb, (x, y): (f32, f32), a: f32) {
+pub(super) fn widget_head(c: &mut Canvas, icon: char, name: &str, col: Rgb, (x, y): (f32, f32), a: f32) {
     let col = super::tiles::ink(col);
     ic(c, icon, "*", x + 20.0, y + 17.0, 12.5, col, a);
     c.text(name, x + 33.0, y + 17.0, 11.5, 0.0, 0.5, col, a);
@@ -897,6 +901,10 @@ pub(super) fn card_preview(c: &mut Canvas, cx: &Ctx, v: &WidgetView, id: usize, 
         wd::POWER => (wd::span_text(v.uptime), tr("since start", "từ lúc bật").to_string()),
         wd::PROGRESS => (format!("{:.0}%", v.progress.0 * 100.0), tr("of today", "của hôm nay").to_string()),
         wd::IP => ("192.168…".into(), tr("on this network", "trong mạng này").to_string()),
+        wd::LOVE => match crate::love::pins((cx.info.ymd.0, cx.info.ymd.1, cx.info.ymd.2)).into_iter().next() {
+            Some((kind, n, _)) => (n, format!("{} {}", tr("days", "ngày"), kind.word())),
+            None => ("–".into(), tr("since which day?", "từ ngày nào?").to_string()),
+        },
         _ => (tr("Lunar", "Âm lịch").to_string(), String::new()),
     };
     // a picture beside the value for the cards that have one
