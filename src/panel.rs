@@ -17,7 +17,7 @@ mod today;
 mod love_ui;
 mod arrange;
 pub use arrange::{PAGES_SET, arrange, arranging};
-pub use love_ui::{love_copied, love_days, love_days_on, love_got, love_leave, love_line, love_link, love_touch, love_words};
+pub use love_ui::{love_copied, love_days, love_days_on, love_got, love_line, love_link, love_sure, love_touch, love_words};
 mod setwin;
 mod widget;
 mod desk;
@@ -392,6 +392,10 @@ pub enum Hit {
     LoveInvite,
     LoveJoin,
     LoveLeave,
+    LoveSign(bool),
+    LoveAside(u8),
+    LoveOut,
+    LoveErase,
     /// arranging the Controls page's buttons or the pages (arrange::NOW), and all as at first
     Arrange(u8),
     ArrangeReset,

@@ -73,6 +73,8 @@ class MainActivity : Activity() {
             adopt(intent)
             shortcut(intent)
         }
+        // only here for the love page: no computer to show
+        if (savedInstanceState == null && intent.data == null && Pairing.url(this) == null && Love.on(this)) Love.open(this)
         runCatching { networks?.registerDefaultNetworkCallback(networkListener) }
         if (packageName == "io.github.nameisminh.mig") Updater.check(this)
     }
@@ -296,28 +298,12 @@ class MainActivity : Activity() {
         }
         box.addView(Ui.button(this, " " + getString(R.string.scan) + " ", true) { scan() }, gap(28))
         box.addView(Ui.button(this, getString(R.string.enter_addr), false) { typeAddress() }, gap(10))
+        box.addView(Ui.button(this, "💗  " + getString(R.string.love), false) { Love.open(this) }, gap(10))
         setContentView(scroll(box))
     }
 
     fun scan() {
-        if (!resumed || isFinishing) return
-        android.app.AlertDialog.Builder(this)
-            .setMessage(R.string.camera_notice)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ -> if (resumed) openScanner() }
-            .show()
-    }
-
-    private fun openScanner() {
-        IntentIntegrator(this)
-            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-            .setPrompt(getString(R.string.scan_prompt))
-            .setBeepEnabled(false)
-            .setOrientationLocked(false)
-            .setCaptureActivity(ScanActivity::class.java)
-            // DecodeHintManager turns this extra into DecodeHintType.TRY_HARDER
-            .addExtra("TRY_HARDER", true)
-            .initiateScan()
+        if (resumed && !isFinishing) scanQr(this)
     }
 
     private fun typeAddress() {
@@ -335,6 +321,7 @@ class MainActivity : Activity() {
     }
 
     private fun pairWith(text: String) {
+        Love.invite(text)?.let { return Love.open(this, it) }
         val url = Pairing.parse(text)
         if (url == null) {
             pairScreen(getString(R.string.bad_qr))

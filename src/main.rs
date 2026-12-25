@@ -2309,7 +2309,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             // "Animation effects" may have been switched
             sys::refresh_motion();
             if let Some(sw) = a.sw.as_mut() { sw.place(); sw.dirty = true; }
-            a.place()
+            a.replace()
         }),
         // Windows is closing. Turned off (not signed out, nor mig closed for an
         // update), it drops the waiting shutdown;
@@ -3177,15 +3177,66 @@ fn main() -> windows::core::Result<()> {
                 assert!(widgets::load_pins()[widgets::LOVE] == widgets::NUMBER && widgets::left() & (1 << widgets::LOVE) != 0);
                 press(&mut app, Hit::LovePin);
                 assert!(widgets::load_pins()[widgets::LOVE] == widgets::OFF);
-                // two computers: a code (for a relay that is not there), called off with a second click
-                let relay = reg::get_string("RelayUrl").unwrap_or_default();
-                reg::set_string("RelayUrl", "http://127.0.0.1:9");
-                assert!(together::invite().is_some() && together::status() == together::Status::Waiting);
-                press(&mut app, Hit::LoveLeave);
-                assert_eq!(together::status(), together::Status::Waiting);
-                press(&mut app, Hit::LoveLeave);
-                assert_eq!(together::status(), together::Status::Off);
-                reg::set_string("RelayUrl", &relay);
+                // the account: what is typed is looked at first (the server is not there)
+                use together::Status;
+                let settle = || while together::said().0 { std::thread::sleep(Duration::from_millis(20)) };
+                reg::set_string("LoveUrl", "http://127.0.0.1:9");
+                assert_eq!(together::status(), Status::Out);
+                press(&mut app, Hit::LoveLink(true));
+                press(&mut app, Hit::WEdit(together::USER));
+                for (keys, enter) in [("Minh", 0x0D), ("short", 0x0D)] {
+                    keys.chars().for_each(|c| app.on_char(c as u32));
+                    app.on_char(enter);
+                }
+                assert!(app.w_edit.is_none() && together::typed(together::USER) == "Minh" && together::typed(together::PASS) == "short");
+                assert!(!together::said().1.is_empty() && !together::password_shown());
+                together::type_in(together::PASS, "long enough");
+                press(&mut app, Hit::LoveSign(true));
+                assert!(together::password_shown() && !together::said().0, "read first, made with the second click");
+                press(&mut app, Hit::LoveSign(true));
+                settle();
+                assert!(!together::said().1.is_empty() && together::status() == Status::Out);
+                // forgotten: the name, the recovery code, the new password, Enter by Enter
+                press(&mut app, Hit::LoveAside(together::ACCOUNT));
+                assert!(together::side() == together::ACCOUNT && together::typed(together::PASS).is_empty() && together::said().1.is_empty());
+                press(&mut app, Hit::WEdit(together::USER));
+                for keys in ["", "1234 5678", "short"] {
+                    keys.chars().for_each(|c| app.on_char(c as u32));
+                    app.on_char(0x0D);
+                }
+                assert!(app.w_edit.is_none() && together::typed(together::REC) == "1234 5678" && together::typed(together::PASS) == "short");
+                assert!(!together::said().1.is_empty() && !together::said().0);
+                press(&mut app, Hit::LoveAside(together::FRONT));
+                assert!(together::side() == together::FRONT && together::typed(together::REC).is_empty() && together::to_copy().is_none());
+                // signed in, an invitation on its way: called off only once the server knows
+                for (k, v) in [("LoveUser", "minh".into()), ("LoveRec", "12345".repeat(4)), ("LoveAuth", "ab".repeat(32)), ("LoveBox", "cd".repeat(32)), ("LoveCode", "12".repeat(16)), ("LoveInv", "34".repeat(16))] { reg::set_string(k, &v); }
+                assert!(together::status() == Status::Waiting && together::link().is_some_and(|l| l.starts_with("http://127.0.0.1:9/#mig-34343434-")));
+                press(&mut app, Hit::LoveAside(together::ACCOUNT));
+                assert!(together::to_copy().is_some_and(|t| t.contains("minh") && t.contains("1234 5123 4512 3451 2345")));
+                // the other one's code: only while the two are joined
+                for (k, v) in [("LoveMate", "ef".repeat(8)), ("LoveHelp", format!("lan2 {}", "67890".repeat(4)))] { reg::set_string(k, &v); }
+                press(&mut app, Hit::LoveAside(together::HELP));
+                assert!(together::to_copy().is_some_and(|t| t.contains("lan2") && t.contains("6789 0678 9067 8906 7890")));
+                reg::set_string("LoveMate", "");
+                assert!(together::to_copy().is_none());
+                press(&mut app, Hit::LoveAside(together::FRONT));
+                // (the two clicks of a double click are one)
+                for hit in [Hit::LoveLeave, Hit::LoveErase] {
+                    press(&mut app, hit);
+                    press(&mut app, hit);
+                    assert!(!together::said().0, "one click does nothing");
+                    std::thread::sleep(Duration::from_millis(550));
+                    press(&mut app, hit);
+                    settle();
+                    assert!(together::status() == Status::Waiting && !together::said().1.is_empty());
+                }
+                press(&mut app, Hit::LoveOut);
+                std::thread::sleep(Duration::from_millis(550));
+                press(&mut app, Hit::LoveOut);
+                assert_eq!(together::status(), Status::Out);
+                together::type_in(together::PASS, "");
+                reg::set_string("LoveUrl", "");
+                press(&mut app, Hit::LoveLink(false));
                 // three kisses from over there: one card, once nothing else is on show
                 app.love_in.clear();
                 for _ in 0..3 { app.on_event(Event::Love(together::News::Got { what: love::KISS, text: String::new() })); }
@@ -3657,13 +3708,19 @@ fn main() -> windows::core::Result<()> {
                 });
             }
             // Debug: env ISLAND_LOVE=<n> clicks that button of the love page (love::KISS…) after two seconds; =days, =link open
-            // its sheets; =got, =said: kisses or words come from the other one; =send: they go there, every 8 seconds
+            // its sheets; =aside, =help the other sides of that one (forgotten password, account; the other one's code), =erase the
+            // first click on Delete there;
+            // =got, =said: kisses or words come from the other one; =send: they go there, every 8 seconds
             if let Ok(v) = std::env::var("ISLAND_LOVE") {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
                     match v.parse() {
                         Ok(what) => panel::love_touch(what),
-                        _ if v == "link" => panel::love_link(true),
+                        _ if ["link", "aside", "help", "erase"].contains(&v.as_str()) => {
+                            panel::love_link(true);
+                            together::turn(match v.as_str() { "aside" | "erase" => together::ACCOUNT, "help" => together::HELP, _ => together::FRONT });
+                            if v == "erase" { panel::love_sure(Hit::LoveErase); }
+                        }
                         _ if v == "got" => for _ in 0..3 { events::emit(Event::Love(together::News::Got { what: love::KISS, text: String::new() })); },
                         _ if v == "send" => for n in 0.. {
                             let (what, text) = [(love::KISS, ""), (love::WORDS, love::line(false, None).1), (love::HUG, "")][n % 3];
@@ -3761,7 +3818,7 @@ fn main() -> windows::core::Result<()> {
         shelf::register(hwnd);
         // the phone remote comes back on if it was on (the mig phone app stays paired)
         remote::resume();
-        together::start();
+        together::resume();
         let _ = AddClipboardFormatListener(hwnd);
 
         // The silent installer waits for this version's island, not just its watcher.

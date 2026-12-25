@@ -437,13 +437,18 @@ fn youtube(s: &Song) -> Option<(String, Option<f64>)> {
     if status != 200 {
         return None;
     }
+    first_video(&body)
+}
+
+fn first_video(body: &str) -> Option<(String, Option<f64>)> {
     let at = body.find("\"videoId\":\"")? + 11;
     let id: String = body[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     if id.len() != 11 {
         return None;
     }
     // its length: the first "lengthText" after it, close by (the same result)
-    let near = &body[at..body.len().min(at + 20_000)];
+    // (cut between two letters: a title may have a "ế" right there)
+    let near = &body[at..body.floor_char_boundary(at + 20_000)];
     let length = near.find("\"lengthText\":").and_then(|i| {
         let rest = &near[i..];
         let j = rest.find("\"simpleText\":\"")? + 14;
@@ -688,6 +693,11 @@ mod tests {
         let a = activity(&song(), &Found { cover: Some("https://x/y.jpg".into()), video: Some("https://v".into()), length: None });
         assert_eq!(a["details_url"], "https://v");
         assert_eq!(artist("GREY D - Topic"), "GREY D");
+        // YouTube's page, its cut in the middle of a letter or not
+        for pad in 0..4 {
+            let page = format!("{{\"videoId\":\"dQw4w9WgXcQ\",\"lengthText\":{{\"simpleText\":\"3:35\"}}{}{}", "x".repeat(pad), "ế".repeat(9000));
+            assert_eq!(first_video(&page), Some(("dQw4w9WgXcQ".into(), Some(215.0))));
+        }
         assert_eq!(clock_secs("3:35"), Some(215.0));
         assert_eq!(clock_secs("1:02:03"), Some(3723.0));
         assert_eq!(a["type"], 2);

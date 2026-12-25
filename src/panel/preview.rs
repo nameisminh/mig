@@ -86,8 +86,8 @@ pub(super) fn preview_text(s: Setting) -> String {
             "Game toàn màn hình cũng thu island thành vạch nhỏ thay vì ẩn hẳn. Chỉ mở khi đang thấy con trỏ chuột: game giấu chuột (lúc ngắm bắn) thì kéo chuột lên cũng không mở",
         ),
         Setting::FsWindowed => t(
-            "On: a game played in a window (not full screen) leaves the island up. Off: the island hides over a game even in a window",
-            "Bật: chơi game ở dạng cửa sổ (không toàn màn hình) thì island vẫn hiện. Tắt: cứ mở game là island ẩn, kể cả khi game ở dạng cửa sổ",
+            "On: a game played in a window (not full screen) leaves the island up. Off: the island hides once the game's window covers its place",
+            "Bật: chơi game ở dạng cửa sổ (không toàn màn hình) thì island vẫn hiện. Tắt: cửa sổ game che chỗ của island thì island ẩn",
         ),
         Setting::FsDynamic => t(
             "Over a full-screen game or video the island stays hidden, but drops down for a moment when something happens (a notification, the volume, an alarm), then hides again. Clicks go on to the game",

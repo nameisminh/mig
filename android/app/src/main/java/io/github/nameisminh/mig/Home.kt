@@ -328,22 +328,25 @@ class Home(private val a: MainActivity) {
             addView(lockTile, grow(12))
         }, top(12))
 
-        box.addView(card().apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            addView(badge(R.drawable.ic_bell, RED, 40))
-            addView(Ui.text(a, a.getString(R.string.notifs_row), 15f), grow(14))
-            addView(notifState)
-            Ui.press(this)
-            setOnClickListener { Notifs.openSettings(a) }
-        }, top(12))
+        box.addView(line(R.drawable.ic_heart, PINK, R.string.love) { Love.open(a) }, top(12))
+        box.addView(line(R.drawable.ic_bell, RED, R.string.notifs_row) { Notifs.openSettings(a) }.apply { addView(notifState) }, top(12))
 
         return ScrollView(a).apply {
             isFillViewport = true
             background = Ui.screen(a)
             addView(box, ViewGroup.LayoutParams(-1, -2))
         }
+    }
+
+    /** A card of one line, to somewhere else. */
+    private fun line(icon: Int, color: Int, label: Int, click: () -> Unit) = card().apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        addView(badge(icon, color, 40))
+        addView(Ui.text(a, a.getString(label), 15f), grow(14))
+        Ui.press(this)
+        setOnClickListener { click() }
     }
 
     private fun tile(icon: Int, color: Int, label: Int, click: () -> Unit): Pair<View, TextView> {

@@ -13,13 +13,13 @@ use crate::together::{self, Status};
 type Area = (f32, f32, f32, f32);
 
 /// What lies over the page: nothing, the couple's days (being added to or removed), or joining
-/// two computers; and which part of a long list of days shows.
+/// the two; and which part of a long list of days shows.
 static SHEET: AtomicU8 = AtomicU8::new(0);
 const DAYS: u8 = 1;
 const LINK: u8 = 2;
 static DAYS_PART: AtomicUsize = AtomicUsize::new(0);
-/// "Leave" was clicked once: again, soon, does it.
-static SURE: Mutex<Option<Instant>> = Mutex::new(None);
+/// "Part" or "Sign out" was clicked once: again, soon, does it.
+static SURE: Mutex<Option<(Hit, Instant)>> = Mutex::new(None);
 /// When the invitation was copied: its button says so for a moment.
 static COPIED: Mutex<Option<Instant>> = Mutex::new(None);
 /// What was just done (love::KISS…) and when: it plays for a moment.
@@ -56,11 +56,15 @@ pub fn love_copied() {
     *COPIED.lock().unwrap() = Some(Instant::now());
 }
 
-/// A click on "Leave": true the second time.
-pub fn love_leave() -> bool {
+/// A click on "Part", "Sign out" or "Delete": true the second time (a double click is one).
+pub fn love_sure(hit: Hit) -> bool {
     let mut sure = SURE.lock().unwrap();
-    let yes = sure.is_some_and(|t| t.elapsed().as_secs() < 5);
-    *sure = if yes { None } else { Some(Instant::now()) };
+    let since = sure.filter(|(h, _)| *h == hit).map(|(_, t)| t.elapsed().as_millis());
+    if since.is_some_and(|ms| ms < 500) {
+        return false;
+    }
+    let yes = since.is_some_and(|ms| ms < 5000);
+    *sure = if yes { None } else { Some((hit, Instant::now())) };
     yes
 }
 
@@ -108,7 +112,7 @@ pub fn love_line(take: bool) -> Option<(u8, String, bool)> {
 }
 
 fn sends(l: &Line) -> bool {
-    l.at.is_some() && matches!(together::status(), Status::Away | Status::Online)
+    l.at.is_some() && together::joined()
 }
 
 /// What plays now, and how far it is (0..1).
@@ -139,10 +143,10 @@ pub(super) fn love_tab(c: &mut Canvas, cx: &Ctx, (x, y, w, h): Area, a: f32, hit
     let kw = ((w - 68.0) / 3.0).min(130.0);
     let x0 = x + (w - kw * 3.0) / 2.0;
     let (hit, bx, status) = (Hit::LoveLink(true), x + w - 14.0, together::status());
-    if mode != 1 || status != Status::Off {
+    if mode != 1 || status != Status::Out {
         c.circle(bx, y + 13.0, 13.0, WHITE, a * mix(0.07, 0.18, cx.hv(hit)));
         ic(c, '\u{E71B}', "&", bx, y + 13.0, 12.0, WHITE, a * 0.85);
-        if status != Status::Off {
+        if !matches!(status, Status::Out | Status::Alone) {
             c.circle(bx + 9.0, y + 4.0, 3.5, if status == Status::Online { GREEN } else { [150, 150, 158] }, a);
         }
         hits.add(bx - 15.0, y - 2.0, 30.0, 30.0, hit);
@@ -344,8 +348,8 @@ fn sheet_head(c: &mut Canvas, cx: &Ctx, name: &str, back: Hit, (x, y, w): (f32, 
     x + w - dw - 8.0
 }
 
-/// Joining the other one: an invitation made here (a link, for a phone or a computer), or theirs
-/// pasted.
+/// Joining the other one: an account first (the same on every device of one's own), then an
+/// invitation made here, or theirs pasted.
 fn link_sheet(c: &mut Canvas, cx: &Ctx, (x, y, w, h): Area, a: f32, hits: &mut Hits) {
     sheet_head(c, cx, tr("Join with your love", "Nối với người ấy"), Hit::LoveLink(false), (x, y, w), a, hits);
     let wide = w >= 420.0;
@@ -354,41 +358,146 @@ fn link_sheet(c: &mut Canvas, cx: &Ctx, (x, y, w, h): Area, a: f32, hits: &mut H
         lines.iter().enumerate().for_each(|(i, l)| c.text(l, x, y + i as f32 * 17.0, 12.0, 0.0, 0.5, WHITE, a * k));
         y + lines.len() as f32 * 17.0
     };
+    // a field on a row of its own, with a button at its end
+    let field = |c: &mut Canvas, which: u8, hint: &str, (x, y, w): (f32, f32, f32), hits: &mut Hits| {
+        c.rrect(x, y, w, 36.0, 11.0, WHITE, a * 0.09);
+        widget::edit_text(c, cx, which, &together::typed(which), hint, (x + 13.0, y + 18.0, w - 24.0), 13.0, 1.0, a, hits);
+    };
     let mid = x + w / 2.0;
     let status = together::status();
-    let recent = |t: &Mutex<Option<Instant>>, secs: u64| t.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < secs);
-    let copy = if recent(&COPIED, 3) { tr("Copied", "Đã chép") } else { tr("Copy the link", "Chép link") };
-    let part = if recent(&SURE, 5) { tr("Click again to part", "Bấm lần nữa để ngắt") } else if status == Status::Waiting { tr("Cancel", "Huỷ") } else { tr("Part the two", "Ngắt kết nối") };
+    let sure = |hit: Hit| SURE.lock().unwrap().is_some_and(|(h, t)| h == hit && t.elapsed().as_secs() < 5);
+    let copy = if COPIED.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < 3) { tr("Copied", "Đã chép") } else { tr("Copy the link", "Chép link") };
+    let part = if sure(Hit::LoveLeave) { tr("Click again to part", "Bấm lần nữa để ngắt") } else if status == Status::Waiting { tr("Cancel", "Huỷ") } else { tr("Part the two", "Ngắt kết nối") };
+    // what went wrong, or that something is under way
+    let (busy, why) = together::said();
+    let told = |c: &mut Canvas, at: f32, y: f32| {
+        let (t, color) = if sure(Hit::LoveErase) {
+            (tr("The account is gone for good, and you two are parted. Click again to delete it.", "Tài khoản mất hẳn, không lấy lại được, và ngắt với người ấy. Bấm lần nữa để xoá."), [255, 179, 196])
+        } else if busy {
+            (tr("One moment…", "Đợi chút…"), WHITE)
+        } else {
+            (why.as_str(), [255, 179, 196])
+        };
+        ask_ui::wrap(c, t, 12.0, x + w - at - 6.0, 2).iter().enumerate().for_each(|(i, l)| c.text(l, at, y + i as f32 * 17.0, 12.0, 0.0, 0.5, color, a));
+    };
+    let foot = y + h - 11.0;
+    let user = together::user();
+    // a small button at the foot; where what stands before it ends
+    let turn = |c: &mut Canvas, label: &str, hit: Hit, right: f32, hits: &mut Hits| {
+        let bw = c.text_width(label, 11.0) + 22.0;
+        button(c, cx, label, right - bw, foot - 11.0, bw, 22.0, hit, false, a, hits);
+        right - bw - 8.0
+    };
+    let who = user.as_ref().map(|u| format!("{} {u}", tr("Account:", "Tài khoản:")));
+    let foot_words = |c: &mut Canvas, right: f32| match &who {
+        Some(t) => c.text(&c.fit(t, 11.0, right - x - 4.0), x + 2.0, foot, 11.0, 0.0, 0.5, WHITE, a * 0.6),
+        None => c.text(&c.fit(tr("Your password never leaves this computer.", "Mật khẩu không rời máy này."), 10.5, right - x - 4.0), x + 2.0, foot, 10.5, 0.0, 0.5, WHITE, a * 0.45),
+    };
+    // a code in large digits, with a button to copy it
+    let code_card = |c: &mut Canvas, code: &str, ty: f32, bw: f32, hits: &mut Hits| {
+        let px = if wide { 17.0 } else { 14.0 };
+        c.rrect(x, ty, w, 46.0, 14.0, love::COLOR, a * 0.16);
+        home::bold(c, &c.fit(code, px, w - bw - 34.0), x + 14.0, ty + 23.0, px, 0.0, 0.5, WHITE, a);
+        let copied = COPIED.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < 3);
+        button(c, cx, if copied { tr("Copied", "Đã chép") } else { tr("Copy", "Chép mã") }, x + w - bw - 8.0, ty + 8.0, bw, 30.0, Hit::LoveInvite, true, a, hits);
+    };
+    // ---- the other one forgot theirs: the code they left here
+    if together::side() == together::HELP && together::joined() {
+        let right = turn(c, tr("Back", "Quay lại"), Hit::LoveAside(together::FRONT), x + w, hits);
+        let t = tr("Did your love forget the password? They open Love days, press “Forgot the password?” and type this name, this code and a new password. It works once. Give it to no one else.", "Người ấy quên mật khẩu? Bảo người ấy bấm “Quên mật khẩu?”, nhập tên và mã dưới đây cùng mật khẩu mới. Mã dùng một lần, chỉ đưa cho đúng người ấy.");
+        let ty = words(c, t, (x + 2.0, y + 46.0, w - 8.0), 0.85) + 4.0;
+        match together::help() {
+            Some((user, code)) => {
+                c.text(&c.fit(&format!("{} {user}", tr("Account name:", "Tên đăng nhập:")), 13.0, w - 8.0), x + 2.0, ty + 6.0, 13.0, 0.0, 0.5, WHITE, a);
+                code_card(c, &code, ty + 22.0, 104.0, hits);
+            }
+            None => drop(words(c, tr("No code yet: one of their devices has to open Love days once.", "Chưa có mã: máy của người ấy cần mở Ngày yêu một lần đã."), (x + 2.0, ty + 6.0, w - 8.0), 0.6)),
+        }
+        foot_words(c, right);
+        return;
+    }
+    // ---- the other side: a new password with the recovery code; signed in, the account itself
+    if together::side() == together::ACCOUNT {
+        let new = tr("New password", "Mật khẩu mới");
+        let mut right = turn(c, tr("Back", "Quay lại"), Hit::LoveAside(together::FRONT), x + w, hits);
+        if user.is_none() {
+            let t = tr("Still signed in on a device? Set a new password there, under Account. If not, use your recovery code, or your love's help: they press “Forgot theirs?” and give you a code.", "Còn máy nào đang đăng nhập thì đổi mật khẩu trong mục Tài khoản ở đó. Nếu không, dùng mã khôi phục, hoặc nhờ người ấy bấm “Người ấy quên mật khẩu?” để lấy mã cho bạn.");
+            let mut ty = words(c, t, (x + 2.0, y + 46.0, w - 8.0), 0.85) + 4.0;
+            let fw = if wide { (w - 10.0) / 2.0 } else { w };
+            let set = tr("Set the password", "Đặt mật khẩu");
+            for (i, (which, hint)) in [(together::USER, tr("Account name", "Tên đăng nhập")), (together::REC, tr("Code (20 digits)", "Mã (20 số)")), (together::PASS, new)].into_iter().enumerate() {
+                let right = wide && i == 1;
+                field(c, which, hint, (if right { x + fw + 10.0 } else { x }, ty, fw), hits);
+                ty += if wide && i == 0 { 0.0 } else { 42.0 };
+            }
+            let (bx, by) = if wide { (x + fw + 10.0, ty - 39.0) } else { (x, ty + 2.0) };
+            button(c, cx, set, bx, by, 130.0, 30.0, Hit::LoveSign(false), true, a, hits);
+            // (the narrow one has no room under it)
+            if wide { told(c, x + 2.0, by + 50.0) } else { told(c, bx + 140.0, by + 7.0) }
+        } else {
+            let t = tr("Forgot the password? This code sets a new one. Keep it somewhere else, and give it to no one.", "Quên mật khẩu thì dùng mã này để đặt lại. Lưu nó ở chỗ khác, và đừng đưa cho ai.");
+            let mut ty = words(c, t, (x + 2.0, y + 46.0, w - 8.0), 0.85) + 4.0;
+            let bw = 104.0;
+            code_card(c, &together::recovery().unwrap_or_default(), ty, bw, hits);
+            ty += 56.0;
+            field(c, together::PASS, new, (x, ty, w - bw - 16.0), hits);
+            button(c, cx, tr("Change it", "Đổi mật khẩu"), x + w - bw - 8.0, ty + 3.0, bw, 30.0, Hit::LoveSign(false), false, a, hits);
+            told(c, x + 2.0, ty + 54.0);
+            let out = if sure(Hit::LoveOut) { tr("Got the code? Click again", "Đã lưu mã chưa? Bấm lần nữa") } else { tr("Sign out", "Đăng xuất") };
+            right = turn(c, out, Hit::LoveOut, right, hits);
+            // (no room beside that question on the narrow one)
+            if !sure(Hit::LoveOut) {
+                let erase = if sure(Hit::LoveErase) { tr("Click again", "Bấm lần nữa") } else { tr("Delete", "Xoá tài khoản") };
+                right = turn(c, erase, Hit::LoveErase, right, hits);
+            }
+        }
+        foot_words(c, right);
+        return;
+    }
     match status {
-        Status::Off => {
-            let t = tr("A kiss or a hug clicked here shows over there, on a phone or a computer. Both count from the same day.", "Bấm hôn, ôm ở đây thì bên kia hiện lên, trên điện thoại hay máy tính đều được. Hai bên dùng chung ngày yêu.");
+        Status::Out => {
+            let t = tr("An account of your own, the same on all your phones and computers. A kiss clicked here shows over there.", "Tài khoản riêng của bạn, dùng chung cho mọi điện thoại và máy tính của bạn. Bấm hôn, ôm ở đây thì bên kia hiện lên.");
+            let mut ty = words(c, t, (x + 2.0, y + 46.0, w - 8.0), 0.85) + 4.0;
+            let fw = if wide { (w - 10.0) / 2.0 } else { w };
+            field(c, together::USER, tr("Account name", "Tên đăng nhập"), (x, ty, fw), hits);
+            if wide { field(c, together::PASS, tr("Password", "Mật khẩu"), (x + fw + 10.0, ty, fw), hits) } else {
+                ty += 42.0;
+                field(c, together::PASS, tr("Password", "Mật khẩu"), (x, ty, fw), hits);
+            }
+            ty += 46.0;
+            let bw = ((w - 8.0) / 2.0).min(130.0);
+            button(c, cx, tr("Sign in", "Đăng nhập"), x, ty, bw, 30.0, Hit::LoveSign(false), true, a, hits);
+            button(c, cx, tr("Make an account", "Tạo tài khoản"), x + bw + 8.0, ty, bw, 30.0, Hit::LoveSign(true), false, a, hits);
+            told(c, x + 2.0, ty + 48.0);
+        }
+        Status::Alone => {
+            let t = tr("Send your love an invitation, or paste the one you got.", "Gửi link mời cho người ấy, hoặc dán link bạn nhận được.");
             let mut ty = words(c, t, (x + 2.0, y + 46.0, w - 8.0), 0.85) + 8.0;
             c.rrect(x, ty, w, 58.0, 14.0, WHITE, a * 0.06);
             let bw = 120.0;
             c.text(&c.fit(tr("Invite your love", "Mời người ấy"), 12.0, w - bw - 40.0), x + 14.0, ty + 29.0, 12.0, 0.0, 0.5, WHITE, a * 0.8);
             button(c, cx, tr("Make a link", "Tạo link mời"), x + w - bw - 14.0, ty + 14.0, bw, 30.0, Hit::LoveInvite, true, a, hits);
             ty += 66.0;
-            c.rrect(x, ty, w, 58.0, 14.0, WHITE, a * 0.06);
-            let bw = 78.0;
-            c.rrect(x + 10.0, ty + 13.0, w - bw - 30.0, 32.0, 10.0, WHITE, a * 0.08);
-            widget::edit_text(c, cx, together::CODE, "", tr("Got a link? Paste it here", "Có link mời? Dán vào đây"), (x + 22.0, ty + 29.0, w - bw - 54.0), 12.0, 0.95, a, hits);
-            button(c, cx, tr("Join", "Kết nối"), x + w - bw - 12.0, ty + 14.0, bw, 30.0, Hit::LoveJoin, false, a, hits);
+            let bw = 84.0;
+            field(c, together::CODE, tr("Got a link? Paste it here", "Có link mời? Dán vào đây"), (x, ty, w - bw - 8.0), hits);
+            button(c, cx, tr("Join", "Kết nối"), x + w - bw, ty + 3.0, bw, 30.0, Hit::LoveJoin, false, a, hits);
+            told(c, x + 2.0, ty + 54.0);
         }
         Status::Waiting => match together::link() {
             Some(link) => {
                 let (bits, n) = crate::remote::qr(&link);
                 // (as many whole pixels a square as fit, and no wider than that)
-                let (room, squares) = (if wide { 204.0 } else { 148.0 }, (n + 8) as f32);
+                let (room, squares) = (if wide { 196.0 } else { 140.0 }, (n + 8) as f32);
                 let side = (room * c.scale / squares).floor().max(1.0) * squares / c.scale;
-                let (qx, qy) = if wide { (x, y + 44.0) } else { (mid - side / 2.0, y + 38.0) };
+                let (qx, qy) = if wide { (x, y + 42.0) } else { (mid - side / 2.0, y + 36.0) };
                 phone_ui::pairing_code(c, &bits, n, qx, qy, side, a);
                 c.say(tr("The invitation as a QR code", "Link mời dạng mã QR"), qx, qy + side / 2.0, side);
                 // beside the code, or under it
                 let (tx, tw) = if wide { (qx + side + 20.0, w - side - 20.0) } else { (x, w) };
-                let mut ty = if wide { qy + 10.0 } else { qy + side + 16.0 };
+                let mut ty = if wide { qy + 10.0 } else { qy + side + 14.0 };
                 let steps = [
-                    (tr("Phone", "Điện thoại"), tr("scan the code or open the link. Nothing to install.", "quét mã hoặc mở link, không cần cài gì.")),
-                    (tr("Computer with mig", "Máy tính có mig"), tr("this same page, paste the link.", "mở đúng trang này, dán link vào.")),
+                    (tr("Phone", "Điện thoại"), tr("scan the code in the mig app, or open the link.", "quét mã trong app mig, hoặc mở link.")),
+                    (tr("Computer with mig", "Máy tính có mig"), tr("this same page, sign in, paste the link.", "mở đúng trang này, đăng nhập rồi dán link.")),
                 ];
                 for (who, how) in steps {
                     if wide {
@@ -399,50 +508,43 @@ fn link_sheet(c: &mut Canvas, cx: &Ctx, (x, y, w, h): Area, a: f32, hits: &mut H
                         ty += 17.0;
                     }
                 }
-                ty += 2.0;
                 let bw = ((tw - 8.0) / 2.0).min(120.0);
                 let bx = if wide { tx } else { mid - bw - 4.0 };
                 button(c, cx, copy, bx, ty, bw, 30.0, Hit::LoveInvite, true, a, hits);
                 button(c, cx, part, bx + bw + 8.0, ty, bw, 30.0, Hit::LoveLeave, false, a, hits);
                 if wide {
-                    c.text(tr("Waiting for them…", "Đang chờ người ấy…"), tx, ty + 48.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
+                    let t = if busy || why.is_empty() { tr("Waiting for them… The link works once.", "Đang chờ người ấy… Link dùng một lần.") } else { &why };
+                    c.text(&c.fit(t, 12.0, tw), tx, ty + 46.0, 12.0, 0.0, 0.5, WHITE, a * 0.6);
                 }
             }
             None => {
-                let t = tr("Looking for the other computer… it has to be on, with mig open.", "Đang tìm máy kia… máy đó phải bật và đang mở mig.");
-                let ty = words(c, t, (x + 2.0, y + 50.0, w - 8.0), 0.7) + 8.0;
+                let ty = words(c, tr("Connecting…", "Đang kết nối…"), (x + 2.0, y + 50.0, w - 8.0), 0.7) + 8.0;
                 button(c, cx, part, x, ty, 110.0, 30.0, Hit::LoveLeave, false, a, hits);
+                told(c, x + 2.0, ty + 48.0);
             }
         },
         _ => {
-            let (on, phone) = (status == Status::Online, together::on_phone());
-            let who = together::mate();
-            let ty = y + 46.0;
+            let on = status == Status::Online;
+            let ty = y + 44.0;
             c.rrect(x, ty, w, 58.0, 14.0, love::COLOR, a * if on { 0.2 } else { 0.1 });
             ic(c, love::IC_HEART, "\u{2665}", x + 24.0, ty + 29.0, 18.0, love::COLOR, a);
-            home::bold(c, &c.fit(&who, 14.0, w - 90.0), x + 46.0, ty + 20.0, 14.0, 0.0, 0.5, WHITE, a);
-            let how = match (on, phone) {
-                (true, true) => tr("has the page open on the phone", "đang mở trang trên điện thoại"),
-                (true, false) => tr("on the other computer now", "đang mở máy bên kia"),
-                (false, true) => tr("page closed: what you send waits", "chưa mở trang, bạn gửi gì sẽ chờ"),
-                (false, false) => tr("away: what you send waits", "đang vắng, bạn gửi gì sẽ chờ"),
-            };
+            home::bold(c, &c.fit(&together::mate(), 14.0, w - 90.0), x + 46.0, ty + 20.0, 14.0, 0.0, 0.5, WHITE, a);
+            let how = if on { tr("joined with you", "đang nối với bạn") } else { tr("no connection: what you send waits", "mất mạng, bạn gửi gì sẽ chờ") };
             c.text(&c.fit(how, 11.5, w - 80.0), x + 46.0, ty + 39.0, 11.5, 0.0, 0.5, WHITE, a * 0.7);
             c.circle(x + w - 20.0, ty + 29.0, 5.0, if on { GREEN } else { [150, 150, 158] }, a);
             let t = tr("Kisses, hugs, hearts and sweet words go over, and so do the day and the days to remember. Pictures stay here.", "Hôn, ôm, thả tim, lời yêu sẽ hiện ở bên kia. Ngày yêu và các ngày quan trọng giống nhau ở hai bên. Ảnh thì không gửi.");
-            let ty = words(c, t, (x + 2.0, ty + 78.0, w - 8.0), 0.7) + 6.0;
+            let ty = words(c, t, (x + 2.0, ty + 76.0, w - 8.0), 0.7) + 4.0;
+            let help = tr("Forgot theirs?", "Người ấy quên mật khẩu?");
+            let hw = c.text_width(help, 12.0) + 36.0;
+            button(c, cx, help, x, ty, hw, 30.0, Hit::LoveAside(together::HELP), false, a, hits);
             let bw = c.text_width(part, 12.0) + 36.0;
-            let mut bx = x;
-            // (a phone can lose its link)
-            if phone && together::link().is_some() {
-                button(c, cx, copy, bx, ty, 116.0, 30.0, Hit::LoveInvite, true, a, hits);
-                bx += 124.0;
-            }
-            button(c, cx, part, bx, ty, bw, 30.0, Hit::LoveLeave, false, a, hits);
+            button(c, cx, part, x + hw + 8.0, ty, bw, 30.0, Hit::LoveLeave, false, a, hits);
+            told(c, x + 2.0, ty + 48.0);
         }
     }
-    let t = tr("Encrypted between the two of you. Send the link only to them.", "Tin được mã hoá giữa hai người. Chỉ gửi link cho người ấy.");
-    c.text(&c.fit(t, 10.5, w), mid, y + h - 10.0, 10.5, 0.5, 0.5, WHITE, a * 0.45);
+    let label = if user.is_some() { tr("Account", "Tài khoản") } else { tr("Forgot the password?", "Quên mật khẩu?") };
+    let right = turn(c, label, Hit::LoveAside(together::ACCOUNT), x + w, hits);
+    foot_words(c, right);
 }
 
 /// The couple's own days: type one, take one away; the others that come are there to see.
@@ -563,7 +665,7 @@ fn counter(c: &mut Canvas, cx: &Ctx, kind: Kind, today: Date, (mid, y, room): (f
         let fw = 142.0f32.min(room);
         c.rrect(mid - fw / 2.0, y + 30.0, fw, 30.0, 10.0, WHITE, a * 0.10);
         widget::edit_text(c, cx, kind.field(), "", hint, (mid - fw / 2.0 + 13.0, y + 45.0, fw - 26.0), 13.0, 1.0, a, hits);
-        c.text(if kind == Kind::Single || together::status() == Status::Off { tr("Kept only on this computer", "Chỉ lưu trên máy này") } else { tr("The same for both of you", "Dùng chung cho hai người") }, mid, y + 76.0, 10.5, 0.5, 0.5, WHITE, a * 0.45);
+        c.text(if kind == Kind::Single || !together::joined() { tr("Kept only on this computer", "Chỉ lưu trên máy này") } else { tr("The same for both of you", "Dùng chung cho hai người") }, mid, y + 76.0, 10.5, 0.5, 0.5, WHITE, a * 0.45);
         return y + 86.0;
     };
     let (n, end) = kind.now(today).unwrap_or_default();

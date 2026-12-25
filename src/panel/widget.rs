@@ -83,6 +83,8 @@ pub(super) fn edit_text(c: &mut Canvas, cx: &Ctx, which: u8, text: &str, placeho
     let hov = cx.hv(hit);
     let shown = typing.unwrap_or(text);
     let empty = shown.is_empty();
+    let dots = (which == crate::together::PASS && !crate::together::password_shown()).then(|| "•".repeat(shown.chars().count()));
+    let shown = dots.as_deref().unwrap_or(shown);
     // nothing typed yet: the placeholder, dim (a number field shows its value there)
     let s = if empty { c.fit(placeholder, px, w) } else { c.fit(shown, px, w - 4.0) };
     if typing.is_some() || hov > 0.0 {

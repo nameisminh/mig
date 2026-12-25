@@ -1,0 +1,12 @@
+name = "mig-love"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+[[durable_objects.bindings]]
+name = "BOX"
+class_name = "Box"
+
+# SQLite-backed Durable Objects are on the free plan
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Box"]

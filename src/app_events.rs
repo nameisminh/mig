@@ -338,7 +338,7 @@ impl App {
                 (tr("is joined with you", "đã nối với bạn"), true)
             }
             News::Left => (tr("not joined any more", "đã ngắt kết nối"), false),
-            News::Refused => (tr("that link is taken", "link này đã có người dùng"), false),
+
         };
         self.show(Act::Info { icon: love::IC_HEART, label: together::mate(), state: state.into(), on });
         if on { self.emote(Mood::Love, 5000); }

@@ -102,6 +102,15 @@ impl App {
         }
     }
 
+    /// The screens changed: to the place the user gave it (a smaller screen for a moment, as a
+    /// game brings one, had pushed it aside).
+    pub(super) fn replace(&mut self) {
+        if self.profiles.original.is_none() && self.moving.is_none() {
+            self.offset_x = self.load_offset();
+        }
+        self.place();
+    }
+
     /// Put the window on the chosen monitor (primary by default), at that monitor's DPI:
     /// along the top edge, or over the taskbar at the bottom in taskbar mode.
     pub(super) fn place(&mut self) {
@@ -201,25 +210,50 @@ impl App {
         }
     }
 
+    /// Where the closed island sits, a little in from its edges (px): what covers this, covers it.
+    /// (Not where it is now: the open panel hangs over a game that leaves the island alone.)
+    fn seat(&self) -> RECT {
+        let (s, r) = (self.canvas.scale, self.mon_rect);
+        let mid = self.origin().0 + self.canvas.pm.width() as i32 / 2;
+        let px = |v: f32| (v * s).round() as i32;
+        let (top, bottom) = if self.taskbar { (r.bottom - px(self.tb_h), r.bottom) } else { (r.top, r.top + px(TOP + PILL_H)) };
+        RECT { left: mid - px(PILL_LINE_MIN / 2.0), top: top + px(12.0), right: mid + px(PILL_LINE_MIN / 2.0), bottom: bottom - px(12.0) }
+    }
+
     /// Hide while a full-screen app (game, video) is in front on the primary monitor.
     pub(super) fn check_fullscreen(&mut self) {
         // (at once when another window comes to the front: a clicked taskbar covers the island)
         let front = unsafe { GetForegroundWindow() }.0 as isize;
         if self.fs_checked.elapsed() < Duration::from_millis(400) && front == self.fs_front {
+            // (the taskbar comes over the island without coming to the front, too)
+            if self.taskbar && self.shown && !self.capture_overlay && taskbar::covers(self.hwnd) {
+                self.raise_over_taskbar();
+            }
             return;
         }
         self.fs_front = front;
         self.fs_checked = Instant::now();
+        // (Windows tells of a new resolution or screen, but that message is lost when it comes
+        // while the island is busy: it stood off the screen then)
+        if monitors::rect(monitors::current()).or_else(|| monitors::rect(monitors::pick())).is_some_and(|r| r != self.mon_rect) {
+            self.replace();
+        }
         let exe = foreground_exe().unwrap_or_default();
         let fullscreen = unsafe { foreground_is_fullscreen(self.hwnd) };
         self.capture_overlay = fullscreen && is_region_picker(&exe);
         // A picker covers the monitor. Do not re-raise mig over its overlay,
         // shrink the island or record the picker in the list of games.
         if self.capture_overlay { return; }
+        // Alt + Tab, Task view: all stays as it is until a window is chosen
+        if unsafe { is_switcher(&foreground_class()) && foreground_on_screen() } {
+            self.raise_over_taskbar();
+            return;
+        }
+        let was = self.fs_cover;
         // mig's own full-screen lyrics: out of its way, and it is no game
         if fullscreen && stage::is(front) {
-            self.dirty |= !self.fs_hidden || self.fs_line;
-            (self.fs_hidden, self.fs_game, self.fs_line) = (true, false, false);
+            self.dirty |= !was || self.fs_line;
+            (self.fs_cover, self.fs_game, self.fs_line) = (true, false, false);
             return;
         }
         self.raise_over_taskbar();
@@ -230,8 +264,9 @@ impl App {
         self.fs_hidden = fullscreen;
         // full screen and not a browser / video player, or a known game even in a window (unless
         // "Show over windowed games" is on); a game left with the Win key stays the foreground
-        // window though minimised: the desktop shows then
-        let game_up = !fs_windowed() && !exe.is_empty() && is_known_game(&exe, &self.games) && unsafe { foreground_on_screen() };
+        // window though minimised: the desktop shows then. A game's window that leaves the
+        // island's place free (over the taskbar, on another screen) is no reason to go
+        let game_up = !fs_windowed() && !exe.is_empty() && is_known_game(&exe, &self.games) && unsafe { foreground_on_screen() && foreground_over(self.seat()) };
         self.fs_game = (self.fs_hidden && !is_video_app(&exe)) || game_up;
         let game = self.fs_game || (is_known_game(&exe, &self.games) && unsafe { foreground_on_screen() });
         if modes::seen(&exe, game, fullscreen && is_video_app(&exe)) {
@@ -282,6 +317,9 @@ impl App {
             self.fs_line = true;
         }
         self.fs_cover = self.fs_hidden;
+        if self.fs_cover && !was {
+            guard::hide_log(&format!("{} {}", exe_label(&exe), if fullscreen { "full screen" } else { "game window" }));
+        }
         // while the island shows in captures the open panel would read itself: wait until it closes
         if self.taskbar && self.tb_sampled.elapsed() > Duration::from_secs(2) && !(self.capture && self.open) {
             self.tb_sampled = Instant::now();

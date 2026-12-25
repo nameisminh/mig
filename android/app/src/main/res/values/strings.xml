@@ -94,4 +94,13 @@
     <string name="update_unknown">Could not check for updates. Try again later.</string>
     <string name="take_all">Download all (%1$d)</string>
     <string name="n_files">%1$d files</string>
+
+    <!-- the love page -->
+    <string name="love">Love days</string>
+    <string name="love_mate">Your love</string>
+    <string name="love_heart">sent you a heart</string>
+    <string name="love_kiss">sent you a kiss</string>
+    <string name="love_hug">sent you a hug</string>
+    <string name="love_miss">misses you</string>
+    <string name="love_idea">has an idea: %1$s</string>
 </resources>

@@ -3,3 +3,5 @@
 /third_party
 /relay/.wrangler
 /relay/node_modules
+/love/.wrangler
+/love/node_modules

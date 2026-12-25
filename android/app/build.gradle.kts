@@ -12,7 +12,15 @@ val keystore = providers.gradleProperty("MIG_KEYSTORE").orNull
 val release = Regex("""(?m)^version = "(\d+)\.(\d+)\.(\d+)"""").find(rootProject.file("../Cargo.toml").readText())!!
     .groupValues.drop(1).map(String::toInt)
 
+// the love page is the one the love server hands to a browser
+val lovePage by tasks.registering(Copy::class) {
+    from(rootProject.file("../love/src/page.html")) { rename { "love.html" } }
+    into(layout.buildDirectory.dir("love"))
+}
+tasks.named("preBuild") { dependsOn(lovePage) }
+
 android {
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("love"))
     namespace = "io.github.nameisminh.mig"
     compileSdk = 35
 

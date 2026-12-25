@@ -1190,15 +1190,27 @@ impl App {
             }
             Hit::LoveInvite => {
                 self.ask_blur();
-                let link = if together::status() == together::Status::Off { together::invite() } else { together::link() };
-                // (it opens the way to the page: not into the clipboard's history)
-                if link.is_some_and(|l| clip::write_secret(self.hwnd, &l)) { panel::love_copied(); }
+                match together::to_copy() {
+                    // (it is the way in: not into the clipboard's history)
+                    Some(l) => if clip::write_secret(self.hwnd, &l) { panel::love_copied(); },
+                    None => together::invite(),
+                }
             }
             Hit::LoveJoin => {
                 self.ask_blur();
-                if together::status() == together::Status::Off { self.widget_edit(together::CODE); }
+                if together::typed(together::CODE).is_empty() { self.widget_edit(together::CODE); } else { together::join(); }
             }
-            Hit::LoveLeave => if panel::love_leave() { together::leave(); },
+            Hit::LoveSign(make) => {
+                self.ask_blur();
+                if make { together::sign(true); } else { together::enter(); }
+            }
+            Hit::LoveAside(side) => {
+                self.ask_blur();
+                together::turn(side);
+            }
+            Hit::LoveOut => if panel::love_sure(Hit::LoveOut) { together::sign_out(); },
+            Hit::LoveErase => if panel::love_sure(Hit::LoveErase) { together::erase(); },
+            Hit::LoveLeave => if panel::love_sure(Hit::LoveLeave) { together::leave(); },
             Hit::LoveDays(open) => {
                 self.ask_blur();
                 // (from the widget: the page has it)

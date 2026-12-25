@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- finding the computer again on the Wi-Fi (its own address and network) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- a kiss that came while the love page was closed (Love.kt), after a restart too -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- updates: open the downloaded mig.apk in the system installer -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- only Android 9 and older need it to save downloads in Download/ -->
@@ -76,6 +79,28 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- the love page; an invitation's link opens it (the page asks before it joins anyone) -->
+        <activity
+            android:name=".LoveActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
+            android:exported="true"
+            android:label="@string/love"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="mig-love.mingprofiles.workers.dev" />
+                <data android:path="/" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".LoveJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- the phone's notifications on the island, answered from there (needs the user's OK in Android settings) -->
         <service

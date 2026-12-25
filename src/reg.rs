@@ -403,7 +403,7 @@ fn reset_map(path: &std::path::Path, map: &mut BTreeMap<String, String>) -> std:
     use std::io::Write;
     let (keep, reset): (BTreeMap<_, _>, BTreeMap<_, _>) = map.clone().into_iter().partition(|(k, _)| {
         LOCAL_ONLY.contains(&k.as_str()) || k.starts_with("Alarm") || k.starts_with("CalendarEvent") || matches!(k.as_str(),
-            "Todos" | "Snippets" | "YearlyDays" | "LoveSince" | "SingleSince" | "LoveMode" | "LoveA" | "LoveB" | "LoveFromOne" | "LoveDays" | "LoveTouch" | "LoveEdited" | "WidgetNote" | "ClipPins" | "QrHistory" | "ColorHistory" |
+            "Todos" | "Snippets" | "YearlyDays" | "LoveSince" | "SingleSince" | "LoveMode" | "LoveA" | "LoveB" | "LoveFromOne" | "LoveDays" | "LoveTouch" | "WidgetNote" | "ClipPins" | "QrHistory" | "ColorHistory" |
             "RemoteOn" | "RelayOn" | "RelayUrl" | "RunAsAdmin" | "LastVersion")
     });
     // Use a separate, importable backup per reset. Never overwrite an earlier backup.
@@ -554,7 +554,7 @@ mod tests {
 
 // never brought in from (or sent to) another PC: who reaches this one, and with what
 // rights, and the calendar's secret address (whoever has it can read the calendar)
-const LOCAL_ONLY: [&str; 15] = ["LoveCode", "LoveHost", "LoveMe", "LoveMate", "LoveMateName", "LoveOut", "LoveSeen", "RecentPins", "IcalUrl", "RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
+const LOCAL_ONLY: [&str; 25] = ["LoveUrl", "LoveUser", "LoveAuth", "LoveBox", "LoveBoxV", "LoveRec", "LoveAid", "LoveHelp", "LoveLate", "LoveMe", "LoveCode", "LoveInv", "LoveMate", "LoveMateName", "LoveOut", "LoveAfter", "LoveDirty", "RecentPins", "IcalUrl", "RemoteKey", "RelayRoom", "RelaySecret", "RelayUrl", "RemoteOn", "RunAsAdmin"];
 
 /// Save every setting (but the phone's key) to `path`, to bring them to another PC.
 pub fn export_to(path: &std::path::Path) -> std::io::Result<()> {

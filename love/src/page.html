@@ -1,0 +1,690 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14070b"><meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>mig</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ff6086' d='M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z'/%3E%3C/svg%3E">
+<style>
+:root{--pink:#ff6086;--mut:rgba(255,255,255,.55);--card:rgba(255,255,255,.055);--line:rgba(255,255,255,.08)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#0c0508;color:#fff;font:16px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+body{min-height:100dvh;max-width:520px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;
+ background:radial-gradient(120% 420px at 50% -60px,rgba(255,96,134,.34),rgba(255,96,134,0)) no-repeat}
+button{border:0;font:inherit;color:#fff;background:none;touch-action:manipulation;cursor:pointer;padding:0}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.st{align-self:center;display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 14px;border-radius:99px;background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--mut);text-align:center}
+.st b{flex:none;width:8px;height:8px;border-radius:50%;background:#9696a0}
+.st.on{color:#fff}.st.on b{background:#30d158}
+.two{display:flex;justify-content:center;align-items:flex-start;gap:18px;position:relative}
+.who{width:112px;text-align:center;transition:transform .42s cubic-bezier(.3,1.3,.5,1)}
+.face{width:84px;height:84px;margin:0 auto 8px;border-radius:50%;border:2.5px solid var(--pink);background:rgba(255,96,134,.2);display:grid;place-items:center;font-size:34px;font-weight:600}
+.who input,.who span{display:block;width:100%;font-size:16px;font-weight:600;text-align:center;border:0;border-bottom:1px solid transparent;background:none;color:#fff;height:31px;line-height:28px;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who input{border-radius:0;border-bottom:1px dashed rgba(255,255,255,.25)}
+.who input::placeholder{color:var(--mut);font-weight:400}
+#heart{width:56px;height:84px;display:grid;place-items:center;font-size:0;transition:transform .15s}
+#heart:active{transform:scale(1.25)}
+#heart svg{width:44px;height:44px;fill:var(--pink)}
+.meet .l{transform:translateX(38px)}.meet .r{transform:translateX(-38px)}
+.near .l{transform:translateX(52px)}.near .r{transform:translateX(-52px)}
+.fly{position:absolute;left:50%;top:30px;pointer-events:none;color:var(--pink);animation:up 1.7s ease-out forwards}
+@keyframes up{0%{opacity:0;transform:translate(-50%,0) scale(.6)}15%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--x)),-120px) scale(1.15)}}
+.count{text-align:center}
+.count .n{font-size:58px;font-weight:700;letter-spacing:-2px;line-height:1.05}
+.count .n small{font-size:17px;font-weight:400;letter-spacing:0;color:var(--mut);margin-left:8px}
+.count .s{color:var(--pink);font-weight:600}.count .f{font-size:14px;color:var(--mut);margin-top:3px}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.acts button{background:rgba(255,96,134,.17);border-radius:20px;padding:13px 0 11px;font-size:14.5px;transition:transform .12s,background .15s}
+.acts button:active{transform:scale(.94);background:rgba(255,96,134,.34)}
+.acts i{display:block;font-style:normal;font-size:31px;line-height:1.25}
+#say{display:flex;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 6px 6px 18px;align-items:center}
+#say input{flex:1;min-width:0;border:0;outline:0;background:none;color:#fff;font-size:16px}
+#say input::placeholder{color:var(--mut)}
+#say button{flex:none;width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.1);font-size:19px}
+#say button.go{background:var(--pink)}
+#say svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+h2{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--mut)}
+#log>div,#days>div{display:flex;align-items:baseline;gap:12px;background:var(--card);border-radius:16px;padding:11px 15px;margin-bottom:7px}
+#log>div.me{background:none;border:1px solid var(--line);color:rgba(255,255,255,.75)}
+#log p,#days p{margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+#log time,#days time{flex:none;font-size:12.5px;color:var(--mut)}
+#days>div.now{background:rgba(255,96,134,.3)}#days>div.now time{color:#fff}
+#days button{flex:none;align-self:center;width:38px;height:38px;margin:-8px -10px -8px -4px;font-size:22px;line-height:1;color:var(--mut)}
+#new{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;margin-bottom:12px}
+#new label{font-size:14px;color:var(--mut);padding:2px 4px;display:flex;align-items:center;gap:9px}#what,#what~label:last-child{grid-column:1/-1}
+#new label input{width:20px;height:20px;margin:0;accent-color:var(--pink);color-scheme:dark}
+#when{color-scheme:dark;-webkit-appearance:none;appearance:none;min-width:0;padding:0 14px}
+#next{text-align:center}#next h2,#next>div,#new{text-align:left}
+.note{font-size:12.5px;color:var(--mut);text-align:center;margin:0 6px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.fly{display:none}}
+[hidden]{display:none!important}
+.sheet{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:12px 4px}
+.sheet .big{font-size:52px;text-align:center;line-height:1}
+.sheet h1{margin:0;font-size:25px;text-align:center}
+.sheet p{margin:0 6px 6px;text-align:center;color:var(--mut);font-size:15px}
+.field{width:100%;height:52px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:#fff;font:inherit;padding:0 18px}
+.field::placeholder{color:var(--mut)}
+.b{height:52px;border-radius:26px;background:rgba(255,255,255,.1);font-weight:600;padding:0 22px}
+.b.go{background:#fff;color:#000}
+.b:active{transform:scale(.98)}.b:disabled{opacity:.5}
+#why{color:#ffb3c4;min-height:20px}
+.link{word-break:break-all;font-size:13px!important;user-select:all}
+.code{background:rgba(255,96,134,.16);border-radius:16px;padding:15px 8px;color:#fff!important;font-size:19px!important;font-weight:600;font-variant-numeric:tabular-nums;user-select:all}
+.t{align-self:center;color:rgba(255,255,255,.8);text-decoration:underline;text-underline-offset:3px;font-size:14.5px;min-height:36px;padding:0 10px}
+.count label{font-size:14px;color:var(--mut)}
+#since{border:0;border-bottom:1px dashed rgba(255,255,255,.25);background:none;color:#fff;font:inherit;font-size:14px;color-scheme:dark;min-height:30px;padding:0 2px}
+.end{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;font-size:13px;color:var(--mut)}
+.end button,.end a{color:rgba(255,255,255,.8);text-decoration:underline;text-underline-offset:3px;font-size:13px;min-height:32px;display:inline-flex;align-items:center}
+</style></head><body>
+<form class="sheet" id="in" data-on="out">
+ <div class="big" aria-hidden="true">💗</div><h1></h1><p id="hint"></p>
+ <input class="field" id="user" name="username" maxlength="24" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
+ <input class="field" id="rec" maxlength="200" inputmode="numeric" autocomplete="off">
+ <input class="field" id="pass" name="password" type="password" maxlength="100" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+ <button class="b go" id="enter"></button><button class="b" type="button" id="make"></button><button class="t" type="button" id="forgot"></button>
+</form>
+<form class="sheet" id="own" data-on="own">
+ <div class="big" aria-hidden="true">🔑</div><h1></h1><p></p><p class="code" id="code" translate="no"></p>
+ <button class="b go" type="button" id="copy"></button>
+ <input class="field" id="next2" name="new-password" maxlength="100" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="b" id="change"></button>
+ <button class="b" type="button" id="done"></button>
+</form>
+<div class="sheet" id="aid" data-on="help">
+ <div class="big" aria-hidden="true">🤝</div><h1></h1><p></p><p id="theirs"></p><p class="code" id="code2" translate="no"></p>
+ <button class="b go" id="give"></button><button class="b" id="back"></button>
+</div>
+<div class="sheet" data-on="asked">
+ <div class="big" aria-hidden="true">💌</div><h1></h1><p></p>
+ <button class="b go" id="yes"></button><button class="b" id="no"></button>
+</div>
+<div class="sheet" data-on="alone">
+ <div class="big" aria-hidden="true">💌</div><h1></h1><p></p>
+ <button class="b go" id="invite"></button>
+ <input class="field" id="paste" autocomplete="off" autocapitalize="none" spellcheck="false"><button class="b" id="join"></button><button class="b" id="scan" hidden></button>
+</div>
+<div class="sheet" data-on="waiting">
+ <div class="big" aria-hidden="true">⏳</div><h1></h1><p></p><p class="link" id="link"></p>
+ <button class="b go" id="share"></button><button class="b" id="cancel"></button>
+</div>
+<p class="note" id="why" role="alert" data-on="out own help asked alone waiting"></p>
+<div class="st" id="st" role="status" data-on="both"><b></b><span></span></div>
+<div class="two" id="two" data-on="both">
+ <div class="who l"><div class="face" id="fa" aria-hidden="true"></div><span id="na"></span></div>
+ <button id="heart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button>
+ <div class="who r"><div class="face" id="fb" aria-hidden="true"></div><input id="nb" maxlength="24" autocomplete="off" enterkeyhint="done"></div>
+</div>
+<div class="count" id="count" data-on="both"><div class="n"></div><div class="s"></div><label><span></span> <input type="date" id="since"></label></div>
+<div class="acts" id="acts" data-on="both"></div>
+<form id="say" data-on="both"><input id="text" maxlength="200" autocomplete="off" enterkeyhint="send"><button type="button" id="dice">🎲</button><button class="go" id="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5.500 11.500 12 5l6.500 6.500"/></svg></button></form>
+<section id="logs" data-on="both"><h2></h2><div id="log" aria-live="polite"></div></section>
+<section id="next" data-on="both"><h2></h2>
+ <form id="new"><input class="field" id="what" maxlength="40" autocomplete="off" list="kinds"><datalist id="kinds"></datalist><label for="when"></label><input class="field" id="when" type="date" min="1900-01-01" max="2200-12-31"><button class="b" id="add"></button><label><input type="checkbox" id="yearly"><span></span></label></form>
+ <div id="days"></div><button class="t" id="edit"></button></section>
+<p class="note" id="note" data-on="both"></p>
+<div class="end"><a id="app" hidden></a><button id="help" data-on="both"></button><button id="part" data-on="both"></button><button id="account" data-on="asked alone waiting both"></button><button id="leave" data-on="own"></button><button id="erase" data-on="own"></button></div>
+<script>
+'use strict';
+// The same page in a browser (served by index.js) and in the Android app (kept in the APK, with
+// window.MigLove there: see Love.kt). It speaks with /a, /i and /l as src/together.rs does.
+const VI=/^vi/i.test(navigator.language),T=(e,v)=>VI?v:e,$=i=>document.getElementById(i),APP=window.MigLove;
+document.documentElement.lang=VI?'vi':'en';
+const HEART=0,KISS=1,HUG=2,MISS=3,WORDS=4,IDEA=5;
+const SAY=[
+["You are my favourite part of today.", "Hôm nay có nhiều chuyện, vui nhất vẫn là có bạn."],
+["Just checking: have you eaten yet?", "Ăn gì chưa đó? Đừng bỏ bữa nha."],
+["I saw something funny and wanted to tell you first.", "Có chuyện gì vui là mình nghĩ tới bạn đầu tiên."],
+["Thank you for being so patient with me.", "Cảm ơn vì đã kiên nhẫn với mình nhiều đến vậy."],
+["Next to you, an ordinary day feels like a holiday.", "Ở cạnh nhau thì ngày thường cũng thành ngày lễ."],
+["I'd choose you again tomorrow.", "Ngày mai chọn lại, mình vẫn chọn bạn."],
+["Save me a hug for tonight.", "Để dành cho mình một cái ôm tối nay nhé."],
+["Your laugh is my favourite sound.", "Tiếng cười của bạn là âm thanh mình thích nhất."],
+["Tired? Lean on me for a while.", "Mệt thì dựa vào mình một lát nha."],
+["I am proud of you, today too.", "Hôm nay mình cũng tự hào về bạn lắm."],
+["I miss you, and it is not even evening.", "Mới có nửa ngày mà đã nhớ rồi."],
+["The best plan is any plan with you in it.", "Kế hoạch nào có bạn cũng là kế hoạch hay."],
+["Sleep well tonight. I'll see you in my dreams.", "Tối nay ngủ ngon nhé, hẹn gặp trong mơ."],
+["You make hard days shorter.", "Ngày khó mấy, có bạn là thấy ngắn lại."],
+["Of all the messages, yours is the one I wait for.", "Bao nhiêu tin nhắn, mình chỉ chờ tin của bạn."],
+["I love you. That is the whole message.", "Yêu bạn. Tin nhắn chỉ có vậy thôi."],
+["Dress warmly, I can't keep you warm from here.", "Mặc ấm vào nhé, ở xa mình không ủ ấm được."],
+["Let's grow old and still argue about dinner.", "Sau này già rồi vẫn cãi nhau xem tối ăn gì nhé."],
+];
+const KINDS=[["First kiss", "Nụ hôn đầu"],["First date", "Hẹn hò đầu tiên"],["Their birthday", "Sinh nhật người ấy"],["Wedding day", "Ngày cưới"],["The proposal", "Ngày cầu hôn"]];
+const WS=location.origin.replace(/^http/,'ws');
+// What this device keeps. first: not in step with the room yet; dirty: 1 the day, 2 the name are
+// changed here and not there yet, 8 there is a new way back to leave with the other one (aid: its
+// code, theirs: the one they left here); late: the account does not know yet who it is joined with.
+const blank=()=>({user:'',id:'',auth:'',box:'',v:0,me:'',code:'',inv:'',rec:'',aid:'',theirs:'',after:0,first:true,dirty:0,late:false,since:'',one:true,days:'',name:'',names:{},out:[],log:[]});
+let S=blank(),K=null,ws=null,met=false,last=0,wait=1000,timer,tried=false,busy=false,doc=null,why='';
+
+// ---- keys and seals: AES-256-GCM, hex of nonce, tag, text
+const enc=new TextEncoder(),hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join(''),raw=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+const part=async(name,secret)=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(`mig love ${name} ${secret}`)));
+const aes=b=>crypto.subtle.importKey('raw',b,'AES-GCM',false,['encrypt','decrypt']);
+const how=(iv,what)=>({name:'AES-GCM',iv,additionalData:enc.encode('mig love '+what)});
+async function seal(key,what,o){
+ const iv=rnd(12),b=new Uint8Array(await crypto.subtle.encrypt(how(iv,what),key,enc.encode(JSON.stringify(o)))),t=b.length-16;
+ return hex(iv)+hex(b.subarray(t))+hex(b.subarray(0,t));
+}
+async function unseal(key,what,s){
+ const a=raw(s),b=new Uint8Array(a.length-12);
+ b.set(a.subarray(28));b.set(a.subarray(12,28),a.length-28);
+ return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(how(a.subarray(0,12),what),key,b)));
+}
+// a code (the room's, an invitation's): where it is, the proof for the server, the key
+async function keys(code){const k=await part('key',code);return{room:hex((await part('room',code)).slice(0,12)),proof:hex((await part('owner',code)).slice(0,12)),key:await aes(k),hex:hex(k)}}
+
+function save(){
+ localStorage.setItem('love',JSON.stringify(S));
+ // (the app looks for news with this while the page is closed)
+ APP?.keep(S.code&&K?JSON.stringify({room:K.room,proof:K.proof,key:K.hex,me:S.me,after:S.after}):'');
+}
+
+// ---- one question to the server
+const ask=(path,q)=>new Promise((ok,no)=>{
+ const w=new WebSocket(WS+path),t=setTimeout(()=>w.close(),15000);
+ w.onopen=()=>w.send(JSON.stringify(q));
+ w.onmessage=e=>{clearTimeout(t);ok(JSON.parse(e.data));w.close()};
+ w.onclose=()=>{clearTimeout(t);no(new Error('off'))};
+});
+/// One thing at a time, with what went wrong told under the buttons.
+async function doing(f){
+ if(busy)return;
+ busy=true;why='';draw();
+ try{why=await f()||''}catch(e){why={off:T('Could not connect. Try again in a moment.','Không kết nối được. Lát nữa thử lại nhé.'),out:why}[e.message]||T('Something went wrong. Try again.','Có lỗi. Thử lại nhé.')}
+ busy=false;draw();
+}
+
+// ---- the account: its name and password give the proof and the key, neither leaves the device.
+// The recovery code does the same: "key" is the box's key sealed with it.
+let sure=0,lost=false,own=false,helping=false;
+// (what the server says to a device that is signed in, when that is over)
+const OVER={pass:T('The password was changed on another device. Sign in again.','Mật khẩu đã đổi ở máy khác. Đăng nhập lại nhé.'),name:T('This account was deleted.','Tài khoản này đã bị xoá.')};
+const typedName=()=>$('user').value.trim().toLowerCase();
+const unfit=(user,pass)=>!/^[a-z0-9._-]{3,24}$/.test(user)?T('The name: 3 to 24 letters or digits, no accents or spaces.','Tên đăng nhập: 3 đến 24 chữ hoặc số, không dấu, không cách.'):!/^[\x20-\x7e]{8,100}$/.test(pass)?T('The password: at least 8 characters, no accents.','Mật khẩu: ít nhất 8 ký tự, không dấu.'):'';
+const refused=no=>({taken:T('That name is taken. Pick another, or sign in if it is yours.','Tên này đã có người dùng. Chọn tên khác, hoặc bấm Đăng nhập nếu là của bạn.'),name:T('No account has that name. Check it, or make a new one.','Chưa có tài khoản tên này. Xem lại tên, hoặc bấm Tạo tài khoản.'),pass:lost?T('Wrong code, or it was used already.','Mã không đúng, hoặc đã dùng rồi.'):T('Wrong password.','Sai mật khẩu.'),wait:T('Too many tries. Wait a minute.','Thử sai nhiều quá. Đợi một phút nhé.')})[no]||T('That did not work.','Không được rồi.');
+/// What a name and a password (or the code) make: where the account is, the proof, the key. Slow on purpose.
+async function lock(user,secret){
+ const base=await crypto.subtle.importKey('raw',enc.encode(secret),'PBKDF2',false,['deriveBits']);
+ const m=hex(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('mig love '+user),iterations:600000},base,256)));
+ const box=hex(await part('box',m));
+ return{id:hex((await part('user',user)).slice(0,12)),auth:hex(await part('auth',m)),box,k:await aes(raw(box))};
+}
+/// Both ways in, for the server ("set").
+async function locks(user,pass,rec){
+ const p=await lock(user,pass),r=await lock(user,rec);
+ return{p,set:{auth:p.auth,rec:r.auth,key:await seal(r.k,'key',p.box)}};
+}
+// (twenty digits: easy to read out and to type, far too many to guess)
+const newRec=()=>(BigInt('0x'+hex(rnd(16)))%10n**20n).toString().padStart(20,'0'),readRec=s=>s.replace(/\D/g,'').match(/\d{20}$/)?.[0];
+const fours=s=>(s.match(/.{4}/g)||[]).join(' ');
+async function sign(make){
+ const user=typedName(),pass=$('pass').value,no=unfit(user,pass);
+ if(no)return no;
+ if(make&&Date.now()-sure>60000){sure=Date.now();$('pass').type='text';return T('Is the password as you want it? Press again to make the account.','Xem lại mật khẩu đã đúng ý chưa, rồi bấm lần nữa để tạo.')}
+ $('pass').type='password';
+ let p,a;
+ if(make){
+  const rec=newRec(),l=await locks(user,pass,rec);p=l.p;
+  a=await ask('/a/'+p.id,{...l.set,make:1,box:await seal(p.k,'box',{me:hex(rnd(8)),code:'',inv:'',rec,aid:''})});
+ }else{p=await lock(user,pass);a=await ask('/a/'+p.id,{auth:p.auth})}
+ if(a.no)return refused(a.no);
+ return enter(user,p,a.v,await unseal(p.k,'box',a.box),make);
+}
+/// Signed in from now on. A new account shows its recovery code first.
+function enter(user,p,v,kept,make){
+ S={...blank(),user,id:p.id,auth:p.auth,box:p.box,v,...kept};
+ $('pass').value=$('rec').value='';sure=0;lost=false;own=make;
+ return begin(true);
+}
+/// The password is forgotten: a new one, with the recovery code (which stays as it is), or with the
+/// code the other one of the two gave (then there is a new recovery code, and it is shown).
+async function reset(){
+ const user=typedName(),pass=$('pass').value,rec=readRec($('rec').value);
+ if(!rec)return T('The code has 20 digits.','Mã có 20 chữ số.');
+ const no=unfit(user,pass);
+ if(no)return no;
+ const r=await lock(user,rec),a=await ask('/a/'+r.id,{rec:r.auth});
+ if(a.no)return refused(a.no);
+ const kept={inv:'',rec,...a.aid?{...await unseal(r.k,'aid',a.aid),rec:newRec()}:await unseal(await aes(raw(await unseal(r.k,'key',a.key))),'box',a.box),aid:''};
+ const{p,set}=await locks(user,pass,kept.rec);
+ const b=await ask('/a/'+r.id,{rec:r.auth,v:a.v,box:await seal(p.k,'box',kept),set});
+ if(b.no)return refused(b.no);
+ return enter(user,p,b.v,kept,!!a.aid);
+}
+// (what is kept in the account is worked out and sent one after the other)
+let line=Promise.resolve();
+const inTurn=f=>{const p=line.then(f);line=p.catch(()=>{});return p};
+/// Leave a way back with the other one: a code for them, its lock at the server. Made once for the
+/// two (on whichever device comes first), and again after it was used or the password changed.
+let leaving=false;
+async function leaveHelp(){
+ if(leaving)return;
+ leaving=true;
+ try{if(await inTurn(makeHelp))await changed(8)}catch{}
+ leaving=false;
+}
+async function makeHelp(){
+ for(let i=0,at=S;i<3;i++){
+  const was=await recall();
+  if(S!=at||!was||was.code!=S.code)return false;
+  if(was.aid){S.aid=was.aid;return true}
+  // (only what the other one knows already: which room, and who of the two)
+  const aid=newRec(),l=await lock(S.user,aid);
+  const a=await ask('/a/'+S.id,{auth:S.auth,v:S.v,aid:{rec:l.auth,key:await seal(l.k,'aid',{me:S.me,code:S.code})},box:await seal(await aes(raw(S.box)),'box',{me:S.me,code:S.code,inv:S.inv,rec:S.rec,aid})});
+  if(S!=at)return false;
+  if(!a.no){S.v=a.v;S.aid=aid;return true}
+ }
+ return false;
+}
+/// Another password, and another recovery code with it (who knew the old one is out too). The old
+/// password is not asked for: this is a way back for who forgot it.
+const change=()=>inTurn(async()=>{
+ const pass=$('next2').value,no=unfit(S.user,pass);
+ if(no)return no;
+ const kept=await recall();
+ if(!kept)throw 0;
+ kept.rec=newRec();kept.aid='';
+ const{p,set}=await locks(S.user,pass,kept.rec),a=await ask('/a/'+S.id,{auth:S.auth,v:S.v,box:await seal(p.k,'box',kept),set});
+ if(a.no)return refused(a.no);
+ Object.assign(S,{auth:p.auth,box:p.box,v:a.v,rec:kept.rec,aid:''});save();
+ $('next2').value='';
+ if(mate())leaveHelp();
+ return T('Changed. The recovery code is a new one too: keep it. Your other devices sign in again.','Đã đổi. Mã khôi phục cũng là mã mới, nhớ lưu lại. Các máy khác của bạn phải đăng nhập lại.');
+});
+/// This device forgets the account; it stays, and so does who it is joined with.
+function out(said=''){
+ drop(ws);clearTimeout(timer);S=blank();K=null;doc=null;met=own=lost=helping=false;note2=asked='';why=said;
+ localStorage.removeItem('love');APP?.keep('');draw();
+}
+/// What the account remembers now (another device may have joined meanwhile, or changed the password).
+async function recall(){
+ const a=await ask('/a/'+S.id,{auth:S.auth});
+ if(OVER[a.no]){out(OVER[a.no]);throw Error('out')}
+ if(a.no)return;
+ S.v=a.v;
+ return unseal(await aes(raw(S.box)),'box',a.box);
+}
+/// The account itself, for good. The other one is told first, as when parting.
+const erase=()=>doing(async()=>{
+ const was=await recall();
+ if(!was)throw 0;
+ // (maybe joined on another device meanwhile)
+ if(was.code&&was.code!=S.code)await pair2(was);
+ if(S.code)await quit();
+ const a=await ask('/a/'+S.id,{auth:S.auth,gone:1});
+ if(!a.gone)return refused(a.no);
+ out();return T('The account is deleted.','Đã xoá tài khoản.');
+});
+/// Let the account remember who it is joined with; what can not be told now is told later.
+const tell=()=>inTurn(telling);
+async function telling(){
+ S.late=true;save();
+ try{
+  // (joined with no one, or no code made yet: one from before is over)
+  const a=await ask('/a/'+S.id,{auth:S.auth,v:S.v,...S.aid?{}:{aid:null},box:await seal(await aes(raw(S.box)),'box',{me:S.me,code:S.code,inv:S.inv,rec:S.rec,aid:S.aid})});
+  if(OVER[a.no])return out(OVER[a.no]);
+  if(a.v)S.v=a.v;
+  if(a.no=='old')return telling();
+  if(!a.no)S.late=false;
+ }catch{}
+ save();
+}
+
+// ---- two become joined
+const typed=s=>((s.toLowerCase().match(/mig-([0-9a-f-]{35})(?![0-9a-f-])/)||[])[1]||'').replace(/-/g,'');
+const link=()=>location.origin+'/#mig-'+S.inv.match(/.{8}/g).join('-');
+async function pair(code,inv){
+ S={...S,code,inv,aid:'',theirs:'',after:0,first:true,names:{},out:[],log:[]};K=await keys(code);doc=null;
+ await tell();connect();
+}
+async function invite(){
+ const was=await recall();
+ if(was?.code)return pair2(was);
+ const inv=hex(rnd(16)),code=hex(rnd(16)),k=await keys(inv);
+ if((await ask('/i/'+k.room,{put:await seal(k.key,'invite',{code})})).no)throw 0;
+ return pair(code,inv);
+}
+async function accept(inv){
+ const was=await recall();
+ if(was?.code)return pair2(was);
+ const k=await keys(inv),a=await ask('/i/'+k.room,{take:S.id});
+ if(a.no)return T('This invitation was used already, or is older than a week. Ask for a new one.','Link mời này đã dùng rồi hoặc quá một tuần. Xin link mới nhé.');
+ return pair((await unseal(k.key,'invite',a.m)).code,'');
+}
+/// Joined on another device of the same account.
+async function pair2(was){S={...S,...was,after:0,first:true};K=await keys(S.code);save();connect()}
+/// fresh: signed in just now, on the page that says an invitation is taken with it.
+async function begin(fresh){
+ const inv=typed(location.hash);
+ if(S.code){K=await keys(S.code);save();connect();if(S.late)tell();else if(!fresh)recall().catch(()=>{})}
+ else{
+  save();
+  const was=await recall();
+  if(was?.code)await pair2(was);
+  else if(S.late)await tell();
+ }
+ if(!inv)return;
+ history.replaceState(null,'',location.pathname);
+ if(fresh&&!S.code)return accept(inv);
+ // (any page can open such a link: it is asked first)
+ if(mate())note2=T('You are joined with someone already. Part first, then open the link again.','Bạn đang nối với một người rồi. Ngắt kết nối trước, rồi mở lại link.');
+ else if(inv!=S.inv)asked=inv;
+}
+let asked='';
+async function take(){
+ const inv=asked;asked='';
+ // (an invitation of one's own on its way, with no one in: theirs goes before it)
+ if(S.code){
+  for(let i=0;i<60&&!met;i++)await new Promise(ok=>setTimeout(ok,100));
+  if(!met)throw Error('off');
+  if(mate())return;
+  await quit();
+ }
+ return accept(inv);
+}
+/// The room is closed: this device forgets it, and so does the account.
+async function ended(){
+ const code=S.code;
+ drop(ws);clearTimeout(timer);
+ S={...S,code:'',inv:'',aid:'',theirs:'',names:{},out:[],log:[],after:0,first:true,dirty:0};K=null;doc=null;helping=false;save();
+ why=T('Not joined any more.','Hai bên đã ngắt kết nối.');draw();
+ try{const was=await recall();if(was?.code==code)await tell();else if(was?.code)await pair2(was)}catch{S.late=true;save()}
+}
+
+// ---- the line to the room
+const mate=()=>Object.keys(S.names).find(i=>i!=S.me);
+const send=o=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))};
+function connect(){
+ clearTimeout(timer);
+ if(!K||ws)return;
+ const w=ws=new WebSocket(`${WS}/l/${K.room}?t=${K.proof}&after=${S.after}`);
+ let chain=Promise.resolve();
+ last=Date.now();
+ w.onmessage=e=>{last=Date.now();if(e.data!='pong')chain=chain.then(()=>ws==w&&heard(JSON.parse(e.data))).catch(()=>{})};
+ w.onclose=()=>drop(w);
+}
+function drop(w){
+ if(ws!=w||!w)return;
+ ws=null;met=false;tried=true;w.onclose=null;try{w.close()}catch{}
+ timer=setTimeout(connect,wait);wait=Math.min(wait*2,30000);
+ draw();
+}
+setInterval(()=>{const w=ws;if(!w)return;if(Date.now()-last>40000)drop(w);else if(w.readyState==1)w.send('ping')},15000);
+document.addEventListener('visibilitychange',()=>{
+ // (the app looks for news by itself while it is not open)
+ if(document.hidden){if(APP){drop(ws);clearTimeout(timer)}return}
+ document.title=T('Love days','Ngày yêu');wait=1000;
+ const w=ws,at=Date.now();
+ if(!w){if(S.user&&!S.code)recall().then(was=>was?.code&&pair2(was).then(draw)).catch(()=>{});return connect()}
+ // (a phone that slept keeps a dead line: ask, and do not wait long)
+ if(w.readyState==1)w.send('ping');
+ setTimeout(()=>{if(ws==w&&last<at){drop(w);connect()}},3000);
+});
+async function heard(o){
+ if(o.end)return ended();
+ const hello='d'in o&&'old'in o,late=[];
+ for(const [n,i,m] of o.old||[]){
+  if(n<=S.after)continue;
+  S.after=n;
+  const mine=S.out.some(x=>x.i==i);
+  S.out=S.out.filter(x=>x.i!=i);
+  try{
+   const k=await unseal(K.key,'msg',m);
+   if(!mine)note(k.by==S.me,k.w,String(k.x||'').slice(0,200),k.at);
+   if(k.by!=S.me&&!(hello&&S.first))late.push([k.w,String(k.x||'')]);
+  }catch{}
+ }
+ if('d'in o)await settle(o.d,o.v);
+ if(hello){met=true;wait=1000;for(const x of S.out)await post(x)}
+ save();draw();
+ // (ten kisses waited: they play as one)
+ if(late.length)got(...late.pop());
+}
+const lines=t=>t.split('\n').filter(Boolean),called=l=>l.split('\t')[0].toLowerCase();
+/// The day, the days and the names as the room has them, with what was changed here put in.
+async function settle(d,v){
+ const was=d?await unseal(K.key,'doc',d):{},next={...was,names:{...was.names}};
+ if(S.first){
+  if(!next.since){next.since=S.since;next.one=S.one}
+  const all=lines(next.days||'');
+  for(const l of lines(S.days))if(!all.some(o=>called(o)==called(l)))all.push(l);
+  next.days=all.join('\n');
+ }else if(S.dirty&1){next.since=S.since;next.one=S.one;next.days=S.days}
+ if(S.dirty&2||!next.names[S.me])next.names[S.me]=S.name||S.user;
+ const mine=S.user+' '+S.aid;
+ if(S.aid&&(S.dirty&8||!next.help?.[S.me]))next.help={...next.help,[S.me]:mine};
+ const had=mate();
+ Object.assign(S,{since:String(next.since||''),one:next.one!==false,days:String(next.days||''),names:next.names,name:next.names[S.me]});
+ S.theirs=String(next.help?.[mate()]||'');
+ if(mate()&&!had&&S.inv){S.inv='';tell()}
+ // (none made yet, or another device made a newer one)
+ if(mate()&&next.help?.[S.me]!=mine)leaveHelp();
+ doc=[d,v];
+ // (asked back until the room has it)
+ if(JSON.stringify(next)==JSON.stringify(was)){S.first=false;S.dirty=0}else send({d:await seal(K.key,'doc',next),v});
+}
+async function changed(bit){S.dirty|=bit;save();if(met&&doc)await settle(...doc);draw()}
+async function post(x){send({i:x.i,m:await seal(K.key,'msg',{by:S.me,w:x.w,x:x.x,at:x.at})})}
+
+// ---- kisses and words
+const did=(w,n)=>[T('sent a heart','thả tim'),T('sent a kiss','hôn'),T('sent a hug','ôm'),T('sent “miss you”','nhớ')][w]+(n>1?' ×'+n:'');
+function note(mine,w,x,at=Date.now()){
+ const l=S.log[0];
+ if(w<WORDS&&l&&l.m==mine&&l.w==w&&at-l.at<6e5){l.n++;l.at=at}else S.log=[{m:mine,w,x,n:1,at},...S.log].slice(0,30);
+}
+function act(w,x=''){
+ const o={i:hex(rnd(6)),w,x,at:Date.now()};
+ S.out=[...S.out,o].slice(-50);note(true,w,x);save();
+ if(met)post(o);else{wait=1000;connect()}
+ play(w);draw();
+}
+function got(w,x){
+ play(w);
+ if(navigator.vibrate)navigator.vibrate(w==HUG?300:[60,60,60]);
+ if(document.hidden)document.title=(w<WORDS?['💗','💋','🤗','💭'][w]:'💌')+' '+him();
+}
+let far;
+function play(w){
+ if(w>=WORDS)w=HEART;
+ const two=$('two');clearTimeout(far);two.classList.remove('meet','near');
+ if(w==KISS||w==HUG){two.classList.add(w==KISS?'meet':'near');far=setTimeout(()=>two.classList.remove('meet','near'),1300)}
+ for(let i=0;i<9;i++){
+  const h=document.createElement('span');h.className='fly';h.textContent=w==MISS?'💭':'❤';
+  h.style.setProperty('--x',(i*61.8%100-50)*1.8+'px');h.style.animationDelay=i*70+'ms';h.style.fontSize=15+i%3*7+'px';h.style.opacity=0;
+  h.onanimationend=()=>h.remove();two.append(h);
+ }
+ // (no motion wanted: nothing ends, so nothing would go away)
+ setTimeout(()=>two.querySelectorAll('.fly').forEach(h=>h.getAnimations?.().length||h.remove()),2600);
+}
+
+// ---- the days, worked out as src/love.rs does (change both)
+const FUN=[520,999,1111,1234,1314,2222,3333,9999];
+const FESTS=[[14,2,'Valentine 14/2','Valentine 14/2'],[8,3,"Women's Day 8/3",'Quốc tế Phụ nữ 8/3'],[14,3,'White Day 14/3','Valentine Trắng 14/3'],[20,10,"Vietnamese Women's Day 20/10",'Phụ nữ Việt Nam 20/10'],[24,12,'Christmas Eve 24/12','Đêm Giáng sinh 24/12']];
+const num=(y,m,d)=>Date.UTC(y,m-1,d)/864e5,here=()=>{const t=new Date();return[t.getFullYear(),t.getMonth()+1,t.getDate()]};
+const read=s=>{const m=/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(s);return m&&[+m[3]||0,+m[2],+m[1]]};
+// (for a date field; 2000 has every day there is)
+const iso=([y,m,d])=>[y||2000,String(m).padStart(2,0),String(d).padStart(2,0)].join('-');
+/// What a date field holds, as it is kept: "14/02/2023".
+const dated=id=>{const m=$(id).value.match(/^(\d{4})-(\d\d)-(\d\d)$/);return m&&m[1]>=1900&&m[1]<=2200?`${m[3]}/${m[2]}/${m[1]}`:''};
+const long=(y,m)=>new Date(Date.UTC(y,m,0)).getUTCDate();
+const later=([y,m,d],k)=>{const q=y*12+m-1+k,a=Math.floor(q/12),b=q%12+1;return num(a,b,Math.min(d,long(a,b)))};
+const big=n=>Math.abs(n).toLocaleString(VI?'vi-VN':'en-US');
+const left=n=>n==0?T('today','hôm nay'):n==1?T('tomorrow','ngày mai'):T(`in ${n} days`,`còn ${n} ngày`);
+function months(f,t){let k=t[0]*12+t[1]-f[0]*12-f[1];if(later(f,k)>num(...t))k--;return Math.max(k,0)}
+function span(f,t){
+ const k=months(f,t),some=(n,o,v)=>n?[n+' '+T(o+(n>1?'s':''),v)]:[];
+ return[...some(Math.floor(k/12),'year','năm'),...some(k%12,'month','tháng'),...some(num(...t)-later(f,k),'day','ngày')].join(' ');
+}
+/// [what, days until then, its line if it is one of their own] of the days to celebrate, the nearest first.
+function coming(today=here()){
+ const now=num(...today),out=[],f=read(S.since),all=[];
+ const add=(what,day)=>{const n=day-now;if(n>=0&&!out.some(o=>o[1]==n))out.push([what,n])};
+ if(f?.[0]){
+  const from=num(...f),n=now-from,k=n<0?0:months(f,today),one=S.one?1:0,y=Math.floor(k/12);
+  if(n<0)add(T('The first day','Ngày bắt đầu'),from);
+  else{
+   const whole=(n,o,v)=>T(`${n} ${o}${n>1?'s':''} together`,`Tròn ${n} ${v} yêu`),day=n+one,next=Math.ceil(Math.max(day,1)/100)*100;
+   for(const i of[y,y+1])if(i)add(whole(i,'year','năm'),later(f,i*12));
+   for(const i of[next,next+100,...FUN.filter(i=>i>=day&&i<day+200)])add(T(`${big(i)} days together`,`${big(i)} ngày yêu`),from+i-one);
+   if(!y)for(const i of[k%12,k%12+1])if(i>0&&i<12)add(whole(i,'month','tháng'),later(f,i));
+   for(const [d,m,e,v] of FESTS)add(T(e,v),num(today[0]+(m<today[1]||m==today[1]&&d<today[2]?1:0),m,d));
+  }
+ }
+ for(const l of lines(S.days)){
+  const [name,on]=l.split('\t'),d=on&&read(on);
+  if(!d)continue;
+  if(d[0]&&num(...d)>=now){all.push([name,num(...d)-now,l]);continue}
+  const at=y=>num(y,d[1],Math.min(d[2],long(y,d[1]))),y=at(today[0])>=now?today[0]:today[0]+1,k=d[0]?y-d[0]:0;
+  all.push([k?`${name} · ${k} ${T(k==1?'year':'years',/sinh nhật|birthday/i.test(name)?'tuổi':'năm')}`:name,at(y)-now,l]);
+ }
+ return[...all,...out].sort((a,b)=>a[1]-b[1]);
+}
+
+// ---- the page
+let note2='',editing=false;
+const him=()=>S.names[mate()]||T('Your love','Người ấy');
+function row(text,time,cls){const d=document.createElement('div'),p=document.createElement('p'),t=document.createElement('time');p.textContent=text;t.textContent=time;d.className=cls;d.append(p,t);return d}
+function draw(){
+ const view=!S.user?'out':own?'own':asked?'asked':!S.code?'alone':mate()?helping?'help':'both':'waiting',today=here(),now=num(...today);
+ document.querySelectorAll('[data-on]').forEach(e=>e.hidden=!e.dataset.on.split(' ').includes(view));
+ document.querySelectorAll('.b').forEach(b=>b.disabled=busy);
+ $('why').textContent=busy?T('One moment…','Đợi chút…'):why;
+ $('account').textContent=T('Account','Tài khoản')+' ('+S.user+')';
+ if(view=='out'){
+  $('rec').hidden=!lost;$('make').hidden=lost;
+  if(lost)$('pass').type='text';
+  $('pass').autocomplete=lost?'new-password':'current-password';label('pass',lost?T('New password','Mật khẩu mới'):T('Password','Mật khẩu'));
+  $('enter').textContent=lost?T('Set the password','Đặt mật khẩu mới'):T('Sign in','Đăng nhập');
+  $('forgot').textContent=lost?T('Back','Quay lại'):T('Forgot the password?','Quên mật khẩu?');
+  $('in').querySelector('h1').textContent=lost?T('Forgot the password?','Quên mật khẩu?'):T('Love days','Ngày yêu');
+  $('hint').textContent=lost?T('Is one of your devices still signed in? Set a new password there, under Account. If not, use your recovery code, or your love’s help: they press “Forgot theirs?” and give you a code.','Còn máy nào đang đăng nhập thì đổi mật khẩu trong mục Tài khoản ở đó. Nếu không, dùng mã khôi phục, hoặc nhờ người ấy bấm “Người ấy quên mật khẩu?” để lấy mã cho bạn.')
+   :typed(location.hash)?T('You are invited! Make an account, or sign in, and you are joined.','Có người mời bạn nối Ngày yêu! Tạo tài khoản hoặc đăng nhập là nối luôn.'):T('Your own account, the same on every phone and computer of yours.','Tài khoản riêng của bạn, dùng chung cho mọi điện thoại và máy tính của bạn.');
+ }
+ if(view=='own'){$('own').querySelector('h1').textContent=S.user;$('code').textContent=fours(S.rec)}
+ if(view=='help'){
+  const [user,code]=S.theirs.split(' ');
+  $('code2').hidden=$('give').hidden=!code;$('code2').textContent=fours(code||'');
+  $('theirs').textContent=code?T('Account name: ','Tên đăng nhập: ')+user:T('No code yet: one of their devices has to open Love days once.','Chưa có mã: máy của người ấy cần mở Ngày yêu một lần đã.');
+ }
+ if(view=='waiting'){$('link').textContent=S.inv?link():'';$('share').hidden=!S.inv}
+ if(view!='both')return;
+ $('st').className='st'+(met?' on':'');
+ $('st').lastChild.textContent=note2||(met?T('Joined with ','Đang nối với ')+him():!tried?T('Connecting…','Đang kết nối…'):S.out.length?T('No connection. What you sent waits here.','Mất mạng. Tin của bạn sẽ gửi khi có mạng lại.'):T('No connection. Trying again…','Mất mạng, đang thử lại…'));
+ $('na').textContent=him();$('fa').textContent=him()[0].toUpperCase();$('fb').textContent=(S.name[0]||'♥').toUpperCase();
+ if(document.activeElement!=$('nb'))$('nb').value=S.name;
+ const f=read(S.since),c=$('count').children;
+ c[0].hidden=c[1].hidden=!f?.[0];
+ c[2].firstChild.textContent=f?.[0]?num(...f)>now?T('from','vào'):T('since','từ'):T('Together since which day?','Yêu nhau từ ngày nào?');
+ if(document.activeElement!=$('since'))$('since').value=f?.[0]?iso(f):'';
+ if(f?.[0]){
+  const n=now-num(...f),u=document.createElement('small');
+  c[0].textContent=big(n<0?n:n+(S.one?1:0));
+  u.textContent=n<0?T('days to go','ngày nữa'):T('days','ngày yêu');c[0].append(u);
+  c[1].textContent=n<0?'':span(f,today);
+ }
+ const days=coming(today),full=lines(S.days).length>=40;
+ $('new').hidden=!editing;$('edit').textContent=editing?T('Done','Xong'):T('Add or remove a day','Thêm, bớt ngày');
+ $('add').disabled=full;$('add').textContent=full?T('Full','Đã đầy'):T('Add','Thêm');
+ $('days').replaceChildren(...(editing?days.filter(d=>d[2]):days.slice(0,6)).map(([t,n,l])=>{
+  const d=row(t,left(n),n?'':'now');
+  if(editing){const b=document.createElement('button');b.textContent='×';b.setAttribute('aria-label',T('Remove: ','Bỏ: ')+t);b.onclick=()=>drops(l);d.append(b)}
+  return d;
+ }));
+ $('logs').hidden=!S.log.length;
+ $('log').replaceChildren(...S.log.map(l=>row((l.m?T('You','Bạn'):him())+(l.w<WORDS?' '+did(l.w,l.n):l.w==IDEA?T(' has an idea: ',' rủ: ')+l.x:': '+l.x),
+  new Date(l.at).toLocaleString(VI?'vi-VN':'en-GB',now-num(...(t=>[t.getFullYear(),t.getMonth()+1,t.getDate()])(new Date(l.at)))?{day:'numeric',month:'numeric'}:{hour:'2-digit',minute:'2-digit'}),l.m?'me':'')));
+}
+/// A day of their own, put in; one with that name is put right.
+function adds(){
+ const name=[...$('what').value.replace(/\s+/g,' ').trim()].slice(0,40).join('').trim(),on=dated('when');
+ if(!name)return $('what').focus();
+ if(!on)return $('when').focus();
+ const l=name+'\t'+($('yearly').checked?on.slice(0,5):on);
+ S.days=[...lines(S.days).filter(o=>called(o)!=called(l)),l].join('\n');
+ $('what').value=$('when').value='';$('yearly').checked=false;
+ changed(1);
+}
+/// Taken away; it stands in the fields then, to be put right or put back.
+function drops(l){
+ const [name,on]=l.split('\t'),d=read(on);
+ S.days=lines(S.days).filter(o=>o!=l).join('\n');
+ $('what').value=name;$('when').value=iso(d);$('yearly').checked=!d[0];
+ changed(1);
+}
+/// A button that wants a second press (a double tap is one).
+function twice(b,label,really,f){
+ let at=0;
+ b.textContent=label();
+ b.onclick=()=>{if(Date.now()-at<500)return;if(Date.now()-at<5000){at=0;b.textContent=label();return f()}at=Date.now();b.textContent=really;setTimeout(()=>{if(at){at=0;b.textContent=label()}},5000)};
+}
+async function quit(){send({end:1});if(!met){const w=new WebSocket(`${WS}/l/${K.room}?t=${K.proof}&after=${S.after}`);await new Promise((ok,no)=>{w.onopen=()=>{w.send('{"end":1}');ok()};w.onclose=()=>no(new Error('off'))})}await ended();why=''}
+const leave=()=>doing(quit);
+[[KISS,'💋',T('Kiss','Hôn')],[HUG,'🤗',T('Hug','Ôm')],[MISS,'💭',T('Miss you','Nhớ')]].forEach(([w,e,t])=>{
+ const b=document.createElement('button'),i=document.createElement('i');i.textContent=e;i.setAttribute('aria-hidden','true');b.append(i,t);b.onclick=()=>act(w);$('acts').append(b);
+});
+$('heart').onclick=()=>act(HEART);$('heart').setAttribute('aria-label',T('Send a heart','Thả tim'));
+const label=(i,t)=>{$(i).placeholder=t;$(i).setAttribute('aria-label',t)};
+label('text',T('Say something sweet…','Nhắn một câu…'));label('nb',T('Your name','Tên bạn'));label('user',T('Account name','Tên đăng nhập'));label('rec',T('Code (20 digits)','Mã (20 số)'));label('next2',T('New password','Mật khẩu mới'));label('paste',T('Got an invitation? Paste it here','Có link mời? Dán vào đây'));
+$('dice').setAttribute('aria-label',T('Another line','Gợi ý một câu'));$('go').setAttribute('aria-label',T('Send','Gửi'));
+$('dice').onclick=()=>{const now=$('text').value;let t;do t=SAY[Math.floor(Math.random()*SAY.length)][+VI];while(t==now);$('text').value=t};
+$('say').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t){$('text').value='';act(WORDS,t)}};
+$('nb').onkeydown=e=>{if(e.key=='Enter')e.target.blur()};
+$('nb').onchange=e=>{const n=e.target.value.trim();if(n&&n!=S.name){S.name=n;changed(2)}else draw()};
+$('since').onchange=()=>{const s=dated('since');if(s&&s!=S.since){S.since=s;changed(1)}};
+$('edit').onclick=()=>{editing=!editing;draw()};$('new').onsubmit=e=>{e.preventDefault();adds()};
+$('in').onsubmit=e=>{e.preventDefault();doing(()=>lost?reset():sign(false))};$('make').onclick=()=>doing(()=>sign(true));
+$('forgot').onclick=()=>{lost=!lost;why='';$('pass').value='';$('pass').type='password';draw()};
+$('own').onsubmit=e=>{e.preventDefault();doing(change)};
+$('account').onclick=()=>{own=true;why='';draw();scrollTo(0,0)};$('done').onclick=()=>{own=false;why='';$('next2').value='';draw()};
+// (with the name: that is forgotten too)
+const handOut=async(user,what,code,done)=>{
+ const t=T(`mig, love days. Account: ${user}. `,`mig, Ngày yêu. Tên đăng nhập: ${user}. `)+what+': '+fours(code);
+ try{if(APP)APP.share(t);else{await navigator.clipboard.writeText(t);why=done}}catch{}
+ draw();
+};
+$('copy').onclick=()=>handOut(S.user,T('Recovery code','Mã khôi phục'),S.rec,T('Copied. Paste it somewhere you will find it again.','Đã chép. Dán vào chỗ nào bạn tìm lại được nhé.'));
+$('give').onclick=()=>{const[user,code]=S.theirs.split(' ');handOut(user,T('Code for a new password, good once','Mã đặt lại mật khẩu, dùng một lần'),code,T('Copied. Send it only to your love.','Đã chép. Chỉ gửi cho người ấy nhé.'))};
+$('help').onclick=()=>{helping=true;why='';draw();scrollTo(0,0)};$('back').onclick=()=>{helping=false;why='';draw()};
+$('invite').onclick=()=>doing(invite);
+$('yes').onclick=()=>doing(take);$('no').onclick=()=>{asked='';draw()};
+if(APP){$('scan').onclick=()=>APP.scan();$('scan').removeAttribute('hidden')}
+$('join').onclick=()=>doing(async()=>{const c=typed($('paste').value);if(!c)return T('That is not an invitation from mig.','Đây không phải link mời của mig.');const no=await accept(c);if(!no)$('paste').value='';return no});
+$('share').onclick=async()=>{
+ const url=link();
+ try{if(APP)APP.share(url);else if(navigator.share)await navigator.share({url});else{await navigator.clipboard.writeText(url);why=T('Copied. Send it only to your love.','Đã chép. Chỉ gửi cho người ấy nhé.')}}catch{}
+ draw();
+};
+twice($('cancel'),()=>T('Call it off','Huỷ lời mời'),T('Press again to call it off','Bấm lần nữa để huỷ'),leave);
+twice($('part'),()=>T('Part the two','Ngắt kết nối'),T('Press again: both sides lose it','Bấm lần nữa để ngắt cả hai bên'),leave);
+twice($('leave'),()=>T('Sign out','Đăng xuất'),T('Got the recovery code? Press again','Đã lưu mã khôi phục chưa? Bấm lần nữa'),()=>out());
+twice($('erase'),()=>T('Delete the account','Xoá tài khoản'),T('Gone for good, and you two are parted. Press again','Mất hẳn, và ngắt với người ấy. Bấm lần nữa để xoá'),erase);
+label('what',T('What day? First kiss, a birthday…','Ngày gì? Nụ hôn đầu, sinh nhật…'));$('when').previousSibling.textContent=T('Date','Ngày');
+$('yearly').nextSibling.textContent=T('I do not know the year','Không nhớ năm nào');
+for(const k of KINDS){const o=document.createElement('option');o.value=k[+VI];$('kinds').append(o)}
+$('make').textContent=T('Make an account','Tạo tài khoản');
+$('own').querySelector('p').textContent=T('Forgot the password? This recovery code sets a new one. Keep it somewhere else, and give it to no one.','Đây là mã khôi phục. Quên mật khẩu thì dùng mã này để đặt lại. Lưu nó ở chỗ khác, và đừng đưa cho ai.');
+$('aid').querySelector('h1').textContent=T('Did your love forget the password?','Người ấy quên mật khẩu?');
+$('aid').querySelector('p').textContent=T('They open Love days, press “Forgot the password?” and type this name, this code and a new password. It works once. Give it to no one else.','Bảo người ấy bấm “Quên mật khẩu?”, nhập tên và mã dưới đây cùng mật khẩu mới. Mã dùng một lần, chỉ đưa cho đúng người ấy.');
+$('help').textContent=T('Forgot theirs?','Người ấy quên mật khẩu?');$('give').textContent=APP?T('Send it to them','Gửi cho người ấy'):T('Copy the code','Chép mã');$('back').textContent=T('Done','Xong');
+$('copy').textContent=APP?T('Send it to yourself','Gửi mã cho chính mình'):T('Copy the code','Chép mã');$('change').textContent=T('Change the password','Đổi mật khẩu');$('done').textContent=T('Done','Xong');
+$('yes').textContent=T('Accept','Nhận lời');$('no').textContent=T('Not now','Để sau');$('scan').textContent=T('Scan the QR code','Quét mã QR');
+$('invite').textContent=T('Invite your love','Mời người ấy');$('join').textContent=T('Join','Kết nối');$('share').textContent=T('Send the link','Gửi link');
+for(const [v,h,p] of[['asked',T('You are invited','Có người mời bạn'),T('Join with the one who sent you this link? They will see your name, your day and your days to remember.','Nối với người đã gửi link này? Người ấy sẽ thấy tên, ngày yêu và các ngày quan trọng của bạn.')],['alone',T('Join with your love','Nối với người ấy'),T('Send an invitation, or paste the one you got.','Gửi link mời, hoặc dán link bạn nhận được.')],['waiting',T('Waiting for them','Đang chờ người ấy'),T('Send them this link. It works once, for a week.','Gửi link này cho người ấy. Link dùng một lần, trong một tuần.')]]){const s=document.querySelector(`.sheet[data-on=${v}]`);s.querySelector('h1').textContent=h;s.querySelector('p').textContent=p}
+$('logs').firstChild.textContent=T('Between you two','Giữa hai người');$('next').firstChild.textContent=T('Days to remember','Ngày quan trọng');
+$('note').textContent=(APP?T('While mig is closed it looks for news every now and then, and tells you.','Khi đóng mig, thỉnh thoảng mig vẫn ghé xem và báo cho bạn.'):T('What is sent to you waits until you open this page.','Tin gửi cho bạn chờ sẵn tới khi bạn mở trang này.'))+' '+T('Everything is encrypted between the two of you.','Tin được mã hoá giữa hai người.');
+document.title=T('Love days','Ngày yêu');
+// an Android browser (not one inside a chat app, which can not open other apps): the way to the app
+if(!APP&&/android/i.test(navigator.userAgent)&&!/; wv\)/.test(navigator.userAgent)){
+ $('app').hidden=false;$('app').textContent=T('Open in the mig app','Mở trong app mig');
+ $('app').href=`intent://${location.host}/${location.hash}#Intent;scheme=https;package=io.github.nameisminh.mig;S.browser_fallback_url=${encodeURIComponent('https://github.com/nameisminh/mig/releases/latest')};end`;
+}
+// (an invitation opened in a tab that has the page already)
+window.onhashchange=()=>typed(location.hash)&&location.reload();
+if(!crypto.subtle)why=T('This browser cannot open it: the address has to start with https.','Trình duyệt này không mở được: địa chỉ phải bắt đầu bằng https.');
+else{
+ try{S={...blank(),...JSON.parse(localStorage.getItem('love')||'{}')}}catch{}
+ if(S.user)doing(begin);else draw();
+}
+draw();setInterval(draw,6e4);
+</script></body></html>

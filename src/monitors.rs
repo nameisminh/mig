@@ -71,6 +71,12 @@ pub fn pick() -> HMONITOR {
     h
 }
 
+/// Where a monitor is on the desktop (None: it is gone).
+pub fn rect(h: HMONITOR) -> Option<RECT> {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(h, &mut mi) }.as_bool().then_some(mi.rcMonitor)
+}
+
 /// Monitor the island is on right now.
 pub fn current() -> HMONITOR {
     match CURRENT.load(Ordering::Relaxed) {

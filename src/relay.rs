@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Networking::WinHttp::*;
 use windows::core::{PCWSTR, w};
 
-pub const OPEN: u8 = 1;
-pub const DATA: u8 = 2;
+const OPEN: u8 = 1;
+const DATA: u8 = 2;
 const WSOPEN: u8 = 4;
-pub const WSMSG: u8 = 5;
-pub const CLOSE: u8 = 6;
+const WSMSG: u8 = 5;
+const CLOSE: u8 = 6;
 const ACK: u8 = 7;
 
 /// Response frames in flight to one phone before waiting for the relay's ACKs (16 × 64 KB).
@@ -178,7 +178,7 @@ struct Tunnel {
 }
 
 /// A frame up to the relay.
-pub fn frame(kind: u8, cid: u32, payload: &[u8]) -> Vec<u8> {
+fn frame(kind: u8, cid: u32, payload: &[u8]) -> Vec<u8> {
     let mut f = Vec::with_capacity(5 + payload.len());
     f.push(kind);
     f.extend_from_slice(&cid.to_be_bytes());
@@ -187,7 +187,7 @@ pub fn frame(kind: u8, cid: u32, payload: &[u8]) -> Vec<u8> {
 }
 
 /// A frame from the relay: what, whose, its payload. None: a "pong".
-pub fn unframe(msg: &[u8]) -> Option<(u8, u32, &[u8])> {
+fn unframe(msg: &[u8]) -> Option<(u8, u32, &[u8])> {
     (msg.len() >= 5).then(|| (msg[0], u32::from_be_bytes([msg[1], msg[2], msg[3], msg[4]]), &msg[5..]))
 }
 

@@ -148,6 +148,14 @@ impl App {
                             self.ask_blur();
                         }
                     }
+                } else if let Some(k) = self.w_edit.filter(|k| together::is_field(*k)) {
+                    self.ask_blur();
+                    match k {
+                        together::USER => self.widget_edit(if together::side() == together::ACCOUNT { together::REC } else { together::PASS }),
+                        together::REC => self.widget_edit(together::PASS),
+                        together::PASS => together::enter(),
+                        _ => together::join(),
+                    }
                 } else if self.w_edit == Some(panel::home::QR_EDIT) {
                     // only Enter makes the code (leaving the field drops it)
                     let t = std::mem::take(&mut self.w_text);
@@ -163,6 +171,12 @@ impl App {
                     self.ask_submit()
                 }
             }
+            0x09 => match self.w_edit {
+                Some(together::USER) => self.widget_edit(if together::side() == together::ACCOUNT { together::REC } else { together::PASS }),
+                Some(together::REC) => self.widget_edit(together::PASS),
+                Some(together::PASS) if together::user().is_none() => self.widget_edit(together::USER),
+                _ => {}
+            },
             0x1B => {
                 // Esc while renaming the alarm or typing in a widget: keep the old text
                 self.w_edit = None;

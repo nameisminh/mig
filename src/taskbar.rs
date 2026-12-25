@@ -5,13 +5,13 @@
 use std::sync::{mpsc, Mutex};
 
 use windows::core::{w, Result};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowRect};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GW_HWNDPREV, GetClassNameW, GetWindow, GetWindowRect};
 
 /// Screen x ranges (physical px) taken by taskbar buttons, sorted and merged.
 static SPANS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
@@ -104,6 +104,36 @@ unsafe fn scan(ua: &IUIAutomation, mon: RECT) -> Option<Vec<(i32, i32)>> {
             }
         }
         Some(merged)
+    }
+}
+
+/// Is a taskbar over this window? (Both are topmost: the one raised last is over the other.)
+pub fn covers(h: HWND) -> bool {
+    let mut up = h;
+    for _ in 0..2000 {
+        let Ok(next) = (unsafe { GetWindow(up, GW_HWNDPREV) }) else { break };
+        up = next;
+        let mut class = [0u16; 26];
+        let n = unsafe { GetClassNameW(up, &mut class) }.max(0) as usize;
+        if ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"].iter().any(|c| c.encode_utf16().eq(class[..n].iter().copied())) {
+            return true;
+        }
+    }
+    false
+}
+
+/// By hand, on a desktop with a taskbar (nothing is changed).
+#[test]
+#[ignore]
+fn the_taskbar_is_over_the_desktop() {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let desktop = unsafe { FindWindowW(w!("Progman"), None) }.unwrap();
+    let at = std::time::Instant::now();
+    assert!(covers(desktop));
+    println!("{:?} from the very bottom", at.elapsed());
+    if let Ok(isl) = unsafe { FindWindowW(w!("RustDynamicIsland"), None) } {
+        let at = std::time::Instant::now();
+        println!("over the island: {} ({:?})", covers(isl), at.elapsed());
     }
 }
 

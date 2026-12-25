@@ -1,6 +1,6 @@
 //! Counting days together, days single, or both: since when, the names and pictures, and the days
 //! worth a party (every hundredth, the anniversaries, the couple's own). Only on this computer,
-//! until it is joined with another one (together.rs).
+//! until the two are joined (together.rs).
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -27,7 +27,7 @@ const KEYS: [&str; 4] = ["LoveA", "LoveB", "LoveSince", "SingleSince"];
 const FUN: [i64; 8] = [520, 999, 1111, 1234, 1314, 2222, 3333, 9999];
 
 /// The days of the year for the two of them (day, month).
-const FESTS: [(u16, u16, &str, &str); 5] = [
+pub const FESTS: [(u16, u16, &str, &str); 5] = [
     (14, 2, "Valentine 14/2", "Valentine 14/2"),
     (8, 3, "Women's Day 8/3", "Quốc tế Phụ nữ 8/3"),
     (14, 3, "White Day 14/3", "Valentine Trắng 14/3"),
@@ -96,7 +96,7 @@ pub fn kinds() -> &'static [Kind] {
 }
 
 pub fn is_field(which: u8) -> bool {
-    (NAME_A..=NEW_DAY).contains(&which) || which == together::CODE
+    (NAME_A..=NEW_DAY).contains(&which) || together::is_field(which)
 }
 
 /// A new day that could not be read: kept, to be put right.
@@ -106,16 +106,17 @@ pub fn text(which: u8) -> String {
     if which == NEW_DAY {
         return DRAFT.lock().unwrap().clone();
     }
-    if which == together::CODE {
-        return String::new();
+    if together::is_field(which) {
+        return together::typed(which);
     }
     reg::get_string(KEYS[(which - NAME_A).min(3) as usize]).unwrap_or_default()
 }
 
 /// What was typed: kept, and told to the other computer (if there is one).
 pub fn save(which: u8, typed: &str) -> Result<(), &'static str> {
-    if which == together::CODE {
-        return together::join(typed);
+    if together::is_field(which) {
+        together::type_in(which, typed);
+        return Ok(());
     }
     let shared = || (text(SINCE_LOVE), reg::get_string("LoveDays"));
     let (was, name) = (shared(), text(NAME_A));
@@ -296,14 +297,16 @@ impl Day {
 }
 
 /// Names to begin a new day with (a click, then only the date is left to type).
+pub const NAMES: [(&str, &str); 5] = [
+    ("First kiss", "Nụ hôn đầu"),
+    ("First date", "Hẹn hò đầu tiên"),
+    ("Their birthday", "Sinh nhật người ấy"),
+    ("Wedding day", "Ngày cưới"),
+    ("The proposal", "Ngày cầu hôn"),
+];
+
 pub fn names() -> [&'static str; 5] {
-    [
-        tr("First kiss", "Nụ hôn đầu"),
-        tr("First date", "Hẹn hò đầu tiên"),
-        tr("Their birthday", "Sinh nhật người ấy"),
-        tr("Wedding day", "Ngày cưới"),
-        tr("The proposal", "Ngày cầu hôn"),
-    ]
+    NAMES.map(|(en, vi)| tr(en, vi))
 }
 
 /// "First kiss 20/3/2023", "20/3 her birthday": the date may stand anywhere in it.
@@ -320,6 +323,8 @@ fn read_day(typed: &str) -> Option<Day> {
         name.pop();
     }
     let name: String = name.join(" ").chars().filter(|c| !c.is_control()).take(40).collect();
+    // (cut at a space, it would read a little shorter the next time)
+    let name = name.trim().to_string();
     (!name.is_empty()).then_some(Day { name, on: (m as u16, d as u16), year: known.then_some(y as u16) })
 }
 
@@ -329,19 +334,28 @@ pub fn days() -> Vec<Day> {
     reg::get_string("LoveDays").unwrap_or_default().lines().filter_map(read_day).collect()
 }
 
-/// The list as another computer has it (a name twice: the first one counts).
+/// The list as the room of the two has it.
 pub fn take_days(text: &str) {
+    reg::set_string("LoveDays", &both_days(text, ""));
+}
+
+/// Two lists in one (a name twice: the first one counts).
+pub fn both_days(a: &str, b: &str) -> String {
     let mut all: Vec<Day> = Vec::new();
-    for d in text.lines().filter_map(read_day) {
+    for d in a.lines().chain(b.lines()).filter_map(read_day) {
         if all.len() < MAX_DAYS && !all.iter().any(|o| o.name.to_lowercase() == d.name.to_lowercase()) {
             all.push(d);
         }
     }
-    save_days(&all);
+    days_text(&all)
+}
+
+fn days_text(days: &[Day]) -> String {
+    days.iter().map(|d| format!("{}\t{}", d.name, d.date())).collect::<Vec<_>>().join("\n")
 }
 
 fn save_days(days: &[Day]) {
-    reg::set_string("LoveDays", &days.iter().map(|d| format!("{}\t{}", d.name, d.date())).collect::<Vec<_>>().join("\n"));
+    reg::set_string("LoveDays", &days_text(days));
 }
 
 fn add_day(day: Day) -> Result<(), &'static str> {
@@ -421,7 +435,7 @@ fn stamp((y, m, d): Date) -> String {
 }
 
 /// Sweet words to send, and things to do together.
-const SAY: [(&str, &str); 18] = [
+pub const SAY: [(&str, &str); 18] = [
     ("You are my favourite part of today.", "Hôm nay có nhiều chuyện, vui nhất vẫn là có bạn."),
     ("Just checking: have you eaten yet?", "Ăn gì chưa đó? Đừng bỏ bữa nha."),
     ("I saw something funny and wanted to tell you first.", "Có chuyện gì vui là mình nghĩ tới bạn đầu tiên."),
@@ -462,10 +476,6 @@ const DO: [(&str, &str); 18] = [
     ("Do the other's favourite thing for an evening", "Dành một buổi tối làm điều người kia thích"),
 ];
 
-/// The sweet words, for the page on a phone.
-pub fn sayings() -> Vec<&'static str> {
-    SAY.iter().map(|s| tr(s.0, s.1)).collect()
-}
 
 /// Another line than the `last` one: (which, the line).
 pub fn line(idea: bool, last: Option<usize>) -> (usize, &'static str) {
@@ -588,6 +598,9 @@ mod tests {
         for bad in ["", "Nụ hôn đầu", "20/3/2023", "Lan 31/2", "Lan 5", "Lan 1/13/2020"] {
             assert_eq!(read(bad), None, "{bad}");
         }
+        // the list as kept reads as itself, however long a name was
+        let kept = both_days(&format!("{} mai sau 20/3/2023", "mãi ".repeat(9)), "");
+        assert_eq!(both_days(&kept, ""), kept);
     }
 
     #[test]

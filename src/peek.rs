@@ -616,7 +616,7 @@ fn zip_dir(path: &str) -> Option<Vec<ZipRec>> {
         }
         (count, cd_size, cd_off) = (u64_at(&z, 32), u64_at(&z, 40), u64_at(&z, 48));
     }
-    if cd_size > 64 << 20 || cd_off + cd_size > len {
+    if cd_size > 64 << 20 || cd_off.saturating_add(cd_size) > len {
         return None;
     }
     f.seek(SeekFrom::Start(cd_off)).ok()?;

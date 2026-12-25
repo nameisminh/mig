@@ -471,7 +471,7 @@ fn slides(part: &dyn Fn(&str) -> Option<String>) -> Option<String> {
 
 /// "BC12" -> 54: which column a cell is in, from 0.
 fn column(cell: &str) -> usize {
-    cell.bytes().take_while(u8::is_ascii_alphabetic).fold(0usize, |n, c| n.saturating_mul(26) + (c.to_ascii_uppercase() - b'A') as usize + 1).saturating_sub(1)
+    cell.bytes().take_while(u8::is_ascii_alphabetic).fold(0usize, |n, c| n.saturating_mul(26).saturating_add((c.to_ascii_uppercase() - b'A') as usize + 1)).saturating_sub(1)
 }
 
 /// Day `n` of Excel's calendar, with the time when it has one: "22/12/2026 08:30".

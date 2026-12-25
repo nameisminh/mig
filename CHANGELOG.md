@@ -10,7 +10,24 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.5.0 · Mới nhất
+## Phiên bản 1.6.0 · Mới nhất
+
+**25 tháng 12, 2026**
+
+- **Mới** — Ngày yêu có tài khoản riêng: mỗi người một tên đăng nhập và mật khẩu, đăng nhập được trên mọi điện thoại và máy tính của mình. Cài lại máy hay đổi điện thoại thì đăng nhập là có lại hết. Mật khẩu không gửi đi đâu.
+- **Mới** — Quên mật khẩu vẫn lấy lại được: máy nào còn đăng nhập thì đặt mật khẩu mới ngay trong mục Tài khoản, hoặc dùng mã khôi phục 20 số mà mig đưa lúc tạo tài khoản, hoặc nhờ người ấy bấm “Người ấy quên mật khẩu?” để lấy cho bạn một mã dùng một lần. Đổi mật khẩu thì các máy khác phải đăng nhập lại.
+- **Mới** — Nối với người ấy không cần máy nào bật sẵn: điện thoại với điện thoại, máy tính với máy tính, hoặc lẫn lộn. Một bên tạo link mời, bên kia mở link là nối. Link dùng một lần, trong một tuần.
+- **Mới** — Ngày yêu nằm trong app mig trên Android: mở được cả khi mất mạng, quét mã QR để nối. Khi app đang đóng, mig thỉnh thoảng ghé xem và báo nếu người ấy hôn hay nhắn (sớm nhất khoảng 15 phút, điện thoại để yên lâu thì chậm hơn).
+- **Mới** — Xoá được tài khoản Ngày yêu: vào Tài khoản, bấm Xoá tài khoản hai lần. Hai bên ngắt kết nối và tên đăng nhập trống trở lại; ngày yêu vẫn còn trong mig trên máy tính.
+- **Cải thiện** — Trang trên điện thoại đổi được ngày yêu, thêm bớt được các ngày quan trọng, và tự tính các ngày sắp tới.
+- **Cải thiện** — Cách nối bằng link của bản 1.5.0 được thay bằng tài khoản. Nếu bạn đã nối bằng 1.5.0, cả hai bên cập nhật rồi nối lại một lần. Ngày yêu và các ngày quan trọng vẫn còn.
+- **Sửa lỗi** — mig không còn tự ẩn vô cớ: ShareX, Wallpaper Engine và các công cụ khác cài qua Steam, cửa sổ khách League of Legends và Roblox Studio không còn bị coi là game; Alt + Tab và Task View không làm mig ẩn; khi thanh taskbar tự ẩn, cửa sổ phóng to không còn bị coi là toàn màn hình.
+- **Sửa lỗi** — Khi tắt "Hiện trên game cửa sổ", mig chỉ ẩn nếu cửa sổ game che chỗ của mig. Game chạy ở màn hình khác hay không chạm tới thanh taskbar thì mig vẫn hiện.
+- **Sửa lỗi** — Ở thanh taskbar, mig trở lại nhanh hơn khi bị thanh taskbar che, và về đúng chỗ sau khi game đổi độ phân giải.
+- **Sửa lỗi** — Tìm video cho trạng thái Discord với bài hát có dấu có thể làm mig sập rồi tự mở lại. Lời bài hát toàn màn hình bị mig nằm đè lên.
+- **Cải thiện** — Mỗi lần mig ẩn vì game hay app toàn màn hình, tên app được ghi vào `hide.log` cạnh file cài đặt (chỉ trên máy này), để biết vì sao mig ẩn.
+
+## Phiên bản 1.5.0
 
 **24 tháng 12, 2026**
 

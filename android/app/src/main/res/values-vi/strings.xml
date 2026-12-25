@@ -91,4 +91,13 @@
     <string name="update_unknown">Chưa kiểm tra được bản mới. Thử lại sau.</string>
     <string name="take_all">Tải tất cả (%1$d)</string>
     <string name="n_files">%1$d tệp</string>
+
+    <!-- the love page -->
+    <string name="love">Ngày yêu</string>
+    <string name="love_mate">Người ấy</string>
+    <string name="love_heart">thả tim cho bạn</string>
+    <string name="love_kiss">hôn bạn</string>
+    <string name="love_hug">ôm bạn</string>
+    <string name="love_miss">nhớ bạn</string>
+    <string name="love_idea">rủ bạn: %1$s</string>
 </resources>

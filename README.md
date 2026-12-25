@@ -52,7 +52,7 @@
 - 🏠 **Home:** a wide music player, karaoke lyrics (**full screen** too), seek on the wave, pinned apps.
 - 📅 **Today:** events, to-dos and recent notifications in one place.
 - ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link) with a **Join** button for online meetings, birthdays that come back every year.
-- 💞 **Love days, single days:** count either or both, with names, pictures, your own days to remember and the number beside the clock. Send your love a link: a kiss clicked here shows on their phone (nothing to install) or their computer.
+- 💞 **Love days, single days:** count either or both, with names, pictures, your own days to remember and the number beside the clock. Join with your love: a kiss clicked here shows on their phone (in the mig app or a browser) and their computers. Each of you has an account of your own, the same on all your devices, with a recovery code for a forgotten password, or a code from the one you are joined with.
 - 🎚️ **Quick controls** (hide or move any button right there): volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **cut a recording** shorter, **shut the computer down** after a while or at a set time, **stop the music** on a timer, **keep it awake**, **keep a window on top**, **eject USB drives** safely, share your Wi-Fi as a **QR code**. **Volume of each app** and a quick switch between speakers and headphones.
 - ✂️ **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or **scroll and capture a whole page**. **Color picker** (Alt+Shift+C).
 - 📋 **Clipboard:** recent copies, search, filter by text, link, picture or file, pins, drag them out into other apps.
@@ -103,7 +103,7 @@ To run your own relay (free, one-time):
 
 ## Privacy
 
-mig has no accounts and no tracking. Data only leaves your PC for these:
+mig has no tracking, and needs no account (only joining two love pages has one). Data only leaves your PC for these:
 
 | When | What is sent, and where |
 |---|---|
@@ -115,7 +115,7 @@ mig has no accounts and no tracking. Data only leaves your PC for these:
 | AI tab | The AI and social sites' domains to Google's favicon service, once, for their icons |
 | Copying Vietnamese text | The Tesseract pack from GitHub, once |
 | Remote over the internet | Remote traffic goes through the relay (see above) |
-| Love days (only once you join with someone) | The name you typed on the page, the day, your days to remember, kisses and words, through the same relay. Encrypted between the two of you with a key that is only in the link, so the relay passes it on unread. A phone gets its page through the relay too: in principle whoever runs the relay could change that page. Pictures are not sent |
+| Love days (only once you make an account to join with someone) | The name you typed on the page, the day, your days to remember, kisses and words, to mig's love server on Cloudflare, which keeps the last 200 of them so that your phone and your computers all get them. Everything is encrypted between the two of you: the server has neither your password nor the keys, only a one-way code of your account name. The one you are joined with can set a new password for you (that is how they help when you forget it), until you part. Deleting the account there removes it from the server, along with what you two sent. In a browser the page itself comes from that server, so in principle whoever runs it could change it; mig and the Android app have it built in. Pictures are not sent |
 | Phone notifications (when you turn them on in the mig app) | App name, sender, the notification's text and the reply you type, straight from the phone to the PC **on the same Wi-Fi**; never through the relay |
 | Update check | Asks [api.github.com](https://api.github.com) for the latest version, at start and every 12 hours |
 | Discord (when on) | Title, artist and cover to Discord on your PC; title and artist to [iTunes Search](https://itunes.apple.com) and YouTube to find the cover and video |
@@ -215,7 +215,7 @@ Open an [Issue](../../issues) with:
 - 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke (có cả **toàn màn hình**), tua bằng thanh sóng, app ghim.
 - 📅 **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
 - ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal) kèm nút **Vào họp**, sinh nhật và **giỗ theo âm lịch** nhắc hằng năm.
-- 💞 **Ngày yêu, ngày độc thân:** đếm một trong hai hoặc cả hai, có tên, ảnh, các ngày quan trọng của hai người và số ngày nằm cạnh đồng hồ. Gửi link cho người ấy: bấm hôn ở đây là hiện trên điện thoại (không cần cài gì) hoặc máy tính bên kia.
+- 💞 **Ngày yêu, ngày độc thân:** đếm một trong hai hoặc cả hai, có tên, ảnh, các ngày quan trọng của hai người và số ngày nằm cạnh đồng hồ. Nối với người ấy: bấm hôn ở đây là hiện trên điện thoại (trong app mig hoặc trình duyệt) và máy tính bên kia. Mỗi người một tài khoản, dùng chung cho mọi máy của mình, quên mật khẩu thì có mã khôi phục, hoặc nhờ người ấy lấy mã giúp.
 - 🎚️ **Điều khiển nhanh** (ẩn hoặc đổi chỗ nút ngay tại đó): âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **cắt ngắn video** vừa quay, **tắt máy** sau một lúc hoặc đúng giờ đã chọn, **hẹn giờ dừng nhạc**, **giữ máy không ngủ**, **ghim cửa sổ** lên trên cùng, **rút USB** an toàn, chia sẻ Wi-Fi bằng **mã QR**. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
 - ✂️ **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc **chụp cuộn cả trang dài**. **Hút màu** (Alt+Shift+C).
 - 📋 **Clipboard:** các mục copy gần đây, tìm, lọc theo chữ, link, ảnh hoặc file, ghim, kéo ra thả vào app khác.
@@ -266,7 +266,7 @@ Muốn dùng relay của riêng bạn (miễn phí, làm một lần):
 
 ## Quyền riêng tư
 
-mig không có tài khoản, không theo dõi. Dữ liệu chỉ ra ngoài cho các việc sau:
+mig không theo dõi và không cần tài khoản (chỉ khi nối Ngày yêu với người ấy mới có). Dữ liệu chỉ ra ngoài cho các việc sau:
 
 | Khi nào | Gửi gì, tới đâu |
 |---|---|
@@ -278,7 +278,7 @@ mig không có tài khoản, không theo dõi. Dữ liệu chỉ ra ngoài cho c
 | Tab AI | Tên miền các trang AI và mạng xã hội tới dịch vụ favicon của Google, một lần, để lấy icon |
 | Copy chữ tiếng Việt | Tải gói Tesseract từ GitHub, một lần |
 | Remote qua internet | Lưu lượng remote đi qua relay (xem trên) |
-| Ngày yêu (chỉ khi bạn nối với người ấy) | Tên bạn ghi trên trang, ngày yêu, các ngày quan trọng, cái hôn và lời yêu, qua cùng relay đó. Mã hoá giữa hai người bằng khoá chỉ nằm trong link, relay chuyển đi mà không đọc được. Trang trên điện thoại cũng đi qua relay: về lý thuyết người giữ relay có thể sửa trang đó. Ảnh không gửi đi |
+| Ngày yêu (chỉ khi bạn tạo tài khoản để nối với người ấy) | Tên bạn ghi trên trang, ngày yêu, các ngày quan trọng, cái hôn và lời yêu, tới máy chủ Ngày yêu của mig trên Cloudflare. Máy chủ giữ 200 tin gần nhất để điện thoại và các máy tính của bạn đều nhận được. Mọi thứ được mã hoá giữa hai người: máy chủ không có mật khẩu hay khoá, chỉ có mã băm một chiều của tên đăng nhập. Trong lúc đang nối, người ấy đặt lại được mật khẩu của bạn (để giúp khi bạn quên); ngắt kết nối thì hết. Xoá tài khoản thì máy chủ xoá luôn tài khoản và các tin hai người đã gửi. Mở bằng trình duyệt thì trang đến từ máy chủ đó, nên về lý thuyết người giữ máy chủ có thể sửa trang; trong mig và app Android thì trang có sẵn. Ảnh không gửi đi |
 | Thông báo điện thoại (khi bạn bật trong app mig) | Tên app, người gửi, nội dung thông báo và câu trả lời bạn gõ, đi thẳng từ điện thoại tới máy tính **trong cùng Wi-Fi**; không bao giờ qua relay |
 | Kiểm tra bản mới | Hỏi [api.github.com](https://api.github.com) bản mới nhất, lúc mở app và mỗi 12 giờ |
 | Discord (khi bật) | Tên bài, ca sĩ, ảnh bìa tới Discord trên máy bạn; tên bài và ca sĩ tới [iTunes Search](https://itunes.apple.com) và YouTube để tìm ảnh bìa và video |
