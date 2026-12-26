@@ -16,7 +16,7 @@ Mỗi thay đổi có một nhãn:
 
 - **Mới** — Gửi bài đang nghe cho người ấy: trang Ngày yêu có nút Gửi bài. Xem lại tên bài rồi bấm Gửi, bên kia bấm Nghe là mở trên YouTube. Trên điện thoại, dán link YouTube vào ô nhắn tin cũng có nút Nghe.
 - **Mới** — Gửi ảnh cho người ấy, từ máy tính hoặc điện thoại: bấm nút máy ảnh, chọn ảnh, xem trước rồi gửi. Bên kia xem ngay trong mig, lưu lại được. Ảnh được thu nhỏ, mã hoá giữa hai người, máy chủ giữ 20 ảnh mới nhất. Cả hai bên cần bản 1.7.0.
-- **Mới** — Gửi hình chữ từ file .py cho người ấy: hoa nở, con mắt, trái tim, chữ tự gõ… Bấm Ảnh, .py ở trang Ngày yêu, chọn file, bấm Chạy file để xem trước rồi gửi. Bên kia xem hình chuyển động ngay trên máy tính hoặc điện thoại, không cần cài gì. Lần đầu mig tải Python và numpy (24 MB) cho máy gửi. File .py chỉ chạy trên máy bạn, không gửi đi.
+- **Mới** — Gửi cho người ấy hình bằng chữ biết chuyển động: con bướm, hoa nở, hoa hồng, cái cây, con mắt. Bấm Hình ở trang Ngày yêu, chọn một hình để xem trước rồi gửi. Hình có sẵn trong mig nên cả hai bên không phải tải hay cài gì. Hình của Edward Jones và She Codes MX (giấy phép MIT).
 - **Mới** — Tâm trạng hôm nay: chọn Vui, Mệt, Nhớ, Bận, Buồn hoặc Dỗi, người ấy thấy ngay cạnh tên bạn. Qua ngày thì tự hết. Cả hai bên cần bản 1.7.0.
 - **Mới** — Ngày yêu còn hai ngăn: Có tình yêu và Độc thân, mỗi lúc chỉ dùng một. Bấm nút dưới trái tim để chọn hai người là gì của nhau: Người yêu, Vợ chồng, hoặc tự gõ. Ở đó cũng tự gõ được cách xưng hô riêng (gấu – bé iu…), lời yêu dùng theo, và máy người ấy tự đổi ngược lại. Ai đang để đếm cả hai cùng lúc thì chuyển về Có tình yêu, ngày độc thân vẫn còn.
 - **Mới** — Thêm ngày quan trọng ngay trên một tờ lịch: bấm vào ngày rồi gõ tên. Ngày của hai người hiện trong Lịch của mig và ngược lại.

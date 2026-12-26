@@ -104,8 +104,7 @@ pub(crate) fn describe(hit: Hit) -> String {
                 Hit::LovePic(_) => tr("Choose a picture", "Chọn ảnh"),
                 Hit::LoveCall => tr("What you two call each other", "Đổi cách xưng hô: anh – em, vợ – chồng…"),
                 Hit::LovePhoto => tr("A picture of the count to post: saved in Screenshots, and copied", "Ảnh kỷ niệm để đăng: lưu ở Ảnh chụp màn hình và copy sẵn"),
-                Hit::LoveShot(crate::love_pic::CHOOSE) => tr("Send a picture, or what a .py file draws in letters", "Gửi ảnh, hoặc hình chữ mà file .py vẽ ra"),
-                Hit::LoveShot(crate::love_pic::RUN) => tr("Run it on this computer and take down what it draws", "Chạy file trên máy này để lấy hình nó vẽ"),
+                Hit::LoveShot(crate::love_pic::PICK) => tr("Send a picture, or a drawing in letters that move", "Gửi ảnh, hoặc hình chữ biết chuyển động"),
                 Hit::LoveShot(crate::love_pic::SAVE) => tr("Into Downloads\\mig", "Lưu vào thư mục Downloads\\mig"),
                 Hit::LoveTouch(what @ crate::love::KISS..=crate::love::MISS) => {
                     let all = crate::love::touches((0, 0, 0)).1[what as usize - 1];

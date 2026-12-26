@@ -68,15 +68,6 @@ pub fn island_or_watch() -> bool {
     }
 }
 
-/// Whatever this process starts from here on ends when it does.
-pub(crate) fn end_with_me() {
-    if let Some(job) = kill_with_me() {
-        unsafe {
-            let _ = AssignProcessToJobObject(job, windows::Win32::System::Threading::GetCurrentProcess());
-        }
-    }
-}
-
 /// A job that ends the island with the watcher (closing or killing the watcher kills both).
 fn kill_with_me() -> Option<HANDLE> {
     unsafe {

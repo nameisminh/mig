@@ -199,10 +199,7 @@ pub fn get_vietnamese() {
     }
     GET.store(1, Ordering::Relaxed);
     std::thread::spawn(|| {
-        let ok = fetch_zips(&[(PACK_URL, None)], &own_dir(), "tesseract.exe", &mut |p| {
-            GET.store(p + 1, Ordering::Relaxed);
-            events::emit(Event::Redraw);
-        }) && has_vietnamese();
+        let ok = fetch_pack();
         GET.store(if ok { 0 } else { 200 }, Ordering::Relaxed);
         if !ok {
             events::log("ocr: the Vietnamese pack could not be fetched");
@@ -211,47 +208,51 @@ pub fn get_vietnamese() {
     });
 }
 
-/// Fetch these zip files (with their SHA-256, where they are not mig's own) into the folder `dir`,
-/// all together or not at all: `has` is in there then. Tells `progress` how far, percent.
-pub(crate) fn fetch_zips(packs: &[(&str, Option<&str>)], dir: &std::path::Path, has: &str, progress: &mut dyn FnMut(u8)) -> bool {
+fn fetch_pack() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let dir = own_dir();
     let zip = dir.with_extension("zip.part");
     let part = dir.with_extension("part");
+    let mut last = 0u8;
+    let got = crate::net::download(PACK_URL, &zip, &mut |n, total| {
+        if total > 0 {
+            let p = (n * 100 / total).min(99) as u8;
+            if p != last {
+                last = p;
+                GET.store(p + 1, Ordering::Relaxed);
+                events::emit(Event::Redraw);
+            }
+        }
+    });
+    if !got {
+        let _ = std::fs::remove_file(&zip);
+        return false;
+    }
     // unpacked beside, then moved into place whole (Windows' own tar reads zip files)
     let _ = std::fs::remove_dir_all(&part);
+    if std::fs::create_dir_all(&part).is_err() {
+        return false;
+    }
     let tar = std::env::var("SystemRoot").map_or_else(|_| "tar.exe".into(), |r| std::path::Path::new(&r).join("System32").join("tar.exe"));
-    let mut last = 0u8;
-    let ok = std::fs::create_dir_all(&part).is_ok()
-        && packs.iter().enumerate().all(|(i, (url, sha256))| {
-            crate::net::download(url, &zip, &mut |n, total| {
-                if total > 0 {
-                    let p = ((i as u64 * 100 + n * 100 / total) / packs.len() as u64).min(99) as u8;
-                    if p != last {
-                        last = p;
-                        progress(p);
-                    }
-                }
-            }) && sha256.is_none_or(|want| std::fs::read(&zip).is_ok_and(|bytes| crate::update::sha256(&bytes).as_deref() == Some(want)))
-                && std::process::Command::new(&tar)
-                    .arg("-xf")
-                    .arg(&zip)
-                    .arg("-C")
-                    .arg(&part)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success())
-        });
+    let ok = std::process::Command::new(tar)
+        .arg("-xf")
+        .arg(&zip)
+        .arg("-C")
+        .arg(&part)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
     let _ = std::fs::remove_file(&zip);
-    if !ok || !part.join(has).is_file() {
+    if !ok || !part.join("tesseract.exe").is_file() {
         let _ = std::fs::remove_dir_all(&part);
         return false;
     }
-    let _ = std::fs::remove_dir_all(dir);
-    std::fs::rename(&part, dir).is_ok()
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&part, &dir).is_ok() && has_vietnamese()
 }
 
 /// The Tesseract to read with (`tesseract\` beside mig.exe as older installers put it, the one

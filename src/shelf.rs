@@ -412,19 +412,10 @@ pub fn helper_main(args: &[String]) -> Option<()> {
 
 pub const HELPER_ARG: &str = "--dropzone";
 
-/// Start the drop helper with normal rights, from an elevated island. A helper already there (a
-/// restarted island) is told to leave first.
+/// Start the drop helper with normal rights, from an elevated island: a child of Explorer (the
+/// shell), so it gets Explorer's rights, not ours. A helper already there (a restarted island) is
+/// told to leave first.
 pub fn start_helper(exe: &std::path::Path, island: HWND) {
-    if let Some(p) = start_as_user(exe, &format!("{HELPER_ARG} {}", island.0 as isize)) {
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(p);
-        }
-    }
-}
-
-/// Start a mig with the rights of whoever uses this computer, not ours: a child of Explorer (the
-/// shell). Its process, to be closed.
-pub fn start_as_user(exe: &std::path::Path, args: &str) -> Option<windows::Win32::Foundation::HANDLE> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
@@ -434,14 +425,14 @@ pub fn start_as_user(exe: &std::path::Path, args: &str) -> Option<windows::Win32
         let mut pid = 0u32;
         GetWindowThreadProcessId(shell, Some(&mut pid));
         if pid == 0 {
-            crate::events::log("shelf: no shell to start a helper from");
-            return None;
+            crate::events::log("shelf: no shell for the drop helper");
+            return;
         }
         let Ok(parent) = OpenProcess(PROCESS_CREATE_PROCESS, false, pid) else {
-            crate::events::log("shelf: can't open the shell to start a helper from");
-            return None;
+            crate::events::log("shelf: can't open the shell for the drop helper");
+            return;
         };
-        let res = (|| -> Result<HANDLE> {
+        let res = (|| -> Result<()> {
             let mut size = 0usize;
             let _ = InitializeProcThreadAttributeList(None, 1, None, &mut size);
             let mut buf = vec![0u8; size];
@@ -460,7 +451,7 @@ pub fn start_as_user(exe: &std::path::Path, args: &str) -> Option<windows::Win32
             let mut si = STARTUPINFOEXW::default();
             si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
             si.lpAttributeList = list;
-            let mut cmd: Vec<u16> = format!("\"{}\" {args}", exe.display()).encode_utf16().chain([0]).collect();
+            let mut cmd: Vec<u16> = format!("\"{}\" {HELPER_ARG} {}", exe.display(), island.0 as isize).encode_utf16().chain([0]).collect();
             let mut pi = PROCESS_INFORMATION::default();
             let made = set.and_then(|_| {
                 CreateProcessW(
@@ -479,10 +470,13 @@ pub fn start_as_user(exe: &std::path::Path, args: &str) -> Option<windows::Win32
             DeleteProcThreadAttributeList(list);
             made?;
             let _ = CloseHandle(pi.hThread);
-            Ok(pi.hProcess)
+            let _ = CloseHandle(pi.hProcess);
+            Ok(())
         })();
         let _ = CloseHandle(parent);
-        res.inspect_err(|e| crate::events::log(&format!("shelf: helper {e:?}"))).ok()
+        if let Err(e) = res {
+            crate::events::log(&format!("shelf: drop helper {e:?}"));
+        }
     }
 }
 

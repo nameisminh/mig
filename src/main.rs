@@ -2400,10 +2400,6 @@ fn main() -> windows::core::Result<()> {
     if shelf::helper_main(&args).is_some() {
         return Ok(());
     }
-    // `mig.exe --pyart …`: runs a Python file with normal rights (see pyart::helper_main)
-    if pyart::helper_main(&args).is_some() {
-        return Ok(());
-    }
     // `mig.exe --vcam-install` / `--vcam-remove` (elevated, from the Mirror's switch): register
     // or remove the virtual camera, then leave
     if let Some(code) = vcam::run_if_asked(&args) {
@@ -3323,7 +3319,7 @@ fn main() -> windows::core::Result<()> {
                 press(&mut app, Hit::LoveLog(true));
                 press(&mut app, Hit::LoveSaid(1));
                 assert!(panel::love_line(false).is_some_and(|l| l.1 == "mig hello" && !l.2));
-                // a picture, and what a Python file draws; with no line neither is sent, and says so
+                // a picture, and a drawing; with no line neither is sent, and says so
                 let file = std::env::temp_dir().join(format!("mig-check-{}.png", std::process::id()));
                 let mut pm = tiny_skia::Pixmap::new(320, 200).unwrap();
                 pm.fill(tiny_skia::Color::from_rgba8(240, 120, 150, 255));
@@ -3344,21 +3340,17 @@ fn main() -> windows::core::Result<()> {
                 press(&mut app, Hit::LoveShot(love_pic::AWAY));
                 assert!(love_pic::view().is_none());
                 let _ = std::fs::remove_file(&file);
-                let file = file.with_file_name(format!("mig check {}.py", std::process::id()));
-                std::fs::write(&file, "import time\nfor i in range(3):\n    print('\\x1b[2J\\x1b[H' + '❤ ' * (i + 1))\n    time.sleep(1)\n").unwrap();
-                love_pic::choose(file.to_string_lossy().into_owned());
-                panel::love_shot(true);
-                // (it is asked about first; run where Python was fetched before)
-                assert!(love_pic::view().is_some_and(|v| v.py.is_some() && !v.busy && v.pic.is_none()));
-                if pyart::ready() {
-                    press(&mut app, Hit::LoveShot(love_pic::RUN));
+                press(&mut app, Hit::LoveShot(love_pic::PICK));
+                assert!(love_pic::view().is_some_and(|v| v.pick));
+                for i in 0..pyart::DRAWINGS.len() as u8 {
+                    press(&mut app, Hit::LoveShot(love_pic::PICK));
+                    press(&mut app, Hit::LoveShot(love_pic::DRAWN + i));
                     made();
-                    assert!(love_pic::view().is_some_and(|v| v.pic.as_ref().is_some_and(|p| p.art.as_ref().is_some_and(|a| a.moves() && (a.w, a.h) == (5, 1)))), "{:?}", love_pic::view().map(|v| v.why));
-                    press(&mut app, Hit::LoveShot(love_pic::SEND));
-                    assert!(love_pic::view().is_some_and(|v| !v.done && !v.why.is_empty()) && !sent().contains("\"pic\""));
+                    assert!(love_pic::view().is_some_and(|v| !v.pick && v.pic.is_some_and(|p| p.art.as_ref().is_some_and(|a| a.moves()))));
                 }
+                press(&mut app, Hit::LoveShot(love_pic::SEND));
+                assert!(love_pic::view().is_some_and(|v| !v.done && !v.why.is_empty()) && !sent().contains("\"pic\""));
                 press(&mut app, Hit::LoveShot(love_pic::AWAY));
-                let _ = std::fs::remove_file(&file);
                 love::log(love::Said { me: true, what: love::PIC, n: 1, at: 0, text: "7".into() });
                 press(&mut app, Hit::LoveLog(true));
                 press(&mut app, Hit::LoveSaid(0));
@@ -3888,12 +3880,16 @@ fn main() -> windows::core::Result<()> {
                                 tiny_skia::Pixmap::from_vec(px, size).unwrap().save_png(to).unwrap();
                             }
                         }
-                        // =shot: the picture ISLAND_PHOTO about to be sent (a .py file: asked about); =py: run; =post: sent; =see: the first that came
+                        // =pick: what to send; =shot: the picture ISLAND_PHOTO (or the drawing of that number) about to be sent; =post: sent; =see: the first that came
                         _ if v == "see" => panel::love_words(love::PIC, "1"),
-                        _ if ["shot", "py", "post"].contains(&v.as_str()) => {
-                            love_pic::choose(std::env::var("ISLAND_PHOTO").unwrap_or_default());
+                        _ if ["pick", "shot", "post"].contains(&v.as_str()) => {
+                            let what = std::env::var("ISLAND_PHOTO").unwrap_or_default();
+                            match what.parse() {
+                                _ if v == "pick" => love_pic::pick(),
+                                Ok(i) => love_pic::drawing(i),
+                                _ => love_pic::choose(what),
+                            }
                             panel::love_shot(true);
-                            if v != "shot" { love_pic::run(); }
                             while v == "post" && love_pic::view().is_some_and(|v| v.pic.is_none() && v.why.is_empty()) { std::thread::sleep(Duration::from_millis(100)); }
                             if v == "post" { std::thread::sleep(Duration::from_secs(1)); love_pic::send(); }
                         }

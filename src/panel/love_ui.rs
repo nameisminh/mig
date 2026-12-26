@@ -1,7 +1,6 @@
 //! The page that counts days together or days single: who, how long, what comes next, the
 //! couple's own days, and things to do with a click (a kiss, a hug, sweet words). Its widget too.
 
-use std::borrow::Cow;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -499,7 +498,7 @@ fn touches(c: &mut Canvas, cx: &Ctx, today: Date, (x, y, w, h): Area, a: f32, hi
     let song = Hit::LoveTouch(love::SONG);
     if !choosing && together::joined() {
         all.push((song, "\u{1F3B5}", tr("Song", "Gửi bài")));
-        all.push((Hit::LoveShot(love_pic::CHOOSE), "\u{1F4F7}", tr("Send, .py", "Ảnh, .py")));
+        all.push((Hit::LoveShot(love_pic::PICK), "\u{1F4F7}", tr("Picture", "Hình")));
     }
     let mine = together::mood(false).filter(|_| choosing);
     let now = if choosing { [0; 3] } else { love::touches(today).0 };
@@ -665,8 +664,23 @@ fn log_sheet(c: &mut Canvas, cx: &Ctx, (x, y, w, h): Area, a: f32, hits: &mut Hi
 /// went between the two.
 fn shot_sheet(c: &mut Canvas, cx: &Ctx, v: love_pic::View, (x, y, w, h): Area, a: f32, hits: &mut Hits) {
     let mate = together::mate();
-    let name = if v.n.is_some() { tr("Picture", "Ảnh").to_string() } else { format!("{} {mate}", if v.py.is_some() { tr("Letters for", "Gửi hình chữ cho") } else { tr("A picture for", "Gửi ảnh cho") }) };
+    let name = if v.n.is_some() { tr("Picture", "Ảnh").to_string() } else { format!("{} {mate}", tr("A picture for", "Gửi hình cho")) };
     sheet_head(c, cx, &c.fit(&name, 14.0, w - 90.0), Hit::LoveShot(love_pic::AWAY), (x, y, w), a, hits);
+    if v.pick {
+        let own = [(love_pic::CHOOSE, "\u{1F5BC}", tr("From this PC", "Ảnh trong máy"))];
+        let drawn = crate::pyart::DRAWINGS.iter().enumerate().map(|(i, d)| (love_pic::DRAWN + i as u8, d.sign, tr(d.en, d.vi)));
+        let (bw, bh) = ((w - 16.0) / 3.0, ((h - 34.0 - 8.0 - 26.0) / 2.0).min(110.0));
+        for (i, (what, sign, t)) in own.into_iter().chain(drawn).enumerate() {
+            let (bx, by) = (x + (i % 3) as f32 * (bw + 8.0), y + 34.0 + (i / 3) as f32 * (bh + 8.0));
+            let hit = Hit::LoveShot(what);
+            c.rrect(bx, by, bw, bh, 14.0, love::COLOR, a * mix(0.14, 0.28, cx.hv(hit)));
+            c.text(sign, bx + bw / 2.0, by + bh / 2.0 - 11.0, 26.0, 0.5, 0.5, WHITE, a);
+            c.text(&c.fit(t, 12.0, bw - 12.0), bx + bw / 2.0, by + bh / 2.0 + 17.0, 12.0, 0.5, 0.5, WHITE, a * 0.9);
+            hits.add(bx, by, bw, bh, hit);
+        }
+        c.text(&c.fit(tr("The flower, the butterfly… are letters that move", "Hoa, bướm… là hình bằng chữ, biết chuyển động"), 11.5, w), x + w / 2.0, y + h - 10.0, 11.5, 0.5, 0.5, WHITE, a * 0.55);
+        return;
+    }
     let (top, room) = (y + 34.0, h - 34.0 - 36.0);
     let scale = c.scale;
     let mut place = |px: &[u8], pw: u32, ph: u32| {
@@ -680,18 +694,8 @@ fn shot_sheet(c: &mut Canvas, cx: &Ctx, v: love_pic::View, (x, y, w, h): Area, a
             None => place(&p.px, p.w, p.h),
         },
         None => {
-            let t: Cow<str> = match (&v.py, v.got) {
-                _ if !v.why.is_empty() => v.why.clone(),
-                (_, Some(p)) => format!("{} {p}%", tr("Fetching Python…", "Đang tải Python…")).into(),
-                (Some(_), _) if v.busy => format!("{} {} {}", tr("Running the file…", "Đang chạy file…"), v.since.elapsed().as_secs(), tr("s", "giây")).into(),
-                (Some(path), _) => {
-                    let file = path.rsplit(['\\', '/']).next().unwrap_or_default();
-                    let first = if crate::pyart::ready() { "" } else { tr(" The first time, mig fetches Python and numpy (24 MB, from python.org and pypi.org).", " Lần đầu mig tải Python và numpy (24 MB, từ python.org và pypi.org).") };
-                    format!("{file}: {}{first}", tr("mig runs this file on your computer and takes down what it draws. Only run a file you trust.", "mig chạy file này trên máy bạn để lấy hình chữ nó vẽ. Chỉ chạy file bạn tin.")).into()
-                }
-                _ => tr("One moment…", "Đợi chút…").into(),
-            };
-            let lines = wrap(c, &t, 13.0, w - 40.0, 5);
+            let t = if v.why.is_empty() { tr("One moment…", "Đợi chút…") } else { v.why };
+            let lines = wrap(c, t, 13.0, w - 40.0, 5);
             for (i, line) in lines.iter().enumerate() {
                 c.text(line, x + w / 2.0, top + room / 2.0 + (i as f32 - (lines.len() as f32 - 1.0) / 2.0) * 19.0, 13.0, 0.5, 0.5, WHITE, a * 0.75);
             }
@@ -700,7 +704,6 @@ fn shot_sheet(c: &mut Canvas, cx: &Ctx, v: love_pic::View, (x, y, w, h): Area, a
     let send = format!("{} {mate}", tr("Send", "Gửi"));
     let mut all: Vec<(&str, Hit)> = match (v.n, &v.pic) {
         (None, Some(_)) => vec![(if v.done { tr("Sent", "Đã gửi") } else { &send }, Hit::LoveShot(love_pic::SEND))],
-        (None, None) if v.py.is_some() && !v.busy => vec![(if crate::pyart::ready() { tr("Run it", "Chạy file") } else { tr("Fetch, then run", "Tải rồi chạy") }, Hit::LoveShot(love_pic::RUN))],
         (Some(_), Some(p)) => {
             let mut all = vec![(tr("Write", "Viết tin"), Hit::LoveTouch(love::OWN))];
             if p.art.is_none() {
@@ -710,8 +713,8 @@ fn shot_sheet(c: &mut Canvas, cx: &Ctx, v: love_pic::View, (x, y, w, h): Area, a
         }
         _ => vec![],
     };
-    if v.n.is_none() && !v.busy {
-        all.push((tr("Another one", "Chọn cái khác"), Hit::LoveShot(love_pic::CHOOSE)));
+    if v.n.is_none() {
+        all.push((tr("Another one", "Chọn cái khác"), Hit::LoveShot(love_pic::PICK)));
     }
     if all.is_empty() {
         return;
@@ -719,7 +722,7 @@ fn shot_sheet(c: &mut Canvas, cx: &Ctx, v: love_pic::View, (x, y, w, h): Area, a
     let by = y + h - 28.0;
     // what went wrong, over the picture's lower edge
     if !v.why.is_empty() && v.pic.is_some() {
-        let t = c.fit(&v.why, 12.0, w - 40.0);
+        let t = c.fit(v.why, 12.0, w - 40.0);
         let tw = c.text_width(&t, 12.0) + 24.0;
         c.rrect(x + (w - tw) / 2.0, by - 34.0, tw, 24.0, 12.0, BLACK, a * 0.75);
         c.text(&t, x + w / 2.0, by - 22.0, 12.0, 0.5, 0.5, WHITE, a);

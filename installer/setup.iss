@@ -46,6 +46,8 @@ Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Options
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+; (the drawings on the love page: their makers' licence goes with them)
+Source: "..\assets\art\LICENSE.txt"; DestDir: "{app}"; DestName: "drawings-license.txt"; Flags: ignoreversion
 ; the virtual camera's media source ("mig Camera"); mig copies it to Program Files when the Mirror's
 ; "Virtual camera" switch is turned on (Windows asks for admin rights then, not here)
 Source: "..\target\release\mig_vcam.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist

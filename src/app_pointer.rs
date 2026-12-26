@@ -1265,9 +1265,13 @@ impl App {
             Hit::LoveShot(what) => {
                 self.ask_blur();
                 match what {
-                    love_pic::CHOOSE => self.love_pick_rx = Some((None, pick_file(self.cap_hwnd().0 as isize, tr("A picture, or a .py file that draws in letters", "Chọn ảnh, hoặc file .py vẽ hình chữ"), tr("Pictures and .py files", "Ảnh và file .py"), "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff;*.py"))),
+                    love_pic::CHOOSE => self.love_pick_rx = Some((None, pick_picture(self.cap_hwnd().0 as isize, tr("A picture to send", "Chọn ảnh để gửi")))),
                     love_pic::SEND => love_pic::send(),
-                    love_pic::RUN => love_pic::run(),
+                    love_pic::PICK => {
+                        love_pic::pick();
+                        panel::love_shot(true);
+                    }
+                    love_pic::DRAWN.. => love_pic::drawing((what - love_pic::DRAWN) as usize),
                     love_pic::SAVE => love_pic::save(),
                     _ => panel::love_shot(false),
                 }

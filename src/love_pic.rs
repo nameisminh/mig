@@ -1,8 +1,7 @@
 //! A picture for the other one of the two, or from them: made small enough to go over, looked at
-//! on the love page, saved. Or what a Python file draws in letters (pyart.rs). together.rs
+//! on the love page, saved. Or a drawing in letters that move (pyart.rs). together.rs
 //! carries it.
 
-use std::borrow::Cow;
 use std::time::Instant;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,15 +9,17 @@ use std::sync::{Arc, Mutex};
 use crate::convert::{self, Com};
 use crate::events::{self, Event};
 use crate::i18n::tr;
-use crate::pyart::{self, Art};
+use crate::pyart::{Art, DRAWINGS};
 use crate::{remote, together};
 
 /// What a click on the picture's sheet does (Hit::LoveShot).
 pub const CHOOSE: u8 = 0;
 pub const SEND: u8 = 1;
-pub const RUN: u8 = 2;
+pub const PICK: u8 = 2;
 pub const SAVE: u8 = 3;
 pub const AWAY: u8 = 4;
+/// ... and from here on the drawings mig comes with.
+pub const DRAWN: u8 = 10;
 
 /// The most a picture weighs.
 const MOST: usize = 200_000;
@@ -59,22 +60,20 @@ impl Pic {
 pub struct View {
     /// its number at the server; None: chosen here
     pub n: Option<u64>,
-    /// a Python file chosen here, and whether it (or Python, first: how far, percent) is on its way
-    pub py: Option<String>,
-    pub busy: bool,
-    pub got: Option<u8>,
+    /// what to send is not chosen yet
+    pub pick: bool,
     /// None: on its way
     pub pic: Option<Arc<Pic>>,
     /// here since then
     pub since: Instant,
     /// sent, or saved
     pub done: bool,
-    pub why: Cow<'static, str>,
+    pub why: &'static str,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { n: None, py: None, busy: false, got: None, pic: None, since: Instant::now(), done: false, why: "".into() }
+        View { n: None, pick: false, pic: None, since: Instant::now(), done: false, why: "" }
     }
 }
 
@@ -113,11 +112,6 @@ pub fn forget() {
 // ---------------------------------------------------------------- one to send
 
 pub fn choose(path: String) {
-    if path.to_ascii_lowercase().ends_with(".py") {
-        // (it is a program: not before it is said once more)
-        show(Some(View { py: Some(path), ..View::default() }));
-        return;
-    }
     let turn = show(Some(View::default()));
     std::thread::spawn(move || {
         let _com = Com::new();
@@ -133,36 +127,29 @@ pub fn choose(path: String) {
                 let pic = convert::jpg_under(w, h, px.clone(), MOST).map(|jpg| Arc::new(Pic::new(w, h, &px, jpg)));
                 change(turn, |v| match pic {
                     Some(p) => v.pic = Some(p),
-                    None => v.why = tr("Could not make it small enough", "Không thu nhỏ được ảnh này").into(),
+                    None => v.why = tr("Could not make it small enough", "Không thu nhỏ được ảnh này"),
                 });
             }
             Err(e) => {
                 events::log(&format!("love picture: {e}"));
-                change(turn, |v| v.why = tr("Could not read that picture", "Không đọc được ảnh này").into());
+                change(turn, |v| v.why = tr("Could not read that picture", "Không đọc được ảnh này"));
             }
         }
     });
 }
 
-/// Run the Python file chosen (with Python fetched for it, the first time).
-pub fn run() {
-    let Some(was) = view().filter(|v| !v.busy) else { return };
-    let Some(path) = was.py else { return };
-    let turn = show(Some(View { py: Some(path.clone()), busy: true, ..View::default() }));
+/// Choose what to send.
+pub fn pick() {
+    show(Some(View { pick: true, ..View::default() }));
+}
+
+/// One of the drawings mig comes with.
+pub fn drawing(i: usize) {
+    let Some(d) = DRAWINGS.get(i) else { return };
+    let turn = show(Some(View::default()));
     std::thread::spawn(move || {
-        let made = if pyart::ready() || pyart::fetch(&mut |p| change(turn, |v| v.got = Some(p))) {
-            change(turn, |v| (v.got, v.since) = (None, Instant::now()));
-            pyart::run(&path).map(Pic::read)
-        } else {
-            Err(tr("Could not fetch Python. Check the connection and try again.", "Chưa tải được Python. Kiểm tra mạng rồi bấm lại nhé.").into())
-        };
-        change(turn, |v| {
-            (v.busy, v.got, v.since) = (false, None, Instant::now());
-            match made {
-                Ok(p) => v.pic = p.map(Arc::new),
-                Err(why) => v.why = why,
-            }
-        });
+        let pic = Pic::read(d.data.to_vec()).map(Arc::new);
+        change(turn, |v| (v.pic, v.since) = (pic, Instant::now()));
     });
 }
 
@@ -171,8 +158,8 @@ pub fn send() {
     let Some(v) = view.as_mut().filter(|v| v.n.is_none() && !v.done) else { return };
     let Some(pic) = &v.pic else { return };
     match together::send_pic(pic.data.clone()) {
-        Ok(()) => (v.done, v.why) = (true, "".into()),
-        Err(why) => v.why = why.into(),
+        Ok(()) => (v.done, v.why) = (true, ""),
+        Err(why) => v.why = why,
     }
 }
 
@@ -199,7 +186,7 @@ pub fn arrived(n: u64, data: Option<Vec<u8>>, why: &'static str) {
         kept.drain(..over);
     }
     if let Some(v) = VIEW.lock().unwrap().as_mut().filter(|v| v.n == Some(n) && v.pic.is_none()) {
-        v.why = if pic.is_some() { "" } else { why }.into();
+        v.why = if pic.is_some() { "" } else { why };
         (v.pic, v.since) = (pic, Instant::now());
     }
     events::emit(Event::Redraw);
@@ -211,10 +198,10 @@ pub fn save() {
     let Some(v) = view.as_mut().filter(|v| !v.done) else { return };
     let Some(pic) = v.pic.as_ref().filter(|p| p.art.is_none()) else { return };
     match remote::downloads().ok_or_else(String::new).and_then(|dir| convert::write_unique(dir.as_ref(), tr("Love days", "Ngày yêu"), "jpg", &pic.data)) {
-        Ok(_) => (v.done, v.why) = (true, tr("Saved in Downloads\\mig", "Đã lưu vào Downloads\\mig").into()),
+        Ok(_) => (v.done, v.why) = (true, tr("Saved in Downloads\\mig", "Đã lưu vào Downloads\\mig")),
         Err(e) => {
             events::log(&format!("love picture: {e}"));
-            v.why = tr("Could not save it", "Chưa lưu được").into();
+            v.why = tr("Could not save it", "Chưa lưu được");
         }
     }
 }
