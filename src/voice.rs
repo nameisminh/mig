@@ -72,16 +72,7 @@ pub fn start() {
 
 /// Music\mig, created if needed.
 pub fn folder() -> Option<String> {
-    use windows::Win32::UI::Shell::{FOLDERID_Music, KF_FLAG_CREATE, SHGetKnownFolderPath};
-    let dir = unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Music, KF_FLAG_CREATE, None).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-        s?
-    };
-    let dir = format!("{dir}\\mig");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    crate::sys::own_folder(&windows::Win32::UI::Shell::FOLDERID_Music)
 }
 
 pub(crate) unsafe fn voice_writer(path: &str) -> Result<(IMFSinkWriter, u32), String> {

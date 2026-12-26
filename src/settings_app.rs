@@ -472,7 +472,7 @@ pub(super) extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_CHAR => {
             with_app(|a| {
-                a.on_char(wp.0 as u32);
+                if let Some(ch) = crate::app_typing::whole_char(wp.0 as u32) { a.on_char(ch); }
                 if let Some(sw) = a.sw.as_mut() {
                     sw.dirty = true;
                 }

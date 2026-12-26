@@ -87,6 +87,8 @@ pub enum Repeat {
     Once,
     Year,
     Lunar,
+    /// one of the couple's days (love.rs): theirs to change too
+    Couple,
 }
 
 /// The days that come back, in one setting: "S0308" (8 March) or "L0115" (the 15th of the first
@@ -137,13 +139,22 @@ fn names(date: Date) -> Vec<(Repeat, String, String)> {
     once.into_iter().chain(back).collect()
 }
 
-pub fn note(date: Date) -> String {
+/// What the user named a date in the calendar.
+pub fn own(date: Date) -> String {
     names(date).into_iter().map(|n| n.1).collect::<Vec<_>>().join(" · ")
+}
+
+/// ... with what the couple has on it.
+pub fn note(date: Date) -> String {
+    let love = crate::love::on(std::iter::once(date)).into_iter().map(|l| l.1);
+    names(date).into_iter().map(|n| n.1).chain(love).collect::<Vec<_>>().join(" · ")
 }
 
 /// The name shown to be changed, and how it comes back.
 pub fn entry(date: Date) -> (Repeat, String) {
-    names(date).into_iter().next().map_or((Repeat::Once, String::new()), |n| (n.0, n.1))
+    names(date).into_iter().next().map(|n| (n.0, n.1))
+        .or_else(|| crate::love::own_on(date).map(|n| (Repeat::Couple, n)))
+        .unwrap_or((Repeat::Once, String::new()))
 }
 
 /// Give the date's entry another name (empty: remove it).
@@ -161,6 +172,7 @@ pub fn rename(date: Date, name: &str) {
             }
             save_yearly(&list);
         }
+        None if crate::love::own_on(date).is_some() => crate::love::rename_on(date, &name),
         _ => reg::set_string(&key(date), &name),
     }
 }
@@ -173,8 +185,7 @@ pub fn cycle(date: Date) {
         Repeat::Once => Repeat::Year,
         // (a leap month's day has no lunar year of its own: `falls`)
         Repeat::Year if !lunar(date).3 => Repeat::Lunar,
-        Repeat::Year => Repeat::Once,
-        Repeat::Lunar => Repeat::Once,
+        _ => Repeat::Once,
     };
     if repeat == Repeat::Once {
         reg::set_string(&at, "");
@@ -191,7 +202,10 @@ pub fn cycle(date: Date) {
 }
 
 pub fn title(date: Date) -> String {
-    let name = note(date);
+    with_holiday(note(date), date)
+}
+
+pub fn with_holiday(name: String, date: Date) -> String {
     match holiday(date) {
         Some(day) if !name.is_empty() => format!("{name} · {day}"),
         Some(day) => day.to_owned(),

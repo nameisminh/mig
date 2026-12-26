@@ -86,6 +86,10 @@
     <string name="volume">Âm lượng máy tính</string>
     <string name="old_pc">Cập nhật mig trên máy tính để xem nhạc, chỉnh âm lượng và khoá máy từ đây.</string>
     <string name="more">Thêm</string>
+    <string name="language">Ngôn ngữ</string>
+    <string name="lang_auto">Tự động theo mạng</string>
+    <string name="go_light">Chế độ sáng</string>
+    <string name="go_dark">Chế độ tối</string>
     <string name="check_update">Kiểm tra bản mới</string>
     <string name="up_to_date">Bạn đang dùng bản mới nhất (%1$s)</string>
     <string name="update_unknown">Chưa kiểm tra được bản mới. Thử lại sau.</string>

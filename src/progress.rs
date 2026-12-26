@@ -51,13 +51,7 @@ pub fn spawn() {
 }
 
 pub(crate) fn downloads_dir() -> Option<PathBuf> {
-    use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-        s.map(PathBuf::from)
-    }
+    crate::sys::known_folder(&windows::Win32::UI::Shell::FOLDERID_Downloads, false).map(PathBuf::from)
 }
 
 fn temp_end(name: &str) -> Option<&'static str> {

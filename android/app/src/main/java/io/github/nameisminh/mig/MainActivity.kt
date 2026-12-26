@@ -2,12 +2,10 @@ package io.github.nameisminh.mig
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,7 +34,7 @@ import java.net.URLDecoder
  * Pair once by scanning the island's QR code; after that the app opens straight into the
  * remote (touchpad, keys, media, shelf files) served by the computer.
  */
-class MainActivity : Activity() {
+class MainActivity : LookActivity() {
     private var web: WebView? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
     private var pendingDownload: (() -> Unit)? = null
@@ -76,6 +74,7 @@ class MainActivity : Activity() {
         // only here for the love page: no computer to show
         if (savedInstanceState == null && intent.data == null && Pairing.url(this) == null && Love.on(this)) Love.open(this)
         runCatching { networks?.registerDefaultNetworkCallback(networkListener) }
+        Look.locate(this)
         if (packageName == "io.github.nameisminh.mig") Updater.check(this)
     }
 
@@ -126,7 +125,7 @@ class MainActivity : Activity() {
         addShortcuts()
         val screen = Home(this)
         home = screen
-        screen.say(getString(R.string.finding), 0x66FFFFFF)
+        screen.say(getString(R.string.finding), Ui.ink(0x66))
         setContentView(screen.view)
         if (resumed) screen.resume()
         val canRoute = Discover.localNetwork(this) || Pairing.relay(saved) != null
@@ -266,7 +265,7 @@ class MainActivity : Activity() {
         val box = column()
         box.addView(EyesLogo(this), LinearLayout.LayoutParams(dp(92), dp(54)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         box.addView(Ui.text(this, title, 22f, bold = true).apply { gravity = Gravity.CENTER }, gap(26))
-        if (hint != null) box.addView(Ui.text(this, hint, 14.5f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(10))
+        if (hint != null) box.addView(Ui.text(this, hint, 14.5f, Ui.ink(0x99)).apply { gravity = Gravity.CENTER }, gap(10))
         box.addView(android.widget.ProgressBar(this).apply { indeterminateTintList = Ui.tint(Ui.ACCENT) },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(26) })
         return scroll(box)
@@ -283,12 +282,13 @@ class MainActivity : Activity() {
         attempt++
         dropWeb()
         val box = column()
+        box.addView(Ui.look(this), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END; bottomMargin = dp(14) })
         box.addView(EyesLogo(this), LinearLayout.LayoutParams(dp(92), dp(54)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         box.addView(Ui.text(this, getString(R.string.app_name), 40f, bold = true).apply { gravity = Gravity.CENTER }, gap(18))
-        box.addView(Ui.text(this, getString(R.string.pair_title), 17f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(2))
+        box.addView(Ui.text(this, getString(R.string.pair_title), 17f, Ui.ink(0x99)).apply { gravity = Gravity.CENTER }, gap(2))
         val steps = listOf(R.string.step1, R.string.step2, R.string.step3)
         for ((i, s) in steps.withIndex()) box.addView(Ui.step(this, i + 1, getString(s)), gap(if (i == 0) 30 else 8))
-        box.addView(Ui.text(this, getString(R.string.same_wifi), 13f, 0x66FFFFFF).apply { gravity = Gravity.CENTER }, gap(12))
+        box.addView(Ui.text(this, getString(R.string.same_wifi), 13f, Ui.ink(0x66)).apply { gravity = Gravity.CENTER }, gap(12))
         if (message != null) {
             box.addView(Ui.text(this, message, 14.5f, Ui.WARN).apply {
                 gravity = Gravity.CENTER
@@ -547,6 +547,13 @@ class MainActivity : Activity() {
                 }.show()
         }
 
+        /** The page is in the app's language and light, not the computer's. */
+        @JavascriptInterface
+        fun lang() = Look.lang(this@MainActivity)
+
+        @JavascriptInterface
+        fun light() = Look.light(this@MainActivity)
+
         @JavascriptInterface
         fun rescan() = runOnUiThread { scan() }
 
@@ -605,9 +612,9 @@ class MainActivity : Activity() {
             Pairing.url(this)?.let(Pairing::relay) == null -> R.string.need_relay
             else -> R.string.relay_failed
         }
-        box.addView(Ui.text(this, getString(hint), 15f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER }, gap(10))
+        box.addView(Ui.text(this, getString(hint), 15f, Ui.ink(0x99)).apply { gravity = Gravity.CENTER }, gap(10))
         Pairing.url(this)?.let { u ->
-            box.addView(Ui.text(this, Pairing.host(u), 13f, 0x55FFFFFF).apply { gravity = Gravity.CENTER }, gap(10))
+            box.addView(Ui.text(this, Pairing.host(u), 13f, Ui.ink(0x55)).apply { gravity = Gravity.CENTER }, gap(10))
         }
         box.addView(Ui.button(this, getString(R.string.paired_pc), true) { show() }, gap(36))
         box.addView(Ui.button(this, getString(R.string.retry), false) { Pairing.url(this)?.let(::connect) ?: pairScreen(null) }, gap(10))

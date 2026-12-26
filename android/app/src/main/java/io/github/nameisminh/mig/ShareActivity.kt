@@ -1,13 +1,11 @@
 package io.github.nameisminh.mig
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
 import android.view.Gravity
-import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.widget.LinearLayout
@@ -16,7 +14,7 @@ import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** "Share → Send to PC": uploads the shared files to the paired computer, then closes. */
-class ShareActivity : Activity() {
+class ShareActivity : LookActivity(R.style.Mig_Dialog) {
     private val cancel = AtomicBoolean(false)
     private lateinit var title: TextView
     private lateinit var name: TextView
@@ -27,17 +25,17 @@ class ShareActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // a floating dark card, like the remote page's
+        // a floating card, like the remote page's
         icon = TextView(this).apply {
             text = "↑"
             textSize = 22f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Ui.INK)
             typeface = Typeface.DEFAULT_BOLD
             background = Ui.rounded(context, 0x330A84FF, 16f)
         }
         title = Ui.text(this, getString(R.string.sending_title), 17f, bold = true)
-        name = Ui.text(this, "", 13.5f, 0x99FFFFFF.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }
+        name = Ui.text(this, "", 13.5f, Ui.ink(0x99)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -51,9 +49,9 @@ class ShareActivity : Activity() {
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progressTintList = Ui.tint(Ui.ACCENT)
-            progressBackgroundTintList = Ui.tint(0x33FFFFFF)
+            progressBackgroundTintList = Ui.tint(Ui.veil(0x33))
         }
-        status = Ui.text(this, "", 13f, 0x88FFFFFF.toInt())
+        status = Ui.text(this, "", 13f, Ui.ink(0x88))
         button = TextView(this).apply {
             text = getString(R.string.cancel)
             textSize = 15f
@@ -67,7 +65,7 @@ class ShareActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(16))
             minimumWidth = dp(320)
-            background = Ui.rounded(context, Ui.CARD, 28f, 0x1AFFFFFF)
+            background = Ui.rounded(context, Ui.CARD, 28f, Ui.veil(0x1A))
             addView(head)
             addView(bar, LinearLayout.LayoutParams(-1, dp(14)).apply { topMargin = dp(18) })
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
@@ -188,7 +186,7 @@ class ShareActivity : Activity() {
     /** Show a message and turn the button into "Close" (or [action]). */
     private fun stop(message: String, action: (() -> Unit)? = null) {
         status.text = message
-        status.setTextColor(0xEEFFFFFF.toInt())
+        status.setTextColor(Ui.ink(0xEE))
         bar.visibility = android.view.View.GONE
         icon.text = "!"
         icon.setTextColor(Ui.WARN)

@@ -443,23 +443,7 @@ const NOT_APPS: [&str; 7] = ["explorer.exe", "mig.exe", "applicationframehost.ex
 
 /// Every process: (pid, exe name lower case).
 fn processes() -> Vec<(u32, String)> {
-    use windows::Win32::System::Diagnostics::ToolHelp::*;
-    let mut out = Vec::new();
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        if Process32FirstW(snap, &mut e).is_ok() {
-            loop {
-                let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-                out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase()));
-                if Process32NextW(snap, &mut e).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = windows::Win32::Foundation::CloseHandle(snap);
-    }
-    out
+    crate::usage::processes().into_iter().map(|(pid, name)| (pid, name.to_lowercase())).collect()
 }
 
 /// A process's CPU time so far (100 ns) and memory in use (bytes).
@@ -1296,13 +1280,8 @@ pub fn pins(p: &[u8; CARDS], ymd: (u16, u16, u16, u16), hour: f32, bat: Option<(
                 (if num { Pin::Text(IC_MOON, format!("{d}/{m}"), WHITE) } else { Pin::Glyph(IC_MOON, col) }, tip)
             }
             LOVE => {
-                // (both counted: one each, while they go on)
-                if today.0 > 0 {
-                    for (kind, n, tip) in crate::love::pins(today) {
-                        sides.push((on_left, (if num { Pin::Text(kind.icon(), n, kind.color()) } else { Pin::Glyph(kind.icon(), kind.color()) }, tip)));
-                    }
-                }
-                continue;
+                let Some((kind, n, tip)) = crate::love::pin(today).filter(|_| today.0 > 0) else { continue };
+                (if num { Pin::Text(kind.icon(), n, kind.color()) } else { Pin::Glyph(kind.icon(), kind.color()) }, tip)
             }
             PING => {
                 let Some(u) = ai.as_ref() else { continue };

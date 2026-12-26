@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- light: Look.words says which of the two holds, not the phone -->
+<resources>
+    <color name="ink">#15151C</color>
+    <color name="track">#1F15151C</color>
+    <color name="dialog">#FFFFFF</color>
+    <color name="line">#1415151C</color>
+</resources>

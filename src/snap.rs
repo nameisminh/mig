@@ -87,7 +87,7 @@ struct Snap {
 }
 
 thread_local! {
-    static SNAP: RefCell<Option<Snap>> = const { RefCell::new(None) };
+    static SNAP: RefCell<Option<Box<Snap>>> = const { RefCell::new(None) };
     static PINS: RefCell<Vec<Pin>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -157,7 +157,7 @@ pub fn open(mon: RECT, mode: Mode) {
         marks: Vec::new(),
     };
     compose(&mut s);
-    SNAP.with(|c| *c.borrow_mut() = Some(s));
+    SNAP.with(|c| *c.borrow_mut() = Some(Box::new(s)));
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -817,10 +817,7 @@ fn finish(after: After) {
 }
 
 pub fn paint(w: u32, h: u32, data: &[u8], dc: HDC) {
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w as i32, biHeight: -(h as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
-        ..Default::default()
-    };
+    let bmi = crate::sys::picture(w as i32, h as i32);
     unsafe {
         SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, data.as_ptr() as _, &bmi, DIB_RGB_COLORS);
     }
@@ -989,10 +986,7 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let _ = GetClientRect(hwnd, &mut rc);
                 PINS.with(|p| {
                     if let Some(p) = p.borrow().iter().find(|p| p.hwnd == hwnd) {
-                        let bmi = BITMAPINFO {
-                            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: p.w as i32, biHeight: -(p.h as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
-                            ..Default::default()
-                        };
+                        let bmi = crate::sys::picture(p.w as i32, p.h as i32);
                         SetStretchBltMode(dc, HALFTONE);
                         StretchDIBits(dc, 0, 0, rc.right, rc.bottom, 0, 0, p.w as i32, p.h as i32, Some(p.px.as_ptr() as _), &bmi, DIB_RGB_COLORS, SRCCOPY);
                     }

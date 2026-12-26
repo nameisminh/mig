@@ -2,7 +2,6 @@ package io.github.nameisminh.mig
 
 import android.app.Activity
 import android.app.Dialog
-import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.text.format.Formatter
@@ -24,8 +23,8 @@ class Sheet(private val a: Activity, private val take: (List<Upload.ShelfFile>) 
             orientation = LinearLayout.VERTICAL
             isClickable = true // a tap on the panel is not a tap outside it
             setPadding(dp(20), dp(12), dp(20), dp(24))
-            background = Ui.rounded(a, 0xFF17171F.toInt(), 28f, Ui.LINE)
-            addView(android.view.View(a).apply { background = Ui.rounded(a, 0x33FFFFFF, 3f) },
+            background = Ui.rounded(a, Ui.CARD, 28f, Ui.LINE)
+            addView(android.view.View(a).apply { background = Ui.rounded(a, Ui.veil(0x33), 3f) },
                 LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             addView(Ui.text(a, a.getString(R.string.receive_pc), 20f, bold = true), top(16))
             addView(body, top(14))
@@ -44,7 +43,7 @@ class Sheet(private val a: Activity, private val take: (List<Upload.ShelfFile>) 
         body.removeAllViews()
         body.addView(LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            addView(Ui.text(a, text, 15f, 0xBBFFFFFF.toInt()))
+            addView(Ui.text(a, text, 15f, Ui.ink(0xBB)))
             addView(Ui.button(a, a.getString(R.string.close), false) { dismiss() }, top(20))
         })
     }
@@ -74,22 +73,22 @@ class Sheet(private val a: Activity, private val take: (List<Upload.ShelfFile>) 
     private fun row(f: Upload.ShelfFile) = LinearLayout(a).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(12), dp(12), dp(14), dp(12))
-        background = Ui.rounded(a, 0x0FFFFFFF, 18f)
+        background = Ui.rounded(a, Ui.veil(0x0F), 18f)
         addView(TextView(a).apply {
             text = f.name.substringAfterLast('.', "").take(4).uppercase().ifEmpty { "?" }
             textSize = 11f
             gravity = Gravity.CENTER
             maxLines = 1
-            setTextColor(0xFF5AB0FF.toInt())
+            setTextColor(Ui.deep(0xFF5AB0FF.toInt()))
             typeface = Typeface.DEFAULT_BOLD
             background = Ui.rounded(a, 0x2E5AB0FF, 13f)
         }, LinearLayout.LayoutParams(dp(42), dp(42)))
         addView(LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             addView(Ui.text(a, f.name, 15f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
-            addView(Ui.text(a, Formatter.formatFileSize(a, f.size), 12.5f, 0x88FFFFFF.toInt()))
+            addView(Ui.text(a, Formatter.formatFileSize(a, f.size), 12.5f, Ui.ink(0x88)))
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12); rightMargin = dp(10) })
-        val mark = ImageView(a).apply { setImageResource(R.drawable.ic_receive); imageTintList = Ui.tint(Color.WHITE) }
+        val mark = ImageView(a).apply { setImageResource(R.drawable.ic_receive); imageTintList = Ui.tint(Ui.INK) }
         addView(mark, LinearLayout.LayoutParams(dp(22), dp(22)))
         Ui.press(this)
         setOnClickListener {

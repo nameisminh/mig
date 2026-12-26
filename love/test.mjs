@@ -137,7 +137,7 @@ async function rooms() {
   assert.equal((await get(at)).status, 404); // looking makes no room
   assert.equal((await get(room)).status, 403);
   const a = await open(at), b = await open(at);
-  assert.deepEqual(await a.next(), { d: null, v: 0, old: [] });
+  assert.deepEqual(await a.next(), { d: null, v: 0, pics: 20, old: [] });
   await b.next();
   assert.equal((await get(`${room}?t=${id()}`)).status, 403);
   await assert.rejects(open(`${room}?t=${id()}`));
@@ -180,12 +180,47 @@ async function rooms() {
   assert.equal(await c.over, 1008);
 }
 
+async function pictures() {
+  const at = `/l/${id()}?t=${id()}`, a = await open(at), b = await open(at);
+  await Promise.all([a.next(), b.next()]);
+  // the picture itself goes only to who asks for it, in full
+  const i = id(6), m = box(), p = box(900_000);
+  a.say({ i, m, p });
+  assert.deepEqual([await a.next(), await b.next()], [{ old: [[1, i, m]] }, { old: [[1, i, m]] }]);
+  b.say({ get: 1 });
+  assert.deepEqual(await b.next(), { n: 1, p });
+  assert(await a.none());
+  // sent again: the first one stays; not a picture: nothing is kept
+  a.say({ i, m, p: box() });
+  await a.next();
+  for (const bad of [box(900_100), "zz", null, 7]) a.say({ i: id(6), m, p: bad });
+  assert(await a.none());
+  // a message without one has none; the last twenty are kept
+  for (let n = 2; n < 24; n++) {
+    a.say({ i: id(6), m, ...(n > 2 && { p: box(n + 28) }) });
+    await a.next();
+  }
+  for (const [n, some] of [[1, false], [2, false], [3, false], [4, true], [23, true], [99, false]]) {
+    a.say({ get: n });
+    assert.equal(!!(await a.next()).p, some, n);
+  }
+  assert.equal((await (await get(at)).text()).includes(p.slice(0, 80)), false);
+  // more than that is too big for anything
+  const c = await open(`/l/${id()}?t=${id()}`);
+  c.say("x".repeat(1_810_000));
+  assert.equal(await c.over, 1008);
+  a.say({ end: 1 });
+  while (!(await a.next()).end);
+  a.say({ get: 23 });
+  assert.deepEqual(await a.next(), { end: 1 });
+}
+
 async function page() {
   const r = await get("/");
-  assert(r.status === 200 && r.headers.get("content-security-policy").startsWith("default-src 'none'") && (await r.text()).includes("mig love"));
+  assert(r.status === 200 && r.headers.get("content-security-policy").startsWith("default-src 'none'") && /<html lang="(vi|en)">[^]*mig love/.test(await r.text()));
   for (const p of ["/x", "/a/", "/r/" + id(), "/a/" + id() + "/"]) assert.equal((await get(p)).status, 404, p);
 }
 
-await Promise.all([accounts(), deleted(), invitations(), rooms(), page()]);
+await Promise.all([accounts(), deleted(), invitations(), rooms(), pictures(), page()]);
 console.log("the love server keeps its rules");
 process.exit();

@@ -5,22 +5,29 @@
 <title>mig</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ff6086' d='M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z'/%3E%3C/svg%3E">
 <style>
-:root{--pink:#ff6086;--mut:rgba(255,255,255,.55);--card:rgba(255,255,255,.055);--line:rgba(255,255,255,.08)}
+:root{--i:255,255,255;--ink:#fff;--bg:#0c0508;--glow:.34;--chip:#6b2a3d;--chip2:#4a1d2b;--st:rgba(0,0,0,.28);--why:#ffb3c4;--warn:#ffc86e;--cs:dark;--pink:#ff6086;--mut:rgba(var(--i),.55);--card:rgba(var(--i),.055);--line:rgba(var(--i),.08)}
+:root.light{--i:42,13,22;--ink:#2a0d16;--bg:#fff5f7;--glow:.3;--chip:#ffc4d3;--chip2:#ffdce5;--st:rgba(255,255,255,.7);--why:#b3204a;--warn:#8f5600;--cs:light;--pink:#df3563;--mut:rgba(42,13,22,.66);--card:#fff;--line:rgba(42,13,22,.13)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:#0c0508;color:#fff;font:16px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
 body{min-height:100dvh;max-width:520px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;
- background:radial-gradient(120% 420px at 50% -60px,rgba(255,96,134,.34),rgba(255,96,134,0)) no-repeat}
-button{border:0;font:inherit;color:#fff;background:none;touch-action:manipulation;cursor:pointer;padding:0}
-button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.st{align-self:center;display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 14px;border-radius:99px;background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--mut);text-align:center}
+ background:radial-gradient(120% 420px at 50% -60px,rgba(255,96,134,var(--glow)),rgba(255,96,134,0)) no-repeat}
+button{border:0;font:inherit;color:var(--ink);background:none;touch-action:manipulation;cursor:pointer;padding:0}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.st{align-self:center;display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 14px;border-radius:99px;background:var(--st);border:1px solid var(--line);color:var(--mut);text-align:center}
 .st b{flex:none;width:8px;height:8px;border-radius:50%;background:#9696a0}
-.st.on{color:#fff}.st.on b{background:#30d158}
+.st.on{color:var(--ink)}.st.on b{background:#30d158}
 .two{display:flex;justify-content:center;align-items:flex-start;gap:18px;position:relative}
-.who{width:112px;text-align:center;transition:transform .42s cubic-bezier(.3,1.3,.5,1)}
+.who{position:relative;width:112px;text-align:center;transition:transform .42s cubic-bezier(.3,1.3,.5,1)}
 .face{width:84px;height:84px;margin:0 auto 8px;border-radius:50%;border:2.5px solid var(--pink);background:rgba(255,96,134,.2);display:grid;place-items:center;font-size:34px;font-weight:600}
-.who input,.who span{display:block;width:100%;font-size:16px;font-weight:600;text-align:center;border:0;border-bottom:1px solid transparent;background:none;color:#fff;height:31px;line-height:28px;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.who input{border-radius:0;border-bottom:1px dashed rgba(255,255,255,.25)}
+.who input,.who span{display:block;width:100%;font-size:16px;font-weight:600;text-align:center;border:0;border-bottom:1px solid transparent;background:none;color:var(--ink);height:31px;line-height:28px;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who input{border-radius:0;border-bottom:1px dashed rgba(var(--i),.25)}
 .who input::placeholder{color:var(--mut);font-weight:400}
+.who .mood{position:absolute;top:71px;left:50%;transform:translateX(-50%);width:max-content;white-space:nowrap;height:23px;line-height:23px;padding:0 10px;border:0;border-radius:12px;background:var(--chip);font-size:12.5px;font-weight:500}
+#bond{display:block;margin:-6px auto 0;align-self:center;height:32px;padding:0 14px;border-radius:16px;background:rgba(var(--i),.1);font-size:13.5px;font-weight:500}
+#bonds{grid-template-columns:repeat(6,1fr)}#bonds button,#bonds input{height:48px;padding:0 10px;grid-column:span 3;min-width:0}#bonds>input{grid-column:span 4}#bonds>#named{grid-column:span 2}
+#calls{grid-column:1/-1;display:flex;gap:8px}#calls label{flex:1;min-width:0;display:flex;align-items:center;gap:7px;font-size:14.5px;color:var(--mut)}#calls button{flex:none;width:58px}
+.who button.mood{background:var(--chip2)}.acts button.on{background:rgba(255,96,134,.5)}
+#log a{color:var(--pink);font-weight:600;text-decoration:none;white-space:nowrap;padding:8px 0 8px 10px}
 #heart{width:56px;height:84px;display:grid;place-items:center;font-size:0;transition:transform .15s}
 #heart:active{transform:scale(1.25)}
 #heart svg{width:44px;height:44px;fill:var(--pink)}
@@ -37,22 +44,28 @@ button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2
 .acts button:active{transform:scale(.94);background:rgba(255,96,134,.34)}
 .acts i{display:block;font-style:normal;font-size:31px;line-height:1.25}
 #say{display:flex;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 6px 6px 18px;align-items:center}
-#say input{flex:1;min-width:0;border:0;outline:0;background:none;color:#fff;font-size:16px}
+#say input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--ink);font-size:16px}
 #say input::placeholder{color:var(--mut)}
-#say button{flex:none;width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.1);font-size:19px}
+#say button{flex:none;width:42px;height:42px;border-radius:50%;background:rgba(var(--i),.1);font-size:19px}
 #say button.go{background:var(--pink)}
 #say svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+#shot{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;gap:12px;padding:max(14px,env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));background:var(--bg);animation:come .18s ease-out}
+@keyframes come{from{opacity:0;transform:scale(.97)}}
+#shot>div:first-child{flex:1;min-height:0;display:grid;place-items:center}#shot canvas{max-width:100%;max-height:100%;min-width:0;min-height:0;border-radius:16px}
+#shot>div:last-child{display:flex;gap:8px;width:100%;max-width:520px;margin:0 auto}#shot .b{flex:1;min-width:0;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#log .pic{display:block;margin-top:8px;border-radius:14px;overflow:hidden;line-height:0}#log canvas{max-width:100%;max-height:300px;border-radius:14px}
+#log .see{color:var(--pink);font-weight:600;min-height:32px;line-height:1.3}
 h2{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--mut)}
 #log>div,#days>div{display:flex;align-items:baseline;gap:12px;background:var(--card);border-radius:16px;padding:11px 15px;margin-bottom:7px}
-#log>div.me{background:none;border:1px solid var(--line);color:rgba(255,255,255,.75)}
+#log>div.me{background:none;border:1px solid var(--line);color:rgba(var(--i),.75)}
 #log p,#days p{margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
 #log time,#days time{flex:none;font-size:12.5px;color:var(--mut)}
-#days>div.now{background:rgba(255,96,134,.3)}#days>div.now time{color:#fff}
+#days>div.now{background:rgba(255,96,134,.3)}#days>div.now time{color:var(--ink)}
 #days button{flex:none;align-self:center;width:38px;height:38px;margin:-8px -10px -8px -4px;font-size:22px;line-height:1;color:var(--mut)}
 #new{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;margin-bottom:12px}
 #new label{font-size:14px;color:var(--mut);padding:2px 4px;display:flex;align-items:center;gap:9px}#what,#what~label:last-child{grid-column:1/-1}
-#new label input{width:20px;height:20px;margin:0;accent-color:var(--pink);color-scheme:dark}
-#when{color-scheme:dark;-webkit-appearance:none;appearance:none;min-width:0;padding:0 14px}
+#new label input{width:20px;height:20px;margin:0;accent-color:var(--pink);color-scheme:var(--cs)}
+#when{color-scheme:var(--cs);-webkit-appearance:none;appearance:none;min-width:0;padding:0 14px}
 #next{text-align:center}#next h2,#next>div,#new{text-align:left}
 .note{font-size:12.5px;color:var(--mut);text-align:center;margin:0 6px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.fly{display:none}}
@@ -61,20 +74,28 @@ h2{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--mut)}
 .sheet .big{font-size:52px;text-align:center;line-height:1}
 .sheet h1{margin:0;font-size:25px;text-align:center}
 .sheet p{margin:0 6px 6px;text-align:center;color:var(--mut);font-size:15px}
-.field{width:100%;height:52px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:#fff;font:inherit;padding:0 18px}
+.field{width:100%;height:52px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;padding:0 18px}
 .field::placeholder{color:var(--mut)}
-.b{height:52px;border-radius:26px;background:rgba(255,255,255,.1);font-weight:600;padding:0 22px}
-.b.go{background:#fff;color:#000}
+.b{height:52px;border-radius:26px;background:rgba(var(--i),.1);font-weight:600;padding:0 22px}
+.b.go{background:var(--ink);color:var(--bg)}
 .b:active{transform:scale(.98)}.b:disabled{opacity:.5}
-#why{color:#ffb3c4;min-height:20px}
+#why{color:var(--why);min-height:20px}
 .link{word-break:break-all;font-size:13px!important;user-select:all}
-.code{background:rgba(255,96,134,.16);border-radius:16px;padding:15px 8px;color:#fff!important;font-size:19px!important;font-weight:600;font-variant-numeric:tabular-nums;user-select:all}
-.t{align-self:center;color:rgba(255,255,255,.8);text-decoration:underline;text-underline-offset:3px;font-size:14.5px;min-height:36px;padding:0 10px}
+.code{background:rgba(255,96,134,.16);border-radius:16px;padding:15px 8px;color:var(--ink)!important;font-size:19px!important;font-weight:600;font-variant-numeric:tabular-nums;user-select:all}
+#lose{color:var(--warn);font-weight:600}
+.t{align-self:center;color:rgba(var(--i),.8);text-decoration:underline;text-underline-offset:3px;font-size:14.5px;min-height:36px;padding:0 10px}
 .count label{font-size:14px;color:var(--mut)}
-#since{border:0;border-bottom:1px dashed rgba(255,255,255,.25);background:none;color:#fff;font:inherit;font-size:14px;color-scheme:dark;min-height:30px;padding:0 2px}
+#since{border:0;border-bottom:1px dashed rgba(var(--i),.25);background:none;color:var(--ink);font:inherit;font-size:14px;color-scheme:var(--cs);min-height:30px;padding:0 2px}
+.hints{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin:0 0 8px}
+.hints button{font-size:13px;min-height:34px;padding:0 12px;border-radius:17px;background:var(--card);color:rgba(var(--i),.85)}
 .end{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;font-size:13px;color:var(--mut)}
-.end button,.end a{color:rgba(255,255,255,.8);text-decoration:underline;text-underline-offset:3px;font-size:13px;min-height:32px;display:inline-flex;align-items:center}
-</style></head><body>
+.end button,.end a{color:rgba(var(--i),.8);text-decoration:underline;text-underline-offset:3px;font-size:13px;min-height:32px;display:inline-flex;align-items:center}
+</style><script>
+// how it looks: as the mig app says, or as chosen here ("light", "lang"; the server says the language by the country)
+const mine=k=>{try{return localStorage.getItem('mig-'+k)}catch{}},LIGHT=window.MigLove?MigLove.light():mine('light')=='1',root=document.documentElement;
+root.lang=window.MigLove?MigLove.lang():mine('lang')||root.lang;
+if(LIGHT){root.classList.add('light');document.querySelector('meta[name=theme-color]').content='#ffdde6'}
+</script></head><body>
 <form class="sheet" id="in" data-on="out">
  <div class="big" aria-hidden="true">💗</div><h1></h1><p id="hint"></p>
  <input class="field" id="user" name="username" maxlength="24" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
@@ -83,7 +104,7 @@ h2{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--mut)}
  <button class="b go" id="enter"></button><button class="b" type="button" id="make"></button><button class="t" type="button" id="forgot"></button>
 </form>
 <form class="sheet" id="own" data-on="own">
- <div class="big" aria-hidden="true">🔑</div><h1></h1><p></p><p class="code" id="code" translate="no"></p>
+ <div class="big" aria-hidden="true">🔑</div><h1></h1><p id="lose"></p><p id="keep"></p><p class="code" id="code" translate="no"></p>
  <button class="b go" type="button" id="copy"></button>
  <input class="field" id="next2" name="new-password" maxlength="100" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="b" id="change"></button>
  <button class="b" type="button" id="done"></button>
@@ -108,52 +129,151 @@ h2{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--mut)}
 <p class="note" id="why" role="alert" data-on="out own help asked alone waiting"></p>
 <div class="st" id="st" role="status" data-on="both"><b></b><span></span></div>
 <div class="two" id="two" data-on="both">
- <div class="who l"><div class="face" id="fa" aria-hidden="true"></div><span id="na"></span></div>
+ <div class="who l"><div class="face" id="fa" aria-hidden="true"></div><span id="na"></span><span class="mood" id="ma"></span></div>
  <button id="heart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button>
- <div class="who r"><div class="face" id="fb" aria-hidden="true"></div><input id="nb" maxlength="24" autocomplete="off" enterkeyhint="done"></div>
+ <div class="who r"><div class="face" id="fb" aria-hidden="true"></div><input id="nb" maxlength="24" autocomplete="off" enterkeyhint="done"><button class="mood" id="mb"></button></div>
 </div>
+<button id="bond" data-on="both"></button>
+<form class="acts" id="bonds" data-on="both"><input class="field" maxlength="20" autocomplete="off" enterkeyhint="done"><button id="named"></button><div id="calls"><label>Xưng <input class="field" id="me" maxlength="16" autocomplete="off" autocapitalize="none" enterkeyhint="done"></label><label>gọi <input class="field" id="you" maxlength="16" autocomplete="off" autocapitalize="none" enterkeyhint="done"></label><button type="button" id="call"></button></div></form>
 <div class="count" id="count" data-on="both"><div class="n"></div><div class="s"></div><label><span></span> <input type="date" id="since"></label></div>
-<div class="acts" id="acts" data-on="both"></div>
-<form id="say" data-on="both"><input id="text" maxlength="200" autocomplete="off" enterkeyhint="send"><button type="button" id="dice">🎲</button><button class="go" id="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5.500 11.500 12 5l6.500 6.500"/></svg></button></form>
+<div class="acts" id="acts" data-on="both"></div><div class="acts" id="moods" data-on="both"></div>
+<div class="hints" id="hints" data-on="both"></div>
+<form id="say" data-on="both"><input id="text" maxlength="200" autocomplete="off" enterkeyhint="send"><button type="button" id="dice">🎲</button><button type="button" id="pick">📷</button><input type="file" id="file" accept="image/*" hidden><button class="go" id="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5.500 11.500 12 5l6.500 6.500"/></svg></button></form>
 <section id="logs" data-on="both"><h2></h2><div id="log" aria-live="polite"></div></section>
 <section id="next" data-on="both"><h2></h2>
  <form id="new"><input class="field" id="what" maxlength="40" autocomplete="off" list="kinds"><datalist id="kinds"></datalist><label for="when"></label><input class="field" id="when" type="date" min="1900-01-01" max="2200-12-31"><button class="b" id="add"></button><label><input type="checkbox" id="yearly"><span></span></label></form>
  <div id="days"></div><button class="t" id="edit"></button></section>
 <p class="note" id="note" data-on="both"></p>
-<div class="end"><a id="app" hidden></a><button id="help" data-on="both"></button><button id="part" data-on="both"></button><button id="account" data-on="asked alone waiting both"></button><button id="leave" data-on="own"></button><button id="erase" data-on="own"></button></div>
+<div id="shot" role="dialog" aria-modal="true" hidden><div></div><p class="note" role="status"></p><div><button class="b go" id="go2"></button><button class="b" id="shut"></button></div></div>
+<div class="end"><a id="app" hidden></a><button id="lamp"></button><button id="tongue"></button><button id="help" data-on="both"></button><button id="part" data-on="both"></button><button id="account" data-on="asked alone waiting both"></button><button id="leave" data-on="own"></button><button id="erase" data-on="own"></button></div>
 <script>
 'use strict';
 // The same page in a browser (served by index.js) and in the Android app (kept in the APK, with
 // window.MigLove there: see Love.kt). It speaks with /a, /i and /l as src/together.rs does.
-const VI=/^vi/i.test(navigator.language),T=(e,v)=>VI?v:e,$=i=>document.getElementById(i),APP=window.MigLove;
-document.documentElement.lang=VI?'vi':'en';
+const VI=root.lang=='vi',T=(e,v)=>VI?v:e,$=i=>document.getElementById(i),APP=window.MigLove;
 const HEART=0,KISS=1,HUG=2,MISS=3,WORDS=4,IDEA=5;
 const SAY=[
-["You are my favourite part of today.", "Hôm nay có nhiều chuyện, vui nhất vẫn là có bạn."],
-["Just checking: have you eaten yet?", "Ăn gì chưa đó? Đừng bỏ bữa nha."],
-["I saw something funny and wanted to tell you first.", "Có chuyện gì vui là mình nghĩ tới bạn đầu tiên."],
-["Thank you for being so patient with me.", "Cảm ơn vì đã kiên nhẫn với mình nhiều đến vậy."],
-["Next to you, an ordinary day feels like a holiday.", "Ở cạnh nhau thì ngày thường cũng thành ngày lễ."],
-["I'd choose you again tomorrow.", "Ngày mai chọn lại, mình vẫn chọn bạn."],
-["Save me a hug for tonight.", "Để dành cho mình một cái ôm tối nay nhé."],
-["Your laugh is my favourite sound.", "Tiếng cười của bạn là âm thanh mình thích nhất."],
-["Tired? Lean on me for a while.", "Mệt thì dựa vào mình một lát nha."],
-["I am proud of you, today too.", "Hôm nay mình cũng tự hào về bạn lắm."],
-["I miss you, and it is not even evening.", "Mới có nửa ngày mà đã nhớ rồi."],
-["The best plan is any plan with you in it.", "Kế hoạch nào có bạn cũng là kế hoạch hay."],
-["Sleep well tonight. I'll see you in my dreams.", "Tối nay ngủ ngon nhé, hẹn gặp trong mơ."],
-["You make hard days shorter.", "Ngày khó mấy, có bạn là thấy ngắn lại."],
-["Of all the messages, yours is the one I wait for.", "Bao nhiêu tin nhắn, mình chỉ chờ tin của bạn."],
-["I love you. That is the whole message.", "Yêu bạn. Tin nhắn chỉ có vậy thôi."],
-["Dress warmly, I can't keep you warm from here.", "Mặc ấm vào nhé, ở xa mình không ủ ấm được."],
-["Let's grow old and still argue about dinner.", "Sau này già rồi vẫn cãi nhau xem tối ăn gì nhé."],
+[0, "Have you eaten yet?", "Ăn gì chưa đó?"],
+[0, "Anything good today? Tell me.", "Nay có gì vui không, kể {me} nghe với."],
+[0, "I just thought of you and missed you.", "Tự nhiên nhớ {you} ghê."],
+[0, "What are you up to? I bet you forgot to drink water again.", "Đang làm gì đó? Chắc lại quên uống nước rồi."],
+[0, "Text me when you get home, okay?", "Về tới nhà thì nhắn {me} một tiếng nha."],
+[0, "Thanks for always listening to my rambling.", "Cảm ơn {you} vì lúc nào cũng chịu nghe {me} nói linh tinh."],
+[0, "Nothing really. I just wanted to text you.", "Không có gì đâu, muốn nhắn cho {you} thôi."],
+[0, "I don't say it much, but I love you a lot.", "{Me} ít nói ra thôi, chứ thương {you} nhiều lắm."],
+[0, "I feel calmer with you around.", "Có {you} bên cạnh, {me} thấy yên tâm hơn nhiều."],
+[0, "Thanks for putting up with me on my grumpy days.", "Mấy hôm {me} khó tính, cảm ơn {you} đã nhịn {me} nha."],
+[0, "I haven't said it in a while: I love you.", "Lâu rồi chưa nói: {me} yêu {you}."],
+[0, "Don't worry too much. We'll figure it out together.", "Đừng lo quá, có gì mình cùng tính."],
+[0, "Just be yourself. That's who I love.", "{You} cứ là {you} thôi, {me} thương vậy đó."],
+[0, "Call me for a bit tonight? I want to hear your voice.", "Tối nay gọi cho {me} chút nha, muốn nghe giọng {you}."],
+[0, "If it gets too much, tell me. Don't carry it alone.", "Có gì mệt thì nói {me} nghe, đừng chịu một mình."],
+[0, "I know how hard you've been trying lately. I see it.", "{Me} biết dạo này {you} cố gắng nhiều. {Me} thấy hết đó."],
+[10, "Up yet? Eat something before you go.", "Dậy chưa? Nhớ ăn sáng rồi hẵng đi nha."],
+[10, "Good morning. Take care on the road.", "Chào buổi sáng. Đi đường cẩn thận nha."],
+[10, "The first thing I wanted to do today was text you.", "Mở mắt ra là muốn nhắn cho {you} rồi."],
+[11, "It's late. Put the phone down and sleep. We'll talk tomorrow.", "Khuya rồi, cất điện thoại ngủ đi. Mai nói tiếp."],
+[11, "Sleep well. I'll text you again tomorrow.", "Ngủ ngon nha. Mai {me} lại nhắn."],
+[11, "You did enough today. Get some rest.", "Hôm nay vậy là nhiều rồi, nghỉ đi nha."],
+[1, "Seeing you happy makes me happy too.", "Thấy {you} vui là {me} cũng vui theo."],
+[1, "What's the good news? Tell me too.", "Có chuyện gì vui vậy, kể {me} nghe ké với."],
+[2, "Tired? Take a break. The work will still be there tomorrow.", "Mệt thì nghỉ chút đi, việc còn đó mai làm."],
+[2, "Rough day? Tell me what you need.", "Hôm nay mệt hả? Cần gì cứ nói {me}."],
+[3, "I miss you too.", "{Me} cũng nhớ {you} nè."],
+[3, "Miss me? Call me.", "Nhớ thì gọi cho {me} đi."],
+[4, "Go on with your work. No need to answer right away.", "Bận thì cứ làm đi, chưa cần trả lời {me} đâu."],
+[4, "Text me when you're done. And don't skip a meal.", "Xong việc thì nhắn {me} nha, đừng bỏ bữa."],
+[5, "What's wrong? Can you tell me about it?", "Sao buồn vậy? Kể {me} nghe được không?"],
+[5, "You don't have to talk about it. I'm here.", "Không muốn kể cũng không sao, có {me} ở đây."],
+[6, "Are you mad at me? I'm sorry.", "Giận {me} hả? Cho {me} xin lỗi nha."],
+[6, "Can we talk for a bit? I don't want us to stay mad.", "Nói chuyện với {me} chút được không? {Me} không muốn giận nhau lâu."],
 ];
+const DO=[
+["A walk tonight, then ice cream?", "Tối nay đi dạo một vòng rồi ăn kem không?"],
+["Let's get up early this weekend and have breakfast out.", "Cuối tuần dậy sớm đi ăn sáng với nhau nha."],
+["Let's go to the market and cook a meal together.", "Đi chợ mua đồ về nấu chung một bữa đi."],
+["Movie tonight? You pick it, I'll bring the snacks.", "Tối nay xem phim đi, {you} chọn phim, {me} lo đồ ăn vặt."],
+["Want to just ride around for a while?", "Chạy xe vòng vòng hóng gió không?"],
+["Coffee somewhere? We can each bring a book.", "Đi cà phê đi, mỗi đứa mang một cuốn sách cũng được."],
+["Want to catch the sunset today? Somewhere close.", "Chiều nay đi ngắm hoàng hôn không? Gần gần thôi."],
+["Let's go get that food you've been craving.", "Đi ăn món {you} đang thèm đi."],
+["Let's tidy up together, then order something.", "Ở nhà dọn dẹp chung rồi gọi gì đó ăn nha."],
+["Let's look through our old photos. It'll be funny.", "Lôi ảnh cũ ra xem chung đi, chắc buồn cười lắm."],
+["Let's play something. The loser does the dishes.", "Chơi chung trò gì đi, ai thua thì rửa bát."],
+["Come grocery shopping with me?", "Đi siêu thị với {me} không? Mua ít đồ rồi về."],
+["Let's plan a trip. We can take our time saving up for it.", "Mình lên kế hoạch đi xa một chuyến đi, để dành từ từ cũng được."],
+["Phones away tonight, let's just talk.", "Tối nay cất điện thoại, ngồi nói chuyện thôi nha."],
+["Night market tonight?", "Tối nay đi lượn chợ đêm không?"],
+["Let's go take some new pictures of us.", "Đi chụp vài tấm ảnh mới của hai đứa đi."],
+["Let's try cooking something new. If it's bad, we order in.", "Thử nấu một món mới đi, dở thì gọi đồ ăn."],
+["Can't meet? Let's start the same movie and stay on the phone.", "Chưa gặp được thì mở phim cùng lúc rồi gọi cho nhau nha."],
+["Let's go back to a place from when we first met. I wonder if it's still there.", "Quay lại chỗ hồi mới quen đi, không biết giờ còn không."],
+];
+const EATS=[
+["pho", "phở"],
+["bun cha", "bún chả"],
+["bun bo Hue", "bún bò Huế"],
+["tofu and noodles with shrimp paste", "bún đậu mắm tôm"],
+["crab noodle soup", "bún riêu"],
+["mi Quang", "mì Quảng"],
+["hu tieu", "hủ tiếu"],
+["thick noodle soup", "bánh canh"],
+["banh xeo", "bánh xèo"],
+["banh mi", "bánh mì"],
+["broken rice", "cơm tấm"],
+["chicken rice", "cơm gà"],
+["grilled pork noodles", "bún thịt nướng"],
+["nem nuong", "nem nướng"],
+["fresh spring rolls", "gỏi cuốn"],
+["Thai hotpot", "lẩu Thái"],
+["beef hotpot", "lẩu bò"],
+["barbecue", "đồ nướng"],
+["snails", "ốc"],
+["rice paper salad", "bánh tráng trộn"],
+["sticky rice", "xôi"],
+["rice porridge", "cháo"],
+["spicy noodles", "mì cay"],
+["tokbokki", "tokbokki"],
+["fried chicken", "gà rán"],
+["pizza", "pizza"],
+["sushi", "sushi"],
+["spaghetti", "mì Ý"],
+["dim sum", "dimsum"],
+["fried rice", "cơm chiên"],
+["instant noodles with two eggs", "mì gói thêm hai quả trứng"],
+["something sweet", "chè"],
+];
+const ASKS=[
+["Is there something on your mind lately that you haven't told me?", "Dạo này có chuyện gì {you} lo mà chưa nói không?"],
+["Which meal of ours do you remember best?", "Bữa nào hai đứa đi ăn mà {you} nhớ nhất?"],
+["What do I do that makes you feel most loved?", "{Me} làm gì thì {you} thấy được thương nhất?"],
+["Is there something you'd like me to change? Be honest.", "Có điều gì {you} muốn {me} sửa không? Nói thật nha."],
+["If tomorrow were a day off, how would you spend it?", "Nếu mai được nghỉ, {you} muốn làm gì cả ngày?"],
+["Which song makes you think of me?", "Bài hát nào làm {you} nhớ tới {me}?"],
+["What did you want to be as a child?", "Hồi nhỏ {you} thích lớn lên làm gì?"],
+["What would you like us to get done next year?", "Năm sau {you} muốn hai đứa mình làm được chuyện gì?"],
+["What was the hardest part of today?", "Chuyện gì hôm nay làm {you} mệt nhất?"],
+["What made you laugh today?", "Hôm nay có chuyện gì làm {you} cười không?"],
+["When you're sad, should I talk or just sit with you?", "Lúc buồn {you} muốn {me} nói chuyện hay chỉ ngồi cạnh thôi?"],
+["Where would you most like to go with me?", "{You} muốn đi đâu cùng {me} nhất?"],
+["Which habit of mine makes you laugh most?", "Tật nào của {me} làm {you} buồn cười nhất?"],
+["When were you proudest of us?", "Lúc nào {you} thấy tự hào về hai đứa mình nhất?"],
+["Is there a day of ours you'd live again?", "Có ngày nào của hai đứa mà {you} muốn sống lại một lần nữa không?"],
+["After a fight, who should make up first?", "Cãi nhau xong thì theo {you} ai nên làm lành trước?"],
+["What little thing makes your whole day?", "Điều nhỏ xíu nào làm {you} vui cả ngày?"],
+["Have I forgotten something that matters to you lately?", "Dạo này {me} có quên điều gì quan trọng với {you} không?"],
+["What did you think of me when we first met?", "Hồi mới quen, {you} nghĩ gì về {me}?"],
+["What do you want most in our future home?", "Nhà sau này {you} muốn có cái gì nhất?"],
+];
+const CALLS=[["mình","bạn"],["anh","em"],["em","anh"],["chồng","vợ"],["vợ","chồng"]];
+// (as in src/love.rs: change both)
+const MOODS=[["😊","Happy","Vui"],["😴","Tired","Mệt"],["😘","Missing you","Nhớ"],["⏰","Busy","Bận"],["😢","Sad","Buồn"],["😤","Sulking","Dỗi"]];
 const KINDS=[["First kiss", "Nụ hôn đầu"],["First date", "Hẹn hò đầu tiên"],["Their birthday", "Sinh nhật người ấy"],["Wedding day", "Ngày cưới"],["The proposal", "Ngày cầu hôn"]];
 const WS=location.origin.replace(/^http/,'ws');
 // What this device keeps. first: not in step with the room yet; dirty: 1 the day, 2 the name are
 // changed here and not there yet, 8 there is a new way back to leave with the other one (aid: its
-// code, theirs: the one they left here); late: the account does not know yet who it is joined with.
-const blank=()=>({user:'',id:'',auth:'',box:'',v:0,me:'',code:'',inv:'',rec:'',aid:'',theirs:'',after:0,first:true,dirty:0,late:false,since:'',one:true,days:'',name:'',names:{},out:[],log:[]});
+// code, theirs: the one they left here), 16 the mood (felt: theirs; "4 1798218000000", until when); late: the account does not know yet who it is joined with.
+const blank=()=>({user:'',id:'',auth:'',box:'',v:0,me:'',code:'',inv:'',rec:'',aid:'',theirs:'',after:0,first:true,dirty:0,late:false,since:'',one:true,bond:'',call:'',days:'',name:'',names:{},out:[],log:[],mood:'',felt:''});
 let S=blank(),K=null,ws=null,met=false,last=0,wait=1000,timer,tried=false,busy=false,doc=null,why='';
 
 // ---- keys and seals: AES-256-GCM, hex of nonce, tag, text
@@ -162,14 +282,16 @@ const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
 const part=async(name,secret)=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(`mig love ${name} ${secret}`)));
 const aes=b=>crypto.subtle.importKey('raw',b,'AES-GCM',false,['encrypt','decrypt']);
 const how=(iv,what)=>({name:'AES-GCM',iv,additionalData:enc.encode('mig love '+what)});
-async function seal(key,what,o){
- const iv=rnd(12),b=new Uint8Array(await crypto.subtle.encrypt(how(iv,what),key,enc.encode(JSON.stringify(o)))),t=b.length-16;
+const seal=(key,what,o)=>sealRaw(key,what,enc.encode(JSON.stringify(o)));
+async function sealRaw(key,what,data){
+ const iv=rnd(12),b=new Uint8Array(await crypto.subtle.encrypt(how(iv,what),key,data)),t=b.length-16;
  return hex(iv)+hex(b.subarray(t))+hex(b.subarray(0,t));
 }
-async function unseal(key,what,s){
+const unseal=async(key,what,s)=>JSON.parse(new TextDecoder().decode(await unsealRaw(key,what,s)));
+function unsealRaw(key,what,s){
  const a=raw(s),b=new Uint8Array(a.length-12);
  b.set(a.subarray(28));b.set(a.subarray(12,28),a.length-28);
- return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(how(a.subarray(0,12),what),key,b)));
+ return crypto.subtle.decrypt(how(a.subarray(0,12),what),key,b);
 }
 // a code (the room's, an invitation's): where it is, the proof for the server, the key
 async function keys(code){const k=await part('key',code);return{room:hex((await part('room',code)).slice(0,12)),proof:hex((await part('owner',code)).slice(0,12)),key:await aes(k),hex:hex(k)}}
@@ -294,7 +416,7 @@ const change=()=>inTurn(async()=>{
 });
 /// This device forgets the account; it stays, and so does who it is joined with.
 function out(said=''){
- drop(ws);clearTimeout(timer);S=blank();K=null;doc=null;met=own=lost=helping=false;note2=asked='';why=said;
+ drop(ws);clearTimeout(timer);S=blank();K=null;doc=null;met=own=lost=helping=false;note2=asked='';why=said;noPics();
  localStorage.removeItem('love');APP?.keep('');draw();
 }
 /// What the account remembers now (another device may have joined meanwhile, or changed the password).
@@ -335,7 +457,7 @@ async function telling(){
 const typed=s=>((s.toLowerCase().match(/mig-([0-9a-f-]{35})(?![0-9a-f-])/)||[])[1]||'').replace(/-/g,'');
 const link=()=>location.origin+'/#mig-'+S.inv.match(/.{8}/g).join('-');
 async function pair(code,inv){
- S={...S,code,inv,aid:'',theirs:'',after:0,first:true,names:{},out:[],log:[]};K=await keys(code);doc=null;
+ S={...S,code,inv,aid:'',theirs:'',after:0,first:true,names:{},out:[],log:[],mood:'',felt:''};K=await keys(code);doc=null;
  await tell();connect();
 }
 async function invite(){
@@ -365,15 +487,17 @@ async function begin(fresh){
   else if(S.late)await tell();
  }
  if(!inv)return;
- history.replaceState(null,'',location.pathname);
- if(fresh&&!S.code)return accept(inv);
+ if(fresh&&!S.code){seen();return accept(inv)}
  // (any page can open such a link: it is asked first)
+ if(mate()||inv==S.inv)seen();
  if(mate())note2=T('You are joined with someone already. Part first, then open the link again.','Bạn đang nối với một người rồi. Ngắt kết nối trước, rồi mở lại link.');
  else if(inv!=S.inv)asked=inv;
 }
+// (the invitation stays in the address until it is answered: the page may be opened anew for another look)
+const seen=()=>history.replaceState(null,'',location.pathname);
 let asked='';
 async function take(){
- const inv=asked;asked='';
+ const inv=asked;asked='';seen();
  // (an invitation of one's own on its way, with no one in: theirs goes before it)
  if(S.code){
   for(let i=0;i<60&&!met;i++)await new Promise(ok=>setTimeout(ok,100));
@@ -387,7 +511,7 @@ async function take(){
 async function ended(){
  const code=S.code;
  drop(ws);clearTimeout(timer);
- S={...S,code:'',inv:'',aid:'',theirs:'',names:{},out:[],log:[],after:0,first:true,dirty:0};K=null;doc=null;helping=false;save();
+ S={...S,code:'',inv:'',aid:'',theirs:'',names:{},out:[],log:[],mood:'',felt:'',after:0,first:true,dirty:0};K=null;doc=null;helping=false;noPics();save();
  why=T('Not joined any more.','Hai bên đã ngắt kết nối.');draw();
  try{const was=await recall();if(was?.code==code)await tell();else if(was?.code)await pair2(was)}catch{S.late=true;save()}
 }
@@ -406,7 +530,7 @@ function connect(){
 }
 function drop(w){
  if(ws!=w||!w)return;
- ws=null;met=false;tried=true;w.onclose=null;try{w.close()}catch{}
+ ws=null;met=false;tried=true;for(const [n,c] of pics)if(c===null)pics.delete(n);w.onclose=null;try{w.close()}catch{}
  timer=setTimeout(connect,wait);wait=Math.min(wait*2,30000);
  draw();
 }
@@ -423,7 +547,9 @@ document.addEventListener('visibilitychange',()=>{
 });
 async function heard(o){
  if(o.end)return ended();
+ if('n'in o)return came(o.n,o.p);
  const hello='d'in o&&'old'in o,late=[];
+ if(hello)takes=!!o.pics;
  for(const [n,i,m] of o.old||[]){
   if(n<=S.after)continue;
   S.after=n;
@@ -431,8 +557,9 @@ async function heard(o){
   S.out=S.out.filter(x=>x.i!=i);
   try{
    const k=await unseal(K.key,'msg',m);
-   if(!mine)note(k.by==S.me,k.w,String(k.x||'').slice(0,200),k.at);
-   if(k.by!=S.me&&!(hello&&S.first))late.push([k.w,String(k.x||'')]);
+   if(!mine||k.pic)note(k.by==S.me,k.w,String(k.x||'').slice(0,200),k.at,k.pic&&n);
+   if(k.pic&&jpgs.has(i)){await came(n,jpgs.get(i));jpgs.delete(i)}
+   if(k.by!=S.me&&!(hello&&S.first)){late.push([k.w,String(k.x||'')]);if(k.pic)see(n)}
   }catch{}
  }
  if('d'in o)await settle(o.d,o.v);
@@ -450,13 +577,19 @@ async function settle(d,v){
   const all=lines(next.days||'');
   for(const l of lines(S.days))if(!all.some(o=>called(o)==called(l)))all.push(l);
   next.days=all.join('\n');
- }else if(S.dirty&1){next.since=S.since;next.one=S.one;next.days=S.days}
+  if(S.bond)next.bond=S.bond;
+ }else if(S.dirty&1){next.since=S.since;next.one=S.one;next.bond=S.bond;next.days=S.days}
+ // (none chosen: as it is in the room)
+ if((S.first||S.dirty&1)&&S.call)next.call=S.me+'\t'+S.call;
  if(S.dirty&2||!next.names[S.me])next.names[S.me]=S.name||S.user;
  const mine=S.user+' '+S.aid;
  if(S.aid&&(S.dirty&8||!next.help?.[S.me]))next.help={...next.help,[S.me]:mine};
+ if(S.dirty&16)next.mood={...next.mood,[S.me]:S.mood};
  const had=mate();
- Object.assign(S,{since:String(next.since||''),one:next.one!==false,days:String(next.days||''),names:next.names,name:next.names[S.me]});
- S.theirs=String(next.help?.[mate()]||'');
+ Object.assign(S,{since:String(next.since||''),one:next.one!==false,bond:[...String(next.bond||'')].slice(0,20).join(''),days:String(next.days||''),names:next.names,name:next.names[S.me]});
+ const [by,me,you]=String(next.call||'').split('\t');
+ if(you)by==S.me||SELF.includes(me.trim().toLowerCase())?setCall(me,you):setCall(you,me);
+ S.theirs=String(next.help?.[mate()]||'');S.mood=String(next.mood?.[S.me]||'');S.felt=String(next.mood?.[mate()]||'');
  if(mate()&&!had&&S.inv){S.inv='';tell()}
  // (none made yet, or another device made a newer one)
  if(mate()&&next.help?.[S.me]!=mine)leaveHelp();
@@ -465,17 +598,24 @@ async function settle(d,v){
  if(JSON.stringify(next)==JSON.stringify(was)){S.first=false;S.dirty=0}else send({d:await seal(K.key,'doc',next),v});
 }
 async function changed(bit){S.dirty|=bit;save();if(met&&doc)await settle(...doc);draw()}
-async function post(x){send({i:x.i,m:await seal(K.key,'msg',{by:S.me,w:x.w,x:x.x,at:x.at})})}
+async function post(x){
+ const p=jpgs.get(x.i),m=await seal(K.key,'msg',{by:S.me,w:x.w,x:x.x,at:x.at,...x.pic&&{pic:1}});
+ // (the page was closed before the picture went)
+ if(x.pic&&!(p&&takes)){S.out=S.out.filter(o=>o.i!=x.i);return}
+ send({i:x.i,m,...x.pic&&{p:await sealRaw(K.key,'pic',p)}});
+}
 
 // ---- kisses and words
 const did=(w,n)=>[T('sent a heart','thả tim'),T('sent a kiss','hôn'),T('sent a hug','ôm'),T('sent “miss you”','nhớ')][w]+(n>1?' ×'+n:'');
-function note(mine,w,x,at=Date.now()){
+function note(mine,w,x,at=Date.now(),p=0){
  const l=S.log[0];
- if(w<WORDS&&l&&l.m==mine&&l.w==w&&at-l.at<6e5){l.n++;l.at=at}else S.log=[{m:mine,w,x,n:1,at},...S.log].slice(0,30);
+ if(w<WORDS&&l&&l.m==mine&&l.w==w&&at-l.at<6e5){l.n++;l.at=at}else S.log=[{m:mine,w,x,n:1,at,p},...S.log].slice(0,30);
 }
-function act(w,x=''){
- const o={i:hex(rnd(6)),w,x,at:Date.now()};
- S.out=[...S.out,o].slice(-50);note(true,w,x);save();
+function act(w,x='',jpg){
+ const o={i:hex(rnd(6)),w,x,at:Date.now(),...jpg&&{pic:1}};
+ // (a picture is noted once the server has it, with its number)
+ if(jpg)jpgs.set(o.i,jpg);else note(true,w,x);
+ S.out=[...S.out,o].slice(-50);save();
  if(met)post(o);else{wait=1000;connect()}
  play(w);draw();
 }
@@ -483,6 +623,119 @@ function got(w,x){
  play(w);
  if(navigator.vibrate)navigator.vibrate(w==HUG?300:[60,60,60]);
  if(document.hidden)document.title=(w<WORDS?['💗','💋','🤗','💭'][w]:'💌')+' '+him();
+}
+// ---- pictures (as src/love_pic.rs does): a JPEG of at most 200 KB, or letters that move (made
+// from a .py file by mig on a computer), sealed by itself; the server
+// hands it out by its message's number. takes: this server has them; jpgs: on their way out, by the
+// message's id; pics: what came, drawn (null: asked for; '': the server has it no more)
+let takes=false,chosen=null,shot=null;
+const jpgs=new Map(),pics=new Map(),MOST=2e5;
+const noPics=()=>{jpgs.clear();pics.clear();shut()};
+function see(n){if(ws?.readyState==1&&!pics.has(n)){pics.set(n,null);send({get:n})}}
+async function came(n,p){
+ let c='';
+ try{if(p){const jpg=typeof p=='string'?new Uint8Array(await unsealRaw(K.key,'pic',p)):p;c=jpg[0]==0x78?await letters(jpg):await drawn(new Blob([jpg],{type:'image/jpeg'}));c.jpg=jpg}}catch{}
+ pics.set(n,c);
+ // (the last ones stay at hand)
+ for(const k of [...pics.keys()].slice(0,-5))pics.delete(k);
+ draw();
+}
+/// A file's picture on a canvas, at most 1280 px a side, on white.
+async function drawn(file){
+ const b=await createImageBitmap(file),k=Math.min(1,1280/Math.max(b.width,b.height)),c=board(b.width*k,b.height*k),g=c.getContext('2d');
+ g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.imageSmoothingQuality='high';g.drawImage(b,0,0,c.width,c.height);b.close();
+ return c;
+}
+function board(w,h){const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c}
+async function small(c){
+ for(let k=1;k>.1;k*=.75){
+  const s=k<1?board(c.width*k,c.height*k):c;
+  if(k<1)s.getContext('2d').drawImage(c,0,0,s.width,s.height);
+  for(const q of [.9,.8,.68,.55]){const b=await new Promise(ok=>s.toBlob(ok,'image/jpeg',q));if(b&&b.size<=MOST)return new Uint8Array(await b.arrayBuffer())}
+ }
+ throw 0;
+}
+/// Letters that move, as src/pyart.rs packs them (Art::read, Art::draw).
+async function letters(data){
+ const from=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(),got=[];
+ for(let size=0;;){const{done,value}=await from.read();if(done)break;if((size+=value.length)>25e6)throw 0;got.push(value)}
+ const all=new Uint8Array(await new Blob(got).arrayBuffer()),v=new DataView(all.buffer);
+ let p=0;const n=()=>v.getUint32((p+=4)-4,true),take=(m,f)=>Array.from({length:m},()=>f(n()));
+ const w=n(),h=n(),end=n(),frames=n(),l=n(),k=n(),glow=n(),size=w*h*frames;
+ if(!(size&&w<=200&&h<=80&&size<=8e6&&end&&l<=65536&&k<=255&&all.length==(7+l+k+frames)*4+3*size))throw 0;
+ const marks=take(l,c=>String.fromCodePoint(c)),inks=take(k,c=>'#'+(c&0xffffff).toString(16).padStart(6,'0')),at=take(frames,x=>x),cells=all.subarray(p);
+ return plays({w,h,end,glow,marks,inks,at,cells,size});
+}
+function plays(a){
+ const {w,h,end,glow,marks,inks,at,cells,size}=a,frames=at.length,CW=Math.min(12,Math.max(4,Math.floor(1200/w))),CH=2*CW,c=board((w+2)*CW,(h+1)*CH),g=c.getContext('2d');
+ g.font='bold 100px monospace';g.font='bold '+100*CW/g.measureText('M').width+'px monospace';g.textBaseline='middle';
+ let was=-1;
+ c.play=ms=>{
+  ms%=end;let i=frames-1;while(i>0&&at[i]>ms)i--;
+  if(i==was)return;
+  was=i;g.globalAlpha=1;g.fillStyle='#000';g.fillRect(0,0,c.width,c.height);
+  const o=i*w*h,letter=j=>marks[cells[o+j]|cells[size+o+j]<<8]||' ',ink=j=>inks[cells[2*size+o+j]]||'#ededf2';
+  for(let r=0;r<h;r++)for(let q=0;q<w;q++){
+   const j=r*w+q,t=letter(j),u=t.codePointAt(0),x=(q+1)*CW,y=(r+.5)*CH;
+   if(u<33||u>126&&u<160)continue;
+   g.fillStyle=ink(j);
+   if(u<127){let s=t;while(q+1<w&&ink(r*w+q+1)==g.fillStyle&&/^[!-~]$/.test(letter(r*w+q+1)))s+=letter(r*w+ ++q);g.fillText(s,x,y+CH/2);continue}
+   // (blocks and dots by hand, so they join up)
+   if(u>=0x2580&&u<=0x2593){
+    const d=u-0x2580,b=d==0?[0,0,1,.5]:d<=8?[0,1-d/8,1,d/8]:d<16?[0,0,(16-d)/8,1]:d==16?[.5,0,.5,1]:[0,0,1,1];
+    g.globalAlpha=d>16?(d-16)/4:1;g.fillRect(x+b[0]*CW,y+b[1]*CH,b[2]*CW,b[3]*CH);g.globalAlpha=1;
+   }else if(u>=0x2800&&u<=0x28ff)[0,1,2,6,3,4,5,7].forEach((b,k)=>{if(u>>b&1)g.fillRect(x+(k>>2)*CW/2,y+(k&3)*CH/4,CW/2,CH/4)});
+   else{const two=letter(j+1)=='\0'&&q+1<w;g.textAlign='center';g.fillText(t,x+(two?CW:CW/2),y+CH/2);g.textAlign='left'}
+  }
+  // (its own light, blurred: a close one, then a wide one)
+  if(glow)for(const near of [CW*5/6,CW*3]){
+   const s=board(c.width/near,c.height/near),t=s.getContext('2d');t.imageSmoothingQuality='high';t.drawImage(c,0,0,s.width,s.height);
+   g.globalCompositeOperation='lighter';g.drawImage(s,0,0,c.width,c.height);g.globalCompositeOperation='source-over';
+  }
+ };
+ c.again=()=>plays(a);
+ // (still, in the list: from its middle)
+ c.play(end/2);
+ return c;
+}
+let since=0;
+function roll(){
+ const c=$('shot').querySelector('canvas');
+ if(!c?.play)return;
+ c.play(matchMedia('(prefers-reduced-motion:reduce)').matches?1e9:performance.now()-since);
+ requestAnimationFrame(roll);
+}
+/// Over the whole page: c, about to be sent (chosen), or one that went between the two.
+function look(c,text=''){
+ const mine=!!chosen,box=$('shot').children;
+ shot=c;$('shot').hidden=false;
+ box[0].replaceChildren(...c?[c.isConnected?copy(c):c]:[]);box[1].textContent=text;
+ $('go2').textContent=mine?T('Send','Gửi'):T('Save','Lưu ảnh');$('go2').disabled=!c;$('go2').hidden=!!c?.play;
+ $('shut').textContent=mine?T('Cancel','Huỷ'):T('Close','Đóng');
+ if(c?.play){since=performance.now();roll()}
+}
+const copy=c=>{if(c.again)return c.again();const d=board(c.width,c.height);d.getContext('2d').drawImage(c,0,0);d.jpg=c.jpg;return d};
+function shut(){chosen=shot=null;$('shot').hidden=true;$('shot').firstChild.replaceChildren()}
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';
+ if(!f)return;
+ try{chosen=await drawn(f);look(chosen)}catch{chosen=null;look(null,T('Could not read that picture.','Không đọc được ảnh này.'))}
+};
+$('shut').onclick=shut;
+addEventListener('keydown',e=>{if(e.key=='Escape')shut()});
+$('go2').onclick=async()=>{
+ const c=shot;
+ if(!c)return;
+ if(!chosen)return keepIt(c.jpg);
+ if(!met||!takes)return look(c,met?T('The love server does not take pictures yet.','Máy chủ Ngày yêu chưa nhận ảnh.'):T('No connection. Try again in a moment.','Đang mất mạng, lát nữa gửi lại nhé.'));
+ $('go2').disabled=true;
+ try{const jpg=await small(c);if(shot==c){shut();act(WORDS,T('📷 Picture','📷 Ảnh'),jpg)}}catch{look(c,T('Could not make it small enough.','Không thu nhỏ được ảnh này.'))}
+};
+function keepIt(jpg){
+ const say=t=>$('shot').children[1].textContent=t;
+ if(APP)return say(APP.save(hex(jpg))?T('Saved to Pictures.','Đã lưu vào thư viện ảnh.'):T('Not saved. Allow it, then press again.','Chưa lưu được. Cho phép rồi bấm lại nhé.'));
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([jpg],{type:'image/jpeg'}));a.download='mig.jpg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4);
 }
 let far;
 function play(w){
@@ -498,6 +751,29 @@ function play(w){
  setTimeout(()=>two.querySelectorAll('.fly').forEach(h=>h.getAnimations?.().length||h.remove()),2600);
 }
 
+/// Words that are a song: what to show of them, and where it plays (YouTube, the address made here).
+function song(x){
+ const m=/(?:https:\/\/)?(?:(?:www|m|music)\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:\S*&)?v=|shorts\/|live\/))([\w-]{11})(?![\w-])\S*/.exec(x),at='https://www.youtube.com/';
+ const shown=(m?x.replace(m[0],''):x).replace(/\s+/g,' ').trim()||x;
+ return m?[shown,at+'watch?v='+m[1]]:x.startsWith('🎵')&&[shown,at+'results?search_query='+encodeURIComponent(shown.replace('🎵','').trim())];
+}
+const feels=s=>{const[m,t]=s.split(' ');return Date.now()<+t&&MOODS[m-1]};
+/// How this one feels today (chosen late in the evening: a few hours at least); 0: nothing said.
+function mood(k){const t=new Date();t.setHours(24,0,0,0);S.mood=k+' '+Math.max(+t,Date.now()+216e5);picking=false;changed(16)}
+
+/// A line that fits: the first by how the other one feels, else by the hour (src/love.rs: line).
+function said(first,kind=WORDS){
+ const [me,you]=calls(),big=w=>w[0].toUpperCase()+w.slice(1),any=all=>all[Math.floor(Math.random()*all.length)];
+ const called=t=>t.replaceAll('{me}',me).replaceAll('{you}',you).replaceAll('{Me}',big(me)).replaceAll('{You}',big(you));
+ const h=new Date().getHours(),time=h>4&&h<10?10:h>21||h<4?11:0,mood=MOODS.indexOf(feels(S.felt))+1;
+ const when=first?[mood||time]:[0,time,mood],all=SAY.filter(l=>when.includes(l[0]));
+ if(kind=='eat'){
+  const [e,v]=h>3&&h<10?['this morning','Sáng nay']:h>9&&h<14?['for lunch','Trưa nay']:h>13&&h<17?['this afternoon','Chiều nay']:['tonight','Tối nay'],d=any(EATS)[+VI];
+  return VI?`${v} ăn ${d} không?`:`How about ${d} ${e}?`;
+ }
+ if(kind!=WORDS)return called(any(kind=='ask'?ASKS:DO)[+VI]);
+ return called(any(all)[1+VI]);
+}
 // ---- the days, worked out as src/love.rs does (change both)
 const FUN=[520,999,1111,1234,1314,2222,3333,9999];
 const FESTS=[[14,2,'Valentine 14/2','Valentine 14/2'],[8,3,"Women's Day 8/3",'Quốc tế Phụ nữ 8/3'],[14,3,'White Day 14/3','Valentine Trắng 14/3'],[20,10,"Vietnamese Women's Day 20/10",'Phụ nữ Việt Nam 20/10'],[24,12,'Christmas Eve 24/12','Đêm Giáng sinh 24/12']];
@@ -516,6 +792,28 @@ function span(f,t){
  const k=months(f,t),some=(n,o,v)=>n?[n+' '+T(o+(n>1?'s':''),v)]:[];
  return[...some(Math.floor(k/12),'year','năm'),...some(k%12,'month','tháng'),...some(num(...t)-later(f,k),'day','ngày')].join(' ');
 }
+/// What the two are to each other: '' lovers, else in Vietnamese or as typed; and in the words of the count.
+const BONDS=[['Lovers','Người yêu'],['Married','Vợ chồng']],bondAt=()=>S.bond?BONDS.findIndex(b=>b[1]==S.bond):0;
+const lovers=()=>!S.bond,bond=()=>lovers()?'yêu':'bên nhau';
+/// What one calls oneself and the other: one of CALLS, or as typed. The other one has it the other way round.
+const calls=()=>{const c=S.call?String(S.call).split('\t'):[];return c.length==2?c:CALLS[0]};
+function setCall(me,you){
+ const tidy=t=>[...t.replace(/\s+/g,' ').trim()].slice(0,16).join('').trim();
+ if(tidy(me)&&tidy(you))S.call=tidy(me)+'\t'+tidy(you);
+}
+/// Words for "I" that anyone says of oneself: with them the pair is the same from both sides.
+const SELF=["mình","tớ","tôi","tui","tao","ta"];
+const callAt=()=>CALLS.findIndex(c=>c.join('\t')==calls().join('\t'));
+function setBond(t){
+ t=[...t.replace(/\s+/g,' ').trim()].slice(0,20).join('').trim();
+ const i=BONDS.findIndex(b=>b.some(n=>n.toLowerCase()==t.toLowerCase()));
+ if(!t){bonding=false;return draw()}
+ // (what they call each other goes with it, unless they chose something else)
+ S.bond=i<0?t:i?BONDS[i][1]:'';
+ if(i==1&&callAt()==0)setCall(...CALLS[3]);
+ if(i==0&&callAt()>2)setCall(...CALLS[0]);
+ $('bonds').querySelector('input').value='';changed(1);
+}
 /// [what, days until then, its line if it is one of their own] of the days to celebrate, the nearest first.
 function coming(today=here()){
  const now=num(...today),out=[],f=read(S.since),all=[];
@@ -524,9 +822,9 @@ function coming(today=here()){
   const from=num(...f),n=now-from,k=n<0?0:months(f,today),one=S.one?1:0,y=Math.floor(k/12);
   if(n<0)add(T('The first day','Ngày bắt đầu'),from);
   else{
-   const whole=(n,o,v)=>T(`${n} ${o}${n>1?'s':''} together`,`Tròn ${n} ${v} yêu`),day=n+one,next=Math.ceil(Math.max(day,1)/100)*100;
+   const whole=(n,o,v)=>T(`${n} ${o}${n>1?'s':''} together`,`Tròn ${n} ${v} ${bond()}`),day=n+one,next=Math.ceil(Math.max(day,1)/100)*100;
    for(const i of[y,y+1])if(i)add(whole(i,'year','năm'),later(f,i*12));
-   for(const i of[next,next+100,...FUN.filter(i=>i>=day&&i<day+200)])add(T(`${big(i)} days together`,`${big(i)} ngày yêu`),from+i-one);
+   for(const i of[next,next+100,...FUN.filter(i=>i>=day&&i<day+200)])add(T(`${big(i)} days together`,`${big(i)} ngày ${bond()}`),from+i-one);
    if(!y)for(const i of[k%12,k%12+1])if(i>0&&i<12)add(whole(i,'month','tháng'),later(f,i));
    for(const [d,m,e,v] of FESTS)add(T(e,v),num(today[0]+(m<today[1]||m==today[1]&&d<today[2]?1:0),m,d));
   }
@@ -542,7 +840,7 @@ function coming(today=here()){
 }
 
 // ---- the page
-let note2='',editing=false;
+let unit=0,note2='',editing=false,picking=false,bonding=false;
 const him=()=>S.names[mate()]||T('Your love','Người ấy');
 function row(text,time,cls){const d=document.createElement('div'),p=document.createElement('p'),t=document.createElement('time');p.textContent=text;t.textContent=time;d.className=cls;d.append(p,t);return d}
 function draw(){
@@ -573,16 +871,25 @@ function draw(){
  $('st').lastChild.textContent=note2||(met?T('Joined with ','Đang nối với ')+him():!tried?T('Connecting…','Đang kết nối…'):S.out.length?T('No connection. What you sent waits here.','Mất mạng. Tin của bạn sẽ gửi khi có mạng lại.'):T('No connection. Trying again…','Mất mạng, đang thử lại…'));
  $('na').textContent=him();$('fa').textContent=him()[0].toUpperCase();$('fb').textContent=(S.name[0]||'♥').toUpperCase();
  if(document.activeElement!=$('nb'))$('nb').value=S.name;
+ const his=feels(S.felt),feel=feels(S.mood),says=m=>m[0]+' '+T(m[1],m[2]);
+ $('ma').hidden=!his;$('ma').textContent=his?says(his):'';$('mb').textContent=feel?says(feel):'+ '+T('Mood','Tâm trạng');
+ const at=bondAt();
+ $('bond').textContent=at<0?S.bond:T(...BONDS[at]);
+ $('bonds').hidden=!bonding;[...$('bonds').children].slice(0,BONDS.length).forEach((b,i)=>b.className=i==at?'on':'');
+ $('acts').hidden=picking||bonding;$('moods').hidden=!picking;[...$('moods').children].forEach((b,i)=>b.className=MOODS[i]==feel?'on':'');
  const f=read(S.since),c=$('count').children;
  c[0].hidden=c[1].hidden=!f?.[0];
- c[2].firstChild.textContent=f?.[0]?num(...f)>now?T('from','vào'):T('since','từ'):T('Together since which day?','Yêu nhau từ ngày nào?');
+ c[2].firstChild.textContent=f?.[0]?num(...f)>now?T('from','vào'):T('since','từ'):T('Together since which day?',lovers()?'Yêu nhau từ ngày nào?':'Bên nhau từ ngày nào?');
  if(document.activeElement!=$('since'))$('since').value=f?.[0]?iso(f):'';
  if(f?.[0]){
   const n=now-num(...f),u=document.createElement('small');
-  c[0].textContent=big(n<0?n:n+(S.one?1:0));
-  u.textContent=n<0?T('days to go','ngày nữa'):T('days','ngày yêu');c[0].append(u);
+  const h=new Date().getHours(),[i,e,v]=[[n+(S.one?1:0)],[Math.floor(n/7),'weeks','tuần'],[months(f,today),'months','tháng'],[n*24+h,'hours','giờ']][n<0?0:unit];
+  c[0].textContent=big(n<0?n:i);
+  u.textContent=n<0?T('days to go','ngày nữa'):e?T(e+' together',v+' '+bond()):T(lovers()?'days in love':'days together','ngày '+bond());c[0].append(u);
   c[1].textContent=n<0?'':span(f,today);
  }
+ $('calls').hidden=!VI;calls().forEach((c,i)=>{const e=$(i?'you':'me');if(document.activeElement!=e)e.value=c});
+
  const days=coming(today),full=lines(S.days).length>=40;
  $('new').hidden=!editing;$('edit').textContent=editing?T('Done','Xong'):T('Add or remove a day','Thêm, bớt ngày');
  $('add').disabled=full;$('add').textContent=full?T('Full','Đã đầy'):T('Add','Thêm');
@@ -592,8 +899,18 @@ function draw(){
   return d;
  }));
  $('logs').hidden=!S.log.length;
- $('log').replaceChildren(...S.log.map(l=>row((l.m?T('You','Bạn'):him())+(l.w<WORDS?' '+did(l.w,l.n):l.w==IDEA?T(' has an idea: ',' rủ: ')+l.x:': '+l.x),
-  new Date(l.at).toLocaleString(VI?'vi-VN':'en-GB',now-num(...(t=>[t.getFullYear(),t.getMonth()+1,t.getDate()])(new Date(l.at)))?{day:'numeric',month:'numeric'}:{hour:'2-digit',minute:'2-digit'}),l.m?'me':'')));
+ $('log').replaceChildren(...S.log.map(l=>{const s=l.w==WORDS&&song(l.x),d=row((l.m?T('You','Bạn'):him())+(l.w<WORDS?' '+did(l.w,l.n):l.w==IDEA?T(' has an idea: ',' rủ: ')+l.x:': '+(s?s[0]:l.x)),
+  new Date(l.at).toLocaleString(VI?'vi-VN':'en-GB',now-num(...(t=>[t.getFullYear(),t.getMonth()+1,t.getDate()])(new Date(l.at)))?{day:'numeric',month:'numeric'}:{hour:'2-digit',minute:'2-digit'}),l.m?'me':'');
+  if(s){const a=document.createElement('a');a.href=s[1];a.target='_blank';a.rel='noopener noreferrer';a.textContent='▶ '+T('Listen','Nghe');d.append(a)}
+  if(l.p){
+   const c=pics.get(l.p),b=document.createElement('button');
+   d.firstChild.textContent=(l.m?T('You','Bạn'):him())+(c===''?': '+T('📷 a picture not kept any more','📷 ảnh cũ, máy chủ không còn giữ'):':');
+   if(c){b.className='pic';b.setAttribute('aria-label',T('See the picture','Xem ảnh'));b.append(c);b.onclick=()=>look(copy(c))}
+   else{b.className='see';b.textContent=c===null&&met?T('One moment…','Đợi chút…'):T('📷 See the picture','📷 Xem ảnh');b.onclick=()=>{pics.delete(l.p);see(l.p);draw()}}
+   if(c!=='')d.firstChild.append(b);
+  }
+  return d;
+ }));
 }
 /// A day of their own, put in; one with that name is put right.
 function adds(){
@@ -623,15 +940,33 @@ const leave=()=>doing(quit);
 [[KISS,'💋',T('Kiss','Hôn')],[HUG,'🤗',T('Hug','Ôm')],[MISS,'💭',T('Miss you','Nhớ')]].forEach(([w,e,t])=>{
  const b=document.createElement('button'),i=document.createElement('i');i.textContent=e;i.setAttribute('aria-hidden','true');b.append(i,t);b.onclick=()=>act(w);$('acts').append(b);
 });
+MOODS.forEach(([e,en,vi],n)=>{
+ const b=document.createElement('button'),i=document.createElement('i');i.textContent=e;i.setAttribute('aria-hidden','true');b.append(i,T(en,vi));b.onclick=()=>mood(b.className?0:n+1);$('moods').append(b);
+});
+$('mb').onclick=()=>{picking=!picking;bonding=false;draw()};
 $('heart').onclick=()=>act(HEART);$('heart').setAttribute('aria-label',T('Send a heart','Thả tim'));
 const label=(i,t)=>{$(i).placeholder=t;$(i).setAttribute('aria-label',t)};
 label('text',T('Say something sweet…','Nhắn một câu…'));label('nb',T('Your name','Tên bạn'));label('user',T('Account name','Tên đăng nhập'));label('rec',T('Code (20 digits)','Mã (20 số)'));label('next2',T('New password','Mật khẩu mới'));label('paste',T('Got an invitation? Paste it here','Có link mời? Dán vào đây'));
-$('dice').setAttribute('aria-label',T('Another line','Gợi ý một câu'));$('go').setAttribute('aria-label',T('Send','Gửi'));
-$('dice').onclick=()=>{const now=$('text').value;let t;do t=SAY[Math.floor(Math.random()*SAY.length)][+VI];while(t==now);$('text').value=t};
-$('say').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t){$('text').value='';act(WORDS,t)}};
+$('dice').setAttribute('aria-label',T('Another line','Gợi ý một câu'));$('pick').setAttribute('aria-label',T('Send a picture','Gửi ảnh'));$('go').setAttribute('aria-label',T('Send','Gửi'));
+// (what the field holds came from this kind; the dice throws another of it)
+let kind=WORDS;
+const throws=k=>{const now=$('text').value;let t;do t=said(!now||k!=kind,k);while(t==now);kind=k;$('text').value=t};
+for(const [k,e,v] of [[WORDS,'Sweet words','Lời yêu'],[IDEA,'Date','Hẹn hò'],['eat','Food','Ăn gì'],['ask','Question','Hỏi nhau']]){const b=document.createElement('button');b.type='button';b.textContent=T(e,v);b.onclick=()=>throws(k);$('hints').append(b)}
+$('dice').onclick=()=>throws(kind);
+// (written anew: one's own words)
+$('text').oninput=()=>{if(!$('text').value)kind=WORDS};
+$('call').textContent='Đổi';$('call').onclick=()=>{setCall(...CALLS[(callAt()+1)%CALLS.length]);changed(1)};
+$('me').onchange=$('you').onchange=()=>{const was=S.call;setCall($('me').value||calls()[0],$('you').value||calls()[1]);if(S.call!=was)changed(1);else draw()};
+$('say').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t){$('text').value='';act(kind==IDEA||kind=='eat'?IDEA:WORDS,t);kind=WORDS}};
 $('nb').onkeydown=e=>{if(e.key=='Enter')e.target.blur()};
 $('nb').onchange=e=>{const n=e.target.value.trim();if(n&&n!=S.name){S.name=n;changed(2)}else draw()};
 $('since').onchange=()=>{const s=dated('since');if(s&&s!=S.since){S.since=s;changed(1)}};
+$('count').firstElementChild.onclick=()=>{unit=(unit+1)%4;draw()};
+$('bonds').prepend(...BONDS.map(b=>{const e=document.createElement('button');e.type='button';e.textContent=T(...b);e.onclick=()=>setBond(b[1]);return e}));
+$('named').textContent=T('Done','Xong');
+$('bond').title=T('What you two are to each other','Hai người là gì của nhau');
+{const own=$('bonds').querySelector('input');own.placeholder=T('Or type it…','Hoặc tự gõ…');own.setAttribute('aria-label',$('bond').title);
+ $('bond').onclick=()=>{bonding=!bonding;picking=false;own.value='';draw()};$('bonds').onsubmit=e=>{e.preventDefault();setBond(own.value);bonding=false;draw()}}
 $('edit').onclick=()=>{editing=!editing;draw()};$('new').onsubmit=e=>{e.preventDefault();adds()};
 $('in').onsubmit=e=>{e.preventDefault();doing(()=>lost?reset():sign(false))};$('make').onclick=()=>doing(()=>sign(true));
 $('forgot').onclick=()=>{lost=!lost;why='';$('pass').value='';$('pass').type='password';draw()};
@@ -647,7 +982,7 @@ $('copy').onclick=()=>handOut(S.user,T('Recovery code','Mã khôi phục'),S.rec
 $('give').onclick=()=>{const[user,code]=S.theirs.split(' ');handOut(user,T('Code for a new password, good once','Mã đặt lại mật khẩu, dùng một lần'),code,T('Copied. Send it only to your love.','Đã chép. Chỉ gửi cho người ấy nhé.'))};
 $('help').onclick=()=>{helping=true;why='';draw();scrollTo(0,0)};$('back').onclick=()=>{helping=false;why='';draw()};
 $('invite').onclick=()=>doing(invite);
-$('yes').onclick=()=>doing(take);$('no').onclick=()=>{asked='';draw()};
+$('yes').onclick=()=>doing(take);$('no').onclick=()=>{asked='';seen();draw()};
 if(APP){$('scan').onclick=()=>APP.scan();$('scan').removeAttribute('hidden')}
 $('join').onclick=()=>doing(async()=>{const c=typed($('paste').value);if(!c)return T('That is not an invitation from mig.','Đây không phải link mời của mig.');const no=await accept(c);if(!no)$('paste').value='';return no});
 $('share').onclick=async()=>{
@@ -663,7 +998,8 @@ label('what',T('What day? First kiss, a birthday…','Ngày gì? Nụ hôn đầ
 $('yearly').nextSibling.textContent=T('I do not know the year','Không nhớ năm nào');
 for(const k of KINDS){const o=document.createElement('option');o.value=k[+VI];$('kinds').append(o)}
 $('make').textContent=T('Make an account','Tạo tài khoản');
-$('own').querySelector('p').textContent=T('Forgot the password? This recovery code sets a new one. Keep it somewhere else, and give it to no one.','Đây là mã khôi phục. Quên mật khẩu thì dùng mã này để đặt lại. Lưu nó ở chỗ khác, và đừng đưa cho ai.');
+$('lose').textContent='⚠️ '+T('Lose this recovery code and forget the password, and the account is lost. Save it now!','Mất mã khôi phục này mà quên mật khẩu là mất luôn tài khoản. Hãy lưu lại ngay!');
+$('keep').textContent=T('It sets a new password. Keep it outside this phone (a photo sent to yourself, on paper) and give it to no one.','Mã dùng để đặt lại mật khẩu. Cất ở ngoài điện thoại này (gửi cho chính mình, ghi ra giấy), đừng đưa cho ai.');
 $('aid').querySelector('h1').textContent=T('Did your love forget the password?','Người ấy quên mật khẩu?');
 $('aid').querySelector('p').textContent=T('They open Love days, press “Forgot the password?” and type this name, this code and a new password. It works once. Give it to no one else.','Bảo người ấy bấm “Quên mật khẩu?”, nhập tên và mã dưới đây cùng mật khẩu mới. Mã dùng một lần, chỉ đưa cho đúng người ấy.');
 $('help').textContent=T('Forgot theirs?','Người ấy quên mật khẩu?');$('give').textContent=APP?T('Send it to them','Gửi cho người ấy'):T('Copy the code','Chép mã');$('back').textContent=T('Done','Xong');
@@ -674,6 +1010,9 @@ for(const [v,h,p] of[['asked',T('You are invited','Có người mời bạn'),T(
 $('logs').firstChild.textContent=T('Between you two','Giữa hai người');$('next').firstChild.textContent=T('Days to remember','Ngày quan trọng');
 $('note').textContent=(APP?T('While mig is closed it looks for news every now and then, and tells you.','Khi đóng mig, thỉnh thoảng mig vẫn ghé xem và báo cho bạn.'):T('What is sent to you waits until you open this page.','Tin gửi cho bạn chờ sẵn tới khi bạn mở trang này.'))+' '+T('Everything is encrypted between the two of you.','Tin được mã hoá giữa hai người.');
 document.title=T('Love days','Ngày yêu');
+const wear=(lang,light)=>{if(APP)return APP.look(lang,light);try{localStorage.setItem('mig-lang',lang);localStorage.setItem('mig-light',light?'1':'')}catch{}location.reload()};
+$('lamp').textContent=LIGHT?T('Dark mode','Chế độ tối'):T('Light mode','Chế độ sáng');$('lamp').onclick=()=>wear(root.lang,!LIGHT);
+$('tongue').textContent=VI?'English':'Tiếng Việt';$('tongue').lang=VI?'en':'vi';$('tongue').onclick=()=>wear(VI?'en':'vi',LIGHT);
 // an Android browser (not one inside a chat app, which can not open other apps): the way to the app
 if(!APP&&/android/i.test(navigator.userAgent)&&!/; wv\)/.test(navigator.userAgent)){
  $('app').hidden=false;$('app').textContent=T('Open in the mig app','Mở trong app mig');

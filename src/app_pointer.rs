@@ -762,9 +762,9 @@ impl App {
                     }
                     return;
                 }
-                if aumid == "love" {
+                if let Some((what, words)) = aumid.strip_prefix("love:").and_then(|t| t.split_once(':')) {
                     // words from the other computer: whole, on the page
-                    panel::love_words(&body.clone());
+                    panel::love_words(what.parse().unwrap_or(love::WORDS), words);
                     self.act = None;
                     self.open = true;
                     self.tab = panel::T_LOVE;
@@ -1164,12 +1164,41 @@ impl App {
                 alarm.delay=delay;
                 alarm.save_options(self.alarm_slot);
             }
+            Hit::AlarmStill(still) => {
+                let alarm=&mut self.alarms[self.alarm_slot];
+                alarm.still=still;
+                alarm.save_options(self.alarm_slot);
+            }
             Hit::AlarmTone(tone) => {
                 let alarm=&mut self.alarms[self.alarm_slot];
                 alarm.tone=tone;
                 alarm.save_options(self.alarm_slot);
             }
+            Hit::LoveTouch(love::SONG) => {
+                self.ask_blur();
+                let song = love::now_playing(self.info.lock().unwrap().media.as_ref());
+                if let Some(song) = song { panel::love_song(song); }
+            }
+            Hit::LoveMoods(open) => panel::love_moods(open),
+            Hit::LoveMood(mood) => {
+                panel::love_moods(false);
+                // (the one that is on: off again)
+                together::set_mood(if together::mood(false) == Some(mood) { 0 } else { mood });
+            }
+            Hit::LoveTouch(love::OWN) => {
+                self.ask_blur();
+                panel::love_touch(love::OWN);
+                self.widget_edit(love::MESSAGE);
+            }
+            Hit::LoveLog(open) => {
+                self.ask_blur();
+                panel::love_log(open);
+            }
+            Hit::LoveSaid(at) => panel::love_said(at as usize),
+            Hit::LoveUnit => panel::love_unit(),
             Hit::LoveTouch(what) => {
+                // (words half written stay for later)
+                if self.w_edit.is_some_and(|k| k == love::MESSAGE || love::is_bond(k)) { self.ask_blur(); }
                 panel::love_touch(what);
                 if what < love::WORDS {
                     let (y, m, d, _) = self.info.lock().unwrap().ymd;
@@ -1178,14 +1207,11 @@ impl App {
                     self.emote(Mood::Love, 2500);
                 }
             }
-            Hit::LoveLine(take) => {
-                if let Some((what, text, send)) = panel::love_line(take).filter(|_| take) {
-                    if send { together::send(what, &text) } else { clip::write_text(self.hwnd, &text); }
-                }
-            }
+            Hit::LoveLine(take) => self.love_line(take),
             Hit::LoveLink(open) => {
                 self.ask_blur();
                 panel::love_link(open);
+                if together::side() == together::WIPE { together::turn(together::FRONT); }
                 if open { together::wake(); }
             }
             Hit::LoveInvite => {
@@ -1206,9 +1232,16 @@ impl App {
             }
             Hit::LoveAside(side) => {
                 self.ask_blur();
+                // (deleting the count is asked for on the page itself)
+                panel::love_link(true);
                 together::turn(side);
             }
             Hit::LoveOut => if panel::love_sure(Hit::LoveOut) { together::sign_out(); },
+            Hit::LoveWipe => together::sign_out_wholly(),
+            Hit::LoveWipeDays => {
+                self.ask_blur();
+                together::enter();
+            }
             Hit::LoveErase => if panel::love_sure(Hit::LoveErase) { together::erase(); },
             Hit::LoveLeave => if panel::love_sure(Hit::LoveLeave) { together::leave(); },
             Hit::LoveDays(open) => {
@@ -1220,16 +1253,26 @@ impl App {
             Hit::LoveDaysMore => panel::love_days_on(),
             Hit::LoveDayName(i) => {
                 self.widget_edit(love::NEW_DAY);
-                self.w_text = format!("{} ", love::names()[i as usize % love::names().len()]);
+                self.w_text = match love::names().get(i as usize) {
+                    Some(name) => format!("{name} "),
+                    // what the calendar has on the day picked
+                    None => calendar::own(self.picked_day().0),
+                };
             }
-            Hit::LoveDayAdd => {
-                // (keep the one typed; then the next, or the same one to be put right)
-                self.ask_blur();
-                self.widget_edit(love::NEW_DAY);
-            }
+            Hit::LoveDayAdd => self.love_day_add(),
             Hit::LoveDayDel(i) => love::remove_day(i as usize),
             Hit::LoveOpen => self.tab = panel::T_LOVE,
-            Hit::LovePic(second) => self.love_pick_rx = Some((second, pick_picture(self.cap_hwnd().0 as isize, tr("A picture for the love page", "Chọn ảnh cho trang Ngày yêu")))),
+            Hit::LoveShot(what) => {
+                self.ask_blur();
+                match what {
+                    love_pic::CHOOSE => self.love_pick_rx = Some((None, pick_file(self.cap_hwnd().0 as isize, tr("A picture, or a .py file that draws in letters", "Chọn ảnh, hoặc file .py vẽ hình chữ"), tr("Pictures and .py files", "Ảnh và file .py"), "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff;*.py"))),
+                    love_pic::SEND => love_pic::send(),
+                    love_pic::RUN => love_pic::run(),
+                    love_pic::SAVE => love_pic::save(),
+                    _ => panel::love_shot(false),
+                }
+            }
+            Hit::LovePic(second) => self.love_pick_rx = Some((Some(second), pick_picture(self.cap_hwnd().0 as isize, tr("A picture for the love page", "Chọn ảnh cho trang Ngày yêu")))),
             Hit::LovePin => {
                 // (on the left at first; Settings → Widgets has the other side)
                 let pin = &mut self.w_pins[widgets::LOVE];
@@ -1238,10 +1281,26 @@ impl App {
                 self.w_pinned_at = Instant::now() - Duration::from_secs(1);
             }
             Hit::LoveMode(m) => {
+                self.ask_blur();
                 love::set_mode(m);
                 self.love_checked = None;
                 self.w_pinned_at = Instant::now() - Duration::from_secs(1);
             }
+            Hit::LoveBond(i) => {
+                // (one of the usual ones: the card stays, to see what the two call each other now)
+                match love::BONDS.get(i as usize) {
+                    Some(b) => { self.widget_edit(love::BOND); self.w_text.clear(); love::set_bond(b.1); }
+                    None => self.ask_blur(),
+                }
+                panel::love_called();
+                self.love_checked = None;
+                self.w_pinned_at = Instant::now() - Duration::from_secs(1);
+            }
+            Hit::LoveCall => { self.widget_edit(love::BOND); love::next_call(); panel::love_called(); }
+            Hit::LovePhoto => if let Some((w, h, px)) = panel::love_photo(self.picked_day().1) {
+                let copied = clip::write_image(self.hwnd, w, h, &px);
+                std::thread::spawn(move || events::emit(Event::LovePhoto(controls::save_png(w, h, &px).is_some(), copied)));
+            },
             Hit::LoveFirst => {
                 reg::set_bool("LoveFromOne", !love::from_one());
                 together::changed(true);

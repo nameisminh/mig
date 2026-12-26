@@ -660,11 +660,11 @@ impl Stage {
 const BIG: u32 = 400;
 
 thread_local! {
-    static STAGE: RefCell<Option<Stage>> = const { RefCell::new(None) };
+    static STAGE: RefCell<Option<Box<Stage>>> = const { RefCell::new(None) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Stage) -> R) -> Option<R> {
-    STAGE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+    STAGE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_deref_mut().map(f)))
 }
 
 /// The screen it was last on, else the one the mouse is on.
@@ -701,7 +701,7 @@ fn run(links: Links) {
         let Ok(hwnd) = CreateWindowExW(WS_EX_APPWINDOW, class, &title, WS_POPUP, r.left, r.top, w, h, None, None, Some(inst.into()), None) else { return };
         let mut stage = Stage::new(links, w.max(1) as u32, h.max(1) as u32);
         stage.screens = monitors::list().len();
-        STAGE.with(|s| *s.borrow_mut() = Some(stage));
+        STAGE.with(|s| *s.borrow_mut() = Some(Box::new(stage)));
         WINDOW.store(hwnd.0 as isize, Ordering::Release);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);

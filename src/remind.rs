@@ -92,7 +92,7 @@ pub fn add_slot(count: &mut usize) -> Option<usize> {
     Some(slot)
 }
 
-const SLOT_KEYS: [&str; 6] = ["AlarmOn", "AlarmTime", "AlarmLabel", "AlarmDelay", "AlarmTone", "AlarmRepeat"];
+const SLOT_KEYS: [&str; 7] = ["AlarmOn", "AlarmTime", "AlarmLabel", "AlarmDelay", "AlarmTone", "AlarmRepeat", "AlarmStill"];
 
 // The slots after `slot` move up one; the freed last one loses its keys (or it comes back
 // through `load_count`). The only slot left is cleared instead. Returns the new count.
@@ -127,6 +127,7 @@ pub struct Alarm {
     pub repeat: u8, // Monday first, zero means once
     pub delay: u32,
     pub tone: usize,
+    pub still: bool, // the words across the screen stand in the middle (else they run)
     pub on: bool,
     pub at: u32,
     fired: (u16, u16, u16),
@@ -145,6 +146,7 @@ impl Default for Alarm {
             repeat: 127,
             delay: 5,
             tone: 0,
+            still: false,
         }
     }
 }
@@ -162,6 +164,7 @@ impl Alarm {
             ("AlarmRepeat", self.repeat as u32),
             ("AlarmDelay", self.delay),
             ("AlarmTone", self.tone as u32),
+            ("AlarmStill", self.still as u32),
         ] {
             reg::set_dword(reg::SETTINGS, &key(base, slot), value);
         }
@@ -200,6 +203,7 @@ impl Alarm {
                 .unwrap_or(5),
             tone: reg::get_dword(reg::SETTINGS, &key("AlarmTone", slot)).unwrap_or(0) as usize
                 % TONES.len(),
+            still: reg::get_bool(&key("AlarmStill", slot), false),
             at: reg::get_dword(reg::SETTINGS, &key("AlarmTime", slot)).unwrap_or(420) % 1440,
             ..Self::default()
         }

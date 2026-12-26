@@ -112,7 +112,7 @@ fn load_icons() {
 pub(crate) fn read_icon(path: &str) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC,
+        BITMAP, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC,
     };
     use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
     use windows::core::HSTRING;
@@ -124,18 +124,7 @@ pub(crate) fn read_icon(path: &str) -> Option<(u32, u32, Vec<u8>)> {
         let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
         let mut out = None;
         if w > 0 && h > 0 && w <= 512 && h <= 512 {
-            let mut bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
+            let mut bmi = crate::sys::picture(w, h);
             let mut px = vec![0u8; (w * h * 4) as usize];
             let dc = GetDC(None);
             let n = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr() as _), &mut bmi, DIB_RGB_COLORS);

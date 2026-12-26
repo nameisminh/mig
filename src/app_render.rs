@@ -8,7 +8,7 @@ impl App {
         self.canvas.heard = reader::listening().then(Vec::new);
         // Debug: with ISLAND_LYRICS_DEMO a made-up song plays (to see the music card)
         let demo;
-        let info = if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
+        let info = if events::debug("ISLAND_LYRICS_DEMO").is_some() {
             let mut i = info.clone();
             i.media = Some(sys::Media {
                 video_url: None,
@@ -247,9 +247,9 @@ impl App {
                 let tint = panel::page_color(self.tab);
                 let pm = sheen(tint);
                 let rim = glass.is_none() && wave.is_none() && theme::skin() != theme::SKIN_GLOW;
-                let still = lit == 1.0 && glass.is_none() && wave.is_none() && self.lay_to == (x, y, w, h);
+                let still = lit == 1.0 && glass.is_none() && self.lay_to == (x, y, w, h);
                 if still {
-                    paint_sheen(c, &mut self.bd_sprite, b, &pm, (x, y, w, h), rim, tint);
+                    paint_sheen(c, &mut self.bd_sprite, b, &pm, (x, y, w, h), rim, wave.is_some(), tint);
                 } else {
                     c.fill_pixmap(Some(b.clone()), &pm, (x, y, w, h), lit * if glass.is_some() { 0.7 } else { 1.0 });
                 }

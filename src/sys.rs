@@ -1362,3 +1362,37 @@ mod avatar_tests {
         println!("{} bytes, {w}x{h}", b.len());
     }
 }
+
+/// One of Windows' own folders (Downloads, wherever the user keeps it); `make`: made if missing.
+pub fn known_folder(id: &windows::core::GUID, make: bool) -> Option<String> {
+    use windows::Win32::UI::Shell::{KF_FLAG_CREATE, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    unsafe {
+        let p = SHGetKnownFolderPath(id, if make { KF_FLAG_CREATE } else { KF_FLAG_DEFAULT }, None).ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}
+
+/// mig's own folder in one of them, made if missing.
+pub fn own_folder(id: &windows::core::GUID) -> Option<String> {
+    let dir = format!("{}\\mig", known_folder(id, true)?);
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// A picture as Windows' drawing calls are told of it: 4 bytes a pixel, the top row first.
+pub fn picture(w: i32, h: i32) -> windows::Win32::Graphics::Gdi::BITMAPINFO {
+    use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER};
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// A bitmap to draw such a picture in, and where its pixels are.
+pub unsafe fn bitmap(dc: Option<windows::Win32::Graphics::Gdi::HDC>, w: i32, h: i32) -> Option<(windows::Win32::Graphics::Gdi::HBITMAP, *mut u8)> {
+    let mut bits = std::ptr::null_mut();
+    let bmp = unsafe { windows::Win32::Graphics::Gdi::CreateDIBSection(dc, &picture(w, h), windows::Win32::Graphics::Gdi::DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    Some((bmp, bits as *mut u8))
+}

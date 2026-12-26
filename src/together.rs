@@ -13,7 +13,8 @@
 //!
 //! What goes over the line, as JSON: "old" [number, id, kiss] and "d" (the day, the days, the
 //! names, version "v") from the server, the same without the number to it, "end" when one parts.
-//! (page.html and Love.kt speak it too: change all.)
+//! A picture ("p", sealed as it is, a JPEG) goes with its message; the server hands it out by the
+//! message's number ("get"). (page.html and Love.kt speak it too: change all.)
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -25,7 +26,7 @@ use windows::Win32::Security::Cryptography::*;
 
 use crate::events::{self, Event};
 use crate::i18n::tr;
-use crate::{love, reg, relay};
+use crate::{keep, love, love_pic, reg, relay};
 
 /// The fields typed in on the sheet (Hit::WEdit): an invitation, the account's name, its password,
 /// its recovery code.
@@ -114,7 +115,7 @@ pub fn type_in(which: u8, text: &str) {
 
 /// The password stands there to be read: before an account is made with it, and a new one.
 pub fn password_shown() -> bool {
-    side() == ACCOUNT || SURE.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < 60)
+    side() == ACCOUNT || side() == WIPE && user().is_none() || SURE.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < 60)
 }
 
 /// The other sides of the sheet. The password is forgotten (signed out), or the account itself with
@@ -122,6 +123,8 @@ pub fn password_shown() -> bool {
 pub const FRONT: u8 = 0;
 pub const ACCOUNT: u8 = 1;
 pub const HELP: u8 = 2;
+/// ... and the love count about to be deleted.
+pub const WIPE: u8 = 3;
 static SIDE: AtomicU8 = AtomicU8::new(FRONT);
 
 pub fn side() -> u8 {
@@ -267,20 +270,28 @@ fn gcm(key: &[u8; 32], what: &str, nonce: &mut [u8], tag: &mut [u8], data: &[u8]
 }
 
 fn seal(key: &[u8; 32], what: &str, v: &Value) -> Option<String> {
+    seal_raw(key, what, v.to_string().as_bytes())
+}
+
+fn seal_raw(key: &[u8; 32], what: &str, data: &[u8]) -> Option<String> {
     let mut nonce = random::<12>()?;
     let mut tag = [0u8; 16];
-    let body = gcm(key, what, &mut nonce, &mut tag, v.to_string().as_bytes(), true)?;
+    let body = gcm(key, what, &mut nonce, &mut tag, data, true)?;
     Some(hex(&nonce) + &hex(&tag) + &hex(&body))
 }
 
 fn unseal(key: &[u8; 32], what: &str, sealed: &str) -> Option<Value> {
+    serde_json::from_slice(&unseal_raw(key, what, sealed)?).ok()
+}
+
+fn unseal_raw(key: &[u8; 32], what: &str, sealed: &str) -> Option<Vec<u8>> {
     let mut all = unhex(sealed)?;
     if all.len() < 28 {
         return None;
     }
     let (nonce, rest) = all.split_at_mut(12);
     let (tag, body) = rest.split_at_mut(16);
-    serde_json::from_slice(&gcm(key, what, nonce, tag, body, false)?).ok()
+    gcm(key, what, nonce, tag, body, false)
 }
 
 // ---------------------------------------------------------------- the account
@@ -325,6 +336,9 @@ fn ask_account(q: Value) -> Result<Value, &'static str> {
     };
     if let Some(why) = over.filter(|_| word("LoveAuth") == auth) {
         sign_out();
+        if a["no"] == "name" {
+            keep::put(&user, None);
+        }
         *WHY.lock().unwrap() = why.into();
         events::emit(Event::Love(News::Changed));
         return Err(why);
@@ -338,12 +352,28 @@ fn box_key() -> Option<[u8; 32]> {
 
 /// What the account's box is to hold, as this computer has it.
 fn mine() -> Value {
-    json!({ "me": word("LoveMe"), "code": word("LoveCode"), "inv": word("LoveInv"), "rec": word("LoveRec"), "aid": word("LoveAid") })
+    json!({ "me": word("LoveMe"), "code": word("LoveCode"), "inv": word("LoveInv"), "rec": rec(), "aid": word("LoveAid") })
 }
 
-/// The recovery code of who is signed in, in fours.
+/// The recovery code of who is signed in: in the sealed file, in settings.ini only when that could
+/// not be written.
+fn rec() -> String {
+    user().and_then(|u| keep::get(&u)).unwrap_or_else(|| word("LoveRec"))
+}
+
+fn keep_rec(rec: &str) {
+    let kept = user().is_some_and(|u| keep::put(&u, Some(rec)));
+    reg::set_string("LoveRec", if kept { "" } else { rec });
+}
+
+/// ...in fours.
 pub fn recovery() -> Option<String> {
-    fours(&word("LoveRec"))
+    fours(&rec())
+}
+
+/// Forgotten, the code not typed: this computer has it.
+pub fn code_here() -> Option<String> {
+    keep::get(&typed(USER).to_lowercase()).filter(|_| typed(REC).is_empty())
 }
 
 fn fours(code: &str) -> Option<String> {
@@ -453,6 +483,9 @@ fn make_help() -> Option<()> {
 
 /// What the main button of the sheet does, or Enter in the password: sign in, or set the new one.
 pub fn enter() {
+    if side() == WIPE {
+        return wipe();
+    }
     match (user(), side() == ACCOUNT) {
         (None, false) => sign(false),
         (None, true) => reset(),
@@ -532,7 +565,7 @@ pub fn sign(make: bool) {
 /// code the other one of the two gave (then there is a new recovery code, and it is shown).
 fn reset() {
     let (user, pass) = (typed(USER).to_lowercase(), typed(PASS));
-    let Some(rec) = read_rec(&typed(REC)) else {
+    let Some(rec) = read_rec(&code_here().unwrap_or_else(|| typed(REC))) else {
         *WHY.lock().unwrap() = tr("The code has 20 digits", "Mã có 20 chữ số").into();
         return;
     };
@@ -582,7 +615,7 @@ fn change(user: String) {
         let a = ask_account(json!({ "v": number("LoveBoxV"), "box": seal(&key, "box", &kept).ok_or(bad())?, "set": set }))?;
         refused(&a)?;
         remember(&user, &auth, &key, &a["v"]);
-        reg::set_string("LoveRec", &rec);
+        keep_rec(&rec);
         reg::set_string("LoveAid", "");
         type_in(PASS, "");
         if joined() {
@@ -593,7 +626,17 @@ fn change(user: String) {
     });
 }
 
-/// This computer forgets the account; it stays, and so does who it is joined with.
+/// The same on someone else's computer: the recovery code does not stay there.
+pub fn sign_out_wholly() {
+    let Some(user) = user() else { return };
+    sign_out();
+    if !keep::put(&user, None) {
+        *WHY.lock().unwrap() = tr("Signed out, but the code could not be removed from this computer.", "Đã đăng xuất, nhưng chưa xoá được mã khỏi máy này.").into();
+    }
+}
+
+/// This computer forgets the account; it stays, and so does who it is joined with. (The recovery
+/// code stays in its sealed file.)
 pub fn sign_out() {
     stop();
     forget();
@@ -617,9 +660,42 @@ pub fn erase() {
         if a["gone"] != 1 {
             return Err(bad());
         }
-        sign_out();
+        sign_out_wholly();
         // (not a mistake, but the place where it is read)
         Err(tr("The account is deleted.", "Đã xoá tài khoản."))
+    });
+}
+
+/// The love count goes from this computer, after the account's password; without an account there
+/// is none, and a word is typed. The two are parted first: the other one keeps their days.
+fn wipe() {
+    let pass = typed(PASS);
+    let gone = || tr("Deleted.", "Đã xoá đếm ngày yêu.");
+    let Some(user) = user() else {
+        let yes = ["XOA", "XOÁ", "XÓA", "DELETE"].contains(&pass.to_uppercase().as_str());
+        if yes {
+            type_in(PASS, "");
+            love::wipe();
+            events::emit(Event::Love(News::Changed));
+        }
+        *WHY.lock().unwrap() = if yes { gone() } else { tr("Type DELETE to go on", "Gõ chữ XOA rồi bấm Xoá hẳn") }.into();
+        return;
+    };
+    if pass.is_empty() {
+        *WHY.lock().unwrap() = tr("Type the password first", "Nhập mật khẩu trước đã").into();
+        return;
+    }
+    doing(move || {
+        if account(&user, &pass).ok_or(bad())?.1 != word("LoveAuth") {
+            return Err(tr("Wrong password", "Sai mật khẩu"));
+        }
+        type_in(PASS, "");
+        if let Some(code) = code() {
+            close(&code)?;
+        }
+        love::wipe();
+        // (not a mistake, but the place where it is read)
+        Err(gone())
     });
 }
 
@@ -629,9 +705,10 @@ pub fn erase() {
 fn begin(kept: &Value) {
     stop();
     forget();
-    for (key, field) in [("LoveRec", "rec"), ("LoveAid", "aid")] {
-        reg::set_string(key, &kept[field].as_str().and_then(read_rec).unwrap_or_default());
+    if let Some(rec) = kept["rec"].as_str().and_then(read_rec) {
+        keep_rec(&rec);
     }
+    reg::set_string("LoveAid", &kept["aid"].as_str().and_then(read_rec).unwrap_or_default());
     for (key, field, len) in [("LoveMe", "me", 16), ("LoveCode", "code", 32), ("LoveInv", "inv", 32)] {
         reg::set_string(key, kept[field].as_str().filter(|s| is_hex(s, len)).unwrap_or_default());
     }
@@ -728,10 +805,12 @@ fn ended(code: &str) {
 }
 
 fn forget() {
-    for k in ["LoveCode", "LoveInv", "LoveMate", "LoveMateName", "LoveAid", "LoveHelp", "LoveOut", "LoveAfter", "LoveDirty"] {
+    for k in ["LoveCode", "LoveInv", "LoveMate", "LoveMateName", "LoveAid", "LoveHelp", "LoveOut", "LoveAfter", "LoveDirty", "LoveMood", "LoveMateMood", "LoveLog"] {
         reg::set_string(k, "");
     }
     *DOC.lock().unwrap() = None;
+    PICS.lock().unwrap().clear();
+    love_pic::forget();
 }
 
 // ---------------------------------------------------------------- the line
@@ -745,6 +824,10 @@ static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 /// mig begins: the line to the room, if there is one.
 pub fn resume() {
+    // (up to 1.6.0 the code stood in settings.ini, there to be read)
+    if let Some(rec) = read_rec(&word("LoveRec")).filter(|_| user().is_some()) {
+        keep_rec(&rec);
+    }
     if user().is_some() && reg::get_bool("LoveLate", false) {
         std::thread::spawn(tell);
     }
@@ -866,7 +949,12 @@ fn talk(ws: Arc<relay::Ws>, key: &[u8; 32], stop: &Arc<AtomicBool>) -> bool {
         }
         let hello = o["old"].is_array() && o["v"].is_u64();
         if hello {
+            TAKES.store(o["pics"].is_u64(), Ordering::Relaxed);
             *LINE.lock().unwrap() = Some((*key, tx.clone()));
+        }
+        if let Some(n) = o["n"].as_u64() {
+            let gone = tr("This picture is not kept any more (the last 20 are)", "Ảnh này cũ rồi, máy chủ chỉ giữ 20 ảnh mới nhất");
+            love_pic::arrived(n, o["p"].as_str().and_then(|p| unseal_raw(key, "pic", p)), gone);
         }
         if let Some(old) = o["old"].as_array() {
             heard(key, old, hello && number("LoveDirty") & FIRST != 0);
@@ -907,6 +995,10 @@ fn clean(v: &Value, max: usize) -> String {
 // ---------------------------------------------------------------- kisses and words
 
 const MAX_WAITING: usize = 50;
+/// This server takes pictures.
+static TAKES: AtomicBool = AtomicBool::new(false);
+/// The pictures of what waits, by the message's id. (Not kept: they only go while the line is up.)
+static PICS: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
 
 /// What the server has not got yet.
 fn waiting() -> Vec<Value> {
@@ -924,34 +1016,82 @@ fn heard(key: &[u8; 32], old: &[Value], quiet: bool) {
         reg::set_string("LoveAfter", &n.to_string());
         let all = waiting();
         if all.iter().any(|w| w["i"] == o[1]) {
-            keep(&all.into_iter().filter(|w| w["i"] != o[1]).collect::<Vec<_>>());
+            settled_with(&o[1]);
         }
         let Some(v) = o[2].as_str().and_then(|m| unseal(key, "msg", m)) else { continue };
+        let me = v["by"] == word("LoveMe").as_str();
+        let Some(what) = v["w"].as_u64().filter(|w| *w <= love::IDEA as u64) else { continue };
+        // (by the other one's clock: not if it is far off)
+        let now = crate::ai::unix_now();
+        let at = v["at"].as_i64().map(|ms| ms / 1000).filter(|at| (now - 400 * 86400..now + 86400).contains(at)).unwrap_or(now);
+        let (what, text) = if v["pic"] == 1 { (love::PIC, n.to_string()) } else { (what as u8, clean(&v["x"], 200)) };
+        love::log(love::Said { me, what, n: 1, at, text: text.clone() });
         // (from another device of one's own: nothing to be told of)
-        if quiet || v["by"] == word("LoveMe").as_str() {
-            continue;
-        }
-        if let Some(what) = v["w"].as_u64().filter(|w| *w <= love::IDEA as u64) {
-            events::emit(Event::Love(News::Got { what: what as u8, text: clean(&v["x"], 200) }));
+        if !quiet && !me {
+            if what >= love::WORDS {
+                love::UNREAD.store(true, Ordering::Relaxed);
+            }
+            // (here before it is looked at)
+            if what == love::PIC {
+                fetch(n);
+            }
+            events::emit(Event::Love(News::Got { what, text }));
         }
     }
 }
 
+/// That one does not wait any more.
+fn settled_with(id: &Value) {
+    keep(&waiting().into_iter().filter(|w| w["i"] != *id).collect::<Vec<_>>());
+    PICS.lock().unwrap().retain(|p| *id != p.0.as_str());
+}
+
 fn post(w: &Value) {
-    let key = LINE.lock().unwrap().as_ref().map(|l| l.0);
-    if let Some(m) = key.and_then(|k| seal(&k, "msg", &w["m"])) {
-        say(&json!({ "i": w["i"], "m": m }));
+    let Some(key) = LINE.lock().unwrap().as_ref().map(|l| l.0) else { return };
+    let Some(m) = seal(&key, "msg", &w["m"]) else { return };
+    let mut all = json!({ "i": w["i"], "m": m });
+    if w["m"]["pic"] == 1 {
+        let jpg = PICS.lock().unwrap().iter().find(|p| w["i"] == p.0.as_str()).map(|p| p.1.clone());
+        // (mig was closed before it went)
+        let Some(p) = jpg.filter(|_| TAKES.load(Ordering::Relaxed)).and_then(|j| seal_raw(&key, "pic", &j)) else { return settled_with(&w["i"]) };
+        all["p"] = p.into();
     }
+    say(&all);
+}
+
+/// Ask for the picture of message `n` (love_pic::arrived gets it). False: the line is down.
+pub fn fetch(n: u64) -> bool {
+    let up = LINE.lock().unwrap().is_some();
+    say(&json!({ "get": n }));
+    up
+}
+
+/// A picture (a JPEG, small enough), only while the line is up.
+pub fn send_pic(jpg: Vec<u8>) -> Result<(), &'static str> {
+    if status() != Status::Online {
+        return Err(tr(OFFLINE.0, OFFLINE.1));
+    }
+    if !TAKES.load(Ordering::Relaxed) {
+        return Err(tr("The love server does not take pictures yet", "Máy chủ Ngày yêu chưa nhận ảnh"));
+    }
+    put(love::WORDS, love::pic_words(), Some(jpg));
+    Ok(())
 }
 
 /// A kiss, a hug, words: to the room now, or once the line is up again.
 pub fn send(what: u8, text: &str) {
-    if !joined() {
-        return;
+    if joined() {
+        put(what, text, None);
     }
+}
+
+fn put(what: u8, text: &str, jpg: Option<Vec<u8>>) {
     let Some(id) = random::<6>() else { return };
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let w = json!({ "i": hex(&id), "m": { "by": word("LoveMe"), "w": what, "x": text, "at": at } });
+    let mut w = json!({ "i": hex(&id), "m": { "by": word("LoveMe"), "w": what, "x": text, "at": unix_ms() } });
+    if let Some(jpg) = jpg {
+        w["m"]["pic"] = 1.into();
+        PICS.lock().unwrap().push((hex(&id), jpg));
+    }
     let mut all = waiting();
     if all.len() >= MAX_WAITING {
         all.remove(0);
@@ -964,14 +1104,20 @@ pub fn send(what: u8, text: &str) {
     }
 }
 
+/// The song that plays here, once its video is found.
+pub fn send_song(words: String) {
+    std::thread::spawn(move || send(love::WORDS, &love::with_video(words)));
+}
+
 // ---------------------------------------------------------------- the same day on both
 
 /// LoveDirty: the day or the days, the name are changed here and not in the room yet; not in step
-/// with the room at all yet; there is a new way back to leave with the other one.
+/// with the room at all yet; there is a new way back to leave with the other one; the mood.
 const DAYS: u64 = 1;
 const NAME: u64 = 2;
 const FIRST: u64 = 4;
 const AID: u64 = 8;
+const MOOD: u64 = 16;
 /// The room's text as it came last, and its version.
 static DOC: Mutex<Option<(Option<String>, u64)>> = Mutex::new(None);
 
@@ -981,9 +1127,13 @@ struct Mine {
     name: String,
     since: String,
     one: bool,
+    bond: String,
+    /// what they call each other, as this one says it
+    call: String,
     days: String,
     /// the account's name and the code for it, for the other one to give back
     help: String,
+    mood: String,
 }
 
 /// The room's text with what was changed here put in.
@@ -996,10 +1146,20 @@ fn put_in(was: &Value, mine: &Mine, dirty: u64) -> Value {
             next["one"] = mine.one.into();
         }
         next["days"] = love::both_days(&text(&next["days"]), &mine.days).into();
+        // (one of the two said so)
+        if !mine.bond.is_empty() {
+            next["bond"] = mine.bond.as_str().into();
+        }
+
     } else if dirty & DAYS != 0 {
         next["since"] = mine.since.as_str().into();
         next["one"] = mine.one.into();
+        next["bond"] = mine.bond.as_str().into();
         next["days"] = mine.days.as_str().into();
+    }
+    // (none chosen: as it is in the room)
+    if dirty & (FIRST | DAYS) != 0 && !mine.call.is_empty() {
+        next["call"] = format!("{}\t{}", mine.me, mine.call).into();
     }
     if !next["names"].is_object() {
         next["names"] = json!({});
@@ -1013,7 +1173,35 @@ fn put_in(was: &Value, mine: &Mine, dirty: u64) -> Value {
         }
         next["help"][&mine.me] = mine.help.as_str().into();
     }
+    if dirty & MOOD != 0 {
+        if !next["mood"].is_object() {
+            next["mood"] = json!({});
+        }
+        next["mood"][&mine.me] = mine.mood.as_str().into();
+    }
     next
+}
+
+/// How one of the two feels today (love::MOODS, from 1): "4 1798218000000" is kept, with the time
+/// (Unix, ms) it is over. Nothing while the two are not joined.
+pub fn mood(second: bool) -> Option<u8> {
+    let kept = word(if second { "LoveMateMood" } else { "LoveMood" });
+    let (mood, until) = kept.split_once(' ')?;
+    let mood = mood.parse().ok().filter(|m| love::mood_name(*m).is_some())?;
+    (unix_ms() < until.parse().ok()? && joined()).then_some(mood)
+}
+
+/// One's own mood, for the other one to see beside the name (0: none).
+pub fn set_mood(mood: u8) {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let midnight = 86_400 - (t.wHour as u64 * 3600 + t.wMinute as u64 * 60 + t.wSecond as u64);
+    // (today's; chosen late in the evening, a few hours at least)
+    reg::set_string("LoveMood", &format!("{mood} {}", unix_ms() + midnight.max(6 * 3600) * 1000));
+    dirty(MOOD);
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn settle(key: &[u8; 32], d: Option<&str>, v: u64) {
@@ -1031,14 +1219,23 @@ fn settle(key: &[u8; 32], d: Option<&str>, v: u64) {
         name: Some(love::text(love::NAME_A)).filter(|n| !n.is_empty()).unwrap_or_else(|| word("LoveUser")),
         since: love::text(love::SINCE_LOVE),
         one: love::from_one(),
+        bond: word("LoveBond"),
+        call: word("LoveCall"),
         days: word("LoveDays"),
         help: Some(word("LoveAid")).filter(|c| !c.is_empty()).map(|c| format!("{} {c}", word("LoveUser"))).unwrap_or_default(),
+        mood: word("LoveMood"),
     };
     let next = put_in(&was, &mine, dirty);
     let _ = love::keep(love::SINCE_LOVE, &clean(&next["since"], 10));
     reg::set_bool("LoveFromOne", next["one"].as_bool().unwrap_or(true));
+    reg::set_string("LoveBond", &clean(&next["bond"], love::MAX_BOND));
+    // (said by the other one: the other way round here)
+    if let [by, me, you] = next["call"].as_str().unwrap_or_default().split('\t').collect::<Vec<_>>()[..] {
+        if by == mine.me { love::set_call(me, you) } else { love::set_call_from(me, you) }
+    }
     love::take_days(next["days"].as_str().unwrap_or_default());
     let _ = love::keep(love::NAME_A, &clean(&next["names"][&mine.me], 24));
+    reg::set_string("LoveMood", &clean(&next["mood"][&mine.me], 24));
     // the other one
     let other = next["names"].as_object().and_then(|n| n.iter().find(|(id, _)| **id != mine.me)).map(|(id, name)| (id.clone(), clean(name, 24)));
     let mut news = News::Changed;
@@ -1058,6 +1255,7 @@ fn settle(key: &[u8; 32], d: Option<&str>, v: u64) {
             }
         }
         reg::set_string("LoveHelp", &clean(&next["help"][&id], 60));
+        reg::set_string("LoveMateMood", &clean(&next["mood"][&id], 24));
         reg::set_string("LoveMate", &id);
         // (none made yet, or another device made a newer one)
         if mine.help.is_empty() || next["help"][&mine.me] != mine.help.as_str() {
@@ -1137,11 +1335,15 @@ mod tests {
         for same in [format!("KISS={},HUG={},MISS={},WORDS={},IDEA={}", love::KISS, love::HUG, love::MISS, love::WORDS, love::IDEA), "iterations:600000".into(), "salt:enc.encode('mig love '+user)".into()] {
             assert!(PAGE.contains(&same), "{same}");
         }
-        for (en, vi) in love::SAY {
-            assert!(PAGE.contains(&format!("[{}, {}],", json!(en), json!(vi))), "the page has other words: {en}");
+        for (when, en, vi) in love::SAY {
+            assert!(PAGE.contains(&format!("[{when}, {}, {}],", json!(en), json!(vi))), "the page has other words: {en}");
         }
+        assert!(PAGE.contains(&format!("CALLS={};", json!(love::CALLS))) && PAGE.contains(&format!("SELF={};", json!(love::SELF))));
         for (en, vi) in love::NAMES {
             assert!(PAGE.contains(&format!("[{}, {}]", json!(en), json!(vi))), "{en}");
+        }
+        for (sign, en, vi) in love::MOODS {
+            assert!(PAGE.contains(&format!("[{},{},{}]", json!(sign), json!(en), json!(vi))), "{en}");
         }
         for (d, m, en, vi) in love::FESTS {
             assert!(PAGE.contains(&format!("[{d},{m},")) && PAGE.contains(en) && PAGE.contains(vi), "{en}");
@@ -1163,7 +1365,7 @@ mod tests {
 
     #[test]
     fn what_goes_into_the_room() {
-        let mine = |since: &str, days: &str| Mine { me: "a".into(), name: "Minh".into(), since: since.into(), one: false, days: days.into(), help: String::new() };
+        let mine = |since: &str, days: &str| Mine { me: "a".into(), name: "Minh".into(), since: since.into(), one: false, bond: String::new(), call: String::new(), days: days.into(), help: String::new(), mood: String::new() };
         // the first one in: all that is here
         let first = put_in(&json!({}), &mine("14/02/2023", "Kiss\t20/03/2023"), FIRST);
         assert_eq!(first, json!({ "since": "14/02/2023", "one": false, "days": "Kiss\t20/03/2023", "names": { "a": "Minh" } }));
@@ -1173,6 +1375,12 @@ mod tests {
         let other = Mine { me: "b".into(), name: "Lan".into(), ..mine("01/01/2020", "KISS\t01/01/2001\nLan\t12/05") };
         let both = put_in(&first, &other, FIRST);
         assert_eq!(both, json!({ "since": "14/02/2023", "one": false, "days": "Kiss\t20/03/2023\nLan\t12/05", "names": { "a": "Minh", "b": "Lan" } }));
+        // one of the two says what they are: so are both, and it can be taken back
+        let wed = put_in(&both, &Mine { bond: "Vợ chồng".into(), ..mine("", "") }, FIRST);
+        assert_eq!((&wed["bond"], &put_in(&wed, &mine("", ""), FIRST)["bond"], &put_in(&wed, &mine("", ""), DAYS)["bond"]), (&json!("Vợ chồng"), &json!("Vợ chồng"), &json!("")));
+        // what they call each other: as the one who chose it says it
+        let calls = |call: &str, dirty| put_in(&both, &Mine { call: call.into(), ..mine("", "") }, dirty)["call"].clone();
+        assert_eq!((calls("em\tanh", FIRST), calls("", FIRST), calls("bé\tgấu", DAYS), calls("", DAYS)), (json!("a\tem\tanh"), Value::Null, json!("a\tbé\tgấu"), Value::Null));
         // nothing changed here: the room's stands, whatever is here; what a newer mig put there stays
         let mut newer = both.clone();
         newer["song"] = "x".into();
@@ -1192,6 +1400,10 @@ mod tests {
         assert_eq!(put_in(&left, &mine("", ""), AID)["help"]["a"], "minh 1");
         left["help"] = "odd".into();
         assert_eq!(put_in(&left, &help("3"), 0)["help"], json!({ "a": "minh 3" }));
+        // a mood goes in when it was chosen here, beside the other one's
+        let sad = Mine { mood: "5 99".into(), ..mine("", "") };
+        assert_eq!(put_in(&both, &sad, DAYS)["mood"], Value::Null);
+        assert_eq!(put_in(&json!({ "mood": { "b": "1 5", "a": "2 7" } }), &sad, MOOD)["mood"], json!({ "a": "5 99", "b": "1 5" }));
     }
 
     #[test]
@@ -1252,7 +1464,15 @@ mod tests {
         settled();
         let newer = recovery().unwrap();
         assert!(newer != code && status() == Status::Alone && side() == ACCOUNT);
+        // it is not to be read in the settings; signed out, this computer still has it
+        assert!(word("LoveRec").is_empty() && !std::fs::read_to_string(dir.join("one.ini")).unwrap().contains(&read_rec(&newer).unwrap()));
         sign_out();
+        forgot("", "mat khau 1");
+        assert_eq!((said().1.as_str(), status(), recovery()), ("", Status::Alone, Some(newer.clone())));
+        // someone else's computer: gone from there too
+        sign_out_wholly();
+        forgot("", "mat khau 1");
+        assert!(status() == Status::Out && !said().1.is_empty() && code_here().is_none());
         forgot(&code, "mat khau 9");
         assert!(status() == Status::Out && !said().1.is_empty());
         turn(FRONT);
@@ -1272,8 +1492,24 @@ mod tests {
         assert_eq!((status(), mate().as_str(), link()), (Status::Online, "Lan", None));
         // the days of both, the one's who invited first
         assert_eq!(word("LoveDays"), "Kiss\t20/03/2023\nLan\t12/05");
+        assert_eq!((mood(false), mood(true)), (None, None));
+        set_mood(4);
         send(love::KISS, "");
         assert_eq!(next(&news), News::Got { what: love::WORDS, text: "Nhớ bạn".into() });
+        until(|| (mood(false), mood(true)) == (Some(4), Some(5)) && word("LoveDirty").is_empty());
+        // a picture: here before it is looked at, and as it was sent
+        let News::Got { what: love::PIC, text: number } = next(&news) else { panic!("no picture") };
+        love_pic::see(number.parse().unwrap());
+        until(|| love_pic::view().is_some_and(|v| v.pic.is_some_and(|p| p.w == 60 && p.px[0] > 200 && p.px[2] < 60)));
+        // ... and letters that move, as many as there may be
+        let News::Got { what: love::PIC, text: moving } = next(&news) else { panic!("no letters") };
+        love_pic::see(moving.parse().unwrap());
+        until(|| love_pic::view().is_some_and(|v| v.pic.is_some_and(|p| p.art.as_ref().is_some_and(|a| a.moves()))));
+        love_pic::see(999);
+        until(|| love_pic::view().is_some_and(|v| v.pic.is_none() && !v.why.is_empty()));
+        // what went over, either way, is there to be read again
+        let over: Vec<_> = love::log_all().into_iter().map(|s| (s.me, s.what, s.text)).collect();
+        assert_eq!(over, [(false, love::PIC, moving), (false, love::PIC, number), (false, love::WORDS, "Nhớ bạn".to_string()), (true, love::KISS, String::new())]);
         // this computer goes off; Lan sends a hug, and moves the day, to no one
         stop();
         std::thread::sleep(Duration::from_millis(1500));
@@ -1284,7 +1520,7 @@ mod tests {
         super::start();
         // both what Lan sent and what came from the second computer: one's own is not told
         assert_eq!(next(&news), News::Got { what: love::HUG, text: String::new() });
-        until(|| love::text(love::SINCE_LOVE) == "15/02/2023" && waiting().is_empty());
+        until(|| love::text(love::SINCE_LOVE) == "15/02/2023" && love::bond_at() == Some(1) && love::call() == ("vợ".into(), "bé iu".into()) && waiting().is_empty());
         assert_eq!(love::text(love::NAME_A), "Minh Lê");
         // that one changed the password: this one is signed out, and in again with the new one
         wake();
@@ -1323,12 +1559,25 @@ mod tests {
         assert!(other.wait().unwrap().success());
         until(|| recall().is_ok_and(|k| k["code"] == ""));
         assert_eq!((status(), love::text(love::SINCE_LOVE).as_str()), (Status::Alone, "15/02/2023"));
+        assert!(mood(true).is_none() && word("LoveMateMood").is_empty());
         // parted: Lan's code is no good any more
         sign_out();
         forgot(&last, "mat khau 7");
         assert!(!said().1.is_empty() && status() == Status::Out);
         turn(FRONT);
         log_in(&format!("minh{tail}"), "mat khau 5", false);
+        // the love count deleted: not without the password; the account and the own name stay
+        turn(WIPE);
+        for (pass, left) in [("", "15/02/2023"), ("mat khau 1", "15/02/2023"), ("mat khau 5", "")] {
+            type_in(PASS, pass);
+            enter();
+            settled();
+            assert!(!said().1.is_empty() && status() == Status::Alone);
+            assert_eq!(love::text(love::SINCE_LOVE), left, "{pass}");
+        }
+        assert_eq!((word("LoveDays"), love::text(love::NAME_A), love::text(love::NAME_B)), (String::new(), "Minh Lê".into(), String::new()));
+        turn(FRONT);
+        love::keep(love::SINCE_LOVE, "15/2/2023").unwrap();
         // the invitation is used up
         type_in(CODE, &invitation);
         join();
@@ -1344,6 +1593,7 @@ mod tests {
         erase();
         settled();
         assert!(status() == Status::Out && !said().1.is_empty() && word("LoveCode").is_empty() && !reg::get_bool("LoveLate", false));
+        assert_eq!(keep::get(&format!("minh{tail}")), None);
         while serde_json::from_slice::<Value>(&there.recv().expect("not told")).unwrap()["end"] != 1 {}
         another.iter().for_each(|(k, v)| reg::set_string(k, v));
         wake();
@@ -1404,10 +1654,21 @@ mod tests {
         assert_eq!((mate().as_str(), love::text(love::SINCE_LOVE).as_str()), ("Minh", "14/02/2023"));
         assert_eq!(word("LoveDays"), "Kiss\t20/03/2023\nLan\t12/05");
         assert_eq!(next(&news), News::Got { what: love::KISS, text: String::new() });
+        until(|| mood(true) == Some(4));
+        set_mood(5);
         send(love::WORDS, "Nhớ\nbạn");
+        let red: Vec<u8> = [240, 20, 20, 255].repeat(60 * 40);
+        send_pic(crate::convert::jpg_under(60, 40, red, 200_000).unwrap()).unwrap();
+        send_pic(crate::pyart::large()).unwrap();
+        until(|| waiting().is_empty() && PICS.lock().unwrap().is_empty());
         std::thread::sleep(Duration::from_millis(1000));
         send(love::HUG, "");
         love::save(love::SINCE_LOVE, "15/2/2023").unwrap();
+        love::save(love::BOND, "vợ  chồng").unwrap();
+        assert_eq!(love::call(), ("chồng".into(), "vợ".into()));
+        love::save(love::CALL_ME, " bé  iu ").unwrap();
+        // (a picture does not wait for the line: it is told at once)
+        assert!(word("LoveOut").is_empty());
         // from Minh's second computer
         assert_eq!(next(&news), News::Got { what: love::MISS, text: String::new() });
         until(|| mate() == "Minh Lê");
@@ -1426,6 +1687,7 @@ mod tests {
         until(|| status() == Status::Online && word("LoveDirty").is_empty());
         assert_eq!((mate().as_str(), love::text(love::NAME_A).as_str(), love::text(love::SINCE_LOVE).as_str()), ("Lan", "Minh", "15/02/2023"));
         assert_eq!(word("LoveDays"), "Kiss\t20/03/2023\nLan\t12/05");
+        assert_eq!((mood(false), mood(true)), (Some(4), Some(5)));
         send(love::MISS, "");
         love::save(love::NAME_A, "Minh Lê").unwrap();
         until(|| waiting().is_empty() && word("LoveDirty").is_empty());

@@ -248,15 +248,7 @@ pub fn folder() -> Option<String> {
         let _ = std::fs::create_dir_all(&d);
         return Some(d);
     }
-    use windows::Win32::UI::Shell::{FOLDERID_Documents, KF_FLAG_CREATE, SHGetKnownFolderPath};
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_CREATE, None).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
-        let dir = std::path::Path::new(&s?).join("mig");
-        std::fs::create_dir_all(&dir).ok()?;
-        Some(dir.to_string_lossy().into_owned())
-    }
+    crate::sys::own_folder(&windows::Win32::UI::Shell::FOLDERID_Documents)
 }
 
 /// In one of mig's own folders (Documents\mig, Videos\mig, Music\mig, Downloads\mig...).
@@ -270,13 +262,9 @@ fn ours(path: &str) -> bool {
         return false;
     }
     // A directory merely named mig (e.g. the user's repo) is not a managed location.
-    use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Videos, FOLDERID_Music,
-        FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-    [FOLDERID_Documents, FOLDERID_Videos, FOLDERID_Music, FOLDERID_Downloads].iter().any(|id| unsafe {
-        let Ok(ptr) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) else { return false };
-        let base = ptr.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(ptr.0 as _));
-        base.is_some_and(|base| parent.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(&base)))
+    use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Videos, FOLDERID_Music, FOLDERID_Downloads};
+    [FOLDERID_Documents, FOLDERID_Videos, FOLDERID_Music, FOLDERID_Downloads].iter().any(|id| {
+        crate::sys::known_folder(id, false).is_some_and(|base| parent.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(&base)))
     })
 }
 
@@ -424,10 +412,19 @@ pub fn helper_main(args: &[String]) -> Option<()> {
 
 pub const HELPER_ARG: &str = "--dropzone";
 
-/// Start the drop helper with normal rights, from an elevated island: a child of Explorer (the
-/// shell), so it gets Explorer's rights, not ours. A helper already there (a restarted island) is
-/// told to leave first.
+/// Start the drop helper with normal rights, from an elevated island. A helper already there (a
+/// restarted island) is told to leave first.
 pub fn start_helper(exe: &std::path::Path, island: HWND) {
+    if let Some(p) = start_as_user(exe, &format!("{HELPER_ARG} {}", island.0 as isize)) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(p);
+        }
+    }
+}
+
+/// Start a mig with the rights of whoever uses this computer, not ours: a child of Explorer (the
+/// shell). Its process, to be closed.
+pub fn start_as_user(exe: &std::path::Path, args: &str) -> Option<windows::Win32::Foundation::HANDLE> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
@@ -437,14 +434,14 @@ pub fn start_helper(exe: &std::path::Path, island: HWND) {
         let mut pid = 0u32;
         GetWindowThreadProcessId(shell, Some(&mut pid));
         if pid == 0 {
-            crate::events::log("shelf: no shell for the drop helper");
-            return;
+            crate::events::log("shelf: no shell to start a helper from");
+            return None;
         }
         let Ok(parent) = OpenProcess(PROCESS_CREATE_PROCESS, false, pid) else {
-            crate::events::log("shelf: can't open the shell for the drop helper");
-            return;
+            crate::events::log("shelf: can't open the shell to start a helper from");
+            return None;
         };
-        let res = (|| -> Result<()> {
+        let res = (|| -> Result<HANDLE> {
             let mut size = 0usize;
             let _ = InitializeProcThreadAttributeList(None, 1, None, &mut size);
             let mut buf = vec![0u8; size];
@@ -463,7 +460,7 @@ pub fn start_helper(exe: &std::path::Path, island: HWND) {
             let mut si = STARTUPINFOEXW::default();
             si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
             si.lpAttributeList = list;
-            let mut cmd: Vec<u16> = format!("\"{}\" {HELPER_ARG} {}", exe.display(), island.0 as isize).encode_utf16().chain([0]).collect();
+            let mut cmd: Vec<u16> = format!("\"{}\" {args}", exe.display()).encode_utf16().chain([0]).collect();
             let mut pi = PROCESS_INFORMATION::default();
             let made = set.and_then(|_| {
                 CreateProcessW(
@@ -482,13 +479,10 @@ pub fn start_helper(exe: &std::path::Path, island: HWND) {
             DeleteProcThreadAttributeList(list);
             made?;
             let _ = CloseHandle(pi.hThread);
-            let _ = CloseHandle(pi.hProcess);
-            Ok(())
+            Ok(pi.hProcess)
         })();
         let _ = CloseHandle(parent);
-        if let Err(e) = res {
-            crate::events::log(&format!("shelf: drop helper {e:?}"));
-        }
+        res.inspect_err(|e| crate::events::log(&format!("shelf: helper {e:?}"))).ok()
     }
 }
 

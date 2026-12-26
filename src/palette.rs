@@ -99,12 +99,7 @@ fn roots() -> Vec<PathBuf> {
     use windows::Win32::UI::Shell::*;
     [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Videos, FOLDERID_Music]
         .iter()
-        .filter_map(|id| unsafe {
-            let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
-            let s = p.to_string().ok();
-            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-            s.map(PathBuf::from)
-        })
+        .filter_map(|id| crate::sys::known_folder(id, false).map(PathBuf::from))
         .collect()
 }
 

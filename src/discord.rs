@@ -400,7 +400,7 @@ pub fn activity(s: &Song, f: &Found) -> Value {
 }
 
 /// The artist without what YouTube adds to a channel's name ("GREY D - Topic", "…VEVO").
-fn artist(a: &str) -> String {
+pub(crate) fn artist(a: &str) -> String {
     let a = a.trim();
     let a = a.strip_suffix("- Topic").or_else(|| a.strip_suffix("VEVO")).unwrap_or(a);
     a.trim().to_string()
@@ -431,8 +431,8 @@ fn clean(t: &str) -> String {
 
 /// The first video YouTube's search gives for the song: its id, and its length (seconds) as
 /// the results list shows it ("3:35").
-fn youtube(s: &Song) -> Option<(String, Option<f64>)> {
-    let q = crate::net::enc(&format!("{} {}", s.title, s.artist));
+pub(crate) fn youtube(song: &str) -> Option<(String, Option<f64>)> {
+    let q = crate::net::enc(song);
     let (status, body) = crate::net::get(&format!("https://www.youtube.com/results?search_query={q}&hl=en"))?;
     if status != 200 {
         return None;
@@ -481,7 +481,7 @@ fn lookup(s: &Song) -> Found {
         .filter(|(status, _)| *status == 200)
         .and_then(|(_, body)| serde_json::from_str::<Value>(&body).ok())
         .and_then(|v| v["results"][0]["artworkUrl100"].as_str().map(|u| u.replace("100x100bb", "512x512bb")));
-    let id = youtube(s);
+    let id = youtube(&format!("{} {}", s.title, s.artist));
     let found = Found {
         cover: itunes.or_else(|| id.as_ref().map(|(i, _)| format!("https://i.ytimg.com/vi/{i}/hqdefault.jpg"))),
         length: id.as_ref().and_then(|(_, l)| *l),

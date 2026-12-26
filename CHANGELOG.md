@@ -10,7 +10,30 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.6.0 · Mới nhất
+## Phiên bản 1.7.0 · Mới nhất
+
+**26 tháng 12, 2026**
+
+- **Mới** — Gửi bài đang nghe cho người ấy: trang Ngày yêu có nút Gửi bài. Xem lại tên bài rồi bấm Gửi, bên kia bấm Nghe là mở trên YouTube. Trên điện thoại, dán link YouTube vào ô nhắn tin cũng có nút Nghe.
+- **Mới** — Gửi ảnh cho người ấy, từ máy tính hoặc điện thoại: bấm nút máy ảnh, chọn ảnh, xem trước rồi gửi. Bên kia xem ngay trong mig, lưu lại được. Ảnh được thu nhỏ, mã hoá giữa hai người, máy chủ giữ 20 ảnh mới nhất. Cả hai bên cần bản 1.7.0.
+- **Mới** — Gửi hình chữ từ file .py cho người ấy: hoa nở, con mắt, trái tim, chữ tự gõ… Bấm Ảnh, .py ở trang Ngày yêu, chọn file, bấm Chạy file để xem trước rồi gửi. Bên kia xem hình chuyển động ngay trên máy tính hoặc điện thoại, không cần cài gì. Lần đầu mig tải Python và numpy (24 MB) cho máy gửi. File .py chỉ chạy trên máy bạn, không gửi đi.
+- **Mới** — Tâm trạng hôm nay: chọn Vui, Mệt, Nhớ, Bận, Buồn hoặc Dỗi, người ấy thấy ngay cạnh tên bạn. Qua ngày thì tự hết. Cả hai bên cần bản 1.7.0.
+- **Mới** — Ngày yêu còn hai ngăn: Có tình yêu và Độc thân, mỗi lúc chỉ dùng một. Bấm nút dưới trái tim để chọn hai người là gì của nhau: Người yêu, Vợ chồng, hoặc tự gõ. Ở đó cũng tự gõ được cách xưng hô riêng (gấu – bé iu…), lời yêu dùng theo, và máy người ấy tự đổi ngược lại. Ai đang để đếm cả hai cùng lúc thì chuyển về Có tình yêu, ngày độc thân vẫn còn.
+- **Mới** — Thêm ngày quan trọng ngay trên một tờ lịch: bấm vào ngày rồi gõ tên. Ngày của hai người hiện trong Lịch của mig và ngược lại.
+- **Mới** — Nhắn cho nhau: tự viết tin, trả lời, xem lại tin nhắn của hai người, và luôn thấy tên người gửi. Bí ý thì có Ăn gì (chọn món giúp) và Hỏi nhau (một câu để hiểu nhau hơn).
+- **Cải thiện** — Lời yêu và gợi ý hẹn hò viết lại cho tự nhiên, hợp với giờ trong ngày và tâm trạng người ấy. Tự chọn cách xưng hô: mình – bạn, anh – em, em – anh, chồng – vợ, vợ – chồng, hoặc tự gõ.
+- **Mới** — Đúng ngày kỷ niệm thì có tim bay và lời chúc sẵn. Tạo được Ảnh kỷ niệm để đăng hay gửi. Bấm vào số ngày để xem ra tuần, tháng, giờ.
+- **Mới** — Xoá đếm ngày yêu: có cảnh báo và phải nhập đúng mật khẩu. Bên người ấy vẫn giữ ngày của họ.
+- **Mới** — App điện thoại có chế độ sáng và tối, đổi được tiếng Việt và English ngay trên màn hình chính. Chưa chọn thì app tự theo mạng: ở Việt Nam là tiếng Việt, nơi khác là tiếng Anh.
+- **Mới** — Báo thức reo: chọn Chữ chạy hoặc Chữ hiện (đứng yên giữa màn hình) cho từng báo thức, chữ thì bạn tự gõ. Dải chữ trượt vào và trượt ra mượt hơn.
+- **Sửa lỗi** — Gõ được biểu tượng cảm xúc (Win + dấu chấm) trong các ô của mig.
+- **Mới** — 16 bộ màu cho icon trên thanh tab: Cài đặt → Giao diện → Icon màu. Dễ nhìn có Pastel, Dịu, Biển, Rừng, Cà phê, Anh đào, Một màu; màu mè có Cầu vồng, Hoàng hôn, Cực quang, Neon, Kẹo ngọt, Cyber, Lửa, Đá quý. Vẫn đổi được màu từng icon, mỗi bộ nhớ riêng.
+- **Cải thiện** — Ngày yêu nhắc rõ hơn ở chỗ có mã khôi phục 20 số, trên máy tính và điện thoại: mất mã này mà quên mật khẩu là mất luôn tài khoản.
+- **Cải thiện** — Trên máy tính, mã khôi phục được cất trong một file ẩn, mã hoá theo tài khoản Windows của bạn, không còn nằm dạng chữ thường trong `settings.ini`. Quên mật khẩu trên máy này thì để trống ô mã, mig tự điền.
+- **Cải thiện** — mig nhẹ và mượt hơn: các trang vẽ nhanh hơn 20 đến 45%, trang Home lúc phát nhạc tốn chưa tới một nửa CPU so với trước, bộ nhớ lúc thu gọn giảm khoảng một phần tư. Khi không ai dùng máy, mig cũng hỏi Windows về thông báo mới thưa hơn.
+- **Mới** — Đăng xuất Ngày yêu trên máy người khác: bấm Đăng xuất rồi bấm Xoá cả mã, mã khôi phục không còn trên máy đó.
+
+## Phiên bản 1.6.0
 
 **25 tháng 12, 2026**
 
@@ -32,7 +55,7 @@ Mỗi thay đổi có một nhãn:
 **24 tháng 12, 2026**
 
 - **Mới** — Trang Ngày yêu, độc thân: đếm số ngày đang yêu, số ngày độc thân hoặc cả hai, mỗi bên một ngày riêng. Chọn cả hai thì bên bắt đầu trước dừng lại đúng ngày bên kia bắt đầu. Ngày chưa tới thì đếm ngược. Có tên và ảnh hai người, các mốc sắp tới (100 ngày, tròn năm, Valentine, 20/10, 11/11) và mig nhắc trước 7 ngày, trước 1 ngày, đúng ngày. Bật "Hiện trên island" để số ngày nằm cạnh đồng hồ.
-- **Mới** — Ngày quan trọng của hai người: gõ `Nụ hôn đầu 20/3/2023` hoặc `Sinh nhật Lan 12/1/2003` là có. Năm nào cũng nhắc, kèm số năm hoặc số tuổi.
+- **Mới** — Ngày quan trọng của hai người: gõ `Nụ hôn đầu 20/3/2023` hoặc `Sinh nhật người ấy 12/1/2003` là có. Năm nào cũng nhắc, kèm số năm hoặc số tuổi.
 - **Mới** — Tương tác trên trang Ngày yêu: hôn, ôm, nhớ, thả tim, một câu nói ngọt để gửi đi và gợi ý việc làm cùng nhau. Trang cũng có bản widget và ô ở Trang chính.
 - **Mới** — Nối với người ấy: bấm nút mắt xích ở trang Ngày yêu, tạo link mời rồi gửi đi. Người ấy mở link (hoặc quét mã QR) bằng điện thoại, không cần cài gì, hay dán link vào mig trên máy tính khác. Bấm hôn, ôm, nhớ hay gửi lời yêu bên này thì bên kia hiện lên; bên kia đang tắt thì hiện khi mở lại. Trên điện thoại nhắn được câu tự gõ. Ngày yêu và các ngày quan trọng giống nhau ở hai bên. Nội dung được mã hoá giữa hai người, ảnh không gửi đi. Chưa nối thì mọi thứ chỉ nằm trên máy bạn. Máy tính bên kia cần bản 1.5.0.
 - **Mới** — Sắp xếp nút ngay trên bảng: tab Điều khiển có nút Sắp xếp nút. Kéo để đổi chỗ, bấm để ẩn hoặc hiện. Mục Các trang chỉnh cả hàng tab phía trên.

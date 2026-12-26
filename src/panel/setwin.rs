@@ -612,9 +612,9 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     home::bold(c, &t, x0 + bw + tw / 2.0, mid, 24.0, 0.5, 0.5, if on { WHITE } else { [150, 150, 150] }, a);
     ry += r2;
 
-    // the name: click to rename, Enter to keep
+    // the name, and what the screen says when it rings: click to change, Enter to keep
     let mid = ry + r3 / 2.0;
-    row_label(c, tr("Name", "Tên"), x, mid - ROW_H / 2.0, a);
+    row_label(c, tr("Words when it rings", "Chữ khi reo"), x, mid - ROW_H / 2.0, a);
     let (name, typing) = &cx.alarm_name;
     let fw = 220.0;
     let fx = right - fw;
@@ -634,6 +634,12 @@ fn alarm_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32,
     let heads=i18n::weekday_heads();
     let left=x+104.;
     let space=w-104.;
+    c.text(tr("Shown as","Kiểu chữ"),x+IN,ry+13.,12.5,0.,0.5,WHITE,a);
+    for (i,t) in [tr("Running","Chữ chạy"),tr("Standing","Chữ hiện")].into_iter().enumerate() {
+        let bw=(space+4.)/2.;
+        alarm_option(c,cx,hits,Hit::AlarmStill(i==1),t,alarm.still==(i==1),(left+i as f32*bw,ry,bw-4.),a);
+    }
+    ry+=34.;
     c.text(tr("Repeat","Lặp lại"),x+IN,ry+13.,12.5,0.,0.5,WHITE,a);
     let day_w=(space-166.)/7.;
     for (i,t) in heads.iter().enumerate() {

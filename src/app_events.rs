@@ -97,8 +97,10 @@ impl App {
             for (date,key,when) in [(today,"CalendarShown",tr("Today","Hôm nay")),
                 (calendar::tomorrow(today),"CalendarAhead",tr("Tomorrow","Ngày mai")),
                 (calendar::ahead(today,3),"CalendarAhead3",tr("In 3 days","3 ngày nữa"))] {
-                // (days ahead only the user's own: there may be a present to buy)
-                let title=if key=="CalendarAhead3" {calendar::note(date)}else{calendar::title(date)};
+                // (days ahead only the user's own: there may be a present to buy; the couple's
+                // days have cards of their own, below)
+                let own=calendar::own(date);
+                let title=if key=="CalendarAhead3" {own}else{calendar::with_holiday(own,date)};
                 let stamp=format!("{}:{title}",calendar::key(date));
                 if !title.is_empty() && reg::get_string(key).as_deref()!=Some(stamp.as_str()) {
                     self.show(Act::Info { icon:widgets::IC_CAL, label:title, state:when.into(), on:true });
@@ -114,8 +116,9 @@ impl App {
             // (one after the other, each once a day: "2026-12-24 TAB what TAB what")
             let day = format!("{y}-{m}-{d}");
             let said = reg::get_string("LoveSaid").filter(|s| s.split('\t').next() == Some(day.as_str())).unwrap_or(day);
-            match love::news(today).into_iter().find(|n| !said.split('\t').any(|s| s == n.1.0)) {
-                Some((kind, (what, _, left))) => {
+            let kind = love::kind();
+            match love::news(today).into_iter().find(|n| !said.split('\t').any(|s| s == n.0)) {
+                Some((what, _, left)) => {
                     reg::set_string("LoveSaid", &format!("{said}\t{what}"));
                     self.show(Act::Info { icon: kind.icon(), label: what, state: love::left_text(left), on: true });
                     if let Some((Act::Info { .. }, until)) = self.act.as_mut() { *until = Instant::now() + Duration::from_secs(8); }
@@ -311,8 +314,11 @@ impl App {
         } else if !page {
             let app = love::app().to_string();
             if !self.notif_muted.contains(&app) {
-                let title = if what == love::IDEA { format!("{who} {}", tr("has an idea", "rủ bạn")) } else { who };
-                self.show_notif(Act::Notif { app, title, body: text, icon: None, aumid: "love".into(), count: 1 }, 12);
+                let song = love::song(&text).map(|s| s.0);
+                let title = love::sent_text(&who, what, song.is_some());
+                let aumid = format!("love:{what}:{text}");
+                let body = if what == love::PIC { tr("Click to see it", "Bấm để xem").into() } else { song.unwrap_or(text) };
+                self.show_notif(Act::Notif { app, title, body, icon: None, aumid, count: 1 }, 12);
             }
         }
     }
@@ -559,6 +565,17 @@ impl App {
                 label: tr("Screenshot", "Ảnh chụp màn hình").into(),
                 state: if ok { tr("Saved + copied", "Đã lưu + copy") } else { tr("Failed", "Lỗi") }.into(),
                 on: ok,
+            }),
+            Event::LovePhoto(saved, copied) => self.show(Act::Info {
+                icon: love::IC_HEART,
+                label: tr("Picture of the count", "Ảnh kỷ niệm").into(),
+                state: match (saved, copied) {
+                    (true, true) => tr("Saved + copied", "Đã lưu + copy"),
+                    (true, false) => tr("Saved in Screenshots", "Đã lưu ở Ảnh chụp màn hình"),
+                    (false, true) => tr("Copied, not saved", "Đã copy, chưa lưu được"),
+                    _ => tr("Failed", "Lỗi"),
+                }.into(),
+                on: saved || copied,
             }),
             Event::LongShot(tall) => self.show(Act::Info {
                 icon: '\u{E722}',

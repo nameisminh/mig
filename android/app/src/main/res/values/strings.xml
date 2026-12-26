@@ -89,6 +89,10 @@
     <string name="percent" translatable="false">%1$d%%</string>
     <string name="old_pc">Update mig on the computer to see its music, change the volume and lock it from here.</string>
     <string name="more">More</string>
+    <string name="language">Language</string>
+    <string name="lang_auto">Automatic, by network</string>
+    <string name="go_light">Light mode</string>
+    <string name="go_dark">Dark mode</string>
     <string name="check_update">Check for updates</string>
     <string name="up_to_date">You have the latest version (%1$s)</string>
     <string name="update_unknown">Could not check for updates. Try again later.</string>

@@ -10,10 +10,10 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    BitBlt, CAPTUREBLT, CreateCompatibleDC,
     DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject,
 };
-use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
+use windows::Win32::UI::Shell::FOLDERID_Screenshots;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
@@ -184,21 +184,8 @@ fn grab(x: i32, y: i32, w: i32, h: i32, live: bool) -> Option<(u32, u32, Vec<u8>
         }
         let screen = GetDC(None);
         let dc = CreateCompatibleDC(Some(screen));
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let out = match CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(bmp) => {
+        let out = match crate::sys::bitmap(Some(dc), w, h) {
+            Some((bmp, bits)) => {
                 let old = SelectObject(dc, bmp.into());
                 let ok = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, if live { SRCCOPY } else { SRCCOPY | CAPTUREBLT }).is_ok();
                 if live {
@@ -212,7 +199,7 @@ fn grab(x: i32, y: i32, w: i32, h: i32, live: bool) -> Option<(u32, u32, Vec<u8>
                 }
                 ok.then_some((w as u32, h as u32, px))
             }
-            Err(_) => None,
+            None => None,
         };
         let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
@@ -229,12 +216,7 @@ pub fn save_png(w: u32, h: u32, bgra: &[u8]) -> Option<String> {
         d[2] = s[0];
         d[3] = 255;
     }
-    let dir = unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-        s?
-    };
+    let dir = crate::sys::known_folder(&FOLDERID_Screenshots, true)?;
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let path = format!(
         "{dir}\\Island {:04}-{:02}-{:02} {:02}-{:02}-{:02}.png",

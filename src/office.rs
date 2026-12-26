@@ -124,9 +124,7 @@ fn metafile(b: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         let k = (150.0 / 2540.0f64).min(SIDE as f64 / fw.max(fh));
         let (w, h) = (((fw * k) as i32).max(1), ((fh * k) as i32).max(1));
         let dc = CreateCompatibleDC(None);
-        let bmi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
-        let mut bits = std::ptr::null_mut();
-        let out = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok().map(|bmp| {
+        let out = crate::sys::bitmap(Some(dc), w, h).map(|(bmp, bits)| {
             let old = SelectObject(dc, bmp.into());
             let r = RECT { left: 0, top: 0, right: w, bottom: h };
             FillRect(dc, &r, HBRUSH(GetStockObject(WHITE_BRUSH).0));

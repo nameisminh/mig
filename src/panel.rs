@@ -14,10 +14,11 @@ pub use hub::{set_stats_days, site, stats_clear_click, stats_days};
 mod sun;
 mod tiles;
 mod today;
+mod icon_sets;
 mod love_ui;
 mod arrange;
 pub use arrange::{PAGES_SET, arrange, arranging};
-pub use love_ui::{love_copied, love_days, love_days_on, love_got, love_line, love_link, love_sure, love_touch, love_words};
+pub use love_ui::{love_called, love_copied, love_days, love_days_on, love_got, love_photo, love_line, love_log, love_said, love_plays, love_shot, love_unit, love_link, love_moods, love_song, love_sure, love_touch, love_words};
 mod setwin;
 mod widget;
 mod desk;
@@ -374,11 +375,27 @@ pub enum Hit {
     LovePic(bool),
     LovePin,
     LoveFirst,
+    /// ... what went between the two (or back); one of its lines, whole
+    LoveLog(bool),
+    LoveSaid(u8),
+    /// ... the count in weeks, months, hours
+    LoveUnit,
+    /// ... what the two call each other in mig's lines
+    LoveCall,
+    /// ... the count as a picture, saved and copied
+    LovePhoto,
+    /// ... a picture for the other one, or from them (love_pic::CHOOSE…)
+    LoveShot(u8),
     /// ... what is counted (love::mode)
     LoveMode(u8),
+    /// ... what the two are to each other: one of love::BONDS, or past them what was typed
+    LoveBond(u8),
     /// ... the words on show: copied, or put away; the couple's own days: their sheet, its next
     /// part, a name to begin with, add the one typed, take one away
     LoveLine(bool),
+    /// the moods to choose from: open, or away; one of them (love::MOODS, from 1)
+    LoveMoods(bool),
+    LoveMood(u8),
     LoveDays(bool),
     LoveDaysMore,
     LoveDayName(u8),
@@ -395,7 +412,10 @@ pub enum Hit {
     LoveSign(bool),
     LoveAside(u8),
     LoveOut,
+    LoveWipe,
     LoveErase,
+    /// ... the love count itself, once the password is typed
+    LoveWipeDays,
     /// arranging the Controls page's buttons or the pages (arrange::NOW), and all as at first
     Arrange(u8),
     ArrangeReset,
@@ -520,6 +540,8 @@ pub enum Hit {
     CalendarRepeat(crate::calendar::Date),
     AlarmDay(u8),
     AlarmTone(usize),
+    /// the words across the screen: standing (true) or running
+    AlarmStill(bool),
     AlarmDelay(u32),
     Pomodoro,
     AlarmAdd,
@@ -938,6 +960,8 @@ pub fn page_icon(page: u8) -> (char, &'static str) {
 
 /// Settings → Look, the tab bar's color dots: Hit::Extra(TAB_COLOR_HIT + page).
 pub const TAB_COLOR_HIT: u8 = 20;
+/// ... and a set of colors for all of them: Hit::Extra(TAB_SET_HIT + set).
+pub const TAB_SET_HIT: u8 = 100;
 
 /// The colors a click on a page's dot goes through.
 const TAB_PALETTE: [Rgb; 17] = [
@@ -945,60 +969,75 @@ const TAB_PALETTE: [Rgb; 17] = [
     [10, 132, 255], [90, 200, 250], [138, 180, 248], [102, 212, 207], [52, 199, 89], [48, 176, 199], [172, 142, 104], [152, 152, 162], [255, 255, 255],
 ];
 
-/// Whether the tab bar is in color, and the colors chosen per page (none: its own).
-/// Kept as "TabColorsOn" and "TabColors" ("page:rrggbb,...").
-pub fn tab_colors() -> (bool, [Option<Rgb>; PAGE_IDS]) {
+/// Whether the tab bar is in color, its set (icon_sets), and the colors chosen per page (none: the
+/// set's). Kept as "TabColorsOn", "TabSet" and, for each set, "TabColors" ("page:rrggbb,...").
+type TabColors = (bool, usize, [Option<Rgb>; PAGE_IDS]);
 
+fn own_key(set: usize) -> String {
+    if set == 0 { "TabColors".into() } else { format!("TabColors{set}") }
+}
+
+pub fn tab_colors() -> TabColors {
     *TAB_COLORS.lock().unwrap().get_or_insert_with(|| {
+        let set = (crate::reg::get_dword(crate::reg::SETTINGS, "TabSet").unwrap_or(0) as usize).min(icon_sets::COUNT - 1);
         let mut own = [None; PAGE_IDS];
-        for (p, hex) in crate::reg::get_string("TabColors").unwrap_or_default().split(',').filter_map(|e| e.split_once(':')) {
+        for (p, hex) in crate::reg::get_string(&own_key(set)).unwrap_or_default().split(',').filter_map(|e| e.split_once(':')) {
             if let (Ok(p), Ok(v)) = (p.trim().parse::<usize>(), u32::from_str_radix(hex.trim(), 16)) {
                 if p < PAGE_IDS && hex.trim().len() == 6 {
                     own[p] = Some([(v >> 16) as u8, (v >> 8) as u8, v as u8]);
                 }
             }
         }
-        (crate::reg::get_bool("TabColorsOn", true), own)
+        (crate::reg::get_bool("TabColorsOn", true), set, own)
     })
 }
 
 /// Save the tab bar's colors (and use them from now on).
 fn set_tab_colors(on: bool, own: [Option<Rgb>; PAGE_IDS]) {
+    let set = tab_colors().1;
     crate::reg::set_bool("TabColorsOn", on);
     let s: Vec<String> = own.iter().enumerate().filter_map(|(p, c)| c.map(|c| format!("{p}:{:02x}{:02x}{:02x}", c[0], c[1], c[2]))).collect();
-    crate::reg::set_string("TabColors", &s.join(","));
-    *TAB_COLORS.lock().unwrap() = Some((on, own));
+    crate::reg::set_string(&own_key(set), &s.join(","));
+    *TAB_COLORS.lock().unwrap() = Some((on, set, own));
 }
-static TAB_COLORS: std::sync::Mutex<Option<(bool, [Option<Rgb>; PAGE_IDS])>> = std::sync::Mutex::new(None);
+static TAB_COLORS: std::sync::Mutex<Option<TabColors>> = std::sync::Mutex::new(None);
 
-/// Settings clicks on the tab bar's colors: 13 on / off, 14 all back to their own, and
-/// TAB_COLOR_HIT + page the next color for that page. False: not one of these.
+/// Settings clicks on the tab bar's colors: 13 on / off, 14 all back to their set's,
+/// TAB_COLOR_HIT + page the next color for that page, TAB_SET_HIT + set another set for all.
+/// False: not one of these.
 pub fn tab_color_click(id: u8) -> bool {
-    let (on, mut own) = tab_colors();
+    let (on, set, mut own) = tab_colors();
     match id {
         13 => set_tab_colors(!on, own),
         14 => set_tab_colors(on, [None; PAGE_IDS]),
         _ if (TAB_COLOR_HIT..TAB_COLOR_HIT + PAGE_IDS as u8).contains(&id) => {
             let p = id - TAB_COLOR_HIT;
-            let now = page_color(p);
-            let i = TAB_PALETTE.iter().position(|c| *c == now).map_or(0, |i| (i + 1) % TAB_PALETTE.len());
-            // back round to its own color: kept as "its own"
-            own[p as usize] = (TAB_PALETTE[i] != default_page_color(p)).then_some(TAB_PALETTE[i]);
+            // round the palette, by way of the set's own color (none)
+            let its = icon_sets::color(set, p);
+            let mut round = vec![None];
+            round.extend(TAB_PALETTE.into_iter().filter(|c| *c != its).map(Some));
+            let i = round.iter().position(|c| *c == own[p as usize]).unwrap_or(0);
+            own[p as usize] = round[(i + 1) % round.len()];
             set_tab_colors(on, own);
+        }
+        _ if (TAB_SET_HIT..TAB_SET_HIT + icon_sets::COUNT as u8).contains(&id) => {
+            crate::reg::set_dword(crate::reg::SETTINGS, "TabSet", (id - TAB_SET_HIT) as u32);
+            // (read again, with the colors chosen in that set)
+            *TAB_COLORS.lock().unwrap() = None;
         }
         _ => return false,
     }
     true
 }
 
-/// A page's color in the tab bar: the one chosen in Settings, else its own; white with the
+/// A page's color in the tab bar: the one chosen in Settings, else its set's; white with the
 /// colors off.
 pub fn page_color(page: u8) -> Rgb {
-    let (on, own) = tab_colors();
+    let (on, set, own) = tab_colors();
     if !on {
         return WHITE;
     }
-    own.get(page as usize).copied().flatten().unwrap_or_else(|| default_page_color(page))
+    own.get(page as usize).copied().flatten().unwrap_or_else(|| icon_sets::color(set, page))
 }
 
 /// A page's own color (the palette of the Settings side bar).
@@ -1029,6 +1068,7 @@ fn default_page_color(page: u8) -> Rgb {
 /// under it that slides to the next one chosen.
 fn tab_bar(c: &mut Canvas, cx: &Ctx, (x, y, w): (f32, f32, f32), a: f32, hits: &mut Hits) {
     let pages = page_list(cx.page_order, cx.hidden_pages);
+    icon_sets::placed(&pages);
     let n = pages.len() as f32 + 1.0;
     let tw = ((w - 2.0 * PAD) / n).min(34.0);
     let bx = x + w / 2.0 - tw * n / 2.0;
@@ -1238,6 +1278,56 @@ fn sky_card(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32
     }
 }
 
+/// A month's name (a click: today) between the ways to the months beside it, and with `years` to
+/// the years.
+fn month_head(c: &mut Canvas, cx: &Ctx, selected: crate::calendar::Date, (x, mid, w): (f32, f32, f32), years: bool, a: f32, hits: &mut Hits) {
+    let mut ways = vec![(x + 10.0, "‹", -1), (x + w - 10.0, "›", 1)];
+    if years {
+        ways = vec![(x + 10.0, "«", -12), (x + 36.0, "‹", -1), (x + w - 36.0, "›", 1), (x + w - 10.0, "»", 12)];
+    }
+    let title = i18n::month_title(selected.1, selected.0);
+    let room = w - if years { 104.0 } else { 60.0 };
+    for (pos, label, by) in ways.into_iter().chain([(x + w * 0.5, &*title, 0)]) {
+        let hit = Hit::Calendar((by != 0).then(|| crate::calendar::month(selected, by)));
+        let (width, px) = if by == 0 { (room, 14.0) } else { (26.0, 22.0) };
+        c.text(label, pos, mid, px, 0.5, 0.5, WHITE, a * (0.85 + 0.15 * cx.hv(hit)));
+        hits.add(pos - width / 2.0, mid - 12.0, width, 24.0, hit);
+    }
+}
+
+/// The days of a month under their weekdays (`y`: the middle of those), each a button; a dot on
+/// the ones that are something, pink for the couple's. The Google / Outlook events of that month.
+fn month_days(c: &mut Canvas, cx: &Ctx, today: crate::calendar::Date, selected: crate::calendar::Date, (x, y, w, step): (f32, f32, f32, f32), a: f32, hits: &mut Hits) -> Vec<(crate::calendar::Date, crate::ical::Found)> {
+    use crate::calendar as cal;
+    let (yy,mm,_)=selected;
+    let col=w/7.;
+    for (i,hd) in i18n::weekday_heads().iter().enumerate() {
+        c.text(hd,x+col*(i as f32+0.5),y,11.,0.5,0.5,if i>=5 {RED}else{WHITE},a*0.65);
+    }
+    let offset=cal::weekday((yy,mm,1));
+    let synced=crate::ical::month(yy,mm);
+    let theirs=crate::love::on((1..=cal::days(yy,mm)).map(|d| (yy,mm,d)));
+    for d in 1..=cal::days(yy,mm) {
+        let date=(yy,mm,d);
+        let i=offset+d-1;
+        let px=x+col*((i%7) as f32+0.5);
+        let py=y+9.+step*((i/7) as f32+0.5);
+        let hit=Hit::Calendar(Some(date));
+        if date==selected || date==today || cx.hv(hit)>0. {
+            c.circle(px,py,(step*0.46).min(col*0.42),if date==today {GREEN}else{WHITE},
+                a*if date==today {1.}else if date==selected {0.26}else{0.12});
+        }
+        let fg=if date==today {BLACK}else if i%7>=5 {RED}else{WHITE};
+        c.text(&d.to_string(),px,py,12.,0.5,0.5,fg,a);
+        let love=theirs.iter().any(|t| t.0==date);
+        if love || !cal::own(date).is_empty() || cal::holiday(date).is_some() || synced.iter().any(|e| e.0 == date) {
+            c.circle(px+12.,py-4.,if love {2.6}else{2.},if love {crate::love::COLOR}else{crate::TIMER_FOCUS},a);
+        }
+        hits.add(px-col/2.,py-step/2.,col,step,hit);
+    }
+    synced
+}
+
 /// The month, its marks, and the day picked. (It starts 66 px down: the card's place.)
 fn month_part(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f32, hits: &mut Hits) {
     use crate::calendar as cal;
@@ -1247,44 +1337,15 @@ fn month_part(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
     let selected=cx.calendar_date.unwrap_or(today);
     let (yy,mm,dd)=selected;
     let (sat,sun)=cal::weekends(yy,mm);
-    let mid=y+76.;
-    for (pos,label,date) in [(x+10.,"‹",Some(cal::month(selected,-1))),
-        (x+w-10.,"›",Some(cal::month(selected,1))), (x+w*0.5,&*i18n::month_title(mm,yy),None)] {
-        let hit=Hit::Calendar(date);
-        let width=if date.is_none(){ w-60. }else{26.};
-        c.text(label,pos,mid,if date.is_none(){14.}else{22.},0.5,0.5,WHITE,a*(0.85+0.15*cx.hv(hit)));
-        hits.add(pos-width/2.,mid-12.,width,24.,hit);
-    }
+    month_head(c,cx,selected,(x,y+76.,w),false,a,hits);
     let weekends=format!("{sat} {}   ·   {sun} {}",tr("Saturdays","thứ Bảy"),tr("Sundays","Chủ nhật"));
     c.text(&weekends,x+w/2.,y+95.,11.5,0.5,0.5,WHITE,a*0.65);
-    let col=w/7.;
-    for (i,hd) in i18n::weekday_heads().iter().enumerate() {
-        c.text(hd,x+col*(i as f32+0.5),y+114.,11.,0.5,0.5,if i>=5 {RED}else{WHITE},a*0.65);
-    }
-    let offset=cal::weekday((yy,mm,1));
-    // the Google / Outlook calendar's events this month
-    let synced=crate::ical::month(yy,mm);
-    let step=(h-170.)/6.;
-    for d in 1..=cal::days(yy,mm) {
-        let date=(yy,mm,d);
-        let i=offset+d-1;
-        let px=x+col*((i%7) as f32+0.5);
-        let py=y+123.+step*((i/7) as f32+0.5);
-        let hit=Hit::Calendar(Some(date));
-        if date==selected || date==today || cx.hv(hit)>0. {
-            c.circle(px,py,(step*0.46).min(col*0.42),if date==today {GREEN}else{WHITE},
-                a*if date==today {1.}else if date==selected {0.26}else{0.12});
-        }
-        let fg=if date==today {BLACK}else if i%7>=5 {RED}else{WHITE};
-        c.text(&d.to_string(),px,py,12.,0.5,0.5,fg,a);
-        if !cal::note(date).is_empty() || cal::holiday(date).is_some() || synced.iter().any(|e| e.0 == date) {
-            c.circle(px+12.,py-4.,2.,crate::TIMER_FOCUS,a);
-        }
-        hits.add(px-col/2.,py-step/2.,col,step,hit);
-    }
+    let synced=month_days(c,cx,today,selected,(x,y+114.,w,(h-170.)/6.),a,hits);
     let title=cal::title(selected);
     let (repeat,name)=cal::entry(selected);
-    let label=cal::holiday(selected).unwrap_or(tr("Personal event","Sự kiện cá nhân"));
+    // (an anniversary of the couple, or which one it is)
+    let theirs=crate::love::on(std::iter::once(selected)).into_iter().next();
+    let label=theirs.as_ref().map(|l| l.1.as_str()).or(cal::holiday(selected)).unwrap_or(tr("Personal event","Sự kiện cá nhân"));
     let day:Vec<_>=synced.iter().filter(|e| e.0==selected).collect();
     // today: the next one still to come (all over: the last)
     let now=crate::ai::unix_now();
@@ -1306,14 +1367,19 @@ fn month_part(c: &mut Canvas, cx: &Ctx, (x, y, w, h): (f32, f32, f32, f32), a: f
             cal::Repeat::Once=>tr("Once","Một lần"),
             cal::Repeat::Year=>tr("Every year","Hằng năm"),
             cal::Repeat::Lunar=>tr("Lunar, yearly","Âm lịch, hằng năm"),
+            cal::Repeat::Couple=>tr("Love days","Ngày yêu"),
         };
-        let hit=Hit::CalendarRepeat(selected);
-        let on=repeat!=cal::Repeat::Once;
+        // (one of the couple's: to their list, open on this day)
+        let (hit,sign,color)=match repeat {
+            cal::Repeat::Couple=>(Hit::LoveDays(true),crate::love::IC_HEART,crate::love::COLOR),
+            cal::Repeat::Once=>(Hit::CalendarRepeat(selected),'\u{E8EE}',WHITE),
+            _=>(Hit::CalendarRepeat(selected),'\u{E8EE}',crate::TIMER_FOCUS),
+        };
         let cw=c.text_width(text,11.)+32.;
         let left=x+w-cw;
-        c.rrect(left,y+h-44.,cw,20.,7.,if on {crate::TIMER_FOCUS}else{WHITE},a*(if on {0.18}else{0.08}+0.08*cx.hv(hit)));
-        ic(c,'\u{E8EE}',"R",left+13.,y+h-34.,10.,if on {crate::TIMER_FOCUS}else{WHITE},a*0.85);
-        c.text(text,left+24.,y+h-34.,11.,0.,0.5,if on {crate::TIMER_FOCUS}else{WHITE},a*0.95);
+        c.rrect(left,y+h-44.,cw,20.,7.,color,a*(if repeat!=cal::Repeat::Once {0.18}else{0.08}+0.08*cx.hv(hit)));
+        ic(c,sign,"R",left+13.,y+h-34.,10.,color,a*0.85);
+        c.text(text,left+24.,y+h-34.,11.,0.,0.5,color,a*0.95);
         hits.add(left,y+h-46.,cw,24.,hit);
         room-=cw+6.;
     }
@@ -2074,6 +2140,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Size", "Kích thước", 1, "size scale to nho zoom phong"),
     ("Panel: compact or wide", "Cỡ bảng: Gọn hay Rộng", 1, "panel bang rong gon wide compact tab"),
     ("Tab bar", "Thanh tab", 1, "tabs an hien"),
+    ("Colored icons", "Icon màu", 1, "bo mau icon colors set pastel neon rainbow cau vong"),
     ("Eye style", "Kiểu mắt", 2, "eyes mat custom tu tao robot tim sao cuoi chieu rong cao bo goc khoang cach"),
     ("Eye color", "Màu mắt", 2, "eyes mat mau rgb custom tuy chinh"),
     ("Blink speed", "Tốc độ chớp mắt", 2, "blink speed nhay mat chop mat"),
@@ -2163,6 +2230,8 @@ mod tab_color_tests {
     use super::*;
     #[test]
     fn tab_colors_cycle_save_and_come_back() {
+        // (a run cut short leaves another set in the settings file)
+        tab_color_click(TAB_SET_HIT);
         set_tab_colors(true, [None; PAGE_IDS]);
         assert_eq!(page_color(T_HOME), [255, 214, 10]);
         // every page's own color is in the round, so a full round brings it back
@@ -2175,7 +2244,18 @@ mod tab_color_tests {
         *TAB_COLORS.lock().unwrap() = None;
         assert_eq!(page_color(T_HOME), [255, 159, 10]);
         for _ in 1..TAB_PALETTE.len() { tab_color_click(TAB_COLOR_HIT + T_HOME); }
-        assert_eq!(tab_colors().1[T_HOME as usize], None);
+        assert_eq!(tab_colors().2[T_HOME as usize], None);
+        // another set for all; a color chosen in one is there again when that one is
+        tab_color_click(TAB_COLOR_HIT + T_HOME);
+        let chosen = page_color(T_HOME);
+        assert!(tab_color_click(TAB_SET_HIT + 1));
+        assert_eq!(page_color(T_HOME), icon_sets::color(1, T_HOME));
+        assert!(page_color(T_HOME) != chosen && page_color(T_LOVE) != default_page_color(T_LOVE));
+        assert!(tab_color_click(TAB_COLOR_HIT + T_LOVE) && TAB_PALETTE.contains(&page_color(T_LOVE)));
+        assert!(tab_color_click(TAB_SET_HIT));
+        assert_eq!((page_color(T_HOME), page_color(T_LOVE)), (chosen, default_page_color(T_LOVE)));
+        assert!(!tab_color_click(TAB_SET_HIT + icon_sets::COUNT as u8));
+        tab_color_click(14);
         // off: all white; the defaults button clears every choice
         tab_color_click(TAB_COLOR_HIT + T_TODAY);
         assert!(tab_color_click(13));

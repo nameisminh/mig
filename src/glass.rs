@@ -25,13 +25,7 @@ pub(super) fn frosted(r: RECT, shrink: i32) -> Option<tiny_skia::Pixmap> {
     unsafe {
         let screen = GetDC(None);
         let dc = CreateCompatibleDC(Some(screen));
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let bmp = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok();
-        let ok = if let Some(bmp) = bmp {
+        let ok = if let Some((bmp, bits)) = sys::bitmap(Some(dc), w, h) {
             let old = SelectObject(dc, bmp.into());
             // halftone: each small pixel the average of the screen's under it (a first blur)
             SetStretchBltMode(dc, HALFTONE);
@@ -148,8 +142,13 @@ pub(super) fn sheen(tint: Rgb) -> std::rc::Rc<tiny_skia::Pixmap> {
 }
 
 /// The panel's light and its hairline, on a panel that holds still: made once for its shape,
-/// then only stamped (stroking the outline each frame costs more than all the rest).
-pub(super) fn paint_sheen(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap, i32, i32)>), shape: &tiny_skia::Path, pm: &std::rc::Rc<tiny_skia::Pixmap>, rect: (f32, f32, f32, f32), rim: bool, tint: Rgb) {
+/// then only stamped (stroking the outline each frame costs more than all the rest). While its
+/// edge ripples (`waving`) the light is made once for all the room the edge may reach, and lands
+/// only where the panel is.
+pub(super) fn paint_sheen(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia::Pixmap, i32, i32)>), shape: &tiny_skia::Path, pm: &std::rc::Rc<tiny_skia::Pixmap>, rect: (f32, f32, f32, f32), rim: bool, waving: bool, tint: Rgb) {
+    let (x, y, w, h) = rect;
+    let room = waving.then(|| draw::rrect_path(x - 48.0, y - 48.0, w + 96.0, h + 96.0, 0.0)).flatten();
+    let shape = room.as_ref().unwrap_or(shape);
     let b = shape.bounds();
     let key = format!("sheen {tint:?}|{:?}|{:.2}|{:.2}|{:?}|{}|{rim}", rect, b.width(), b.height(), theme::skin(), c.scale);
     if cache.0 != key {
@@ -163,7 +162,7 @@ pub(super) fn paint_sheen(c: &mut Canvas, cache: &mut (String, Option<(tiny_skia
         *cache = (key, sp);
     }
     if let Some((sp, px, py)) = &cache.1 {
-        c.stamp(sp, *px, *py);
+        c.stamp(sp, *px, *py, waving);
     }
 }
 
@@ -176,12 +175,12 @@ pub(super) fn paint_backdrop(c: &mut Canvas, cache: &mut (String, Option<(tiny_s
     let b = shape.bounds();
     let key = format!("{:p}|{kind}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{}", std::rc::Rc::as_ptr(pm), b.left(), b.top(), b.width(), b.height(), rect, c.scale);
     match cache {
-        (k, Some((sp, px, py))) if *k == key => c.stamp(sp, *px, *py),
+        (k, Some((sp, px, py))) if *k == key => c.stamp(sp, *px, *py, false),
         (k, _) if *k == key => {
             // the same shape twice in a row: cut it out for the frames to come
             cache.1 = c.pixmap_sprite(shape, pm, rect);
             match &cache.1 {
-                Some((sp, px, py)) => c.stamp(sp, *px, *py),
+                Some((sp, px, py)) => c.stamp(sp, *px, *py, false),
                 None => c.fill_pixmap(Some(shape.clone()), pm, rect, 1.0),
             }
         }

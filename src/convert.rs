@@ -670,7 +670,7 @@ fn to_gif(path: &str) -> Result<String, String> {
     write_unique(p.parent().ok_or("no folder")?, &stem, "gif", &bytes)
 }
 /// "stem.ext", or "stem (2).ext"... if that is taken. Never overwrites.
-fn write_unique(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn write_unique(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
     for i in 1..1000 {
         let name = if i == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({i}).{ext}") };
         let p = dir.join(name);
@@ -845,6 +845,11 @@ fn encode_under(w: u32, h: u32, px: Vec<u8>, format: usize, most: usize) -> wind
         }
     }
     Ok(last)
+}
+
+/// A JPEG of at most so many bytes, smaller than the picture if it has to be.
+pub(crate) fn jpg_under(w: u32, h: u32, px: Vec<u8>, most: usize) -> Option<Vec<u8>> {
+    encode_under(w, h, px, 1, most).ok().filter(|jpg| jpg.len() <= most)
 }
 
 fn encode(w: u32, h: u32, px: Vec<u8>, opts: Opts) -> windows::core::Result<Vec<u8>> {

@@ -1,5 +1,5 @@
 //! New Windows toast notifications (Discord, Messenger, Mail…) via UserNotificationListener.
-//! Polled once a second; only notifications that appear after start-up are shown.
+//! Looked for once a second; only notifications that appear after start-up are shown.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -33,12 +33,18 @@ fn run(enabled: Arc<AtomicBool>) -> windows::core::Result<()> {
     let mut icons = Icons::new();
     let mut first = true;
     loop {
+        // off: Windows is not asked at all (what comes meanwhile is old once this is on again)
+        if !enabled.load(Ordering::Relaxed) {
+            first = true;
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
         if let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.join()) {
             let mut now = HashSet::new();
             for n in list {
                 let Ok(id) = n.Id() else { continue };
                 now.insert(id);
-                if !first && !seen.contains(&id) && enabled.load(Ordering::Relaxed) {
+                if !first && !seen.contains(&id) {
                     if let Some(e) = describe(&n, &mut icons) {
                         emit(e);
                     }
@@ -47,7 +53,8 @@ fn run(enabled: Arc<AtomicBool>) -> windows::core::Result<()> {
             seen = now;
             first = false;
         }
-        std::thread::sleep(Duration::from_secs(1));
+        // (each look is ~10 ms of work for Windows: fewer on battery, or with nobody at the computer)
+        std::thread::sleep(Duration::from_secs(if crate::sys::power_saving() || crate::sys::idle_secs() > 60 { 3 } else { 1 }));
     }
 }
 

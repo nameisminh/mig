@@ -2,7 +2,6 @@ package io.github.nameisminh.mig
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,12 +10,17 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -40,6 +44,8 @@ object Love {
     const val HOME = "https://mig-love.mingprofiles.workers.dev/"
     private const val ID = 7301
     private val INVITE = Regex("mig-([0-9a-f]{8}-){3}[0-9a-f]{8}(?![0-9a-f-])", RegexOption.IGNORE_CASE)
+
+    private val SONG = Regex(" https://youtu\\.be/[\\w-]{11}$")
 
     /** The invitation in a scanned or typed text, if there is one. */
     fun invite(text: String?): String? = text?.let { INVITE.find(it) }?.value?.lowercase()
@@ -114,7 +120,8 @@ object Love {
                 2 -> ctx.getString(R.string.love_hug)
                 3 -> ctx.getString(R.string.love_miss)
                 5 -> ctx.getString(R.string.love_idea, words)
-                else -> words
+                // (a song: its name is enough here)
+                else -> words.replace(SONG, "")
             } + if (n > 1) " ×$n" else ""
         }
         val all = ctx.getSystemService(NotificationManager::class.java)
@@ -135,7 +142,7 @@ object Love {
 
     fun read(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).cancel(ID)
 
-    private fun bytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    internal fun bytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
     /** AES-256-GCM as the page seals it: hex of nonce (12), tag (16), text. */
     private fun unseal(key: ByteArray, what: String, sealed: String): String {
@@ -151,6 +158,8 @@ object Love {
 
 /** Every now and then, with the page closed. */
 class LoveJob : JobService() {
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Look.wrap(base))
+
     override fun onStartJob(p: JobParameters): Boolean {
         if (LoveActivity.shown) return false
         Thread {
@@ -164,31 +173,54 @@ class LoveJob : JobService() {
 }
 
 /** The page, from the APK: it opens with no network too, and nobody can put another in its place. */
-class LoveActivity : Activity() {
+class LoveActivity : LookActivity() {
     private lateinit var web: WebView
     private var asked = false
+    private var chooser: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = 0xFF14070B.toInt()
-        window.navigationBarColor = BACK
+        val back = (if (Ui.light) 0xFFFFF5F7 else 0xFF0C0508).toInt()
+        bars((if (Ui.light) 0xFFFFDDE6 else 0xFF14070B).toInt(), back)
+        Look.locate(this)
         val home = Uri.parse(Love.HOME).host
         web = WebView(this).apply {
-            setBackgroundColor(BACK)
+            setBackgroundColor(back)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             addJavascriptInterface(Bridge(), "MigLove")
+            webChromeClient = object : WebChromeClient() {
+                // a picture to send
+                override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                    chooser?.onReceiveValue(null)
+                    chooser = callback
+                    return runCatching { startActivityForResult(params.createIntent(), PICK) }.onFailure { chooser = null }.isSuccess
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
                     if (!req.isForMainFrame || req.url.host != home) null
                     else WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Content-Security-Policy" to RULES), assets.open("love.html"))
 
-                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest) = req.url.host != home
+                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                    if (req.url.host == home) return false
+                    // a song they sent: in YouTube's app, or the browser
+                    if (req.hasGesture() && req.url.scheme == "https" && req.url.host == "www.youtube.com") {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
+                    }
+                    return true
+                }
             }
         }
         setContentView(web)
-        load(intent)
+        // (built anew for another look: an invitation answered is not asked about again)
+        savedInstanceState?.getString("at")?.let(web::loadUrl) ?: load(intent)
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        web.url?.let { out.putString("at", it) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -219,6 +251,11 @@ class LoveActivity : Activity() {
 
     @Deprecated("Activity result API needs AndroidX; this app stays framework-only")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PICK) {
+            chooser?.onReceiveValue(if (resultCode == RESULT_OK) data?.data?.let { arrayOf(it) } else null)
+            chooser = null
+            return
+        }
         val text = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents ?: return
         val invite = Love.invite(text)
         if (invite == null) android.widget.Toast.makeText(this, R.string.bad_qr, android.widget.Toast.LENGTH_LONG).show()
@@ -233,7 +270,7 @@ class LoveActivity : Activity() {
             if (json.isEmpty() || asked || Build.VERSION.SDK_INT < 33) return
             asked = true
             runOnUiThread {
-                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
                 }
             }
@@ -246,12 +283,44 @@ class LoveActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun lang() = Look.lang(this@LoveActivity)
+
+        @JavascriptInterface
+        fun light() = Look.light(this@LoveActivity)
+
+        /** The page's own two buttons for it. */
+        @JavascriptInterface
+        fun look(lang: String, light: Boolean) = runOnUiThread {
+            if (lang != Look.lang(this@LoveActivity)) Look.set(this@LoveActivity, if (lang == "vi") "vi" else "en")
+            Look.set(this@LoveActivity, light)
+            fresh(sure = true)
+        }
+
+        @JavascriptInterface
         fun scan() = runOnUiThread { scanQr(this@LoveActivity) }
+
+        /** A picture (a JPEG, in hex) into the phone's own pictures. */
+        @JavascriptInterface
+        fun save(hex: String): Boolean {
+            if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 2) }
+                return false
+            }
+            return runCatching {
+                val about = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "mig-${System.currentTimeMillis()}.jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/mig")
+                }
+                val at = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about)!!
+                contentResolver.openOutputStream(at)!!.use { it.write(Love.bytes(hex)) }
+            }.isSuccess
+        }
     }
 
     companion object {
         @Volatile var shown = false
-        private const val BACK = 0xFF0C0508.toInt()
+        private const val PICK = 3
         /** The same rules the server sends with the page. */
         private const val RULES = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }

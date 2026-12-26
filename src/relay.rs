@@ -421,36 +421,15 @@ impl Ws {
             }
             // HTTP handshake timeouts. The upgraded socket has a separate watchdog.
             let _ = WinHttpSetTimeouts(session, 10_000, 10_000, 15_000, 25_000);
-            let wurl: Vec<u16> = url.encode_utf16().collect();
-            let mut host = vec![0u16; 256];
-            let mut path = vec![0u16; 2048];
-            let mut extra = vec![0u16; 2048];
-            let mut uc = URL_COMPONENTS {
-                dwStructSize: size_of::<URL_COMPONENTS>() as u32,
-                lpszHostName: windows::core::PWSTR(host.as_mut_ptr()),
-                dwHostNameLength: host.len() as u32,
-                lpszUrlPath: windows::core::PWSTR(path.as_mut_ptr()),
-                dwUrlPathLength: path.len() as u32,
-                lpszExtraInfo: windows::core::PWSTR(extra.as_mut_ptr()),
-                dwExtraInfoLength: extra.len() as u32,
-                ..Default::default()
-            };
             let fail = |h: *mut core::ffi::c_void| {
                 let _ = WinHttpCloseHandle(h);
                 None
             };
-            if WinHttpCrackUrl(&wurl, 0, &mut uc).is_err() {
-                return fail(session);
-            }
-            let secure = uc.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
-            let mut object: Vec<u16> = path[..uc.dwUrlPathLength as usize].to_vec();
-            object.extend_from_slice(&extra[..uc.dwExtraInfoLength as usize]);
-            object.push(0);
-            let conn = WinHttpConnect(session, PCWSTR(host.as_ptr()), uc.nPort, 0);
+            let Some((host, port, object, flags)) = crate::net::parts(url) else { return fail(session) };
+            let conn = WinHttpConnect(session, PCWSTR(host.as_ptr()), port, 0);
             if conn.is_null() {
                 return fail(session);
             }
-            let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
             let req = WinHttpOpenRequest(conn, w!("GET"), PCWSTR(object.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags);
             let ws = (|| {
                 if req.is_null() {

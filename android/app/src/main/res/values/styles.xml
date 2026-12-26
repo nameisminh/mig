@@ -1,11 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Mig" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/top</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:alertDialogTheme">@style/Mig.Alert</item>
         <item name="android:colorAccent">#0A84FF</item>
+    </style>
+
+    <!-- the same, light (LookActivity) -->
+    <style name="Mig.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F4F8</item>
+        <item name="android:statusBarColor">#CFE0FF</item>
+        <item name="android:navigationBarColor">#F3F4F8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:alertDialogTheme">@style/Mig.Light.Alert</item>
+        <item name="android:colorAccent">#0A84FF</item>
+    </style>
+    <style name="Mig.Light.Alert" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#0A6FDB</item>
+        <item name="android:windowBackground">@drawable/dialog</item>
     </style>
 
     <!-- the share sheet: a floating card, its background set in ShareActivity -->
@@ -31,4 +46,9 @@
     </style>
     <color name="bg">#0B0B10</color>
     <color name="top">#1C2747</color>
+    <!-- these have light ones too, in values-notnight -->
+    <color name="ink">#FFFFFF</color>
+    <color name="track">#1FFFFFFF</color>
+    <color name="dialog">#1B1B23</color>
+    <color name="line">#1AFFFFFF</color>
 </resources>

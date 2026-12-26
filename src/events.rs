@@ -42,6 +42,8 @@ pub enum Event {
     Screenshot(bool),
     /// a page captured whole (its height, px); None: it could not be scrolled
     LongShot(Option<u32>),
+    /// the picture of the love days: whether it is saved, whether it is copied
+    LovePhoto(bool, bool),
     /// a calendar event (ical) starts within ical::AHEAD, or now; `link`: its meeting
     CalendarSoon { title: String, start: i64, link: Option<String> },
     /// an app was used as long today (s) as the limit set for it (minutes), or well past it
@@ -138,6 +140,17 @@ pub fn log(msg: &str) {
             let _ = writeln!(f, "{msg}");
         }
     }
+}
+
+/// A debug switch (env ISLAND_...) as it was when first asked for. Several are asked for on every
+/// frame, and Windows takes a while to look one up.
+pub fn debug(name: &str) -> Option<&'static str> {
+    static ALL: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let text = |s: std::ffi::OsString| s.to_string_lossy().into_owned();
+        std::env::vars_os().map(|(k, v)| (text(k), text(v))).filter(|(k, _)| k.starts_with("ISLAND_")).collect()
+    });
+    all.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
 /// Debug: with env ISLAND_PROF set, a thread that calls this in its loop logs how much CPU it

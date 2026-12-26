@@ -107,35 +107,29 @@ fn shortcut_named(dir: &std::path::Path, want: &str, depth: u8) -> Option<String
     None
 }
 
-/// The programs running now (full paths, each once).
-fn running_exes() -> Vec<String> {
-    use windows::Win32::Foundation::CloseHandle;
+/// Every process now: its number and its file's name.
+pub fn processes() -> Vec<(u32, String)> {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
-    use windows::Win32::System::Threading::*;
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        if Process32FirstW(snap, &mut e).is_ok() {
-            loop {
-                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
-                    let mut buf = [0u16; 520];
-                    let mut n = buf.len() as u32;
-                    if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
-                        let s = String::from_utf16_lossy(&buf[..n as usize]);
-                        if !out.contains(&s) {
-                            out.push(s);
-                        }
-                    }
-                    let _ = CloseHandle(p);
-                }
-                if Process32NextW(snap, &mut e).is_err() {
-                    break;
-                }
-            }
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..n])));
+            more = Process32NextW(snap, &mut e).is_ok();
         }
-        let _ = CloseHandle(snap);
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
     }
+    out
+}
+
+/// The programs running now (full paths, each once).
+fn running_exes() -> Vec<String> {
+    let mut out: Vec<String> = processes().into_iter().filter_map(|(pid, _)| exe_path(pid)).collect();
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -603,25 +597,5 @@ fn lnk_target(p: &std::path::Path) -> Option<String> {
 /// A program with this file name ("translucenttb.exe", any case) is running now: the names
 /// only, no process opened (cheap enough to ask every few seconds).
 pub fn process_running(file: &str) -> bool {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::*;
-    let mut found = false;
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        if Process32FirstW(snap, &mut e).is_ok() {
-            loop {
-                let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-                if String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(file) {
-                    found = true;
-                    break;
-                }
-                if Process32NextW(snap, &mut e).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snap);
-    }
-    found
+    processes().iter().any(|(_, name)| name.eq_ignore_ascii_case(file))
 }

@@ -81,6 +81,13 @@ impl Canvas {
         *self.glyphs.get_mut() = Default::default();
     }
 
+    /// One that writes in bold letters, all equally wide.
+    pub fn mono(w: f32, h: f32) -> Self {
+        let mut c = Self::new(w, h, 1.0);
+        c.font = system_font("consolab.ttf").unwrap_or(c.font);
+        c
+    }
+
     pub fn new(w: f32, h: f32, scale: f32) -> Self {
         let pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("pixmap");
         let font = system_font("segoeui.ttf").or_else(|| system_font("arial.ttf")).expect("font");
@@ -583,34 +590,52 @@ impl Canvas {
         Some((sp, px0, py0))
     }
 
-    /// Draw a sprite from `pixmap_sprite` at its pixel spot.
-    pub fn stamp(&mut self, sp: &Pixmap, px: i32, py: i32) {
-        // source-over by hand: most pixels are opaque (a plain copy), only the edge blends
+    /// Draw a sprite from `pixmap_sprite` at its pixel spot; `inside`: only on what is there
+    /// already, as much as that covers.
+    pub fn stamp(&mut self, sp: &Pixmap, px: i32, py: i32, inside: bool) {
+        // source-over by hand, four pixels at once
+        use std::arch::x86_64::*;
         let (dw, dh) = (self.pm.width() as i32, self.pm.height() as i32);
         let (sw, sh) = (sp.width() as i32, sp.height() as i32);
         let (x0, x1) = (px.max(0), (px + sw).min(dw));
         if x0 >= x1 {
             return;
         }
+        let one = |s: &[u8], d: &mut [u8]| {
+            let part = |v: u8, k: u8| (v as u32 * k as u32 + 127) / 255;
+            let cover = if inside { d[3] } else { 255 };
+            let k = 255 - part(s[3], cover) as u8;
+            for i in 0..4 {
+                d[i] = (part(s[i], cover) + part(d[i], k)) as u8;
+            }
+        };
         let src = sp.data();
         let dst = self.pm.data_mut();
         for y in py.max(0)..(py + sh).min(dh) {
             let so = (((y - py) * sw + (x0 - px)) * 4) as usize;
             let d0 = ((y * dw + x0) * 4) as usize;
             let n = ((x1 - x0) * 4) as usize;
-            let (s_row, d_row) = (&src[so..so + n], &mut dst[d0..d0 + n]);
-            for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
-                match s[3] {
-                    0 => {}
-                    255 => d.copy_from_slice(s),
-                    a => {
-                        let k = 255 - a as u32;
-                        for i in 0..4 {
-                            d[i] = (s[i] as u32 + (d[i] as u32 * k + 127) / 255) as u8;
-                        }
+            let (mut s_four, mut d_four) = (src[so..so + n].chunks_exact(16), dst[d0..d0 + n].chunks_exact_mut(16));
+            for (s, d) in s_four.by_ref().zip(d_four.by_ref()) {
+                // (SSE2: every 64-bit processor has it; both slices are 16 bytes long)
+                unsafe {
+                    let (sv, dv) = (_mm_loadu_si128(s.as_ptr() as _), _mm_loadu_si128(d.as_ptr() as _));
+                    if inside && _mm_movemask_epi8(_mm_cmpeq_epi8(dv, _mm_set1_epi8(-1))) & 0x8888 != 0x8888 {
+                        s.chunks_exact(4).zip(d.chunks_exact_mut(4)).for_each(|(s, d)| one(s, d));
+                        continue;
                     }
+                    // two pixels, 16 bits a channel: what is under them times 255 - alpha, / 255
+                    let zero = _mm_setzero_si128();
+                    let left = |s, d| {
+                        let k = _mm_sub_epi16(_mm_set1_epi16(255), _mm_shufflehi_epi16(_mm_shufflelo_epi16(s, 0xFF), 0xFF));
+                        let t = _mm_add_epi16(_mm_mullo_epi16(d, k), _mm_set1_epi16(128));
+                        _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8)
+                    };
+                    let (lo, hi) = (left(_mm_unpacklo_epi8(sv, zero), _mm_unpacklo_epi8(dv, zero)), left(_mm_unpackhi_epi8(sv, zero), _mm_unpackhi_epi8(dv, zero)));
+                    _mm_storeu_si128(d.as_mut_ptr() as _, _mm_add_epi8(sv, _mm_packus_epi16(lo, hi)));
                 }
             }
+            s_four.remainder().chunks_exact(4).zip(d_four.into_remainder().chunks_exact_mut(4)).for_each(|(s, d)| one(s, d));
         }
     }
 
@@ -1217,6 +1242,30 @@ fn wave_curve(pb:&mut PathBuilder, outer:&[(f32,f32)]) {
 
 #[cfg(test)]
 mod clip_tests {
+    /// A stamp blends as arithmetic says, to one step of color, and with `inside` only where
+    /// something is already.
+    #[test]
+    fn a_stamp_blends_exactly_and_stays_inside() {
+        let px = |c: [u8; 4]| tiny_skia::Pixmap::from_vec(c.repeat(5), tiny_skia::IntSize::from_wh(5, 1).unwrap()).unwrap();
+        for a in 0..=255u32 {
+            for (under, cover) in [([255, 255, 255, 255], 255), ([90, 17, 200, 255], 255), ([40, 0, 128, 128], 128), ([0, 0, 0, 0], 0)] {
+                let top = [a as u8, (a / 2) as u8, 0, a as u8];
+                for inside in [false, true] {
+                    let mut c = super::Canvas::new(5.0, 1.0, 1.0);
+                    c.pm.data_mut().chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&under));
+                    c.stamp(&px(top), 0, 0, inside);
+                    assert_eq!(c.pm.data()[..4], c.pm.data()[12..16]);
+                    assert!(c.pm.data()[..4].iter().zip(&c.pm.data()[16..]).all(|(a, b)| a.abs_diff(*b) <= 1));
+                    let k = if inside { cover as f32 / 255.0 } else { 1.0 };
+                    for i in 0..4 {
+                        let want = top[i] as f32 * k + under[i] as f32 * (1.0 - a as f32 * k / 255.0);
+                        assert!((c.pm.data()[i] as f32 - want).abs() <= 1.5, "{top:?} on {under:?}, inside {inside}: {:?}", c.pm.data());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn plates_match_the_same_shape_drawn_8x_larger() {
         const K: usize = 8;

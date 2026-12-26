@@ -193,16 +193,7 @@ pub fn start(monitor: isize, area: Option<(i32, i32, i32, i32)>, p: Prefs) {
 
 /// Videos\mig, created if needed.
 pub fn folder() -> Option<String> {
-    use windows::Win32::UI::Shell::{FOLDERID_Videos, KF_FLAG_CREATE, SHGetKnownFolderPath};
-    let dir = unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_CREATE, None).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-        s?
-    };
-    let dir = format!("{dir}\\mig");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    crate::sys::own_folder(&windows::Win32::UI::Shell::FOLDERID_Videos)
 }
 
 pub fn open_folder() {

@@ -86,33 +86,33 @@ pub(crate) fn fetch_with(url: &str, range: Option<(u64, u64)>, sink: &mut dyn Fn
     unsafe { request(session as *mut core::ffi::c_void, url, range, sink) }
 }
 
+/// A link's parts as Windows asks for them: the server, its port, the page there, and how to open it.
+pub fn parts(url: &str) -> Option<(Vec<u16>, u16, Vec<u16>, WINHTTP_OPEN_REQUEST_FLAGS)> {
+    let (mut host, mut path, mut extra) = (vec![0u16; 256], vec![0u16; 4096], vec![0u16; 4096]);
+    let mut uc = URL_COMPONENTS {
+        dwStructSize: size_of::<URL_COMPONENTS>() as u32,
+        lpszHostName: windows::core::PWSTR(host.as_mut_ptr()),
+        dwHostNameLength: host.len() as u32,
+        lpszUrlPath: windows::core::PWSTR(path.as_mut_ptr()),
+        dwUrlPathLength: path.len() as u32,
+        lpszExtraInfo: windows::core::PWSTR(extra.as_mut_ptr()),
+        dwExtraInfoLength: extra.len() as u32,
+        ..Default::default()
+    };
+    unsafe { WinHttpCrackUrl(&url.encode_utf16().collect::<Vec<_>>(), 0, &mut uc) }.ok()?;
+    let page = [&path[..uc.dwUrlPathLength as usize], &extra[..uc.dwExtraInfoLength as usize], &[0]].concat();
+    let flags = if uc.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+    Some((host, uc.nPort, page, flags))
+}
+
 unsafe fn request(session: *mut core::ffi::c_void, url: &str, range: Option<(u64,u64)>, sink: &mut dyn FnMut(&[u8], u64, u32) -> bool) -> Option<u32> {
     unsafe {
-        let wurl: Vec<u16> = url.encode_utf16().collect();
-        let mut host = vec![0u16; 256];
-        let mut path = vec![0u16; 4096];
-        let mut extra = vec![0u16; 4096];
-        let mut uc = URL_COMPONENTS {
-            dwStructSize: size_of::<URL_COMPONENTS>() as u32,
-            lpszHostName: windows::core::PWSTR(host.as_mut_ptr()),
-            dwHostNameLength: host.len() as u32,
-            lpszUrlPath: windows::core::PWSTR(path.as_mut_ptr()),
-            dwUrlPathLength: path.len() as u32,
-            lpszExtraInfo: windows::core::PWSTR(extra.as_mut_ptr()),
-            dwExtraInfoLength: extra.len() as u32,
-            ..Default::default()
-        };
-        WinHttpCrackUrl(&wurl, 0, &mut uc).ok()?;
-        let secure = uc.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
-        let mut object: Vec<u16> = path[..uc.dwUrlPathLength as usize].to_vec();
-        object.extend_from_slice(&extra[..uc.dwExtraInfoLength as usize]);
-        object.push(0);
+        let (host, port, object, flags) = parts(url)?;
 
-        let conn = WinHttpConnect(session, PCWSTR(host.as_ptr()), uc.nPort, 0);
+        let conn = WinHttpConnect(session, PCWSTR(host.as_ptr()), port, 0);
         if conn.is_null() {
             return None;
         }
-        let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let req = WinHttpOpenRequest(conn, w!("GET"), PCWSTR(object.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags);
         let result = (|| {
             if req.is_null() {
@@ -235,6 +235,17 @@ pub fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_link_in_parts() {
+        use super::{WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, parts};
+        let text = |v: &[u16]| String::from_utf16_lossy(&v[..v.iter().position(|&c| c == 0).unwrap()]);
+        for (link, server, port, page, flags) in [("https://example.com/a/b?q=1&r=x%20y", "example.com", 443, "/a/b?q=1&r=x%20y", WINHTTP_FLAG_SECURE), ("http://127.0.0.1:8795/l/0?after=3", "127.0.0.1", 8795, "/l/0?after=3", WINHTTP_OPEN_REQUEST_FLAGS(0))] {
+            let got = parts(link).unwrap();
+            assert_eq!((text(&got.0).as_str(), got.1, text(&got.2).as_str(), got.3), (server, port, page, flags));
+        }
+        assert!(parts("not a link").is_none());
+    }
+
     #[test]
     fn update_resume_or_restart() {
         use super::append_update;

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+    AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, CreateCompatibleDC, DeleteDC,
     DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -370,7 +370,7 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
         let hwnd = CreateWindowExW(ex, class, &HSTRING::from(title), style, 0, 0, 1, 1, None, None, Some(hinst.into()), None).ok()?;
         let canvas = Canvas::new(crate::panel::SW_W, crate::panel::SW_H, 1.0);
         let dc = CreateCompatibleDC(None);
-        let (bmp, bits) = dib(dc, &canvas)?;
+        let (bmp, bits) = crate::make_dib(dc, &canvas)?;
         SelectObject(dc, bmp.into());
         let mut win = Win {
             hwnd,
@@ -413,25 +413,6 @@ pub fn create(proc_: WNDPROC, title: &str, anchor: RECT) -> Option<Win> {
     }
 }
 
-unsafe fn dib(dc: HDC, canvas: &Canvas) -> Option<(HBITMAP, *mut u8)> {
-    let (pw, ph) = (canvas.pm.width() as i32, canvas.pm.height() as i32);
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: pw,
-            biHeight: -ph,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits = std::ptr::null_mut();
-    let bmp = unsafe { CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
-    Some((bmp, bits as *mut u8))
-}
-
 impl Win {
     /// Size the panel for its screen and put it where it was dragged to last, or in the middle of
     /// the screen the island is on.
@@ -460,7 +441,7 @@ impl Win {
             if (scale - self.canvas.scale).abs() > 0.001 {
                 self.set_blur(false);
                 let dc=self.dc;
-                let Some((bmp,bits))=self.canvas.resize_with(crate::panel::SW_W,crate::panel::SW_H,scale,|c|dib(dc,c)) else{return};
+                let Some((bmp,bits))=self.canvas.resize_with(crate::panel::SW_W,crate::panel::SW_H,scale,|c|crate::make_dib(dc,c)) else{return};
                 // An HBITMAP must be deselected before DeleteObject can release it.
                 SelectObject(dc,bmp.into());
                 let _=DeleteObject(self.bmp.into());

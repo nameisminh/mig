@@ -198,7 +198,7 @@ fn take(w: usize, mut grab: impl FnMut() -> Option<Vec<u8>>, mut wheel: impl FnM
 
 // ---------------------------------------------------------------- on screen
 
-thread_local!(static LABEL: std::cell::RefCell<Option<Canvas>> = const { std::cell::RefCell::new(None) });
+thread_local!(static LABEL: std::cell::RefCell<Option<Box<Canvas>>> = const { std::cell::RefCell::new(None) });
 
 /// Take one of the area at (x, y) on the desktop, on a thread of its own. `k`: display scale.
 pub fn start(x: i32, y: i32, w: u32, h: u32, k: f32) {
@@ -261,7 +261,7 @@ impl Label {
     fn new(x: i32, y: i32, w: i32, h: i32, k: f32) -> Label {
         let (lw, lh) = ((330.0 * k) as i32, (30.0 * k) as i32);
         let gap = (8.0 * k) as i32;
-        LABEL.with(|l| *l.borrow_mut() = Some(Canvas::new(330.0, 30.0, k)));
+        LABEL.with(|l| *l.borrow_mut() = Some(Box::new(Canvas::new(330.0, 30.0, k))));
         unsafe {
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x: x + w / 2, y: y + h / 2 }, MONITOR_DEFAULTTONEAREST), &mut mi);

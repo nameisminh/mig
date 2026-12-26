@@ -219,7 +219,7 @@ mod bench {
             let (sp, px, py) = c.pixmap_sprite(body.as_ref().unwrap(), &bd, (50.0, 0.0, w, h)).unwrap();
             let t = std::time::Instant::now();
             for _ in 0..n {
-                c.stamp(&sp, px, py);
+                c.stamp(&sp, px, py, false);
             }
             println!("{name}: sprite {:.3} ms", t.elapsed().as_secs_f64() * 1000.0 / n as f64);
             let mut fxs = Vec::new();

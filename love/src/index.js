@@ -5,7 +5,8 @@
 //   /a/<id>  an account: what it remembers (who it is joined with), for whoever shows the proof of its
 //            password or of its recovery code
 //   /i/<id>  an invitation: opened by one account only, gone after a week
-//   /l/<id>  a love room: the day and the days to remember (one text), the last kisses and words
+//   /l/<id>  a love room: the day and the days to remember (one text), the last kisses and words,
+//            the last pictures (each asked for by its number: { get })
 // Everything is asked over a WebSocket, as JSON. A phone that only looks for news (Love.kt) reads
 // /l/<id> with a GET. This is a Worker of its own, not a part of relay/: the pages other people's
 // computers serve through the relay must not share a browser's storage with this one.
@@ -14,6 +15,8 @@ import PAGE from "./page.html";
 
 const PATH = /^\/([ail])\/([0-9a-f]{24})$/;
 const KEEP = 200; // messages in a room
+const PICS = 20; // ... pictures of them
+const PIC = 1_800_100; // the most of one: 900 KB, sealed, in hex (a row holds 2 MB; src/pyart.rs)
 const WEEK = 7 * 864e5;
 
 const RULES =
@@ -25,7 +28,9 @@ export default {
     const m = path.match(PATH);
     if (m) return env.BOX.get(env.BOX.idFromName(m[1] + m[2])).fetch(req);
     if (path !== "/") return new Response("not here\n", { status: 404 });
-    return new Response(PAGE, {
+    // in Vietnamese in Vietnam, else in English (where Cloudflare does not say: as the browser asks)
+    const land = req.cf?.country || (/^vi/i.test(req.headers.get("accept-language") || "") ? "VN" : "");
+    return new Response(land === "VN" ? PAGE : PAGE.replace('<html lang="vi">', '<html lang="en">'), {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-cache",
@@ -75,6 +80,8 @@ export class Box {
       await this.store.put("t", t);
       this.sql.exec("CREATE TABLE IF NOT EXISTS m (n INTEGER PRIMARY KEY AUTOINCREMENT, i TEXT UNIQUE, m TEXT)");
     }
+    // (here, not above: rooms from before there were pictures)
+    this.sql.exec("CREATE TABLE IF NOT EXISTS p (n INTEGER PRIMARY KEY, p TEXT)");
     const hello = await this.hello(Math.max(0, parseInt(url.searchParams.get("after")) || 0));
     if (!live) return Response.json(hello, { headers: { "cache-control": "no-store" } });
     if (this.ctx.getWebSockets().length >= 20) return new Response("full", { status: 429 });
@@ -91,13 +98,15 @@ export class Box {
   async webSocketMessage(ws, text) {
     const now = Date.now();
     if (now - this.from > 10_000) [this.from, this.count] = [now, 0];
-    if (typeof text !== "string" || text.length > 40_000 || ++this.count > 200) return ws.close(1008, "too much");
+    const kind = this.ctx.getTags(ws)[0];
+    // (a picture counts as a dozen messages, or fifty)
+    this.count += typeof text === "string" ? 1 + (text.length >> 15) : 0;
+    if (typeof text !== "string" || text.length > (kind === "l" ? PIC + 5000 : 40_000) || this.count > 200) return ws.close(1008, "too much");
     let q;
     try {
       q = JSON.parse(text);
     } catch {}
     if (!q || typeof q !== "object") return;
-    const kind = this.ctx.getTags(ws)[0];
     const answer = await (kind === "a" ? this.account(q) : kind === "i" ? this.invitation(q) : this.room(q));
     if (answer) say(ws, answer);
   }
@@ -183,18 +192,21 @@ export class Box {
   async hello(after) {
     if (await this.store.get("end")) return { end: 1 };
     const [d, v] = (await this.store.get("d")) || [null, 0];
-    return { d, v, old: [...this.sql.exec("SELECT n, i, m FROM m WHERE n > ? ORDER BY n", after).raw()] };
+    // (pics: this server takes pictures)
+    return { d, v, pics: PICS, old: [...this.sql.exec("SELECT n, i, m FROM m WHERE n > ? ORDER BY n", after).raw()] };
   }
 
   all(o) {
     for (const ws of this.ctx.getWebSockets()) say(ws, o);
   }
 
-  // { d, v }: the day and the days, changed from version v; { i, m }: a kiss; { end }: parted
+  // { d, v }: the day and the days, changed from version v; { i, m }: a kiss, with p: its picture;
+  // { get: n }: the picture of message n; { end }: parted
   async room(q) {
     if (await this.store.get("end")) return { end: 1 };
     if (q.end) {
       this.sql.exec("DELETE FROM m");
+      this.sql.exec("DELETE FROM p");
       await this.store.delete("d");
       await this.store.put("end", 1);
       this.all({ end: 1 });
@@ -207,12 +219,17 @@ export class Box {
       this.all({ d: q.d, v: v + 1 });
       return;
     }
-    if (sealed(q.m, 4000) && hex(q.i, 12)) {
+    if (Number.isSafeInteger(q.get)) return { n: q.get, p: [...this.sql.exec("SELECT p FROM p WHERE n = ?", q.get).raw()][0]?.[0] ?? null };
+    if (sealed(q.m, 4000) && hex(q.i, 12) && (q.p === undefined || sealed(q.p, PIC))) {
       // (sent again because the answer was lost: once is enough)
       const had = [...this.sql.exec("SELECT n, i, m FROM m WHERE i = ?", q.i).raw()];
       if (had.length) return { old: had };
       const old = [...this.sql.exec("INSERT INTO m (i, m) VALUES (?, ?) RETURNING n, i, m", q.i, q.m).raw()];
       this.sql.exec("DELETE FROM m WHERE n <= ?", old[0][0] - KEEP);
+      if (q.p) {
+        this.sql.exec("INSERT INTO p (n, p) VALUES (?, ?)", old[0][0], q.p);
+        this.sql.exec("DELETE FROM p WHERE n NOT IN (SELECT n FROM p ORDER BY n DESC LIMIT ?)", PICS);
+      }
       this.all({ old });
     }
   }

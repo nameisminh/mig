@@ -2,7 +2,7 @@
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
+    CreateBitmap, DeleteObject,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -156,21 +156,8 @@ fn make_icon() -> Option<HICON> {
     unsafe {
         let size = GetSystemMetrics(SM_CXSMICON).max(16);
         let px = crate::draw::tray_icon_bgra(size as u32);
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: size,
-                biHeight: -size,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let color = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
+        let (color, bits) = crate::sys::bitmap(None, size, size)?;
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits, px.len());
         let mask = CreateBitmap(size, size, 1, 1, None);
         let info = ICONINFO {
             fIcon: true.into(),

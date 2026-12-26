@@ -8,7 +8,10 @@ mod ask_more;
 mod noise;
 mod reader;
 mod love;
+mod love_pic;
+mod pyart;
 mod together;
+mod keep;
 mod ical;
 mod audio;
 mod backdrop;
@@ -115,8 +118,8 @@ use sys::{MediaCmd, SysInfo};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    BitBlt, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, SRCCOPY,
+    AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, CreateCompatibleDC,
+    BitBlt, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, SRCCOPY,
     MONITORINFO, MonitorFromRect, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
@@ -656,7 +659,7 @@ struct App {
     /// the mirror's background picture, picked in the file dialog
     mirror_pick_rx: Option<Receiver<String>>,
     /// a picture for the love page: the second of the two, where it comes in
-    love_pick_rx: Option<(bool, Receiver<String>)>,
+    love_pick_rx: Option<(Option<bool>, Receiver<String>)>, // (None: to send to the other one)
     love_checked: Option<calendar::Date>, // the day it was looked for something to celebrate
     love_in: Vec<(u8, String, u32)>, // from the other computer, not shown yet: love::KISS…, words, how many
     conv_rx: Option<Receiver<String>>, // a picture picked for the converter
@@ -986,7 +989,8 @@ mod app_tools;
 mod app_typing;
 
 thread_local! {
-    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    // (boxed, as in stage, snap and longshot: Windows gives each of ~40 threads a copy of what stands here)
+    static APP: RefCell<Option<Box<App>>> = const { RefCell::new(None) };
 }
 
 fn pomodoro_step(round:u8,focus:bool) -> Option<(u8,bool,u64)> {
@@ -1507,7 +1511,7 @@ impl App {
     /// edge pulls a drop out. 0: off, 1: rippling (`Motion::Bars`), 2: the cursor is pulling
     /// (every frame).
     fn step_liquid(&mut self, dt: f32, info: &SysInfo, eyes_on: bool) -> u8 {
-        let demo = std::env::var_os("ISLAND_LYRICS_DEMO").is_some();
+        let demo = events::debug("ISLAND_LYRICS_DEMO").is_some();
         let playing = demo || info.media.as_ref().is_some_and(|m| m.playing);
         // the open panel keeps it on the music page only: the other pages are for work, and a
         // colored, moving edge under a list or a form only gets in the way
@@ -1555,7 +1559,7 @@ impl App {
             (inside_x && d > -h && d < 90.0).then(|| (wave::along(cx - x, w, r), 1.0 - d.max(0.0) / 90.0))
         });
         // Debug: the lyrics demo also sweeps a make-believe cursor across, to watch the drop
-        let cursor = if demo && std::env::var_os("ISLAND_DEMO_CURSOR").is_some() { Some((0.5 + 0.45 * (self.start.elapsed().as_secs_f32() * 0.7).sin(), 1.0)) } else { cursor };
+        let cursor = if demo && events::debug("ISLAND_DEMO_CURSOR").is_some() { Some((0.5 + 0.45 * (self.start.elapsed().as_secs_f32() * 0.7).sin(), 1.0)) } else { cursor };
         let level = audio::peak();
         self.liquid.step(dt, &wave::Pull { cursor, level, width: wave::perimeter(w, r), amount: self.liquid_pref, bands });
         // full frame rate only for the cursor's drop (and while it swings back); the music alone
@@ -1857,7 +1861,7 @@ impl App {
             return None;
         }
         // Debug: env ISLAND_LYRICS_DEMO=1 makes up a line every 2 s (to watch the roll)
-        if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
+        if events::debug("ISLAND_LYRICS_DEMO").is_some() {
             let i = (self.start.elapsed().as_secs() / 2) as usize;
             let line = |i: usize| format!("{} {} {}", tr("Line", "Dòng lời thứ"), i + 1, tr("of the song that is playing", "của bài hát đang phát"));
             // make-believe times (a line every 2 s), so a click on a line can be tried
@@ -1920,21 +1924,8 @@ unsafe fn read_row(x0: i32, y: i32, w: i32) -> Option<Vec<Rgb>> {
     unsafe {
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -1,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let out = match CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(bmp) => {
+        let out = match sys::bitmap(Some(mem), w, 1) {
+            Some((bmp, bits)) => {
                 let old = SelectObject(mem, bmp.into());
                 let ok = BitBlt(mem, 0, 0, w, 1, Some(screen), x0, y, SRCCOPY).is_ok();
                 let px = std::slice::from_raw_parts(bits as *const u8, w as usize * 4);
@@ -1943,7 +1934,7 @@ unsafe fn read_row(x0: i32, y: i32, w: i32) -> Option<Vec<Rgb>> {
                 let _ = DeleteObject(bmp.into());
                 ok.then_some(row)
             }
-            Err(_) => None,
+            None => None,
         };
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
@@ -2027,22 +2018,7 @@ fn capture_overlay_matching() {
 }
 
 unsafe fn make_dib(dc: HDC, canvas: &Canvas) -> Option<(HBITMAP, *mut u8)> {
-    let (pw, ph) = (canvas.pm.width() as i32, canvas.pm.height() as i32);
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: pw,
-            biHeight: -ph,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits = std::ptr::null_mut();
-    let bmp = unsafe { CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
-    Some((bmp, bits as *mut u8))
+    unsafe { sys::bitmap(Some(dc), canvas.pm.width() as i32, canvas.pm.height() as i32) }
 }
 
 /// Debug: with env ISLAND_FRAMELOG=<file>, append the frame intervals (ms) of each animation.
@@ -2222,7 +2198,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
         }
         reader::WM_READER => with_app(|a| a.reader_press(wp.0 as i32, false)),
-        WM_CHAR => with_app(|a| a.on_char(wp.0 as u32)),
+        WM_CHAR => if let Some(ch) = app_typing::whole_char(wp.0 as u32) { with_app(|a| a.on_char(ch)) },
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let mut taken = false;
             with_app(|a| taken = a.on_key(wp.0 as u32));
@@ -2422,6 +2398,10 @@ fn main() -> windows::core::Result<()> {
     }
     // `mig.exe --dropzone <island>`: takes drags for an elevated island (see shelf::helper_main)
     if shelf::helper_main(&args).is_some() {
+        return Ok(());
+    }
+    // `mig.exe --pyart …`: runs a Python file with normal rights (see pyart::helper_main)
+    if pyart::helper_main(&args).is_some() {
         return Ok(());
     }
     // `mig.exe --vcam-install` / `--vcam-remove` (elevated, from the Mirror's switch): register
@@ -3137,7 +3117,7 @@ fn main() -> windows::core::Result<()> {
                 press(&mut app, Hit::OffKind(false));
                 assert!(app.music_off.is_none());
                 // the days together and single: typed, counted, shown on the closed island
-                press(&mut app, Hit::LoveMode(2));
+                press(&mut app, Hit::LoveMode(0));
                 for (field, day) in [(love::SINCE_LOVE, "1/1/2024"), (love::SINCE_SINGLE, "01.02.2025"), (love::NAME_A, " mig ")] {
                     app.tab = panel::T_LOVE;
                     press(&mut app, Hit::WEdit(field));
@@ -3145,12 +3125,99 @@ fn main() -> windows::core::Result<()> {
                     app.widget_save();
                 }
                 assert_eq!((love::Kind::Love.since(), love::Kind::Single.since(), love::text(love::NAME_A).as_str()), (Some((2024, 1, 1)), Some((2025, 2, 1)), "mig"));
-                // (one is either: the count begun first ends as the other begins)
-                let shown = |day| love::pins(day).iter().map(|p| p.1.clone()).collect::<Vec<_>>();
-                assert_eq!((shown((2025, 1, 31)), shown((2025, 2, 1))), (vec!["397".to_string(), "−1".into()], vec!["1".to_string()]));
-                assert_eq!((love::Kind::Love.now((2026, 1, 1)), love::Kind::Single.now((2025, 2, 10))), (Some((397, Some((2025, 2, 1)))), Some((10, None))));
-                // a day of their own: one that cannot be read is kept to be put right
+                // single, together: one of them at a time, each with its own day
+                for (mode, n) in [(1, "10"), (0, "407")] {
+                    press(&mut app, Hit::LoveMode(mode));
+                    assert_eq!((love::mode(), love::pin((2025, 2, 10)).unwrap().1.as_str()), (mode, n));
+                }
+                // what the two are: their own words, one of the usual ones (typed or clicked); left empty it stays
+                // (with it goes what they call each other, unless they chose that)
+                reg::set_string("LoveCall", "");
+                let calls = || { let (me, you) = love::call(); format!("{me} {you}") };
+                for (typed, hit, at, word, call) in [(" mig  mig ", 9, None, "bên nhau", "mình bạn"), ("", 9, None, "bên nhau", "mình bạn"), ("MARRIED", 9, Some(1), "bên nhau", "chồng vợ"), ("mig", 0, Some(0), "yêu", "mình bạn")] {
+                    press(&mut app, Hit::WEdit(love::BOND));
+                    assert!(app.w_text.is_empty());
+                    app.w_text = typed.into();
+                    press(&mut app, Hit::LoveBond(hit));
+                    press(&mut app, Hit::LoveBond(9));
+                    assert!(app.w_edit.is_none() && love::bond_at() == at && (at.is_some() || love::bond() == "mig mig"));
+                    assert_eq!((love::Kind::Love.word(), calls().as_str()), (tr("together", word), call));
+                }
+                // ... typed, Tab by Tab; left empty it stays; the next of the usual ones
+                press(&mut app, Hit::WEdit(love::CALL_ME));
+                assert_eq!(app.w_text, "mình");
+                app.w_text = "bé  iu".into();
+                app.on_char(0x09);
+                assert_eq!((app.w_edit, app.w_text.as_str()), (Some(love::CALL_YOU), "bạn"));
+                app.w_text = "gấu".into();
+                app.on_char(0x09);
+                app.w_text.clear();
+                app.on_char(0x0D);
+                assert!(app.w_edit.is_none() && calls() == "bé iu gấu" && love::line_at(love::ASK, 0).contains("gấu") == crate::i18n::is_vi());
+                press(&mut app, Hit::LoveBond(1));
+                assert_eq!(calls(), "bé iu gấu");
+                press(&mut app, Hit::LoveCall);
+                assert_eq!(calls(), "mình bạn");
+                // an alarm's words: standing or running, kept
+                for still in [true, false] {
+                    press(&mut app, Hit::AlarmStill(still));
+                    assert!(app.alarms[app.alarm_slot].still == still && remind::Alarm::load(app.alarm_slot).still == still);
+                }
+                // (heard from the other one: the other way round, unless anyone says so)
+                for (me, you, here) in [("anh", "em", "em anh"), ("Tớ", "cậu", "Tớ cậu"), ("mình", "bạn", "mình bạn")] {
+                    love::set_call_from(me, you);
+                    assert_eq!(calls(), here);
+                }
+                press(&mut app, Hit::LoveBond(0));
+                press(&mut app, Hit::LoveBond(9));
+                assert!(panel::love_photo((2025, 2, 10)).is_some_and(|p| (p.0, p.1, p.2.len()) == (1080, 1350, 1080 * 1350 * 4)));
+                // deleting it: opened from the page, closed again; without an account a word is asked for
+                if together::user().is_none() {
+                    press(&mut app, Hit::LoveAside(together::WIPE));
+                    for typed in ["", "mig"] {
+                        press(&mut app, Hit::WEdit(together::PASS));
+                        app.w_text = typed.into();
+                        press(&mut app, Hit::LoveWipeDays);
+                        assert!(love::Kind::Love.since().is_some() && !together::said().1.is_empty());
+                    }
+                    press(&mut app, Hit::LoveLink(false));
+                    assert_eq!((together::side(), together::typed(together::PASS).as_str()), (together::FRONT, ""));
+                }
+                // (both at once, as it was kept until 1.7.0: in love)
+                reg::set_dword(reg::SETTINGS, "LoveMode", 2);
+                assert_eq!(love::mode(), 0);
                 press(&mut app, Hit::LoveMode(0));
+                // picked in the calendar and named; the calendar has it, and changes it
+                app.tab = panel::T_LOVE;
+                press(&mut app, Hit::Calendar(Some((2023, 6, 7))));
+                press(&mut app, Hit::WEdit(love::NEW_DAY));
+                app.w_text = "mig mig".into();
+                press(&mut app, Hit::Calendar(Some((2023, 6, 8))));
+                press(&mut app, Hit::LoveDayAdd);
+                assert_eq!((love::days()[0].date().as_str(), love::text(love::NEW_DAY).as_str()), ("08/06/2023", ""));
+                let day = (2025, 6, 8);
+                assert!(calendar::note(day).starts_with("mig mig · 2 ") && calendar::own(day).is_empty() && calendar::note((2022, 6, 8)).is_empty());
+                assert_eq!(calendar::entry(day), (calendar::Repeat::Couple, "mig mig".into()));
+                app.tab = panel::T_WEATHER;
+                press(&mut app, Hit::Calendar(Some(day)));
+                for (name, left) in [("mig 2", 1), ("", 0)] {
+                    press(&mut app, Hit::WEdit(calendar::EDIT));
+                    app.w_text = name.into();
+                    app.widget_save();
+                    assert_eq!((love::days().len(), calendar::entry(day).1.as_str()), (left, name));
+                }
+                assert!(calendar::note(day).is_empty());
+                // the calendar's own name for a day is offered for the couple's list
+                calendar::rename(day, "mig 3");
+                app.tab = panel::T_LOVE;
+                press(&mut app, Hit::LoveDayName(love::NAMES.len() as u8));
+                press(&mut app, Hit::LoveDayAdd);
+                assert_eq!((love::days().len(), calendar::entry(day)), (1, (calendar::Repeat::Once, "mig 3".into())));
+                calendar::rename(day, "");
+                press(&mut app, Hit::LoveDayDel(0));
+                assert!(love::days().is_empty() && calendar::note(day).is_empty());
+                app.calendar_date = None;
+                // a day of their own: one that cannot be read is kept to be put right
                 press(&mut app, Hit::LoveDayName(0));
                 assert_eq!(app.w_edit, Some(love::NEW_DAY));
                 app.w_text += "20.3";
@@ -3159,8 +3226,8 @@ fn main() -> windows::core::Result<()> {
                 assert!(love::days().is_empty() && app.w_text.ends_with("20.3x3"));
                 app.w_text = "mig 20/3/2023".into();
                 press(&mut app, Hit::LoveDayAdd);
-                assert!(app.w_text.is_empty() && love::days().len() == 1 && love::all_coming((2026, 3, 19)).iter().any(|p| p.1.0.starts_with("mig") && p.1.2 == 1));
-                assert!(love::news((2026, 3, 19)).iter().any(|p| p.1.0.starts_with("mig")));
+                assert!(app.w_text.is_empty() && love::days().len() == 1 && love::all_coming((2026, 3, 19)).iter().any(|p| p.0.starts_with("mig") && p.2 == 1));
+                assert!(love::news((2026, 3, 19)).iter().any(|p| p.0.starts_with("mig")));
                 press(&mut app, Hit::LoveDayDel(0));
                 assert!(love::days().is_empty());
                 press(&mut app, Hit::LoveDays(false));
@@ -3217,9 +3284,92 @@ fn main() -> windows::core::Result<()> {
                 for (k, v) in [("LoveMate", "ef".repeat(8)), ("LoveHelp", format!("lan2 {}", "67890".repeat(4)))] { reg::set_string(k, &v); }
                 press(&mut app, Hit::LoveAside(together::HELP));
                 assert!(together::to_copy().is_some_and(|t| t.contains("lan2") && t.contains("6789 0678 9067 8906 7890")));
+                // how one feels: chosen, and off again with a second click; the song is looked at first
+                assert_eq!(together::mood(false), None);
+                for now in [Some(2), None] {
+                    press(&mut app, Hit::LoveMoods(true));
+                    press(&mut app, Hit::LoveMood(2));
+                    assert_eq!(together::mood(false), now);
+                }
+                panel::love_song("🎵 mig https://youtu.be/dQw4w9WgXcQ".into());
+                assert!(panel::love_line(false).is_some_and(|l| l.0 == love::SONG && l.2));
+                // words of one's own: half written they wait; sent once with Enter, as words
+                let sent = || reg::get_string("LoveOut").unwrap_or_default();
+                press(&mut app, Hit::LoveTouch(love::OWN));
+                app.on_char(0x0D);
+                assert!(sent().is_empty() && app.w_edit.is_none());
+                press(&mut app, Hit::LoveTouch(love::OWN));
+                "mig  own".chars().for_each(|c| app.on_char(c as u32));
+                press(&mut app, Hit::LoveTouch(love::EAT));
+                assert_eq!(love::text(love::MESSAGE), "mig  own");
+                press(&mut app, Hit::LoveTouch(love::OWN));
+                assert_eq!(app.w_text, "mig  own");
+                // (words from over there do not take its place)
+                panel::love_got(love::WORDS, "https://youtu.be/dQw4w9WgXcQ", "mig");
+                assert!(love::UNREAD.swap(false, std::sync::atomic::Ordering::Relaxed));
+                app.on_char(0x0D);
+                press(&mut app, Hit::LoveLine(true));
+                assert_eq!((sent().matches("mig  own").count(), sent().matches("\"w\":4").count(), love::text(love::MESSAGE).as_str()), (1, 1, ""));
+                // something to eat goes over as an idea, with what the two call each other
+                press(&mut app, Hit::LoveTouch(love::ASK));
+                let was = love::call();
+                for _ in 0..love::CALLS.len() { press(&mut app, Hit::LoveCall); }
+                assert_eq!(love::call(), was);
+                press(&mut app, Hit::LoveTouch(love::EAT));
+                press(&mut app, Hit::LoveLine(true));
+                assert_eq!(sent().matches("\"w\":5").count(), 1);
+                // what came over is there to be read again
+                for (me, text) in [(false, "mig hello"), (true, "mig bye")] { love::log(love::Said { me, what: love::WORDS, n: 1, at: 0, text: text.into() }); }
+                press(&mut app, Hit::LoveLog(true));
+                press(&mut app, Hit::LoveSaid(1));
+                assert!(panel::love_line(false).is_some_and(|l| l.1 == "mig hello" && !l.2));
+                // a picture, and what a Python file draws; with no line neither is sent, and says so
+                let file = std::env::temp_dir().join(format!("mig-check-{}.png", std::process::id()));
+                let mut pm = tiny_skia::Pixmap::new(320, 200).unwrap();
+                pm.fill(tiny_skia::Color::from_rgba8(240, 120, 150, 255));
+                pm.save_png(&file).unwrap();
+                love_pic::choose(file.to_string_lossy().into_owned());
+                panel::love_shot(true);
+                let made = || {
+                    let from = Instant::now();
+                    while love_pic::view().is_some_and(|v| v.pic.is_none() && v.why.is_empty()) { assert!(from.elapsed().as_secs() < 40, "the picture"); std::thread::sleep(Duration::from_millis(20)); }
+                };
+                made();
+                assert!(love_pic::view().is_some_and(|v| v.pic.is_some_and(|p| p.art.is_none())));
+                press(&mut app, Hit::LoveShot(love_pic::SEND));
+                assert!(love_pic::view().is_some_and(|v| !v.done && !v.why.is_empty()) && !sent().contains("\"pic\""));
+                // (one from over there waits in the list meanwhile)
+                panel::love_got(love::PIC, "7", "mig");
+                assert!(love::UNREAD.swap(false, std::sync::atomic::Ordering::Relaxed) && love_pic::view().is_some_and(|v| v.n.is_none()));
+                press(&mut app, Hit::LoveShot(love_pic::AWAY));
+                assert!(love_pic::view().is_none());
+                let _ = std::fs::remove_file(&file);
+                let file = file.with_file_name(format!("mig check {}.py", std::process::id()));
+                std::fs::write(&file, "import time\nfor i in range(3):\n    print('\\x1b[2J\\x1b[H' + '❤ ' * (i + 1))\n    time.sleep(1)\n").unwrap();
+                love_pic::choose(file.to_string_lossy().into_owned());
+                panel::love_shot(true);
+                // (it is asked about first; run where Python was fetched before)
+                assert!(love_pic::view().is_some_and(|v| v.py.is_some() && !v.busy && v.pic.is_none()));
+                if pyart::ready() {
+                    press(&mut app, Hit::LoveShot(love_pic::RUN));
+                    made();
+                    assert!(love_pic::view().is_some_and(|v| v.pic.as_ref().is_some_and(|p| p.art.as_ref().is_some_and(|a| a.moves() && (a.w, a.h) == (5, 1)))), "{:?}", love_pic::view().map(|v| v.why));
+                    press(&mut app, Hit::LoveShot(love_pic::SEND));
+                    assert!(love_pic::view().is_some_and(|v| !v.done && !v.why.is_empty()) && !sent().contains("\"pic\""));
+                }
+                press(&mut app, Hit::LoveShot(love_pic::AWAY));
+                let _ = std::fs::remove_file(&file);
+                love::log(love::Said { me: true, what: love::PIC, n: 1, at: 0, text: "7".into() });
+                press(&mut app, Hit::LoveLog(true));
+                press(&mut app, Hit::LoveSaid(0));
+                assert!(love_pic::view().is_some_and(|v| v.n == Some(7) && v.pic.is_none() && !v.why.is_empty()));
+                press(&mut app, Hit::LoveShot(love_pic::AWAY));
+                for k in ["LoveOut", "LoveLog"] { reg::set_string(k, ""); }
                 reg::set_string("LoveMate", "");
                 assert!(together::to_copy().is_none());
                 press(&mut app, Hit::LoveAside(together::FRONT));
+                // (what was sent has the server looked for)
+                settle();
                 // (the two clicks of a double click are one)
                 for hit in [Hit::LoveLeave, Hit::LoveErase] {
                     press(&mut app, hit);
@@ -3255,7 +3405,7 @@ fn main() -> windows::core::Result<()> {
                 }
                 app.love_in.clear();
                 app.act = None;
-                press(&mut app, Hit::LoveMode(2));
+                press(&mut app, Hit::LoveMode(0));
                 press(&mut app, Hit::WEdit(love::SINCE_LOVE));
                 app.w_text = "tomorrow".into();
                 app.widget_save();
@@ -3265,7 +3415,7 @@ fn main() -> windows::core::Result<()> {
                     app.w_text.clear();
                     app.widget_save();
                 }
-                assert!(love::pins((2025, 2, 1)).is_empty());
+                assert!(love::pin((2025, 2, 1)).is_none());
                 reg::set_string("LoveTouch", "");
                 press(&mut app, Hit::LoveMode(0));
                 // arranging: a button dragged onto another changes places, a click hides it
@@ -3563,7 +3713,7 @@ fn main() -> windows::core::Result<()> {
             canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).expect("save settings preview");
             return Ok(());
         }
-        APP.with(|c| *c.borrow_mut() = Some(app));
+        APP.with(|c| *c.borrow_mut() = Some(Box::new(app)));
         with_app(|a| {
             a.canvas.scale = 0.0; // force place() to size everything for the real DPI
             a.place();
@@ -3702,36 +3852,64 @@ fn main() -> windows::core::Result<()> {
                         let s = t.rem_euclid(86400);
                         format!("BEGIN:VEVENT\r\nDTSTART:{y:04}{m:02}{d:02}T{:02}{:02}00Z\r\nSUMMARY:{name}\r\nEND:VEVENT\r\n", s / 3600, s / 60 % 60)
                     };
-                    let list = [ev(now + 1500, "Họp nhóm thiết kế\r\nLOCATION:https://meet.google.com/abc-defg-hij"), ev(now + 86400, "Khám răng"), ev(now + 3 * 86400, "Sinh nhật Lan")].concat();
+                    let list = [ev(now + 1500, "Họp nhóm thiết kế\r\nLOCATION:https://meet.google.com/abc-defg-hij"), ev(now + 86400, "Khám răng"), ev(now + 3 * 86400, "Sinh nhật mẹ")].concat();
                     ical::demo(&format!("BEGIN:VCALENDAR\r\n{list}END:VCALENDAR\r\n"));
                     events::emit(Event::Redraw);
                 });
             }
             // Debug: env ISLAND_LOVE=<n> clicks that button of the love page (love::KISS…) after two seconds; =days, =link open
-            // its sheets; =aside, =help the other sides of that one (forgotten password, account; the other one's code), =erase the
-            // first click on Delete there;
+            // its sheets; =aside, =help the other sides of that one (forgotten password, account; the other one's code), =erase and
+            // =out the first click on Delete and on Sign out there;
             // =got, =said: kisses or words come from the other one; =send: they go there, every 8 seconds
+            // =bond: choosing what the two are
             if let Ok(v) = std::env::var("ISLAND_LOVE") {
-                std::thread::spawn(move || {
+                if v == "bond" { a.widget_edit(love::BOND); }
+                else { std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
                     match v.parse() {
                         Ok(what) => panel::love_touch(what),
-                        _ if ["link", "aside", "help", "erase"].contains(&v.as_str()) => {
+                        _ if ["link", "aside", "help", "erase", "out", "wipe"].contains(&v.as_str()) => {
                             panel::love_link(true);
-                            together::turn(match v.as_str() { "aside" | "erase" => together::ACCOUNT, "help" => together::HELP, _ => together::FRONT });
+                            together::turn(match v.as_str() { "wipe" => together::WIPE, "aside" | "erase" | "out" => together::ACCOUNT, "help" => together::HELP, _ => together::FRONT });
                             if v == "erase" { panel::love_sure(Hit::LoveErase); }
+                            if v == "out" { panel::love_sure(Hit::LoveOut); }
                         }
                         _ if v == "got" => for _ in 0..3 { events::emit(Event::Love(together::News::Got { what: love::KISS, text: String::new() })); },
+                        _ if v == "moods" => panel::love_moods(true),
+                        _ if v == "log" => panel::love_log(true),
+
+                        // =photo: the picture of the count, to the file ISLAND_PHOTO (not saved, not copied)
+                        _ if v == "photo" => {
+                            std::thread::sleep(Duration::from_secs(1));
+                            let t = windows::Win32::System::SystemInformation::GetLocalTime();
+                            if let (Some((w, h, mut px)), Ok(to)) = (panel::love_photo((t.wYear, t.wMonth, t.wDay)), std::env::var("ISLAND_PHOTO")) {
+                                px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                                let size = tiny_skia::IntSize::from_wh(w, h).unwrap();
+                                tiny_skia::Pixmap::from_vec(px, size).unwrap().save_png(to).unwrap();
+                            }
+                        }
+                        // =shot: the picture ISLAND_PHOTO about to be sent (a .py file: asked about); =py: run; =post: sent; =see: the first that came
+                        _ if v == "see" => panel::love_words(love::PIC, "1"),
+                        _ if ["shot", "py", "post"].contains(&v.as_str()) => {
+                            love_pic::choose(std::env::var("ISLAND_PHOTO").unwrap_or_default());
+                            panel::love_shot(true);
+                            if v != "shot" { love_pic::run(); }
+                            while v == "post" && love_pic::view().is_some_and(|v| v.pic.is_none() && v.why.is_empty()) { std::thread::sleep(Duration::from_millis(100)); }
+                            if v == "post" { std::thread::sleep(Duration::from_secs(1)); love_pic::send(); }
+                        }
+                        // (with "sing": the song was sent from over there, and its card)
+                        _ if v == "song" => panel::love_song("🎵 Nơi này có anh · Sơn Tùng M-TP".into()),
+                        _ if v == "sing" => events::emit(Event::Love(together::News::Got { what: love::WORDS, text: "🎵 Nơi này có anh · Sơn Tùng M-TP https://youtu.be/dQw4w9WgXcQ".into() })),
                         _ if v == "send" => for n in 0.. {
-                            let (what, text) = [(love::KISS, ""), (love::WORDS, love::line(false, None).1), (love::HUG, "")][n % 3];
-                            together::send(what, text);
+                            let (what, text) = [(love::KISS, String::new()), (love::WORDS, love::line(love::WORDS, None).1), (love::HUG, String::new())][n % 3].clone();
+                            together::send(what, &text);
                             std::thread::sleep(Duration::from_secs(8));
                         },
-                        _ if v == "said" => events::emit(Event::Love(together::News::Got { what: love::WORDS, text: love::line(false, None).1.into() })),
+                        _ if v == "said" => events::emit(Event::Love(together::News::Got { what: love::WORDS, text: love::line(love::WORDS, None).1 })),
                         _ => panel::love_days(true),
                     }
                     events::emit(Event::Redraw);
-                });
+                }); }
             }
             // Debug: env ISLAND_CITY=<text> opens the city list on the Weather page (ISLAND_OPEN=1) with it typed
             if let Ok(v) = std::env::var("ISLAND_CITY") {

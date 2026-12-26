@@ -255,25 +255,9 @@ fn invoke_player(id: &str, title: &str) -> bool {
                 return false;
             }
             if expected == "spotify" {
-                use windows::Win32::System::Threading::*;
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, Some(&mut pid));
-                let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-                    return false;
-                };
-                let mut path = [0; 1024];
-                let mut len = 1024;
-                let ok = QueryFullProcessImageNameW(
-                    handle,
-                    PROCESS_NAME_WIN32,
-                    windows::core::PWSTR(path.as_mut_ptr()),
-                    &mut len,
-                )
-                .is_ok();
-                let _ = windows::Win32::Foundation::CloseHandle(handle);
-                ok && String::from_utf16_lossy(&path[..len as usize])
-                    .to_ascii_lowercase()
-                    .ends_with("\\spotify.exe")
+                crate::usage::exe_path(pid).is_some_and(|p| p.to_ascii_lowercase().ends_with("\\spotify.exe"))
             } else {
                 name.contains(expected)
                     && (name.contains("youtube music")

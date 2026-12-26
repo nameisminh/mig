@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// An emoji is typed in two halves (UTF-16): None after the first one.
+pub(super) fn whole_char(unit: u32) -> Option<u32> {
+    static FIRST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let first = FIRST.swap(if (0xD800..0xDC00).contains(&unit) { unit } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+    match unit {
+        0xD800..0xDC00 => None,
+        0xDC00..0xE000 => (first != 0).then(|| 0x10000 + ((first - 0xD800) << 10) + (unit - 0xDC00)),
+        _ => Some(unit),
+    }
+}
+
+#[test]
+fn emoji_typed_in_two_halves() {
+    let typed: String = "a😘b".encode_utf16().filter_map(|u| whole_char(u as u32)).filter_map(char::from_u32).collect();
+    assert_eq!(typed, "a😘b");
+    assert_eq!((whole_char(0xDE18), whole_char(0xD83D), whole_char(0x61), whole_char(0xDE18)), (None, None, Some(0x61), None));
+}
+
 impl App {
     /// Ask box: start typing (the island takes keyboard focus for as long as it is open).
     pub(super) fn ask_focus_on(&mut self) {
@@ -156,6 +174,10 @@ impl App {
                         together::PASS => together::enter(),
                         _ => together::join(),
                     }
+                } else if self.w_edit == Some(love::MESSAGE) {
+                    self.love_line(true);
+                } else if self.w_edit == Some(love::NEW_DAY) {
+                    self.love_day_add();
                 } else if self.w_edit == Some(panel::home::QR_EDIT) {
                     // only Enter makes the code (leaving the field drops it)
                     let t = std::mem::take(&mut self.w_text);
@@ -172,6 +194,8 @@ impl App {
                 }
             }
             0x09 => match self.w_edit {
+                Some(love::BOND | love::CALL_YOU) => self.widget_edit(love::CALL_ME),
+                Some(love::CALL_ME) => self.widget_edit(love::CALL_YOU),
                 Some(together::USER) => self.widget_edit(if together::side() == together::ACCOUNT { together::REC } else { together::PASS }),
                 Some(together::REC) => self.widget_edit(together::PASS),
                 Some(together::PASS) if together::user().is_none() => self.widget_edit(together::USER),

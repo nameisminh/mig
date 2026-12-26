@@ -4,17 +4,9 @@ use super::*;
 
 /// Lowercased exe path of the foreground window's process.
 pub(super) fn foreground_exe() -> Option<String> {
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
-    unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 520];
-        let mut n = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
-        let _ = windows::Win32::Foundation::CloseHandle(h);
-        ok.then(|| String::from_utf16_lossy(&buf[..n as usize]).to_lowercase())
-    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    Some(crate::usage::exe_path(pid)?.to_lowercase())
 }
 
 pub(super) fn is_region_picker(path: &str) -> bool {

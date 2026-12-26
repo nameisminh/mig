@@ -641,8 +641,14 @@ pub(super) fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32
     button(c,cx,&label,x+142.+bw,ry+16.,bw,38.,Hit::Extra(11),false,a,hits);
     ry+=70.+GAP;
     // ---- the tab bar: tap a button to hide / show it, drag it to move it
-    let colored = tab_colors().0;
-    card(c, x, ry, w, if colored { &[40.0, 40.0, 34.0][..] } else { &[40.0, 40.0][..] }, a);
+    let (colored, set, _) = tab_colors();
+    icon_sets::placed(&page_list(cx.page_order, cx.hidden_pages));
+    // the sets, two groups of cells
+    let (set_cols, set_h) = (if w < 440.0 { 3 } else { 4 }, 38.0);
+    let group_h = 22.0 + icon_sets::CALM.div_ceil(set_cols) as f32 * (set_h + 6.0);
+    let sets_h = 2.0 * group_h + 8.0;
+    let rows = [40.0, 40.0, sets_h, 34.0];
+    card(c, x, ry, w, &rows[..if colored { 4 } else { 2 }], a);
     let label = match cx.hover {
         Some(Hit::TabChip(p)) => page_name(p),
         _ => tr("Tab bar", "Thanh tab"),
@@ -661,7 +667,28 @@ pub(super) fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32
     if colored {
         let bw = c.text_width(tr("Default", "Mặc định"), 11.5) + 22.0;
         button(c, cx, tr("Default", "Mặc định"), x + w - IN - 96.0 - bw, mid - 14.0, bw, 28.0, Hit::Extra(14), false, a, hits);
-        let mid = ry + 97.0;
+        let cw = (w - 2.0 * IN + 6.0) / set_cols as f32;
+        for i in 0..icon_sets::COUNT {
+            let (group, k) = (i / icon_sets::CALM, i % icon_sets::CALM);
+            let gy = ry + 84.0 + group as f32 * group_h;
+            if k == 0 {
+                c.text(if group == 0 { tr("Easy on the eyes", "Dễ nhìn") } else { tr("Colorful", "Màu mè") }, x + IN + 4.0, gy + 10.0, 11.0, 0.0, 0.5, WHITE, a * 0.5);
+            }
+            let (cx0, cy0) = (x + IN - 3.0 + (k % set_cols) as f32 * cw, gy + 22.0 + (k / set_cols) as f32 * (set_h + 6.0));
+            let hit = Hit::Extra(TAB_SET_HIT + i as u8);
+            let on = i == set;
+            if on {
+                c.rrect(cx0 + 1.0, cy0 - 2.0, cw - 2.0, set_h + 4.0, 11.0, cx.accent, a * 0.9);
+                c.rrect(cx0 + 2.5, cy0 - 0.5, cw - 5.0, set_h + 1.0, 9.5, BLACK, a);
+            }
+            c.rrect(cx0 + 3.0, cy0, cw - 6.0, set_h, 9.0, WHITE, a * (if on { 0.12 } else { 0.05 } + 0.05 * cx.hv(hit)));
+            for (d, col) in icon_sets::sample(i).into_iter().enumerate() {
+                c.circle(cx0 + cw / 2.0 + (d as f32 - 2.5) * 13.0, cy0 + 12.0, 4.5, raw(col), a);
+            }
+            c.text(icon_sets::name(i), cx0 + cw / 2.0, cy0 + 27.0, 11.0, 0.5, 0.5, WHITE, a * if on { 1.0 } else { 0.75 });
+            hits.add(cx0 + 3.0, cy0, cw - 6.0, set_h, hit);
+        }
+        let mid = ry + 97.0 + sets_h;
         let n = chips.len() as f32;
         let step = ((w - 98.0 - 2.0 * IN + 4.0) / n).min(42.0);
         let x0 = x + w - IN - step * n + 2.0;
@@ -675,7 +702,7 @@ pub(super) fn look_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32
         }
         c.text(tr("Click a dot to recolor", "Bấm chấm để đổi màu"), x + IN + 4.0, mid, 11.0, 0.0, 0.5, WHITE, a * 0.5);
     }
-    ry += if colored { 114.0 } else { 80.0 } + GAP;
+    ry += if colored { 114.0 + sets_h } else { 80.0 } + GAP;
     // ---- the island with music: wave, effect, color, background pictures
     menu = music_look(c, cx, (x, ry, w), a, hits).or(menu);
     menu

@@ -1,7 +1,6 @@
 package io.github.nameisminh.mig
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -52,22 +51,22 @@ class Home(private val a: MainActivity) {
     private val name = Ui.text(a, a.getSharedPreferences("mig", Context.MODE_PRIVATE).getString("pc_name", null)
         ?: a.getString(R.string.pc_windows), 20f, bold = true).apply { oneLine() }
     private val dot = View(a)
-    private val status = Ui.text(a, "", 13.5f, 0x99FFFFFF.toInt())
+    private val status = Ui.text(a, "", 13.5f, Ui.ink(0x99))
     private val title = Ui.text(a, "", 16f, bold = true).apply { oneLine() }
-    private val artist = Ui.text(a, "", 13.5f, 0x99FFFFFF.toInt()).apply { oneLine() }
-    private val play = iconButton(R.drawable.ic_play, R.string.play, 52, 0xFFFFFFFF.toInt(), Color.BLACK) {
+    private val artist = Ui.text(a, "", 13.5f, Ui.ink(0x99)).apply { oneLine() }
+    private val play = iconButton(R.drawable.ic_play, R.string.play, 52, Ui.INK, Ui.BG) {
         send("play")
         showPlaying(!playing)
     }
-    private val speaker = iconButton(R.drawable.ic_vol, R.string.mute, 44, 0, Color.WHITE) { send("mute") }
+    private val speaker = iconButton(R.drawable.ic_vol, R.string.mute, 44, 0, Ui.INK) { send("mute") }
     private val volume = a.layoutInflater.inflate(R.layout.volume, null) as SeekBar
-    private val percent = Ui.text(a, "", 13f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.END }
+    private val percent = Ui.text(a, "", 13f, Ui.ink(0x99)).apply { gravity = Gravity.END }
     private val music = card()
-    private val oldPc = Ui.text(a, a.getString(R.string.old_pc), 13f, 0x99FFFFFF.toInt()).apply {
+    private val oldPc = Ui.text(a, a.getString(R.string.old_pc), 13f, Ui.ink(0x99)).apply {
         gravity = Gravity.CENTER
         visibility = View.GONE
     }
-    private val notifState = Ui.text(a, "", 13.5f, 0x99FFFFFF.toInt())
+    private val notifState = Ui.text(a, "", 13.5f, Ui.ink(0x99))
     private lateinit var lockLabel: TextView
     private var lockArmed = false
 
@@ -263,7 +262,8 @@ class Home(private val a: MainActivity) {
         box.addView(row().apply {
             addView(EyesLogo(a), LinearLayout.LayoutParams(dp(52), dp(30)))
             addView(Ui.text(a, a.getString(R.string.app_name), 24f, bold = true), grow(12))
-            addView(iconButton(R.drawable.ic_more, R.string.more, 44, 0, Color.WHITE) { menu(this) })
+            addView(Ui.look(a))
+            addView(iconButton(R.drawable.ic_more, R.string.more, 44, 0, Ui.INK) { menu(this) })
         })
 
         // the computer
@@ -292,9 +292,9 @@ class Home(private val a: MainActivity) {
         })
         music.addView(row().apply {
             gravity = Gravity.CENTER
-            addView(iconButton(R.drawable.ic_prev, R.string.previous, 48, 0x14FFFFFF, Color.WHITE) { send("prev") })
+            addView(iconButton(R.drawable.ic_prev, R.string.previous, 48, Ui.veil(0x14), Ui.INK) { send("prev") })
             addView(play, LinearLayout.LayoutParams(dp(52), dp(52)).apply { leftMargin = dp(18); rightMargin = dp(18) })
-            addView(iconButton(R.drawable.ic_next, R.string.next, 48, 0x14FFFFFF, Color.WHITE) { send("next") })
+            addView(iconButton(R.drawable.ic_next, R.string.next, 48, Ui.veil(0x14), Ui.INK) { send("next") })
         }, top(14))
         music.addView(row().apply {
             addView(speaker)
@@ -363,7 +363,7 @@ class Home(private val a: MainActivity) {
     /** An icon in its colour on a rounded square of the same, much fainter. */
     private fun badge(icon: Int, color: Int, size: Int) = ImageView(a).apply {
         setImageResource(icon)
-        imageTintList = Ui.tint(color)
+        imageTintList = Ui.tint(Ui.deep(color))
         scaleType = ImageView.ScaleType.FIT_CENTER
         val pad = dp(size) / 4
         setPadding(pad, pad, pad, pad)

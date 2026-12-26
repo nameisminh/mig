@@ -604,7 +604,7 @@ pub(super) fn home_wide(c: &mut Canvas, cx: &Ctx, (x, y, w, _h): (f32, f32, f32,
         let name = tr(en, vi);
         let room = tw - 44.0;
         if (8..=11).contains(&id) || id == LOVE {
-            let love = (id == LOVE).then(|| crate::love::pins((cx.info.ymd.0, cx.info.ymd.1, cx.info.ymd.2)).into_iter().next()).flatten();
+            let love = (id == LOVE).then(|| crate::love::pin((cx.info.ymd.0, cx.info.ymd.1, cx.info.ymd.2))).flatten();
             let name = match &love {
                 Some((crate::love::Kind::Single, ..)) => tr("Single", "Độc thân"),
                 _ => name,

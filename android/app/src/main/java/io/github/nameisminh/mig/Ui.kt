@@ -14,15 +14,26 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** The app's look, shared by every screen: the same dark cards as the remote page. */
+/** The app's look, shared by every screen: the same cards as the remote page, dark or light. */
 object Ui {
-    const val BG = 0xFF0B0B10.toInt()
-    const val TOP = 0xFF1C2747.toInt()
-    const val CARD = 0xFF15151C.toInt()
-    const val LINE = 0x12FFFFFF
+    /** Set by each screen as it is built (LookActivity). */
+    var light = false
+    private fun pick(dark: Long, bright: Long) = (if (light) bright else dark).toInt()
+    val BG get() = pick(0xFF0B0B10, 0xFFF3F4F8)
+    private val TOP get() = pick(0xFF1C2747, 0xFFCFE0FF)
+    val CARD get() = pick(0xFF15151C, 0xFFFFFFFF)
+    val INK get() = pick(0xFFFFFFFF, 0xFF15151C)
+    val LINE get() = veil(if (light) 0x14 else 0x12)
     const val ACCENT = 0xFF0A84FF.toInt()
-    const val OK = 0xFF30D158.toInt()
-    const val WARN = 0xFFFF9F0A.toInt()
+    val OK get() = pick(0xFF30D158, 0xFF1C9A43)
+    val WARN get() = pick(0xFFFF9F0A, 0xFFA85800)
+
+    /** Fainter words (dark on light needs a little more of it), and a film over what is behind. */
+    fun ink(alpha: Int) = veil(if (light) alpha + (255 - alpha) / 5 else alpha)
+    fun veil(alpha: Int) = (INK and 0xFFFFFF) or (alpha shl 24)
+
+    /** A bright colour, dark enough to be seen on white. */
+    fun deep(color: Int) = if (light) androidx.core.graphics.ColorUtils.blendARGB(color, Color.BLACK, 0.24f) else color
 
     fun dp(ctx: Context, v: Float) = v * ctx.resources.displayMetrics.density
     fun dpi(ctx: Context, v: Int) = dp(ctx, v.toFloat()).toInt()
@@ -38,7 +49,7 @@ object Ui {
         if (stroke != 0) setStroke(dpi(ctx, 1), stroke)
     }
 
-    fun text(ctx: Context, s: CharSequence, size: Float, color: Int = Color.WHITE, bold: Boolean = false) =
+    fun text(ctx: Context, s: CharSequence, size: Float, color: Int = INK, bold: Boolean = false) =
         TextView(ctx).apply {
             text = s
             textSize = size
@@ -47,15 +58,15 @@ object Ui {
             setLineSpacing(0f, 1.15f)
         }
 
-    /** A big rounded button: white with black text (primary) or a quiet glass one. */
+    /** A big rounded button: white with black text (primary; the other way round when light) or a quiet glass one. */
     fun button(ctx: Context, label: String, primary: Boolean, onClick: () -> Unit) = TextView(ctx).apply {
         text = label
         textSize = 16f
         gravity = Gravity.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setPadding(dpi(ctx, 18), dpi(ctx, 15), dpi(ctx, 18), dpi(ctx, 15))
-        setTextColor(if (primary) Color.BLACK else Color.WHITE)
-        background = rounded(ctx, if (primary) Color.WHITE else 0x14FFFFFF, 28f, if (primary) 0 else LINE)
+        setTextColor(if (primary) BG else INK)
+        background = rounded(ctx, if (primary) INK else veil(0x14), 28f, if (primary) 0 else LINE)
         isClickable = true
         isFocusable = true
         stateListAnimator = null
@@ -88,9 +99,34 @@ object Ui {
             typeface = Typeface.DEFAULT_BOLD
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
         }, LinearLayout.LayoutParams(dpi(ctx, 26), dpi(ctx, 26)))
-        addView(text(ctx, s, 14.5f, 0xDDFFFFFF.toInt()), LinearLayout.LayoutParams(0, -2, 1f).apply {
+        addView(text(ctx, s, 14.5f, ink(0xDD)), LinearLayout.LayoutParams(0, -2, 1f).apply {
             leftMargin = dpi(ctx, 14)
         })
+    }
+
+    /** The two buttons for the look: light or dark, and the language. */
+    fun look(a: LookActivity) = LinearLayout(a).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(TextView(a).apply {
+            text = Look.lang(a).uppercase()
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(INK)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = android.graphics.drawable.InsetDrawable(rounded(a, veil(0x14), 16f), 0, dpi(a, 8), 0, dpi(a, 8))
+            contentDescription = a.getString(R.string.language)
+            press(this)
+            setOnClickListener { Look.menu(a, it) }
+        }, LinearLayout.LayoutParams(dpi(a, 44), dpi(a, 48)))
+        addView(android.widget.ImageView(a).apply {
+            setImageResource(if (light) R.drawable.ic_moon else R.drawable.ic_sun)
+            imageTintList = tint(INK)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dpi(a, 11), dpi(a, 12), dpi(a, 11), dpi(a, 12))
+            contentDescription = a.getString(if (light) R.string.go_dark else R.string.go_light)
+            press(this)
+            setOnClickListener { Look.set(a, !light); a.fresh(sure = true) }
+        }, LinearLayout.LayoutParams(dpi(a, 46), dpi(a, 48)))
     }
 
     fun tint(color: Int): ColorStateList = ColorStateList.valueOf(color)

@@ -57,7 +57,7 @@ impl App {
         self.settle_fullscreen();
         self.step_drop_catch();
         // Debug: env ISLAND_CLOSE=<ms> (with ISLAND_SNAP) closes the panel once, that long after start
-        if std::env::var_os("ISLAND_SNAP").is_some() {
+        if events::debug("ISLAND_SNAP").is_some() {
             static DONE: AtomicBool = AtomicBool::new(false);
             thread_local!(static AT: Option<Instant> = std::env::var("ISLAND_CLOSE").ok().and_then(|v| v.parse().ok()).map(|ms| Instant::now() + Duration::from_millis(ms)));
             if AT.with(|t| t.is_some_and(|t| Instant::now() >= t)) && !DONE.swap(true, Ordering::Relaxed) {
@@ -67,7 +67,7 @@ impl App {
         // Debug: env ISLAND_CLIP_SCROLL=<from>,<to> (rows) glides the Clipboard list 4 s in, to see it with ISLAND_SNAP
         if self.start.elapsed() > Duration::from_secs(4) {
             static GLIDED: AtomicBool = AtomicBool::new(false);
-            if let Some((from, to)) = std::env::var("ISLAND_CLIP_SCROLL").ok().and_then(|v| v.split_once(',').and_then(|(f, t)| Some((f.parse::<f32>().ok()?, t.parse::<usize>().ok()?)))) {
+            if let Some((from, to)) = events::debug("ISLAND_CLIP_SCROLL").and_then(|v| v.split_once(',').and_then(|(f, t)| Some((f.parse::<f32>().ok()?, t.parse::<usize>().ok()?)))) {
                 if !GLIDED.swap(true, Ordering::Relaxed) {
                     // an empty history (a test run): rows to scroll through
                     if self.clips.is_empty() {
@@ -103,12 +103,12 @@ impl App {
             self.peek_k = if peek_to > self.peek_k { (self.peek_k + step).min(1.0) } else { (self.peek_k - step).max(0.0) };
         }
         // debug: ISLAND_CRASH=1 panics 3 s in, to try the crash log and the restart
-        if std::env::var_os("ISLAND_CRASH").is_some() && self.start.elapsed() > Duration::from_secs(3) {
+        if events::debug("ISLAND_CRASH").is_some() && self.start.elapsed() > Duration::from_secs(3) {
             panic!("ISLAND_CRASH test");
         }
         // debug: ISLAND_FLIP=1 flips "Restart after a crash" 3 s in, as the settings switch does
         // (the new mig starts without the variable, so it happens once)
-        if std::env::var_os("ISLAND_FLIP").is_some() && self.start.elapsed() > Duration::from_secs(3) {
+        if events::debug("ISLAND_FLIP").is_some() && std::env::var_os("ISLAND_FLIP").is_some() && self.start.elapsed() > Duration::from_secs(3) {
             unsafe { std::env::remove_var("ISLAND_FLIP") };
             self.apply_setting(panel::Setting::AutoRestart);
         }
@@ -238,7 +238,10 @@ impl App {
         }
         if let Some((second, path)) = self.love_pick_rx.as_ref().and_then(|(second, rx)| Some((*second, rx.try_recv().ok()?))) {
             self.love_pick_rx = None;
-            if let Err(e) = love::keep_picture(second, &path) {
+            if second.is_none() {
+                love_pic::choose(path);
+                panel::love_shot(true);
+            } else if let Err(e) = love::keep_picture(second == Some(true), &path) {
                 events::log(&format!("love picture: {e}"));
                 self.show(Act::Info { icon: love::IC_HEART, label: tr("Day count", "Đếm ngày").into(), state: tr("Could not read that picture", "Không đọc được ảnh này").into(), on: false });
             }
@@ -264,7 +267,7 @@ impl App {
         }
         let mut info = self.info.lock().unwrap().clone();
         // Debug: the lyrics demo plays a make-believe song (purple cover) whatever really plays
-        if std::env::var_os("ISLAND_LYRICS_DEMO").is_some() {
+        if events::debug("ISLAND_LYRICS_DEMO").is_some() {
             let cover: Vec<u8> = (0..sys::COVER_PX * sys::COVER_PX)
                 .flat_map(|i| {
                     let t = (i % sys::COVER_PX) as f32 / sys::COVER_PX as f32;
@@ -350,7 +353,7 @@ impl App {
             Some((Act::Alarm { label, time }, _)) if self.ringing => Some((time.clone(), label.clone())),
             _ => None,
         };
-        banner::sync(ring.as_ref().map(|(t, l)| (t.as_str(), l.as_str())));
+        banner::sync(ring.as_ref().map(|(t, l)| (t.as_str(), l.as_str(), self.alarms[self.ringing_slot].still)));
         let dots = info.mic as u8 + info.cam as u8;
         // the thin line: up while the cursor is on it (and a moment after), an activity shows or
         // the panel is open; else a line at the edge
@@ -376,7 +379,7 @@ impl App {
         let in_use = over
             || self.open
             // music playing: the island shows it, it does not shrink away
-            || (info.media.as_ref().is_some_and(|m| m.playing) && std::env::var_os("ISLAND_NAP_SNAP").is_none())
+            || (info.media.as_ref().is_some_and(|m| m.playing) && events::debug("ISLAND_NAP_SNAP").is_none())
             || self.act.is_some()
             || self.switch.is_some()
             || self.sw.is_some()
@@ -633,15 +636,6 @@ impl App {
         let rainbow = animate && !less && eyes_on && studio::get("EyeMode")==2;
         if rainbow {studio::CLOCK.set((studio::CLOCK.get()+dt)%12.);}
         let liquid_moving = liquid > 0 || art_moving || spin || rainbow;
-        let eyes_key = if eyes_on {
-            let e = self.eyes();
-            // a waving hand or beating hearts change every frame
-            let t = if e.mood.moving() { e.t } else { 0.0 };
-            // a look of 1 moves the pupils 2.5 px: redraw for steps of ~1/16 px, not finer
-            format!("{},{},{:.3},{:?},{},{t:.3}", (e.look.0 * 40.0).round(), (e.look.1 * 40.0).round(), e.blink, e.mood, e.charging)
-        } else {
-            String::new()
-        };
         // taskbar mode: activity cards show a running countdown bar
         let bars_moving = (playing && self.view == View::Pill)
             || (self.taskbar && matches!(self.view, View::Act(_)) && self.act.is_some())
@@ -658,35 +652,17 @@ impl App {
         // (call timer) also refresh a few times a second for clocks / lyrics / levels.
         let live = matches!(self.view, View::Square | View::Call);
         // the Performance page's charts flow a few px a second: ~30 frames a second is plenty
-        // (so do the world clock's second hand, the water and the stopwatch's ring)
-        self.charts = self.open && self.view == View::Square && self.tab == panel::T_WIDGET && widgets::moves(widgets::shown_page(self.w_page), info.ymd)
-            && !(sys::reduce_motion() || extras::eco() || sys::power_saving());
+        // (so do the world clock's second hand, the water and the stopwatch's ring; and letters that move)
+        self.charts = self.open && self.view == View::Square && (self.tab == panel::T_LOVE && panel::love_plays()
+            || self.tab == panel::T_WIDGET && widgets::moves(widgets::shown_page(self.w_page), info.ymd) && !(sys::reduce_motion() || extras::eco() || sys::power_saving()));
         let periodic = live && self.last_render.elapsed() >= Duration::from_millis(if self.charts { 30 } else { 250 });
-        let key = format!(
-            "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
-            format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, (self.timer_left(), self.shutdown_left()), info.media.as_ref().is_some_and(|m| m.cover.is_some()), (&self.w_pinned, self.w_left)),
-            self.w.pos,
-            self.h.pos,
-            self.lift.pos,
-            self.drop.pos,
-            self.view,
-            self.content_a,
-            info.clock,
-            info.media.as_ref().map(|m| (&m.title, &m.artist, m.playing, m.shuffle, m.repeat)),
-            info.battery.map(|b| (b.percent, b.charging)),
-            self.hovered(),
-            self.act_draw,
-            info.mic,
-            info.cam,
-            i18n::is_vi(),
-        );
         // debug: ISLAND_TOUR=1 opens the panel on each tab in turn (2 s each), drawing every frame,
         // and (with ISLAND_PROF) logs what each tab costs
-        if std::env::var_os("ISLAND_TOUR").is_some() {
+        if let Some(tour) = events::debug("ISLAND_TOUR") {
             const TOUR: [u8; 10] = [panel::T_HOME, panel::T_WEATHER, panel::T_CONTROLS, panel::T_LAUNCH, panel::T_CLIP, panel::T_SHELF, panel::T_PHONE, panel::T_ASK, panel::T_TODO, panel::T_WIDGET];
             let step = (self.clock.at.duration_since(self.start).as_secs_f32() / 2.0) as usize;
             // ISLAND_TOUR=settings: the settings window instead, opened on each page and closed again
-            if std::env::var("ISLAND_TOUR").is_ok_and(|v| v == "settings") {
+            if tour == "settings" {
                 match (step % 2 == 0, self.sw.is_some()) {
                     (true, false) => self.open_settings(Some((step / 2 % 11) as u8)),
                     (false, true) if self.sw.as_ref().is_some_and(|s| !s.closing) => self.close_settings(),
@@ -694,14 +670,48 @@ impl App {
                 }
                 return Motion::Still;
             }
-            let step = if std::env::var("ISLAND_TOUR").is_ok_and(|v| v == "loop") { step % TOUR.len() } else { step };
+            let step = if tour == "loop" { step % TOUR.len() } else { step };
             if step < TOUR.len() {
                 self.open = true;
                 self.tab = TOUR[step];
                 self.dirty = true;
             }
         }
-        if key != self.last_key || bars_moving || lyric_rolling || liquid_moving || self.dirty || periodic {
+        // what is moving is drawn anyway: writing down all that shows, to see what changed, would cost
+        // a third as much as the drawing
+        let moves = bars_moving || lyric_rolling || liquid_moving || self.dirty;
+        let key = if moves {
+            String::new()
+        } else {
+            let eyes_key = if eyes_on {
+                let e = self.eyes();
+                // a waving hand or beating hearts change every frame
+                let t = if e.mood.moving() { e.t } else { 0.0 };
+                // a look of 1 moves the pupils 2.5 px: redraw for steps of ~1/16 px, not finer
+                format!("{},{},{:.3},{:?},{},{t:.3}", (e.look.0 * 40.0).round(), (e.look.1 * 40.0).round(), e.blink, e.mood, e.charging)
+            } else {
+                String::new()
+            };
+            format!(
+                "{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:.3}|{}|{:?}|{:?}|{:?}|{:?}|{}{}|{}",
+                format!("{eyes_key}|{}|{:?}|{:?}|{}|{:?}", self.ctrl_on, self.tb_line, (self.timer_left(), self.shutdown_left()), info.media.as_ref().is_some_and(|m| m.cover.is_some()), (&self.w_pinned, self.w_left)),
+                self.w.pos,
+                self.h.pos,
+                self.lift.pos,
+                self.drop.pos,
+                self.view,
+                self.content_a,
+                info.clock,
+                info.media.as_ref().map(|m| (&m.title, &m.artist, m.playing, m.shuffle, m.repeat)),
+                info.battery.map(|b| (b.percent, b.charging)),
+                self.hovered(),
+                self.act_draw,
+                info.mic,
+                info.cam,
+                i18n::is_vi(),
+            )
+        };
+        if moves || periodic || key != self.last_key {
             remote::now_playing(info.media.as_ref().map(|m| (m.title.as_str(), m.artist.as_str(), m.playing, m.source.as_str(), m.players)));
             let t0 = Instant::now();
             self.render(&info);
@@ -727,8 +737,9 @@ impl App {
             Motion::Shape
         } else if lyric_rolling || liquid == 2 {
             Motion::Soft
-        } else if bars_moving || liquid_moving || eyes_moving || voice::since().is_some() {
-            // the eyes, the bars, the rippling edge and a voice note's level: every refresh of this screen
+        } else if bars_moving || liquid_moving || eyes_moving || voice::since().is_some() || self.charts && self.tab == panel::T_LOVE {
+            // the eyes, the bars, the rippling edge, a voice note's level: every refresh of this screen (and
+            // letters that move, so none of their 30 frames a second comes late)
             Motion::Bars
         } else {
             Motion::Still

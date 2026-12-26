@@ -903,7 +903,7 @@ pub(super) fn card_preview(c: &mut Canvas, cx: &Ctx, v: &WidgetView, id: usize, 
         wd::POWER => (wd::span_text(v.uptime), tr("since start", "từ lúc bật").to_string()),
         wd::PROGRESS => (format!("{:.0}%", v.progress.0 * 100.0), tr("of today", "của hôm nay").to_string()),
         wd::IP => ("192.168…".into(), tr("on this network", "trong mạng này").to_string()),
-        wd::LOVE => match crate::love::pins((cx.info.ymd.0, cx.info.ymd.1, cx.info.ymd.2)).into_iter().next() {
+        wd::LOVE => match crate::love::pin((cx.info.ymd.0, cx.info.ymd.1, cx.info.ymd.2)) {
             Some((kind, n, _)) => (n, format!("{} {}", tr("days", "ngày"), kind.word())),
             None => ("–".into(), tr("since which day?", "từ ngày nào?").to_string()),
         },

@@ -166,6 +166,38 @@ impl App {
         true
     }
 
+    /// The day picked in the calendar (none: today), and today.
+    pub(super) fn picked_day(&self) -> (calendar::Date, calendar::Date) {
+        let (y, m, d, _) = self.info.lock().unwrap().ymd;
+        (self.calendar_date.unwrap_or((y, m, d)), (y, m, d))
+    }
+
+    /// The words on show go to the other one, or are copied, or their song is opened; or away.
+    pub(super) fn love_line(&mut self, take: bool) {
+        if self.w_edit == Some(love::MESSAGE) { self.ask_blur(); }
+        let Some((what, text, send)) = panel::love_line(take).filter(|_| take) else { return };
+        self.dirty = true;
+        match love::song(&text) {
+            _ if send && what == love::SONG => together::send_song(text),
+            _ if send => together::send(love::wire(what), &text),
+            Some((_, url)) => controls::open_url(&url),
+            None => { clip::write_text(self.hwnd, &text); }
+        }
+    }
+
+    /// The couple's day typed goes on its list: on the date typed with it, else on the one picked.
+    /// Then the next one, or the same one to be put right.
+    pub(super) fn love_day_add(&mut self) {
+        // (a whole line, "First kiss 20/3/2023", is put in by leaving the field)
+        self.ask_blur();
+        let (picked, today) = self.picked_day();
+        if let Err(why) = love::add_picked(picked, today) {
+            self.show(Act::Info { icon: love::IC_HEART, label: tr("Day count", "Đếm ngày").into(), state: why.into(), on: false });
+        }
+        (self.love_checked, self.dirty) = (None, true);
+        self.widget_edit(love::NEW_DAY);
+    }
+
     /// Typing in a widget ended: keep what was typed (a date only when it is a real one).
     pub(super) fn widget_save(&mut self) {
         let Some(which) = self.w_edit.take() else { return };
@@ -186,6 +218,7 @@ impl App {
                 if let Err(why) = love::save(k, &t) {
                     self.show(Act::Info { icon: love::IC_HEART, label: tr("Day count", "Đếm ngày").into(), state: why.into(), on: false });
                 }
+                if love::is_bond(k) { panel::love_called(); }
                 self.love_checked = None;
             }
             3 => reg::set_string("PingHost", t.trim()),
@@ -209,7 +242,7 @@ impl App {
         let gallery = self.sw.is_some() && self.settings_page == panel::SP_WIDGETS;
         let tab = (self.open && self.tab == panel::T_WIDGET) || gallery;
         // each page reads only what it shows: the load on page 1, the AI use and the ping on page 3
-        let page = widgets::shown_page(self.w_page);
+        let page = if tab { widgets::shown_page(self.w_page) } else { 0 };
         let load_page = tab && (page == widgets::PERF_PAGE || gallery);
         let home = self.open && self.tab == panel::T_HOME && self.home_layout.slots.iter().any(|id| matches!(id, 8 | 9));
         if load || load_page || home {

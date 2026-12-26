@@ -218,12 +218,15 @@ fn check() -> bool {
 }
 
 fn verified(path: &std::path::Path, setup: &Setup) -> bool {
-    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
     if !path.metadata().is_ok_and(|m| m.len() == setup.size) { return false; }
     let Ok(bytes) = std::fs::read(path) else { return false };
+    bytes.starts_with(b"MZ") && sha256(&bytes).is_some_and(|hash| hash == setup.digest)
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> Option<String> {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
     let mut hash = [0u8; 32];
-    bytes.starts_with(b"MZ") && unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &bytes, &mut hash) }.is_ok()
-        && hash.iter().map(|b| format!("{b:02x}")).collect::<String>() == setup.digest
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut hash) }.is_ok().then(|| hash.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 pub fn busy() -> bool { BUSY.load(Ordering::SeqCst) }

@@ -323,7 +323,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mig-vcam"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -430,12 +430,12 @@ dependencies = [
 
 [[package]]
 name = "rust-dynamic-island"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ab_glyph",
  "crc32fast",
  "flate2",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "qrcodegen",
  "rqrr",
  "serde_json",

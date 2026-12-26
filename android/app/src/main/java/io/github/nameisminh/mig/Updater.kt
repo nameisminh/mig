@@ -204,7 +204,7 @@ class UpdateInstalled : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> {} // the user said no
             else -> {
                 val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "$status"
-                Toast.makeText(c, c.getString(R.string.update_failed, msg), Toast.LENGTH_LONG).show()
+                Toast.makeText(c, Look.wrap(c).getString(R.string.update_failed, msg), Toast.LENGTH_LONG).show()
             }
         }
     }
