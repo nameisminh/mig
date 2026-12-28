@@ -1,4 +1,5 @@
-//! Time-synced lyrics from LRCLIB (free, no key). Only the track title / artist / length are sent.
+//! Time-synced lyrics from LRCLIB (free, no key); for a song it lacks, from NetEase Music, then QQ
+//! Music. LRCLIB gets the track title / artist / length, the other two its title and artist.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, channel};
@@ -60,6 +61,73 @@ pub fn line_at(lines: &[(f64, String)], pos: f64) -> Option<usize> {
 }
 
 fn fetch(req: &Request) -> Option<Parsed> {
+    let l = lrclib(req).or_else(|| {
+        let (title, artist) = names(req);
+        netease(&title, &artist, req.duration).or_else(|| qq(&title, &artist))
+    });
+    l.filter(|l| !l.0.is_empty())
+}
+
+/// The song and who sings it, without what a video's title adds.
+fn names(req: &Request) -> (String, String) {
+    let clean = clean_title(&req.title);
+    match clean.split_once(" - ") {
+        Some((a, t)) => (t.trim().to_string(), a.trim().to_string()),
+        None => (clean, crate::discord::artist(&req.artist)),
+    }
+}
+
+/// Is what a search found this song? Its name and one of its singers, letters and digits only
+/// (another song's words would be worse than none).
+fn same_song((title, artist): (&str, &str), found: &str, singers: &[&str]) -> bool {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let like = |a: &str, b: &str| {
+        let (a, b) = (plain(a), plain(b));
+        !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
+    };
+    plain(title) == plain(&clean_title(found)) && singers.iter().any(|s| like(artist, s))
+}
+
+/// Lyrics worth showing: more than "no lyrics yet", without who wrote and mixed the song.
+fn worded(text: &str) -> Option<Parsed> {
+    let text: String = text
+        .lines()
+        .filter(|l| {
+            let words = l.rsplit(']').next().unwrap_or_default().trim_start();
+            !["作词", "作詞", "作曲", "编曲", "編曲", "制作", "混音", "Lyrics by", "Composed by", "Produced by", "Written by"].iter().any(|c| words.starts_with(c))
+        })
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    Some(parse_lrc(&text)).filter(|l| l.0.iter().filter(|x| !x.1.is_empty()).count() >= 4)
+}
+
+fn json(url: &str) -> Option<serde_json::Value> {
+    net::get(url).filter(|r| r.0 == 200).and_then(|r| serde_json::from_str(&r.1).ok())
+}
+
+fn netease(title: &str, artist: &str, duration: f64) -> Option<Parsed> {
+    let q = net::enc(&format!("{title} {artist}"));
+    let v = json(&format!("https://music.163.com/api/search/get?s={q}&type=1&offset=0&limit=5"))?;
+    let song = v["result"]["songs"].as_array()?.iter().find(|s| {
+        let singers: Vec<&str> = s["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect();
+        let long = s["duration"].as_f64().unwrap_or(0.0) / 1000.0;
+        same_song((title, artist), s["name"].as_str().unwrap_or_default(), &singers) && (duration <= 0.0 || (long - duration).abs() <= 6.0)
+    })?;
+    let v = json(&format!("https://music.163.com/api/song/lyric?tv=-1&kv=-1&lv=-1&os=pc&id={}", song["id"].as_u64()?))?;
+    worded(v["lrc"]["lyric"].as_str()?)
+}
+
+fn qq(title: &str, artist: &str) -> Option<Parsed> {
+    const HOST: &str = "https://c.y.qq.com";
+    let q = net::enc(&format!("{title} {artist}"));
+    let v = json(&format!("{HOST}/splcloud/fcgi-bin/smartbox_new.fcg?inCharset=utf-8&outCharset=utf-8&key={q}"))?;
+    let song = v["data"]["song"]["itemlist"].as_array()?.iter().find(|s| same_song((title, artist), s["name"].as_str().unwrap_or_default(), &[s["singer"].as_str().unwrap_or_default()]))?;
+    let v = json(&format!("{HOST}/lyric/fcgi-bin/fcg_query_lyric_new.fcg?g_tk=5381&format=json&inCharset=utf-8&outCharset=utf-8&songmid={}", net::enc(song["mid"].as_str()?)))?;
+    let text = crate::workbench::base64(v["lyric"].as_str()?, true)?;
+    worded(&text.replace("&apos;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&"))
+}
+
+fn lrclib(req: &Request) -> Option<Parsed> {
     let mut tries: Vec<(String, String)> = vec![(req.title.clone(), req.artist.clone())];
     let clean = clean_title(&req.title);
     if clean != req.title {
@@ -131,6 +199,8 @@ fn parse_lrc(s: &str) -> Parsed {
         Some(m.trim().parse::<f64>().ok()? * 60.0 + sec.trim().parse::<f64>().ok()?)
     };
     let mut out: Vec<(f64, String, Vec<(f64, f32)>)> = Vec::new();
+    // "[offset:+250]": the whole song's words come that many ms sooner
+    let sooner = s.lines().find_map(|l| l.trim().strip_prefix("[offset:")?.strip_suffix(']')?.trim().parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
     for line in s.lines() {
         let mut rest = line.trim();
         let mut stamps = Vec::new();
@@ -162,7 +232,7 @@ fn parse_lrc(s: &str) -> Parsed {
         // offsets were counted before the spaces were squeezed: close enough for a sweep
         let words: Vec<(f64, f32)> = if marks.len() >= 2 { marks.iter().map(|(t, n)| (*t, (*n as f32 / total).min(1.0))).collect() } else { Vec::new() };
         for t in stamps {
-            out.push((t, text.clone(), words.clone()));
+            out.push(((t - sooner).max(0.0), text.clone(), words.iter().map(|w| (w.0 - sooner, w.1)).collect()));
         }
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -185,6 +255,38 @@ pub fn sung_words(words: &[(f64, f32)], pos: f64) -> Option<f32> {
 
 #[cfg(test)]
 mod lrc_tests {
+    #[test]
+    fn the_offset_a_file_brings() {
+        let (lines, words) = super::parse_lrc("[ti:x]\n[offset:+500]\n[00:00.20]a\n[00:02.00]<00:02.00>b <00:03.00>c");
+        assert_eq!((lines[0].0, lines[1].0, words[1][1].0), (0.0, 1.5, 2.5));
+        assert_eq!(super::parse_lrc("[offset:-500]\n[00:01.00]a").0[0].0, 1.5);
+        assert_eq!(super::parse_lrc("[offset:]\n[00:01.00]a").0[0].0, 1.0);
+    }
+
+    #[test]
+    fn only_the_same_song_will_do() {
+        let is = |found, singers: &[&str]| super::same_song(("Lạc Trôi", "Sơn Tùng M-TP"), found, singers);
+        assert!(is("Lạc trôi", &["Someone", "Sơn Tùng M-TP"]) && is("LẠC TRÔI (Official)", &["Sơn Tùng"]));
+        assert!(!is("Lạc Trôi", &["Someone"]) && !is("Lạc Trôi Remix", &["Sơn Tùng M-TP"]) && !is("Lạc Trôi", &[""]) && !is("", &["Sơn Tùng M-TP"]));
+        let req = |title: &str| super::Request { key: String::new(), title: title.into(), artist: "GREY D - Topic".into(), duration: 0.0 };
+        assert_eq!(super::names(&req("Song (Official MV)")), ("Song".into(), "GREY D".into()));
+        assert_eq!(super::names(&req("Singer - Song | MV")), ("Song".into(), "Singer".into()));
+        // a placeholder is no lyrics; the credits go
+        assert!(super::worded("[00:00.00]暂无歌词").is_none());
+        let l = super::worded("[00:00.00] 作词 : X\n[00:01.00]a\n[00:02.00]b\n[00:03.00]c\n[00:04.00]d").unwrap();
+        assert_eq!((l.0.len(), l.0[0].1.as_str()), (4, "a"));
+    }
+
+    /// Asks NetEase and QQ Music for real (a well-known song's name).
+    #[test]
+    #[ignore = "goes to the network"]
+    fn the_other_sources_answer() {
+        for (title, artist) in [("Yesterday", "The Beatles"), ("Lạc Trôi", "Sơn Tùng M-TP"), ("Someone Like You", "Adele"), ("晴天", "周杰伦")] {
+            let n = |l: Option<super::Parsed>| l.map(|l| l.0.len());
+            println!("{title}: NetEase {:?}, QQ {:?} lines", n(super::netease(title, artist, 0.0)), n(super::qq(title, artist)));
+        }
+    }
+
     #[test]
     fn word_times() {
         let (lines, words) = super::parse_lrc("[00:01.00]<00:01.00>ab <00:02.00>cd<00:03.00>\n[00:04.00]plain line");

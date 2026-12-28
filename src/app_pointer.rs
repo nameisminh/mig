@@ -826,16 +826,16 @@ impl App {
             Hit::Group(g) => self.go_group(g),
             Hit::TabChip(_) | Hit::WidgetChip(_) | Hit::CtrlChip(_) => {}
             Hit::LyricShift(sooner) => {
-                let key = self.lyrics_key.clone();
-                let v = self.lyr_shifts.get(&key).copied().unwrap_or(0.0) + if sooner { 0.5 } else { -0.5 };
-                if v.abs() < 0.01 {
-                    self.lyr_shifts.remove(&key);
-                } else {
-                    self.lyr_shifts.insert(key, v.clamp(-10.0, 10.0));
+                let was = self.lyr_shifts.get(&self.lyrics_key).copied().unwrap_or(0.0);
+                let v = was + if sooner { 0.5 } else { -0.5 };
+                // (past 0 it stops there: LyricNow leaves odd numbers)
+                self.shift_lyrics(if was * v < 0.0 { 0.0 } else { v });
+            }
+            Hit::LyricNow => {
+                let at = self.info.lock().unwrap().media.as_ref().map(|m| m.position_now());
+                if let (Some(next), Some(at)) = (self.lyr_times.2, at) {
+                    self.shift_lyrics(next - at);
                 }
-                // keep the newest hundred songs
-                let all: Vec<String> = self.lyr_shifts.iter().take(100).map(|(k, v)| format!("{k}\t{v}")).collect();
-                reg::set_string("LyricShift", &all.join("\n"));
             }
             Hit::LyricJump(j) => {
                 let (old, cur, next) = self.lyr_times;

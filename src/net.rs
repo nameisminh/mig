@@ -113,7 +113,9 @@ unsafe fn request(session: *mut core::ffi::c_void, url: &str, range: Option<(u64
         if conn.is_null() {
             return None;
         }
-        let req = WinHttpOpenRequest(conn, w!("GET"), PCWSTR(object.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags);
+        // (QQ Music gives its lyrics to its own pages only)
+        let from = if url.starts_with("https://c.y.qq.com/") { w!("https://y.qq.com/") } else { PCWSTR::null() };
+        let req = WinHttpOpenRequest(conn, w!("GET"), PCWSTR(object.as_ptr()), PCWSTR::null(), from, std::ptr::null(), flags);
         let result = (|| {
             if req.is_null() {
                 return None;

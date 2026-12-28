@@ -168,7 +168,7 @@ pub(super) fn preview_card(c:&mut Canvas,cx:&Ctx,(x,y,w,h):(f32,f32,f32,f32),a:f
     let set=preview_of(cx,hit);
     let text=hover_help::describe(set.map(Hit::Set).unwrap_or(hit));
     if text.is_empty(){return}
-    let scene=set.filter(|s| !matches!(s,Setting::HomeWide|Setting::PanelWide(_)|Setting::SetSize(_)|Setting::SetGlass(_)|Setting::SetBg(_)|Setting::FsLineApp(_)|Setting::Discord|Setting::DiscordSrc(_)|Setting::DiscordBadge|Setting::LyricExtra(_)|Setting::EyeBlink(..)|Setting::EyeBounce|Setting::BackdropOwn(_)|Setting::BackdropDel(_)|Setting::TimerFocus(_)|Setting::TimerBreak(_)|Setting::ShutdownIn(_)|Setting::WCity(..)|Setting::PingTarget(_)|Setting::PingAlert(_)));
+    let scene=set.filter(|s| !matches!(s,Setting::HomeWide|Setting::PanelWide(_)|Setting::SetSize(_)|Setting::SetGlass(_)|Setting::SetBg(_)|Setting::FsLineApp(_)|Setting::Discord|Setting::DiscordSrc(_)|Setting::DiscordBadge|Setting::DiscordLyrics|Setting::LyricExtra(_)|Setting::EyeBlink(..)|Setting::EyeBounce|Setting::BackdropOwn(_)|Setting::BackdropDel(_)|Setting::TimerFocus(_)|Setting::TimerBreak(_)|Setting::ShutdownIn(_)|Setting::WCity(..)|Setting::PingTarget(_)|Setting::PingAlert(_)));
     let lines=wrap(c,&text,11.5,w-20.,if scene.is_some(){4}else{6});
     let height=lines.len() as f32*15.;
     let picture=if height+84.<=h {scene}else{None};

@@ -1846,6 +1846,29 @@ impl App {
         Some(panel::LyricView { old: self.lyr_old.clone(), cur, next, p: self.lyric_p(), k: self.lyr_k, shift: self.lyr_shifts.get(&self.lyrics_key).copied().unwrap_or(0.0) as f32, jump: self.lyr_times != (None, None, None) })
     }
 
+    /// This song's lyrics come `v` seconds sooner from now on (0: as they are).
+    fn shift_lyrics(&mut self, v: f64) {
+        let key = self.lyrics_key.clone();
+        if v.abs() < 0.01 {
+            self.lyr_shifts.remove(&key);
+        } else {
+            // (a video may open with a scene of half a minute)
+            self.lyr_shifts.insert(key, (v.clamp(-60.0, 60.0) * 100.0).round() / 100.0);
+        }
+        // keep the newest hundred songs
+        let all: Vec<String> = self.lyr_shifts.iter().take(100).map(|(k, v)| format!("{k}\t{v}")).collect();
+        reg::set_string("LyricShift", &all.join("\n"));
+    }
+
+    /// The line Discord gets: a little ahead, so friends see it as it is sung.
+    fn lyric_ahead(&mut self, info: &SysInfo) -> Option<String> {
+        self.lyric_now(info)?; // (asks for the lyrics of a new song)
+        let pos = info.media.as_ref()?.position_now() + self.lyr_shifts.get(&self.lyrics_key).copied().unwrap_or(0.0);
+        let all = self.lyrics.lock().unwrap();
+        let l = all.as_ref().filter(|l| l.key == self.lyrics_key)?;
+        lyrics::line_at(&l.lines, pos + discord::AHEAD).map(|i| l.lines[i].1.clone())
+    }
+
     /// How far the lyric roll has gone: eased 0..1 over LYRIC_ROLL.
     fn lyric_p(&self) -> f32 {
         let t = (self.clock.at.saturating_duration_since(self.lyr_at.2).as_secs_f32() / LYRIC_ROLL).min(1.0);
@@ -3618,15 +3641,17 @@ fn main() -> windows::core::Result<()> {
                 info.media=Some(sys::Media{title:"Evening over the hills".into(),artist:"The Paper Lanterns".into(),source:"YouTube Music".into(),playing:true,position:84.,duration:212.,sampled:Instant::now(),cover:None,video_url:None,avatar:None,players:1,shuffle:if mode.contains("unknown"){None}else{Some(true)},repeat:Some(0)});
                 let mut hits=Hits(Vec::new());
                 let lyric=(!app.lyrics_hidden).then(||panel::LyricView{cur:"Dòng lời thứ hai của bài hát đang phát".into(),next:"Dòng lời thứ ba của bài hát đang phát".into(),old:String::new(),p:1.,k:0.5,shift:0.,jump:true});
+                let fx:Vec<_>=mode.contains("sync").then_some((Hit::LyricNow,1.)).into_iter().collect();
                 let mut ctx=panel_ctx!(app,&info,&[],None,lyric,[188,144,255],&[],panel::T_HOME);
-                ctx.tab_anim=(panel::T_HOME,1.);
+                ctx.tab_anim=(panel::T_HOME,1.);ctx.fx=&fx;
                 panel::draw(&mut canvas,&ctx,(0.,0.,w,h),1.,&mut hits);
                 canvas.pm.save_png(std::env::var_os("ISLAND_SW_SNAP").unwrap()).unwrap();
                 for hit in [Hit::Skip(false),Hit::Skip(true),Hit::Media(MediaCmd::Shuffle),Hit::Media(MediaCmd::Toggle),Hit::LyricsHide(!app.lyrics_hidden)]{
                     let r=hits.0.iter().find(|r|r.hit==hit).unwrap_or_else(||panic!("missing {hit:?}"));
                     assert_eq!(hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit,hit);
                 }
-                if app.lyrics_hidden {assert!(!hits.0.iter().any(|r|matches!(r.hit,Hit::LyricJump(_)|Hit::LyricShift(_))));}
+                if app.lyrics_hidden {assert!(!hits.0.iter().any(|r|matches!(r.hit,Hit::LyricJump(_)|Hit::LyricShift(_)|Hit::LyricNow)));}
+                else if !compact {assert!(hits.0.iter().any(|r|r.hit==Hit::LyricNow&&hits.at((r.x+r.w/2.,r.y+r.h/2.)).unwrap().hit==r.hit));}
                 return Ok(());
             }
             if let Ok(mode) = std::env::var("ISLAND_SHELF_PREVIEW") {

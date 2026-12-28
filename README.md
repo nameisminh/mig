@@ -79,7 +79,7 @@
 - Sits at the top edge of the screen or **inside the taskbar**; drag it left / right; choose the screen.
 
 **More**
-- Shows what you're listening to on **Discord**, and mig's icon beside your name in voice channels if you want it.
+- Shows what you're listening to on **Discord**, and, if you want, the line being sung under your name and mig's icon in voice channels. No token needed.
 - **Modes** for gaming, working and watching films: fewer effects, quiet notifications (off by default). Battery saver for laptops.
 - Battery of Bluetooth headphones, mice and keyboards.
 - Hides during full-screen games; stays out of screenshots, recordings and screen sharing.
@@ -113,7 +113,7 @@ mig has no tracking, and needs no account (only joining two love pages has one).
 
 | When | What is sent, and where |
 |---|---|
-| Lyrics | Song title, artist and length to [lrclib.net](https://lrclib.net) |
+| Lyrics | Song title, artist and length to [lrclib.net](https://lrclib.net); when it has none, title and artist to NetEase Music (music.163.com) and QQ Music (y.qq.com), in China |
 | Weather | Coordinates (from Windows location, if on) to [open-meteo.com](https://open-meteo.com) and [Nominatim](https://nominatim.openstreetmap.org). With location off, the city is guessed from your IP via [ip-api.com](https://ip-api.com). If you pick a city yourself: the name you type and that city's coordinates to open-meteo.com, your location is not used |
 | Currency (Ask tab) | The source currency code to [open.er-api.com](https://open.er-api.com); the amount isn't sent |
 | Translate, search (Ask tab) | The text to translate to Google Translate; searches open in Google, only when you press Enter |
@@ -250,7 +250,7 @@ Open an [Issue](../../issues) with:
 - Đặt ở mép trên màn hình hoặc **nằm trong taskbar**; kéo sang trái / phải; chọn màn hình.
 
 **Khác**
-- Hiện bài đang nghe lên **Discord**, và icon mig cạnh tên bạn trong phòng thoại nếu bạn bật.
+- Hiện bài đang nghe lên **Discord**, thêm câu đang hát dưới tên bạn và icon mig trong phòng thoại nếu bạn bật. Không cần token.
 - **Chế độ** chơi game, làm việc, xem phim: bớt hiệu ứng, im thông báo (mặc định tắt). Tiết kiệm pin cho laptop.
 - Pin tai nghe, chuột, bàn phím Bluetooth.
 - Tự ẩn khi chơi game toàn màn hình; không lọt vào ảnh chụp, video quay hay buổi chia sẻ màn hình.
@@ -284,7 +284,7 @@ mig không theo dõi và không cần tài khoản (chỉ khi nối Ngày yêu v
 
 | Khi nào | Gửi gì, tới đâu |
 |---|---|
-| Lời bài hát | Tên bài, ca sĩ, độ dài bài tới [lrclib.net](https://lrclib.net) |
+| Lời bài hát | Tên bài, ca sĩ, độ dài bài tới [lrclib.net](https://lrclib.net); nếu ở đó không có thì gửi tên bài và ca sĩ tới NetEase Music (music.163.com) và QQ Music (y.qq.com) ở Trung Quốc |
 | Thời tiết | Toạ độ (từ định vị Windows, nếu bạn bật) tới [open-meteo.com](https://open-meteo.com) và [Nominatim](https://nominatim.openstreetmap.org). Tắt định vị thì đoán thành phố theo IP qua [ip-api.com](https://ip-api.com). Tự chọn thành phố thì gửi tên bạn gõ và toạ độ thành phố đó tới open-meteo.com, không dùng vị trí của bạn |
 | Đổi tiền (tab Hỏi) | Mã tiền tệ gốc tới [open.er-api.com](https://open.er-api.com); số tiền không gửi đi |
 | Dịch, tìm kiếm (tab Hỏi) | Chữ cần dịch tới Google Dịch, câu tìm kiếm mở bằng Google, chỉ khi bạn bấm Enter |

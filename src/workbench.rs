@@ -253,7 +253,7 @@ fn latin(s: &str) -> String {
     }
     out
 }
-fn base64(s: &str, decode: bool) -> Option<String> {
+pub(crate) fn base64(s: &str, decode: bool) -> Option<String> {
     const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::new();
     if !decode {

@@ -280,6 +280,7 @@ pub(crate) fn describe(hit: Hit) -> String {
             ),
         },
         Setting::Page(p) => setwin::page_about(p),
+        Setting::DiscordLyrics => tr("Friends see the line being sung under your name. Discord takes one about every 4 seconds, so a fast song skips some.", "Bạn bè thấy câu đang hát ngay dưới tên bạn. Discord chỉ nhận khoảng 4 giây một câu, nên bài hát nhanh sẽ bỏ qua vài câu."),
         Setting::DiscordBadge => tr("Friends see \u{201C}Playing mig\u{201D}. It steps aside while a game runs.", "Bạn bè sẽ thấy “Đang chơi mig”. Tự ẩn khi có game đang chạy."),
         Setting::DiscordSrc(i) => crate::discord::SOURCES.get(i as usize).map_or("", |s| tr(s.4, s.5)),
         Setting::SettingsBack => tr("Close settings", "Đóng Cài đặt"),
@@ -434,6 +435,7 @@ mod tests {
         }
         for hit in [
             Hit::Set(Setting::DiscordBadge),
+            Hit::Set(Setting::DiscordLyrics),
             Hit::Set(Setting::DiscordSrc(0)),
             Hit::Set(Setting::DiscordSrc(6)),
             Hit::EyeShape(3),

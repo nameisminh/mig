@@ -213,7 +213,7 @@ Cài đặt lưu ở file `%APPDATA%\mig\settings.ini` (dòng `Tên=giá trị`,
 
 | Tính năng | Gửi gì | Tới đâu |
 |---|---|---|
-| Lời bài hát | Tên bài, ca sĩ, độ dài bài | lrclib.net |
+| Lời bài hát | Tên bài, ca sĩ, độ dài bài (hai nơi sau: chỉ tên bài, ca sĩ, khi LRCLIB không có) | lrclib.net, music.163.com, c.y.qq.com |
 | Đổi tiền (Hỏi nhanh) | Mã tiền tệ gốc, không gửi số tiền; tỷ giá giữ 6 giờ | open.er-api.com |
 | Tìm kiếm (Hỏi nhanh) | Câu hỏi bạn gõ, chỉ khi bấm Enter và không trả lời được tại chỗ | Google, mở trong trình duyệt |
 | Thời tiết | Toạ độ từ định vị Windows (làm tròn 4 chữ số); khi tắt định vị: địa chỉ IP, toạ độ thành phố | open-meteo.com, nominatim.openstreetmap.org (tên phường / quận); ip-api.com khi tắt định vị |
@@ -234,7 +234,7 @@ Chữ đã ghim trong clipboard được lưu trong file cài đặt trên máy 
 
 - **Nhận diện game** dựa vào cửa sổ toàn màn hình, danh sách game của Windows và thư viện Steam. Game dạng cửa sổ: mặc định island vẫn hiện ("Hiện khi game ở dạng cửa sổ", `FsWindowed`); tắt thì game có trong hai danh sách đó ẩn island khi cửa sổ của nó che chỗ island đóng (`App::seat`, `foreground_over`). `NOT_GAMES` bỏ các công cụ cài qua Steam (ShareX, Wallpaper Engine…), cửa sổ khách và trình soạn. `is_switcher`: Alt + Tab, Task View để nguyên trạng thái. `takes_all`: cửa sổ phóng to khi taskbar tự ẩn không phải toàn màn hình. Mỗi lần ẩn ghi một dòng vào `hide.log` (`guard::hide_log`), nút báo lỗi kèm 5 dòng cuối.
 - **Độ sáng** chỉnh được màn rời có DDC/CI và màn của laptop (WMI). Phần laptop viết theo tài liệu của Windows, chưa thử trên máy thật.
-- **Lời bài hát** chỉ có khi LRCLIB có bản đồng bộ theo thời gian.
+- **Lời bài hát** chỉ có khi LRCLIB, NetEase Music hoặc QQ Music có bản đồng bộ theo thời gian.
 - **Chưa ký số:** file cài chưa được ký nên Windows SmartScreen sẽ cảnh báo lần đầu.
 
 ## 6. Kiến trúc

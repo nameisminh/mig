@@ -401,7 +401,7 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
     lyrics_toggle(c,cx,x+w-10.,hy,a,hits);
     // the lyrics too early or late for this recording: − sync + at the left end, shown on hover
     if let Some(l) = cx.lyric.as_ref().filter(|l| l.jump) {
-        let near = [Hit::LyricShift(false), Hit::LyricShift(true)].iter().map(|h| cx.hv(*h)).fold(0.0, f32::max);
+        let near = [Hit::LyricShift(false), Hit::LyricShift(true), Hit::LyricNow].iter().map(|h| cx.hv(*h)).fold(0.0, f32::max);
         let on = if l.shift.abs() < 0.01 { 0.0 } else { 1.0 };
         let k = near.max(on).max(0.35);
         let (mx_, px_) = (x + 8.0, x + 66.0);
@@ -412,7 +412,11 @@ fn music_wide(c: &mut Canvas, cx: &Ctx, m: &crate::sys::Media, (x, y, w, h): (f3
             hits.add(bx - 11.0, hy - 12.0, 22.0, 24.0, hit);
         }
         let t = if l.shift.abs() < 0.01 { tr("Sync", "Khớp lời").to_string() } else { format!("{:+.1}s", l.shift) };
-        c.text(&t, (px_ + mx_) / 2.0, hy, 9.5, 0.5, 0.5, WHITE, a * 0.6 * k);
+        // between them: pressed the moment the next line is sung, the whole song falls in step
+        let now = cx.hv(Hit::LyricNow);
+        c.text(&t, (px_ + mx_) / 2.0, hy, 9.5, 0.5, 0.5, WHITE, a * mix(0.6, 1.0, now) * k);
+        c.text(tr("Press as the next line starts", "Bấm đúng lúc vào câu tiếp"), x - 2.0, hy + 26.0, 9.5, 0.0, 0.5, WHITE, a * 0.75 * now);
+        hits.add(mx_ + 11.0, hy - 12.0, px_ - mx_ - 22.0, 24.0, Hit::LyricNow);
     }
 }
 

@@ -3,6 +3,24 @@
 use super::*;
 
 impl App {
+    /// Tell the ones outside the island what plays: screen time, Discord.
+    fn step_playing(&mut self, info: &SysInfo) {
+        // screen time: what plays behind counts as that app's time in the background
+        usage::set_playing(info.media.as_ref().filter(|m| m.playing).map(|m| m.source.as_str()));
+        // Discord: the song playing (not paused, not hidden by the user) on your profile
+        discord::show(info.media.as_ref().filter(|m| m.playing && !m.title.is_empty()).map(|m| discord::Song {
+            video_url: m.video_url.clone(),
+            avatar: m.avatar.clone(),
+            title: m.title.clone(),
+            artist: m.artist.clone(),
+            source: m.source.clone(),
+            position: m.position_now(),
+            duration: m.duration,
+        }));
+        let sung = if discord::lyrics_on() && info.media.as_ref().is_some_and(|m| m.playing) { self.lyric_ahead(info) } else { None };
+        discord::line(sung);
+    }
+
     /// Advance + redraw. Tells the frame loop how fast it needs to run.
     pub(super) fn tick(&mut self) -> Motion {
         // the QR tile's Scan | Make closes with the panel
@@ -120,6 +138,9 @@ impl App {
         // (hidden too: the time to keep the computer awake runs out under a full-screen film)
         self.step_tools();
         if !self.shown {
+            // (a game over the island: the song goes on, on Discord too)
+            let info = self.info.lock().unwrap().clone();
+            self.step_playing(&info);
             self.greeting = None;
             spectrum::want(false);
             self.charts = false;
@@ -336,18 +357,7 @@ impl App {
         }
         self.step_reminders(&info);
         self.step_widgets(&info);
-        // screen time: what plays behind counts as that app's time in the background
-        usage::set_playing(info.media.as_ref().filter(|m| m.playing).map(|m| m.source.as_str()));
-        // Discord: the song playing (not paused, not hidden by the user) on your profile
-        discord::show(info.media.as_ref().filter(|m| m.playing && !m.title.is_empty()).map(|m| discord::Song {
-            video_url: m.video_url.clone(),
-            avatar: m.avatar.clone(),
-            title: m.title.clone(),
-            artist: m.artist.clone(),
-            source: m.source.clone(),
-            position: m.position_now(),
-            duration: m.duration,
-        }));
+        self.step_playing(&info);
         // the ringing alarm also runs across the screen, over full-screen games and videos too
         let ring = match &self.act {
             Some((Act::Alarm { label, time }, _)) if self.ringing => Some((time.clone(), label.clone())),

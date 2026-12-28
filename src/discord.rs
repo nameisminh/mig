@@ -139,6 +139,49 @@ pub fn badge() {
     });
 }
 
+/// Settings → Discord: the line being sung goes under your name, in the artist's place.
+pub fn lyrics_on() -> bool {
+    crate::reg::get_bool("DiscordLyrics", false)
+}
+pub fn toggle_lyrics() {
+    crate::reg::set_bool("DiscordLyrics", !lyrics_on());
+}
+
+/// The line being sung (empty: none now), told every tick; the thread takes it when it may.
+static LINE: Mutex<String> = Mutex::new(String::new());
+/// Discord takes 5 changes in 20 s and drops the rest: a faster song skips lines, never lags.
+const LINE_EVERY: Duration = Duration::from_millis(4200);
+
+/// How long a line takes from here to a friend's screen, about (s).
+pub const AHEAD: f64 = 0.35;
+
+pub fn line(now: Option<String>) {
+    // (a "♪" stands for a stretch without words)
+    let now = now.filter(|l| lyrics_on() && l != "♪").unwrap_or_default();
+    let mut l = LINE.lock().unwrap();
+    if *l != now {
+        *l = now;
+    }
+}
+
+/// The song's activity with the line being sung: Discord shows `state` under the name.
+fn with_line(mut a: Value, s: &Song, line: &str) -> Value {
+    if line.trim().is_empty() || s.video() {
+        return a;
+    }
+    let artist = artist(&s.artist);
+    a["details"] = json!(cut(&if artist.is_empty() { s.title.clone() } else { format!("{} · {artist}", s.title) }));
+    a["state"] = json!(cut(line.trim()));
+    a["status_display_type"] = json!(1);
+    a
+}
+
+/// Discord wants 2..128 characters.
+fn cut(t: &str) -> String {
+    let t: String = t.chars().take(127).collect();
+    if t.chars().count() < 2 { format!("{t}  ") } else { t }
+}
+
 fn playing(start: i64) -> Value {
     json!({"type":0,"details":"Dynamic Island","timestamps":{"start":start},"instance":false})
 }
@@ -354,11 +397,6 @@ pub struct Found {
 }
 
 pub fn activity(s: &Song, f: &Found) -> Value {
-    let cut = |t: &str| -> String {
-        // Discord wants 2..128 characters
-        let t: String = t.chars().take(127).collect();
-        if t.chars().count() < 2 { format!("{t}  ") } else { t }
-    };
     if s.video() {
         let platform=s.platform();
         let (canonical,label):(fn(&str)->Option<String>,&str)=match platform{
@@ -576,8 +614,10 @@ fn run(rx: Receiver<Option<Song>>) {
     let mut enriched: Option<Found> = None;
     let mut enrich_at = None;
     let mut nonce = 0u64;
+    let mut sung = String::new();
+    let mut sent_at: Option<Instant> = None;
     loop {
-        let wait = if waiting || enrich_at.is_some() { Duration::from_millis(500) } else { Duration::from_secs(5) };
+        let wait = if want.is_some() && (lyrics_on() || !sung.is_empty()) { Duration::from_millis(200) } else if waiting || enrich_at.is_some() { Duration::from_millis(500) } else { Duration::from_secs(5) };
         match pending.take().map(Ok).unwrap_or_else(||rx.recv_timeout(wait)) {
             Ok(s) => {
                 want = s;
@@ -623,6 +663,10 @@ fn run(rx: Receiver<Option<Song>>) {
             pipe = None;
             dirty = true;
         }
+        // the next line, once Discord takes another change
+        if !dirty && want.is_some() && sent_at.is_none_or(|t| t.elapsed() >= LINE_EVERY) && *LINE.lock().unwrap() != sung {
+            dirty = true;
+        }
         if !dirty {
             continue;
         }
@@ -648,7 +692,9 @@ fn run(rx: Receiver<Option<Song>>) {
         // A slow lookup must not publish a stale clip after a pause or a skip.
         if let Ok(next)=rx.try_recv(){pending=Some(next);continue}
         if want.as_ref().is_some_and(|s|!s.enabled()){want=None;}
-        let activity = want.as_ref().map_or(Value::Null, |s| activity(s, &found));
+        sung = LINE.lock().unwrap().clone();
+        let activity = want.as_ref().map_or(Value::Null, |s| with_line(activity(s, &found), s, &sung));
+        sent_at = Some(Instant::now());
         if want.is_some() { report(Delivery::Sending); }
         let result = publish(pipe.as_mut().unwrap(), activity, &mut nonce);
         if want.is_some() { report(result); }
@@ -675,6 +721,18 @@ mod tests {
             Ok(t) => Song { video_url:None, avatar:None, title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube Music".into(), position: 63.0, duration: 0.0 },
             Err(_) => Song { video_url:None, avatar:None, title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
         }
+    }
+
+    #[test]
+    fn the_line_being_sung_goes_under_the_name() {
+        let plain = || activity(&song(), &Found::default());
+        let a = with_line(plain(), &song(), " a line of the song ");
+        assert_eq!((&a["details"], &a["state"], &a["status_display_type"]), (&json!("Evening over the hills · The Paper Lanterns"), &json!("a line of the song"), &json!(1)));
+        assert_eq!(with_line(plain(), &song(), &"ế".repeat(300))["state"].as_str().unwrap().chars().count(), 127);
+        // no words now: the title again; a video never has a line
+        assert_eq!(with_line(plain(), &song(), "")["status_display_type"], 2);
+        let clip = Song { source: "YouTube · Chrome".into(), ..song() };
+        assert_eq!(with_line(activity(&clip, &Found::default()), &clip, "a line")["state"], "YouTube");
     }
 
     /// A frame is its kind and length (little-endian) and then the JSON.

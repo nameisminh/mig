@@ -1007,7 +1007,7 @@ pub(super) fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f3
 
 /// Settings → Discord: Discord itself (and how it answers), then a switch for each player or site.
 pub(super) fn discord_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
-    use crate::discord::{SOURCES, badge_on, on, source_on, status};
+    use crate::discord::{SOURCES, badge_on, lyrics_on, on, source_on, status};
     let right = x + w - IN;
     // a row's name, and under it a smaller line
     let two = |c: &mut Canvas, ry: f32, name: &str, sub: &str, k: f32| {
@@ -1018,11 +1018,16 @@ pub(super) fn discord_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, 
     };
     // (with Discord off, the rest waits for it)
     let k = if on() { 1.0 } else { 0.5 };
-    card(c, x, ry, w, &[ROW_H; 2], a);
+    card(c, x, ry, w, &[ROW_H; 3], a);
     row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Discord)), a);
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
     two(c, ry, tr("Show on Discord", "Hiện lên Discord"), &status(), 1.0);
     switch(c, cx, right, ry + ROW_H / 2.0, on(), Setting::Discord, a, hits);
+    ry += ROW_H;
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::DiscordLyrics)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::DiscordLyrics));
+    two(c, ry, tr("Lyrics under your name", "Lời bài hát dưới tên bạn"), tr("The line being sung, as the song goes on", "Câu đang hát, chạy theo bài"), k);
+    switch(c, cx, right, ry + ROW_H / 2.0, lyrics_on(), Setting::DiscordLyrics, a, hits);
     ry += ROW_H;
     row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::DiscordBadge)), a);
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::DiscordBadge));
