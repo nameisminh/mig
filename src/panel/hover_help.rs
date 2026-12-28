@@ -280,6 +280,7 @@ pub(crate) fn describe(hit: Hit) -> String {
             ),
         },
         Setting::Page(p) => setwin::page_about(p),
+        Setting::DiscordBadge => tr("Friends see \u{201C}Playing mig\u{201D}. It steps aside while a game runs.", "Bạn bè sẽ thấy “Đang chơi mig”. Tự ẩn khi có game đang chạy."),
         Setting::DiscordSrc(i) => crate::discord::SOURCES.get(i as usize).map_or("", |s| tr(s.4, s.5)),
         Setting::SettingsBack => tr("Close settings", "Đóng Cài đặt"),
         Setting::SettingsMin => tr("Minimize settings", "Thu nhỏ cửa sổ Cài đặt"),
@@ -432,6 +433,7 @@ mod tests {
             );
         }
         for hit in [
+            Hit::Set(Setting::DiscordBadge),
             Hit::Set(Setting::DiscordSrc(0)),
             Hit::Set(Setting::DiscordSrc(6)),
             Hit::EyeShape(3),

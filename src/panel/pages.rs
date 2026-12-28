@@ -1007,7 +1007,7 @@ pub(super) fn music_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f3
 
 /// Settings → Discord: Discord itself (and how it answers), then a switch for each player or site.
 pub(super) fn discord_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, f32), a: f32, hits: &mut Hits) -> Option<Menu> {
-    use crate::discord::{SOURCES, on, source_on, status};
+    use crate::discord::{SOURCES, badge_on, on, source_on, status};
     let right = x + w - IN;
     // a row's name, and under it a smaller line
     let two = |c: &mut Canvas, ry: f32, name: &str, sub: &str, k: f32| {
@@ -1016,18 +1016,23 @@ pub(super) fn discord_page(c: &mut Canvas, cx: &Ctx, (x, mut ry, w): (f32, f32, 
         let sub = c.fit(sub, 11.5, w - 2.0 * IN - 62.0);
         c.text(&sub, x + IN + 4.0, mid + 9.0, 11.5, 0.0, 0.5, WHITE, a * 0.7 * k);
     };
-    card(c, x, ry, w, &[ROW_H], a);
+    // (with Discord off, the rest waits for it)
+    let k = if on() { 1.0 } else { 0.5 };
+    card(c, x, ry, w, &[ROW_H; 2], a);
     row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::Discord)), a);
     hits.add(x, ry, w, ROW_H, Hit::Set(Setting::Discord));
     two(c, ry, tr("Show on Discord", "Hiện lên Discord"), &status(), 1.0);
     switch(c, cx, right, ry + ROW_H / 2.0, on(), Setting::Discord, a, hits);
+    ry += ROW_H;
+    row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(Setting::DiscordBadge)), a);
+    hits.add(x, ry, w, ROW_H, Hit::Set(Setting::DiscordBadge));
+    two(c, ry, tr("mig's icon in voice channels", "Icon mig trong phòng thoại"), tr("Friends see “Playing mig”; hidden while a game runs", "Bạn bè thấy “Đang chơi mig”; tự ẩn khi có game chạy"), k);
+    switch(c, cx, right, ry + ROW_H / 2.0, badge_on(), Setting::DiscordBadge, a, hits);
     ry += ROW_H + GAP;
 
     caption(c, tr("What to show", "Hiện những gì"), x, ry, a);
     ry += 18.0;
     card(c, x, ry, w, &[ROW_H; SOURCES.len()], a);
-    // (with Discord off, every source waits for it)
-    let k = if on() { 1.0 } else { 0.5 };
     for (i, (_, _, en, vi, about_en, about_vi)) in SOURCES.iter().enumerate() {
         let set = Setting::DiscordSrc(i as u8);
         row_hover(c, x, ry, w, ROW_H, cx.hv(Hit::Set(set)), a);

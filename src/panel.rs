@@ -598,6 +598,8 @@ pub enum Setting {
     Discord,
     /// one player or site on Settings → Discord (discord::SOURCES)
     DiscordSrc(u8),
+    /// mig's icon in a voice channel (discord::badge)
+    DiscordBadge,
     /// music: the effect drawn while a song plays (index into fx::names)
     MusicFx(usize),
     /// music: the wave's and effect's color, 0 = the album art's, 1 = the theme's
@@ -2152,7 +2154,7 @@ pub const SETTINGS_INDEX: &[(&str, &str, u8, &str)] = &[
     ("Music apps only", "Chỉ app nghe nhạc", 3, "music browser video nhac tiktok youtube"),
     ("Vinyl record","Đĩa Vinyl",1,"album anh bia dia xoay"),
     ("Slide on track change","Trượt khi chuyển bài",1,"slide anh bia"),
-    ("Discord", "Discord", SP_DISCORD, "discord spotify youtube music soundcloud tiktok reels facebook instagram"),
+    ("Discord", "Discord", SP_DISCORD, "discord voice phong thoai icon spotify youtube music soundcloud tiktok reels facebook instagram"),
     ("Music wave", "Sóng nhạc", 1, "wave song"),
     ("Music effect", "Hiệu ứng nhạc", 1, "effect hieu ung aurora eq"),
     ("Island background", "Nền island", 1, "backdrop nen anh hinh"),

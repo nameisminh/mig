@@ -2,6 +2,7 @@
 //! Video platforms are opt-in independently. Only validated permalinks are attached.
 
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -97,9 +98,49 @@ pub fn on() -> bool {
 }
 pub fn set_on(v: bool) {
     crate::reg::set_bool("DiscordOn", v);
-    if !v {
+    if v {
+        badge();
+    } else {
         show(None);
     }
+}
+
+/// Settings → Discord: mig's icon beside the name in a voice channel. Friends see "Playing mig".
+pub fn badge_on() -> bool {
+    crate::reg::get_bool("DiscordBadge", false)
+}
+pub fn toggle_badge() {
+    crate::reg::set_bool("DiscordBadge", !badge_on());
+    badge();
+}
+
+/// Keep "Playing mig" up while its switch is on and no game runs (the game's icon goes there
+/// then). Discord draws that icon for "Playing" only, so it is an activity beside the song's, on a
+/// pipe of its own: closing the pipe takes it away.
+pub fn badge() {
+    static UP: AtomicBool = AtomicBool::new(false);
+    let wanted = || on() && badge_on();
+    if !wanted() || UP.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let start = now_ms();
+        let mut pipe: Option<std::fs::File> = None;
+        while wanted() {
+            let games = crate::reg::game_exes();
+            if crate::usage::running_exes().iter().any(|exe| crate::fullscreen::is_known_game(&exe.to_lowercase(), &games)) {
+                pipe = None;
+            } else if !pipe.as_ref().is_some_and(connected) {
+                pipe = connect().filter(|p| publish(&mut &*p, playing(start), &mut 0) == Delivery::Sent);
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        UP.store(false, Ordering::Relaxed);
+    });
+}
+
+fn playing(start: i64) -> Value {
+    json!({"type":0,"details":"Dynamic Island","timestamps":{"start":start},"instance":false})
 }
 
 /// The song now (None: nothing, or paused): sent on only when it changes.

@@ -126,7 +126,7 @@ pub fn processes() -> Vec<(u32, String)> {
 }
 
 /// The programs running now (full paths, each once).
-fn running_exes() -> Vec<String> {
+pub fn running_exes() -> Vec<String> {
     let mut out: Vec<String> = processes().into_iter().filter_map(|(pid, _)| exe_path(pid)).collect();
     out.sort();
     out.dedup();

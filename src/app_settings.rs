@@ -149,6 +149,7 @@ impl App {
             }
             Setting::Discord => discord::set_on(!discord::on()),
             Setting::DiscordSrc(i) => discord::toggle_source(i as usize),
+            Setting::DiscordBadge => discord::toggle_badge(),
             Setting::MusicOnly => {
                 self.music.only = !self.music.only;
                 sys::MUSIC_ONLY.store(self.music.only, Ordering::Relaxed);

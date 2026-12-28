@@ -2446,7 +2446,7 @@ fn main() -> windows::core::Result<()> {
         // how the computer is used today (usage.json)
         let offscreen = ["ISLAND_SNAP","ISLAND_SW_SNAP","ISLAND_SETTINGS","ISLAND_OFFSCREEN"]
             .iter().all(|k|std::env::var_os(k).is_some());
-        if !offscreen { usage::start(); }
+        if !offscreen { usage::start(); discord::badge(); }
 
         i18n::set_vi(match reg::get_dword(reg::SETTINGS, "Language") {
             Some(v) => v == 1,

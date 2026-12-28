@@ -79,7 +79,7 @@
 - Sits at the top edge of the screen or **inside the taskbar**; drag it left / right; choose the screen.
 
 **More**
-- Shows what you're listening to on **Discord**.
+- Shows what you're listening to on **Discord**, and mig's icon beside your name in voice channels if you want it.
 - **Modes** for gaming, working and watching films: fewer effects, quiet notifications (off by default). Battery saver for laptops.
 - Battery of Bluetooth headphones, mice and keyboards.
 - Hides during full-screen games; stays out of screenshots, recordings and screen sharing.
@@ -250,7 +250,7 @@ Open an [Issue](../../issues) with:
 - Đặt ở mép trên màn hình hoặc **nằm trong taskbar**; kéo sang trái / phải; chọn màn hình.
 
 **Khác**
-- Hiện bài đang nghe lên **Discord**.
+- Hiện bài đang nghe lên **Discord**, và icon mig cạnh tên bạn trong phòng thoại nếu bạn bật.
 - **Chế độ** chơi game, làm việc, xem phim: bớt hiệu ứng, im thông báo (mặc định tắt). Tiết kiệm pin cho laptop.
 - Pin tai nghe, chuột, bàn phím Bluetooth.
 - Tự ẩn khi chơi game toàn màn hình; không lọt vào ảnh chụp, video quay hay buổi chia sẻ màn hình.
