@@ -12,7 +12,7 @@ Mỗi thay đổi có một nhãn:
 
 ## Phiên bản 1.7.0 · Mới nhất
 
-**26 tháng 12, 2026**
+**28 tháng 12, 2026**
 
 - **Mới** — Gửi bài đang nghe cho người ấy: trang Ngày yêu có nút Gửi bài. Xem lại tên bài rồi bấm Gửi, bên kia bấm Nghe là mở trên YouTube. Trên điện thoại, dán link YouTube vào ô nhắn tin cũng có nút Nghe.
 - **Mới** — Gửi ảnh cho người ấy, từ máy tính hoặc điện thoại: bấm nút máy ảnh, chọn ảnh, xem trước rồi gửi. Bên kia xem ngay trong mig, lưu lại được. Ảnh được thu nhỏ, mã hoá giữa hai người, máy chủ giữ 20 ảnh mới nhất. Cả hai bên cần bản 1.7.0.
