@@ -2,16 +2,19 @@
 
 <p align="right"><b>English</b> · <a href="#tieng-viet">Tiếng Việt</a></p>
 
-**A Dynamic Island for Windows 11.** Written in Rust and drawn on the CPU: the installer is about **8 MB**, it uses about 50 MB of RAM and almost no CPU when idle. In **English and Vietnamese**.
+**A Dynamic Island for Windows 11.** Music with synced lyrics, quick controls, a clipboard, a file shelf, your phone as a remote and more, in one small island at the top of the screen or inside the taskbar.
+
+Written in Rust and drawn on the CPU: the installer is **under 8 MB**, with about 50 MB of RAM and almost no CPU when idle. Free, no ads, no tracking, in **English and Vietnamese**.
 
 <p align="center">
   <img src="docs/screenshots/island-music.png" width="820" alt="mig playing music: album art, lyrics and a wave-shaped seek bar">
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>⬇ Download mig-Setup.exe</b></a> ·
+  <a href="../../releases/latest"><b>⬇ Download for Windows (mig-Setup.exe)</b></a> ·
+  <a href="../../releases/latest"><b>Android app (mig.apk)</b></a> ·
   <a href="CHANGELOG.md">What's new</a> ·
-  <a href="OVERVIEW.md">Full overview (Vietnamese)</a>
+  <a href="OVERVIEW.md">Full overview</a> (both in Vietnamese)
 </p>
 
 ---
@@ -20,92 +23,106 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/island-search.png" alt="Search"><p align="center"><b>Search</b> · apps, files, settings and mig's own actions</p></td>
-    <td width="50%"><img src="docs/screenshots/island-ai.png" alt="AI and social sites"><p align="center"><b>AI and social</b> · click a tile to open the site</p></td>
+    <td width="50%"><img src="docs/screenshots/island-search.png" alt="Quick ask"><p align="center"><b>Quick ask</b> · apps, files, settings and mig's own actions</p></td>
+    <td width="50%"><img src="docs/screenshots/island-controls.png" alt="Quick controls"><p align="center"><b>Quick controls</b> · sound, recording, Wi-Fi, shutdown timer</p></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/island-clipboard.png" alt="Clipboard"><p align="center"><b>Clipboard</b> · recent copies, search and filters</p></td>
-    <td><img src="docs/screenshots/island-controls.png" alt="Quick controls"><p align="center"><b>Quick controls</b> · sound, recording, Wi-Fi, shutdown timer</p></td>
+    <td><img src="docs/screenshots/island-ai.png" alt="AI and social"><p align="center"><b>AI and social</b> · click a tile to open the site</p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/island-love.png" alt="Love days"><p align="center"><b>Love days</b> · the days together, and a kiss that shows on their phone or PC</p></td>
+    <td><img src="docs/screenshots/settings-general.png" alt="Settings"><p align="center"><b>Settings</b> · Windows 11 style, on frosted glass</p></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/island-love.png" width="820" alt="The Love days page">
-  <br><sub>Love days: how long you two have been together, the days to come, and a kiss that shows on their phone or computer</sub>
+  <img src="docs/screenshots/island-nap.png" width="420" alt="Left alone for a while, the island shrinks to a pair of eyes. Point at it to bring it back.">
+  <br><sub>Left alone for a while, the island shrinks to a pair of eyes. Point at it to bring it back.</sub>
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/island-nap.png" width="420" alt="The island shrunk to a pair of eyes">
-  <br><sub>Left alone for a while, the island shrinks to a small pair of eyes peeking from the top edge. Point at it or click to bring it back.</sub>
-</p>
+## Features
 
-<p align="center">
-  <img src="docs/screenshots/settings-general.png" width="820" alt="The Settings window">
-  <br><sub>A Windows 11 style Settings window with a frosted-glass background: opens in the middle of the screen, can be moved anywhere and minimized to the taskbar</sub>
-</p>
+### The island
+- Eyes that blink, follow the mouse and fall asleep when you step away, beside the clock and the weather.
+- With music on: the cover and **the line being sung**.
+- Notifications, volume, alarms and finished downloads show for a moment, then fold away. An orange dot when an app uses the microphone, a green one for the camera.
+- Hides during full-screen games. Over other full-screen apps and browsers it can be a thin line at the edge.
 
-## What's in mig
+### Music
+- Works with the players that report to Windows: Spotify, YouTube Music, browsers…
+- **Synced lyrics**, on the island, karaoke style or full screen. Out of step? Press **Sync** just as the next line starts, and mig remembers it for that song.
+- Seek on the wave, volume for each app, a timer to stop the music, effects on the beat.
+- **Discord:** what you're listening to, and, if you turn them on, the line being sung under your name and mig's icon in voice channels. No token, no sign-in.
 
-**On the closed island**
-- Glowing eyes that blink, follow the mouse and fall asleep when you step away. With music playing it shows the cover, **lyrics in time with the song**, the time and the weather.
-- **Shrinks when not in use:** the island becomes a small pill with just the eyes at the top edge. Point at it or click to bring it back; click again to open the panel.
-- An orange dot when an app uses the microphone, a green one for the camera.
-- Notifications, volume, alarms, finished downloads… show for a moment, then fold away.
-- **A thin line over full-screen apps and browsing:** the island becomes a thin line at the edge and opens when you point at it. On or off per app.
+### Everyday tools
+- **Quick ask** (Alt+Space): apps, files, settings, sums, currency, translation, dates, snippets, and reminders in a sentence such as `remind me 20m tea`.
+- **Quick controls:** volume, brightness, mute the mic, switch speakers, share Wi-Fi as a QR code, eject USB drives, keep the PC awake, keep a window on top, shut down on a timer.
+- **Clipboard:** search, filter, pin and drag recent copies into other apps.
+- **File shelf:** drop files on the island and drag them out elsewhere. Convert images, video, audio and PDF, shrink a video or picture to a size, preview Word, Excel and PowerPoint without Office.
+- **AI and social:** ChatGPT, Claude, Gemini, Messenger, TikTok, YouTube, Zalo and more, one click each.
 
-**Click the island: a row of tabs**
-- 🏠 **Home:** a wide music player, karaoke lyrics (**full screen** too), seek on the wave, pinned apps.
-- 📅 **Today:** events, to-dos and recent notifications in one place.
-- ☀️ **Weather and calendar:** pick any city, the next 4 days, your Google or Outlook events (iCal link) with a **Join** button for online meetings, birthdays that come back every year.
-- 💞 **Love days, single days:** with someone or single, one at a time; lovers, married or your own word for what you are, with names, pictures, your own days to remember (picked on a calendar) and the number beside the clock. Join with your love: a kiss clicked here shows on their phone (in the mig app or a browser) and their computers. Send them a picture, a drawing in letters that moves (a flower that opens, a rose, a butterfly, a tree, an eye) or the song that is playing, and let them see your mood today. Write your own words or take one of mig's: something sweet, a date, what to eat, a question. Each of you has an account of your own, the same on all your devices, with a recovery code for a forgotten password, or a code from the one you are joined with.
-- 🎚️ **Quick controls** (hide or move any button right there): volume, brightness, mute the mic, screenshots and **screen recording with sound** (MP4, **pause** and go on, with a reminder when it runs long), **copy text from the screen** (OCR, including Vietnamese), timer, **cut a recording** shorter, **shut the computer down** after a while or at a set time, **stop the music** on a timer, **keep it awake**, **keep a window on top**, **eject USB drives** safely, share your Wi-Fi as a **QR code**. **Volume of each app** and a quick switch between speakers and headphones.
-- ✂️ **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or **scroll and capture a whole page**. **Color picker** (Alt+Shift+C).
-- 📋 **Clipboard:** recent copies, search, filter by text, link, picture or file, pins, drag them out into other apps.
-- 📁 **File shelf:** drop files on the island to keep them, drag them out elsewhere, **convert** images / video / audio / PDF, **shrink a video** to fit in 10 / 25 / 50 MB or a picture under 1 MB / 200 KB, **preview** Word, Excel and PowerPoint files without Office.
-- 📱 **Phone as a remote:** scan a QR code and go; mouse, keyboard, music and volume, send files both ways, lock the PC. Works even on different networks.
-- 🔎 **Quick ask** (Alt+Space): find apps, files, settings and mig's own actions; calculations, currency, translation, web search, dates and the lunar calendar (`days until christmas`), a new password, **snippets** (texts you use often, copied by name) and **reminders in a sentence**, once or repeating: `remind me 20m tea`.
-- 🤖 **AI and social:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… plus Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… one tile with an icon each, click to open.
-- ⏰ **Reminders:** up to 5 alarms, Pomodoro, eye-break reminders, a to-do list, rain on its way, **background sounds** (rain, sea, brown noise).
-- 🧩 **Widgets:** CPU, RAM, GPU, network, ping, running apps with icons, countdowns, world clocks, water… Drag the cards to reorder them.
-- 📊 **Stats:** today, 7 or 30 days, a chart by day, top apps with icons and background time, a **daily limit** for any app.
-- ♿ **Screen readers** (Narrator, NVDA) read the panel, press its buttons and hear the cards.
+### Screen
+- **Record the screen** with sound (MP4), pause and go on, then cut it shorter.
+- **Capture & annotate** (Alt+Shift+A): arrows, numbers, blur, pin on the screen, or scroll and capture a whole page.
+- **Copy text from the screen**, Vietnamese included. **Color picker** (Alt+Shift+C).
 
-**Look**
-- A Windows 11 style Settings window, **frosted glass** by default (switch to solid in Settings → General).
-- 11 themes, including **Custom**: pick the two side colors and brightness for a left-to-right gradient.
-- **16 color sets for the tab icons**: calm ones (Pastel, Ocean, Coffee…) and loud ones (Rainbow, Neon, Cyber…), or a color of your own for each icon.
-- The island's background can take the album art's color, a blurred cover, a preset gradient or **up to 6 of your own pictures**.
-- Music effects on the beat: glow, aurora, EQ bars, sparkles.
-- Sits at the top edge of the screen or **inside the taskbar**; drag it left / right; choose the screen.
+### Your day
+- **Today:** events, to-dos and recent notifications in one place.
+- **Weather and calendar:** any city, the next 4 days, rain on its way, Google or Outlook events (iCal link) with a **Join** button for online meetings.
+- **Reminders:** up to 5 alarms, Pomodoro, eye breaks, water, background sounds (rain, sea, brown noise).
+- **Stats:** time in each app over 1, 7 or 30 days, with a daily limit if you want one.
+- **Widgets:** CPU, RAM, GPU, network, ping, countdowns, world clocks.
 
-**More**
-- Shows what you're listening to on **Discord**, and, if you want, the line being sung under your name and mig's icon in voice channels. No token needed.
-- **Modes** for gaming, working and watching films: fewer effects, quiet notifications (off by default). Battery saver for laptops.
-- Battery of Bluetooth headphones, mice and keyboards.
-- Hides during full-screen games; stays out of screenshots, recordings and screen sharing.
-- No keyboard hook, so it stays clear of anti-cheat.
+### Love days
+- Count the days together, or the single ones, with your own days to remember and the number beside the clock.
+- **Join with your love**, on phones and computers: send a kiss, a message, a picture, the song that is playing or a drawing in letters that moves, and see each other's mood.
+- Each of you has an account for all your devices, with a recovery code. What you send is encrypted between the two of you.
+
+### Your phone
+- **Phone as a remote:** scan a QR code and use it as a mouse, keyboard and music remote, send files both ways, lock the PC. Works on [any network](#any-network).
+- The **Android app** adds phone notifications on the PC, with replies typed there (same Wi-Fi).
+
+### Looks
+- 11 themes (one you make yourself), frosted glass, 16 color sets for the icons, or a color of your own for each.
+- The background can follow the album art or show up to 6 of your own pictures.
+- Drag to reorder pages, buttons and widgets, and hide the ones you don't use.
+- Screen readers (Narrator, NVDA) can read and use the panel.
 
 ## Install
 
-1. Download `mig-Setup.exe` from [Releases](../../releases/latest).
-2. Run it. No admin rights needed.
-   - The file isn't code-signed yet, so Windows may show **"Windows protected your PC"**. Click **More info → Run anyway**.
-3. The installer lets you choose: start with Windows (on by default), a Desktop shortcut.
+**Windows 11, 64-bit.** Windows 10 isn't supported yet: mig hasn't been tested there.
 
-**Uninstall:** open mig's folder (`%LOCALAPPDATA%\Programs\mig`) and run **Uninstall mig**, or go to **Settings → Apps → mig → Uninstall**.
+1. Download `mig-Setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed.
+2. The file isn't code-signed yet, so Windows may show **"Windows protected your PC"**: click **More info → Run anyway**.
 
-**Copying Vietnamese text:** the Vietnamese OCR pack (Tesseract, about 21 MB) isn't in the installer, to keep it small. mig downloads it the first time you copy text, or click **Download Vietnamese** in Settings → Screen recording.
+mig checks for new versions by itself. To remove it, go to Windows **Settings → Apps → mig → Uninstall**.
 
-### Use your phone on any network (no shared Wi-Fi needed)
+**Android 7 or newer** (optional): download `mig.apk` from the same page, open it on the phone and allow the install. Then scan the QR code on mig's **Phone** tab. Without the app, the remote also runs in the phone's browser.
 
-The phone remote works even when the phone is on another network (4G, other Wi-Fi), with nothing to install: mig connects to a shared relay on Cloudflare. On the **Phone** tab, when the **Over the internet** row shows a green "any network" dot, scan the QR code with your phone.
+## Good to know
 
-At home the app still goes straight over Wi-Fi; away it switches to the relay by itself. Each PC has its own random room and key. The relay only passes traffic along, and the PC still checks the key. The link to the relay is HTTPS, but in principle whoever runs the relay could read what passes through it, so don't share the QR address. Turn **Over the internet** off to use only the same Wi-Fi; click **New code** to change the key.
+- **Lyrics or time off in Aeri (ytm-rs)?** Turn on Stream Deck in Aeri: mig then reads the exact second from it.
+- **mig in your screenshots:** it shows in screenshots, recordings and screen sharing. To keep it out, turn off **Visible in captures** in Settings → General.
+- **Vietnamese text from the screen:** the reader (Tesseract, about 21 MB) is not in the installer; mig downloads it the first time you need it.
+- **Games:** mig installs no keyboard hook.
 
-To run your own relay (free, one-time):
+<a name="any-network"></a>
+
+### The phone on any network
+
+At home the remote goes straight over Wi-Fi. Away (4G, another Wi-Fi) it goes through a shared relay on Cloudflare, with nothing to set up: when **Over the internet** on the **Phone** tab says **Connected · 4G ready**, scan the QR code.
+
+Each PC has its own random room and key. The link is HTTPS, but in principle whoever runs the relay could read what passes through it, so **don't share the QR address**. Turn **Over the internet** off to use only the same Wi-Fi; click **New code** to change the key.
+
+<details>
+<summary>Run your own relay (free, one-time)</summary>
+
 1. Create a [Cloudflare](https://dash.cloudflare.com/sign-up) account and install [Node.js](https://nodejs.org).
 2. Open a terminal in the source's `relay` folder and run `npx wrangler login`, then `npx wrangler deploy`.
 3. The last command prints an address `https://mig-relay.<name>.workers.dev`. Quit mig, add the line `RelayUrl=<that address>` to `%APPDATA%\mig\settings.ini`, then start it again.
+
+</details>
 
 ## Privacy
 
@@ -130,14 +147,9 @@ mig has no tracking, and needs no account (only joining two love pages has one).
 
 **Screen time** (app names and times) stays on your PC in `%APPDATA%\mig\usage.json` and is never sent.
 
-## Requirements
-
-- Windows 11, 64-bit.
-- Windows 10 isn't supported yet: mig hasn't been tested there, so it may misbehave or not run.
-
 ## Build from source
 
-You need [Rust](https://rustup.rs). For the installer, also [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+You need [Rust](https://rustup.rs), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
 
 ```powershell
 cargo build --release
@@ -146,19 +158,11 @@ cargo build --release
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\setup.iss
 ```
 
-**How it works:**
-- One layered Win32 window (`UpdateLayeredWindow`), transparent per pixel.
-- Drawn on the CPU with [`tiny-skia`](https://github.com/RazrFalcon/tiny-skia); text with [`ab_glyph`](https://github.com/alexheretic/ab-glyph). No GPU, no UI framework.
-- Music comes from Windows' Media Transport Controls, through the [`windows`](https://github.com/microsoft/windows-rs) crate.
+mig is one layered Win32 window, drawn on the CPU with [`tiny-skia`](https://github.com/RazrFalcon/tiny-skia) and [`ab_glyph`](https://github.com/alexheretic/ab-glyph), with no UI framework. A map of the source is in [OVERVIEW.md](OVERVIEW.md) (Vietnamese).
 
-A file-by-file map of the source is in [OVERVIEW.md](OVERVIEW.md) (Vietnamese).
+## Feedback
 
-## Feedback / bugs
-
-Open an [Issue](../../issues) with:
-- a screenshot (turn on "Visible in captures" in Settings → General so the island appears in it);
-- your Windows version;
-- your screen resolution and scale.
+Open an [Issue](../../issues) with a screenshot, your Windows version, and your screen's resolution and scale.
 
 ---
 
@@ -168,15 +172,18 @@ Open an [Issue](../../issues) with:
 
 <p align="right"><a href="#mig">English</a> · <b>Tiếng Việt</b></p>
 
-**Một "Dynamic Island" kiểu iPhone cho Windows 11.** Viết bằng Rust, vẽ bằng CPU, file cài chỉ khoảng **8 MB**, khoảng 50 MB RAM và gần như không tốn CPU lúc nghỉ. Giao diện **tiếng Việt và tiếng Anh**.
+**Dynamic Island cho Windows 11.** Nhạc có lời chạy theo, điều khiển nhanh, clipboard, kệ file, điện thoại làm remote và nhiều thứ khác, gói trong một island nhỏ ở mép trên màn hình hoặc nằm trong taskbar.
+
+Viết bằng Rust, vẽ bằng CPU: file cài **chưa tới 8 MB**, khoảng 50 MB RAM và gần như không tốn CPU lúc nghỉ. Miễn phí, không quảng cáo, không theo dõi, có **tiếng Việt và tiếng Anh**.
 
 <p align="center">
   <img src="docs/screenshots/island-music.png" width="820" alt="mig đang phát nhạc: ảnh bìa, lời bài hát, thanh tua dạng sóng">
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>⬇ Tải mig-Setup.exe</b></a> ·
-  <a href="CHANGELOG.md">Những gì mới</a> ·
+  <a href="../../releases/latest"><b>⬇ Tải cho Windows (mig-Setup.exe)</b></a> ·
+  <a href="../../releases/latest"><b>App Android (mig.apk)</b></a> ·
+  <a href="CHANGELOG.md">Có gì mới</a> ·
   <a href="OVERVIEW.md">Tổng quan đầy đủ</a>
 </p>
 
@@ -187,96 +194,105 @@ Open an [Issue](../../issues) with:
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/island-search.png" alt="Hỏi nhanh"><p align="center"><b>Hỏi nhanh</b> · tìm app, file, cài đặt và hành động của mig</p></td>
-    <td width="50%"><img src="docs/screenshots/island-ai.png" alt="AI và mạng xã hội"><p align="center"><b>AI và mạng xã hội</b> · bấm một ô là mở trang</p></td>
+    <td width="50%"><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm thanh, quay màn hình, Wi-Fi, hẹn giờ tắt máy</p></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/island-clipboard.png" alt="Clipboard"><p align="center"><b>Clipboard</b> · mục vừa copy, tìm và lọc theo loại</p></td>
-    <td><img src="docs/screenshots/island-controls.png" alt="Điều khiển nhanh"><p align="center"><b>Điều khiển nhanh</b> · âm thanh, quay màn hình, Wi-Fi, hẹn giờ tắt máy</p></td>
+    <td><img src="docs/screenshots/island-ai.png" alt="AI và mạng xã hội"><p align="center"><b>AI và mạng xã hội</b> · bấm một ô là mở trang</p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/island-love.png" alt="Ngày yêu"><p align="center"><b>Ngày yêu</b> · số ngày bên nhau, và cái hôn hiện sang máy người ấy</p></td>
+    <td><img src="docs/screenshots/settings-general.png" alt="Cài đặt"><p align="center"><b>Cài đặt</b> · kiểu Windows 11, nền kính mờ</p></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/island-love.png" width="820" alt="Trang Ngày yêu">
-  <br><sub>Ngày yêu: hai người bên nhau bao lâu, ngày nào sắp tới, và cái hôn hiện sang điện thoại hay máy tính của người ấy</sub>
+  <img src="docs/screenshots/island-nap.png" width="420" alt="Không dùng một lúc, island thu lại thành đôi mắt. Chỉ chuột vào là hiện lại.">
+  <br><sub>Không dùng một lúc, island thu lại thành đôi mắt. Chỉ chuột vào là hiện lại.</sub>
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/island-nap.png" width="420" alt="Island thu nhỏ thành đôi mắt">
-  <br><sub>Không dùng một lúc, island thu lại thành đôi mắt nhỏ ló ra ở mép trên. Chỉ chuột hoặc bấm là hiện lại.</sub>
-</p>
+## Tính năng
 
-<p align="center">
-  <img src="docs/screenshots/settings-general.png" width="820" alt="Cửa sổ Cài đặt">
-  <br><sub>Cửa sổ Cài đặt kiểu Windows 11, nền kính mờ: mở giữa màn hình, kéo đi đâu cũng được, thu nhỏ xuống taskbar</sub>
-</p>
+### Trên island
+- Đôi mắt biết chớp, liếc theo chuột, ngủ khi bạn rời máy, nằm cạnh giờ và thời tiết.
+- Đang phát nhạc thì hiện ảnh bìa và **câu đang hát**.
+- Thông báo, âm lượng, báo thức, file tải xong hiện lên một lát rồi thu lại. Chấm cam khi có app dùng micro, chấm xanh khi dùng camera.
+- Tự ẩn khi chơi game toàn màn hình. Với app toàn màn hình khác và trình duyệt, island có thể thu thành một vạch mảnh ở mép.
 
-<details>
-<summary>Thêm ảnh: trang Giao diện với 11 chủ đề</summary>
-<p align="center"><img src="docs/screenshots/settings-look.png" width="820" alt="Trang Giao diện"></p>
-</details>
+### Nhạc
+- Chạy với các trình phát có báo cho Windows: Spotify, YouTube Music, trình duyệt…
+- **Lời chạy theo bài** trên island, kiểu karaoke hoặc toàn màn hình. Lời bị lệch thì bấm **Khớp lời** đúng lúc ca sĩ vào câu tiếp theo, mig nhớ luôn cho bài đó.
+- Tua trên thanh sóng, âm lượng từng app, hẹn giờ dừng nhạc, hiệu ứng theo nhịp.
+- **Discord:** hiện bài đang nghe; bật thêm thì có câu đang hát dưới tên bạn và icon mig trong phòng thoại. Không cần token, không cần đăng nhập.
 
-## Có gì trong mig
+### Dùng hằng ngày
+- **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt, tính toán, đổi tiền, dịch, ngày tháng và âm lịch, mẫu câu, và nhắc việc bằng một câu như `nhắc 20p lấy đồ`.
+- **Điều khiển nhanh:** âm lượng, độ sáng, tắt mic, đổi loa, chia sẻ Wi-Fi bằng mã QR, rút USB an toàn, giữ máy không ngủ, ghim cửa sổ lên trên, hẹn giờ tắt máy.
+- **Clipboard:** tìm, lọc, ghim các mục vừa copy và kéo sang app khác.
+- **Kệ file:** thả file vào island rồi kéo ra chỗ khác. Đổi định dạng ảnh, video, nhạc, PDF, nén video hay ảnh vừa dung lượng, xem trước Word, Excel, PowerPoint không cần Office.
+- **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Messenger, TikTok, YouTube, Zalo… mỗi trang một cú bấm.
 
-**Trên island thu gọn**
-- Đôi mắt phát sáng chớp, liếc theo chuột, ngủ khi bạn rời máy; đang phát nhạc thì hiện bìa, **lời bài hát chạy theo nhạc**, giờ và thời tiết.
-- **Tự thu nhỏ khi không dùng:** island co lại thành một viên nhỏ chỉ có đôi mắt ở mép trên. Chỉ chuột hoặc bấm vào là hiện ra, bấm thêm lần nữa mới mở bảng.
-- Chấm cam khi có app dùng micro, chấm xanh khi dùng camera.
-- Thông báo, âm lượng, báo thức, file tải xong… hiện lên một lát rồi thu lại.
-- **Vạch nhỏ khi toàn màn hình hoặc lướt web:** island thu thành một vạch mảnh ở mép, rê chuột lên mới mở xuống. Bật/tắt riêng cho từng app.
+### Màn hình
+- **Quay màn hình** có tiếng (MP4), tạm dừng rồi quay tiếp, quay xong cắt ngắn được.
+- **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc chụp cuộn cả trang dài.
+- **Copy chữ trên màn hình**, đọc được tiếng Việt có dấu. **Hút màu** (Alt+Shift+C).
 
-**Bấm vào island: một hàng tab**
-- 🏠 **Chính:** trình phát nhạc rộng, lời bài hát karaoke (có cả **toàn màn hình**), tua bằng thanh sóng, app ghim.
-- 📅 **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
-- ☀️ **Thời tiết và lịch:** chọn thành phố bất kỳ, dự báo 4 ngày tới, sự kiện từ Google hoặc Outlook (link iCal) kèm nút **Vào họp**, sinh nhật và **giỗ theo âm lịch** nhắc hằng năm.
-- 💞 **Ngày yêu, ngày độc thân:** Có tình yêu hoặc Độc thân, mỗi lúc một kiểu; hai người là Người yêu, Vợ chồng hay tự gõ, có tên, ảnh, các ngày quan trọng của hai người (chọn trên lịch) và số ngày nằm cạnh đồng hồ. Nối với người ấy: bấm hôn ở đây là hiện trên điện thoại (trong app mig hoặc trình duyệt) và máy tính bên kia. Gửi được ảnh, hình bằng chữ biết chuyển động (hoa nở, hoa hồng, con bướm, cái cây, con mắt), bài đang nghe, và cho người ấy thấy tâm trạng hôm nay của bạn. Tự viết tin, hoặc lấy câu có sẵn: lời yêu, rủ hẹn hò, ăn gì, hỏi nhau. Mỗi người một tài khoản, dùng chung cho mọi máy của mình, quên mật khẩu thì có mã khôi phục, hoặc nhờ người ấy lấy mã giúp.
-- 🎚️ **Điều khiển nhanh** (ẩn hoặc đổi chỗ nút ngay tại đó): âm lượng, độ sáng, tắt mic, chụp và **quay màn hình có tiếng** (MP4, **tạm dừng** được, có nhắc khi quay lâu), **copy chữ trên màn hình** (OCR, đọc được tiếng Việt có dấu), hẹn giờ, **cắt ngắn video** vừa quay, **tắt máy** sau một lúc hoặc đúng giờ đã chọn, **hẹn giờ dừng nhạc**, **giữ máy không ngủ**, **ghim cửa sổ** lên trên cùng, **rút USB** an toàn, chia sẻ Wi-Fi bằng **mã QR**. **Âm lượng từng app** và đổi nhanh loa, tai nghe.
-- ✂️ **Chụp & chú thích** (Alt+Shift+A): mũi tên, số bước, làm mờ, ghim lên màn hình, hoặc **chụp cuộn cả trang dài**. **Hút màu** (Alt+Shift+C).
-- 📋 **Clipboard:** các mục copy gần đây, tìm, lọc theo chữ, link, ảnh hoặc file, ghim, kéo ra thả vào app khác.
-- 📁 **Kệ file:** kéo file thả vào island để cất, kéo ra chỗ khác, **đổi định dạng** ảnh / video / nhạc / PDF, **nén video** vừa 10 / 25 / 50 MB hoặc ảnh dưới 1 MB / 200 KB, **xem trước** file Word, Excel, PowerPoint không cần Office.
-- 📱 **Điện thoại làm remote:** quét QR là dùng; chuột, bàn phím, nhạc và âm lượng, gửi file hai chiều, khoá máy. Chạy được cả khi khác mạng.
-- 🔎 **Hỏi nhanh** (Alt+Space): tìm app, file, cài đặt và hành động của mig; phép tính, đổi tiền, dịch, tìm trên web, ngày tháng và âm lịch (`bao nhiêu ngày đến tết`), tạo mật khẩu, **mẫu câu** (đoạn chữ hay dùng, gõ tên là copy) và **nhắc việc bằng một câu**, một lần hoặc lặp lại: `nhắc 20p lấy đồ`.
-- 🤖 **AI và mạng xã hội:** ChatGPT, Claude, Gemini, Perplexity, Copilot, Grok, DeepSeek… cùng Facebook, Messenger, Instagram, TikTok, YouTube, X, Threads, Zalo, Discord, Telegram, Reddit… mỗi trang một ô có icon, bấm là mở.
-- ⏰ **Nhắc việc:** tới 5 báo thức, Pomodoro, nhắc nghỉ mắt, danh sách việc, báo sắp mưa, **tiếng nền** (mưa, sóng biển, ồn nâu).
-- 🧩 **Widget:** CPU, RAM, GPU, mạng, ping, app đang chạy kèm icon, đếm ngược, giờ thế giới, uống nước… Kéo thẻ để đổi chỗ.
-- 📊 **Thống kê:** hôm nay, 7 ngày hoặc 30 ngày, biểu đồ theo ngày, app dùng nhiều nhất kèm icon và thời gian chạy nền, **giới hạn giờ dùng** từng app.
-- ♿ **Trình đọc màn hình** (Narrator, NVDA) đọc được bảng, bấm được nút và nghe được các thẻ.
+### Trong ngày
+- **Hôm nay:** sự kiện, việc cần làm và thông báo gần đây ở cùng một chỗ.
+- **Thời tiết và lịch:** thành phố bất kỳ, 4 ngày tới, báo sắp mưa, sự kiện Google hoặc Outlook (link iCal) kèm nút **Vào họp**, sinh nhật và giỗ theo âm lịch.
+- **Nhắc việc:** tới 5 báo thức, Pomodoro, nghỉ mắt, uống nước, tiếng nền (mưa, sóng biển, ồn nâu).
+- **Thống kê:** thời gian dùng từng app trong 1, 7 hoặc 30 ngày, đặt được giới hạn mỗi ngày.
+- **Widget:** CPU, RAM, GPU, mạng, ping, đếm ngược, giờ thế giới.
 
-**Giao diện**
-- Cửa sổ Cài đặt kiểu Windows 11, **nền kính mờ** mặc định (đổi sang nền đặc trong Cài đặt → Chung).
-- 11 chủ đề, trong đó có **Tự chỉnh**: chọn màu hai bên và độ sáng, nền chuyển màu từ trái sang phải.
-- **16 bộ màu cho icon trên thanh tab**: bộ dịu mắt (Pastel, Biển, Cà phê…), bộ màu mè (Cầu vồng, Neon, Cyber…), hoặc tự chọn màu từng icon.
-- Nền island lấy màu ảnh bìa, ảnh bìa mờ, dải màu vẽ sẵn hoặc **tới 6 ảnh của bạn**.
-- Hiệu ứng nhạc theo nhịp: ánh nền, cực quang, cột EQ, lấp lánh.
-- Đặt ở mép trên màn hình hoặc **nằm trong taskbar**; kéo sang trái / phải; chọn màn hình.
+### Ngày yêu
+- Đếm ngày bên nhau hoặc ngày độc thân, có các ngày quan trọng của riêng bạn và số ngày nằm cạnh đồng hồ.
+- **Nối với người ấy** trên điện thoại và máy tính: gửi cái hôn, tin nhắn, ảnh, bài đang nghe hoặc hình bằng chữ biết chuyển động, và thấy tâm trạng của nhau.
+- Mỗi người một tài khoản dùng cho mọi máy của mình, có mã khôi phục. Những gì gửi đi được mã hoá giữa hai người.
 
-**Khác**
-- Hiện bài đang nghe lên **Discord**, thêm câu đang hát dưới tên bạn và icon mig trong phòng thoại nếu bạn bật. Không cần token.
-- **Chế độ** chơi game, làm việc, xem phim: bớt hiệu ứng, im thông báo (mặc định tắt). Tiết kiệm pin cho laptop.
-- Pin tai nghe, chuột, bàn phím Bluetooth.
-- Tự ẩn khi chơi game toàn màn hình; không lọt vào ảnh chụp, video quay hay buổi chia sẻ màn hình.
-- Không cài keyboard hook, nên không đụng tới anti-cheat.
+### Điện thoại
+- **Điện thoại làm remote:** quét QR là dùng làm chuột, bàn phím, điều khiển nhạc, gửi file hai chiều, khoá máy. Chạy được ở [mọi mạng](#moi-mang).
+- **App Android** có thêm thông báo điện thoại hiện trên máy tính và trả lời ngay tại đó (cùng Wi-Fi).
+
+### Giao diện
+- 11 chủ đề (có một chủ đề tự chỉnh), nền kính mờ, 16 bộ màu cho icon, hoặc tự chọn màu từng icon.
+- Nền đổi theo ảnh bìa hoặc dùng tới 6 ảnh của bạn.
+- Kéo để sắp xếp trang, nút và widget, ẩn những thứ không dùng.
+- Trình đọc màn hình (Narrator, NVDA) đọc và bấm được trong bảng.
 
 ## Cài đặt
 
-1. Tải `mig-Setup.exe` ở trang [Releases](../../releases/latest).
-2. Chạy file setup. Không cần quyền admin.
-   - File chưa được ký số nên Windows có thể hiện **"Windows protected your PC"**. Bấm **More info → Run anyway**.
-3. Bộ cài cho chọn: tự chạy khi mở máy (bật sẵn), tạo shortcut ngoài Desktop.
+**Windows 11, 64-bit.** Windows 10 chưa được hỗ trợ vì mig chưa được thử trên đó.
 
-**Gỡ cài đặt:** mở thư mục cài mig (`%LOCALAPPDATA%\Programs\mig`) rồi chạy **Uninstall mig**, hoặc vào **Settings → Apps → mig → Uninstall**.
+1. Tải `mig-Setup.exe` ở trang [Releases](../../releases/latest) rồi chạy. Không cần quyền admin.
+2. File chưa được ký số nên Windows có thể hiện **"Windows protected your PC"**: bấm **More info → Run anyway**.
 
-**Copy chữ tiếng Việt có dấu:** gói đọc chữ tiếng Việt (Tesseract, khoảng 21 MB) không nằm trong file cài, để file cài nhỏ. mig tự tải gói này lần đầu bạn copy chữ, hoặc bạn bấm **Tải tiếng Việt** trong Cài đặt → Quay màn hình.
+mig tự kiểm tra bản mới. Muốn gỡ thì vào **Settings → Apps → mig → Uninstall** của Windows.
 
-### Dùng điện thoại ở mọi mạng (không cần chung Wi-Fi)
+**Android 7 trở lên** (không bắt buộc): tải `mig.apk` ở cùng trang đó, mở trên điện thoại và cho phép cài. Rồi quét mã QR ở tab **Điện thoại** của mig. Không cài app thì vẫn dùng remote được bằng trình duyệt của điện thoại.
 
-Bật remote điện thoại là dùng được cả khi điện thoại ở mạng khác (4G, Wi-Fi khác), không phải cài gì: mig nối sẵn tới một relay chung trên Cloudflare. Ở tab **Điện thoại**, dòng **Qua internet** hiện chấm xanh "mọi mạng" là xong; quét mã QR bằng điện thoại.
+## Nên biết
 
-Ở nhà, app vẫn đi thẳng qua Wi-Fi cho nhanh; ra ngoài thì tự chuyển qua relay. Mỗi máy có phòng và mã khoá ngẫu nhiên riêng. Relay chỉ chuyển tiếp, máy tính vẫn kiểm tra mã như cũ. Kết nối tới relay là HTTPS, nhưng về lý thuyết người giữ relay đọc được nội dung đi qua nó, nên đừng chia sẻ địa chỉ QR. Gạt **Qua internet** để tắt (chỉ dùng chung Wi-Fi); bấm **Mã mới** để đổi mã.
+- **Lời hay giây bị lệch khi nghe bằng Aeri (ytm-rs)?** Bật Stream Deck trong Aeri, mig sẽ lấy đúng giây từ đó.
+- **mig trong ảnh chụp:** mig có hiện trong ảnh chụp, video quay và lúc chia sẻ màn hình. Không muốn thì tắt **Hiện trong ảnh chụp** ở Cài đặt → Chung.
+- **Copy chữ tiếng Việt trên màn hình:** bộ đọc chữ (Tesseract, khoảng 21 MB) không nằm trong file cài; mig tự tải lần đầu bạn cần.
+- **Game:** mig không cài keyboard hook.
 
-Muốn dùng relay của riêng bạn (miễn phí, làm một lần):
+<a name="moi-mang"></a>
+
+### Dùng điện thoại ở mọi mạng
+
+Ở nhà, remote đi thẳng qua Wi-Fi. Ra ngoài (4G, Wi-Fi khác) thì đi qua một relay chung trên Cloudflare, không phải cài gì thêm: khi dòng **Qua internet** ở tab **Điện thoại** hiện **Đã kết nối · sẵn sàng cho 4G** thì quét mã QR.
+
+Mỗi máy có phòng và mã khoá ngẫu nhiên riêng. Kết nối là HTTPS, nhưng về lý thuyết người giữ relay đọc được nội dung đi qua nó, nên **đừng chia sẻ địa chỉ QR**. Tắt **Qua internet** để chỉ dùng chung Wi-Fi; bấm **Mã mới** để đổi mã.
+
+<details>
+<summary>Dùng relay của riêng bạn (miễn phí, làm một lần)</summary>
+
 1. Tạo tài khoản [Cloudflare](https://dash.cloudflare.com/sign-up) và cài [Node.js](https://nodejs.org).
 2. Mở terminal trong thư mục `relay` của mã nguồn, chạy `npx wrangler login` rồi `npx wrangler deploy`.
 3. Lệnh cuối in ra địa chỉ `https://mig-relay.<tên>.workers.dev`. Thoát mig, thêm dòng `RelayUrl=<địa chỉ đó>` vào `%APPDATA%\mig\settings.ini` rồi mở lại.
+
+</details>
 
 ## Quyền riêng tư
 
@@ -301,14 +317,9 @@ mig không theo dõi và không cần tài khoản (chỉ khi nối Ngày yêu v
 
 **Thống kê thời gian dùng** (tên app và thời gian) chỉ lưu trên máy bạn, trong `%APPDATA%\mig\usage.json`, không gửi đi đâu.
 
-## Yêu cầu
-
-- Windows 11, 64-bit.
-- Windows 10 chưa được hỗ trợ: mig chưa được thử trên đó, nên có thể chạy sai hoặc không chạy.
-
 ## Build từ mã nguồn
 
-Cần [Rust](https://rustup.rs). Muốn build bộ cài thì cần thêm [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+Cần [Rust](https://rustup.rs), và [Inno Setup 6](https://jrsoftware.org/isinfo.php) nếu muốn build bộ cài.
 
 ```powershell
 cargo build --release
@@ -317,16 +328,8 @@ cargo build --release
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\setup.iss
 ```
 
-**Cách hoạt động:**
-- Một cửa sổ Win32 layered (`UpdateLayeredWindow`), trong suốt theo từng pixel.
-- Vẽ bằng CPU với [`tiny-skia`](https://github.com/RazrFalcon/tiny-skia); chữ vẽ bằng [`ab_glyph`](https://github.com/alexheretic/ab-glyph). Không dùng GPU hay thư viện giao diện.
-- Nhạc lấy từ Media Transport Controls của Windows, qua crate [`windows`](https://github.com/microsoft/windows-rs).
+mig là một cửa sổ Win32 layered, vẽ bằng CPU với [`tiny-skia`](https://github.com/RazrFalcon/tiny-skia) và [`ab_glyph`](https://github.com/alexheretic/ab-glyph), không dùng thư viện giao diện. Bản đồ mã nguồn có trong [OVERVIEW.md](OVERVIEW.md).
 
-Bản đồ mã nguồn từng file có trong [OVERVIEW.md](OVERVIEW.md).
+## Góp ý
 
-## Góp ý / báo lỗi
-
-Mở [Issue](../../issues) kèm:
-- ảnh chụp màn hình (bật "Hiện trong ảnh chụp" trong Cài đặt → Chung để island lọt vào ảnh);
-- phiên bản Windows;
-- độ phân giải và mức scale màn hình.
+Mở [Issue](../../issues) kèm ảnh chụp màn hình, phiên bản Windows, độ phân giải và mức scale màn hình.
