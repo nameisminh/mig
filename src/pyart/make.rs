@@ -495,15 +495,22 @@ mod tests {
             let made = capture(Path::new(&python), file).unwrap();
             assert!(Art::read(&made).is_some(), "{file}: {}", String::from_utf8_lossy(&made));
             let name = Path::new(file).with_extension("bin");
-            std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/art").join(name.file_name().unwrap()), made).unwrap();
+            std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/art").join(name.file_name().unwrap()), pack::pack(&made)).unwrap();
         }
     }
 
     #[test]
     fn the_drawings_mig_comes_with() {
-        for d in &DRAWINGS {
-            assert!(d.data.len() <= MOST && Art::read(d.data).is_some_and(|a| a.moves()), "{}", d.en);
-        }
+        // (at once, and one packed again: slow in a test build)
+        std::thread::scope(|s| {
+            for d in &DRAWINGS {
+                s.spawn(|| {
+                    let whole = d.open();
+                    assert!(whole.len() <= MOST && Art::read(&whole).is_some_and(|a| a.moves()), "{}", d.en);
+                    assert!(d.en != "Flower" || pack::pack(&whole) == d.data, "{}", d.en);
+                });
+            }
+        });
     }
 
     #[test]

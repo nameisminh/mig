@@ -8,6 +8,7 @@ use std::time::Duration;
 
 #[cfg(test)]
 mod make;
+mod pack;
 #[cfg(test)]
 pub use make::large;
 
@@ -16,7 +17,15 @@ pub struct Drawing {
     pub en: &'static str,
     pub vi: &'static str,
     pub sign: &'static str,
-    pub data: &'static [u8],
+    /// pack.rs
+    data: &'static [u8],
+}
+
+impl Drawing {
+    /// As it goes over (it takes a moment).
+    pub fn open(&self) -> Vec<u8> {
+        pack::open(self.data)
+    }
 }
 
 macro_rules! drawing {

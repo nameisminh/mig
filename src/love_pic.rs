@@ -148,7 +148,7 @@ pub fn drawing(i: usize) {
     let Some(d) = DRAWINGS.get(i) else { return };
     let turn = show(Some(View::default()));
     std::thread::spawn(move || {
-        let pic = Pic::read(d.data.to_vec()).map(Arc::new);
+        let pic = Pic::read(d.open()).map(Arc::new);
         change(turn, |v| (v.pic, v.since) = (pic, Instant::now()));
     });
 }
