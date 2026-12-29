@@ -16,6 +16,7 @@ impl App {
             source: m.source.clone(),
             position: m.position_now(),
             duration: m.duration,
+            at: Instant::now(),
         }));
         let sung = if discord::lyrics_on() && info.media.as_ref().is_some_and(|m| m.playing) { self.lyric_ahead(info) } else { None };
         discord::line(sung);

@@ -95,6 +95,8 @@ pub(crate) fn start_installer(cmd: &mut Command) -> std::io::Result<std::process
     // launcher can put a standalone mig in a job that forbids breakaway.
     if in_job.as_bool() && std::env::args().any(|arg| arg == ISLAND_ARG) {
         cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB.0);
+        // (a job around ours may forbid it: Explorer then opens the installer, with its pages)
+        return cmd.spawn().or_else(|_| Command::new("explorer.exe").arg(cmd.get_program()).spawn());
     }
     cmd.spawn()
 }

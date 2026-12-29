@@ -3,7 +3,7 @@
 ; Output: installer\Output\mig-Setup.exe
 
 #define AppName "mig"
-#define AppVersion "1.7.0"
+#define AppVersion "1.7.1"
 #define AppExe "mig.exe"
 
 [Setup]
@@ -112,6 +112,19 @@ Filename: "reg"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVers
 
 var
   SavedApp, SavedCamera, SavedApk: Boolean;
+
+// Windows cannot close a mig that runs as administrator for a Setup that does not, and mig.exe would
+// stay in use: mig itself is asked to leave (its drop helper follows within a second).
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if (FindWindowByClassName('RustDynamicIsland') <> 0) and FileExists(ExpandConstant('{app}\mig.exe')) then begin
+    Exec(ExpandConstant('{app}\mig.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Sleep(1500);
+  end;
+end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var

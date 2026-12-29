@@ -10,7 +10,18 @@ Mỗi thay đổi có một nhãn:
 
 ---
 
-## Phiên bản 1.7.0 · Mới nhất
+## Phiên bản 1.7.1 · Mới nhất
+
+**29 tháng 12, 2026**
+
+- **Sửa lỗi** — Giây của bài hát chạy đúng với trình phát. Trước đây, nghe bằng Aeri (ytm-rs) mà tạm dừng hoặc tua thì mig và lời bài hát lệch hẳn. Giờ mig lấy giây thật từ Aeri khi bật Stream Deck trong Aeri; với trình phát khác, mig chỉ đếm lúc nhạc đang phát.
+- **Sửa lỗi** — Thanh giây trên thẻ Discord không còn nhảy lùi mỗi khi đổi câu hát.
+- **Sửa lỗi** — Tự bấm mig-Setup.exe để cập nhật khi mig đang chạy quyền admin: bộ cài giờ tự nhờ mig thoát, không còn báo mig.exe đang được dùng.
+- **Sửa lỗi** — Tự cập nhật mà không mở được bộ cài thì mig mở bộ cài lên để bạn bấm tiếp. Lý do lỗi được ghi lại để gửi kèm Báo lỗi.
+- **Sửa lỗi** — Mất mạng lúc bài bắt đầu thì lần phát sau mig tìm lại lời, không coi là bài không có lời nữa. Khớp lời của bài vừa chỉnh không còn bị quên khi đã chỉnh hơn 100 bài.
+- **Cải thiện** — App Android: mất mạng lúc kiểm tra bản mới thì lần mở sau kiểm tra lại, không đợi 12 tiếng. Từ Android 12, sau lần đầu cập nhật trong app, các lần sau có thể tự cài mà không hỏi lại.
+
+## Phiên bản 1.7.0
 
 **28 tháng 12, 2026**
 

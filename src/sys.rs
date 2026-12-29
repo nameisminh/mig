@@ -157,6 +157,21 @@ fn worker(shared: Shared, rx: Receiver<MediaCmd>) {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn a_pause_the_player_keeps_quiet_about() {
+    let t0 = std::time::Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let mut c = None;
+    assert_eq!(steady(&mut c, "a", (0, 1), 0.0, true, at(0)), 0.0);
+    assert_eq!(steady(&mut c, "a", (0, 1), 10.0, false, at(10)), 10.0); // paused at 10
+    assert_eq!(steady(&mut c, "a", (0, 1), 0.0, false, at(50)), 10.0);
+    assert_eq!(steady(&mut c, "a", (0, 1), 60.0, true, at(60)), 10.0);
+    assert_eq!(steady(&mut c, "a", (0, 1), 65.0, true, at(65)), 15.0);
+    assert_eq!(steady(&mut c, "a", (90, 2), 90.0, true, at(66)), 90.0); // it spoke: believed
+    assert_eq!(steady(&mut c, "b", (90, 2), 3.0, true, at(67)), 3.0); // another song
+}
+
 /// Only music apps on the island (Settings → Music): a web browser's tab (a video, a
 /// social feed) is skipped, an installed web app (YouTube Music, Spotify web as an app) is not.
 pub static MUSIC_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -449,7 +464,13 @@ fn send_cmd(m: &Manager, cmd: MediaCmd) -> windows::core::Result<()> {
         MediaCmd::Prev => s.TrySkipPreviousAsync()?.join()?,
         MediaCmd::Seek(secs) => {
             let start = s.GetTimelineProperties()?.StartTime()?.duration;
-            s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?.join()?
+            {
+                let ok = s.TryChangePlaybackPositionAsync(start + (secs.max(0.0) * 10_000_000.0) as i64)?.join()?;
+                if let Some(c) = CLOCK.lock().unwrap().as_mut().filter(|_| ok) {
+                    (c.pos, c.at) = (secs.max(0.0), std::time::Instant::now());
+                }
+                ok
+            }
         }
         MediaCmd::Shuffle | MediaCmd::Pause => unreachable!("handled by dispatch"),
         MediaCmd::Repeat => {
@@ -494,7 +515,8 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     }
     let info = s.GetPlaybackInfo()?;
     let playing = info.PlaybackStatus()? == Status::Playing;
-    let (position, duration) = timeline(&s, playing).unwrap_or((0.0, 0.0));
+    let (told, raw, duration) = timeline(&s, playing).unwrap_or((0.0, (0, 0), 0.0));
+    let position = steady(&mut CLOCK.lock().unwrap(), &format!("{id}|{title}|{artist}"), raw, told, playing, Instant::now());
     let source = {
         let mut c = SOURCE.lock().unwrap();
         let key = format!("{id}|{title}|{artist}|{album}");
@@ -523,6 +545,11 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     }
     let ctl = info.Controls()?;
     let shuffle = watcher.read(&id,&title).or_else(||info.IsShuffleActive().and_then(|v|v.Value()).ok());
+    // (ytm-rs tells Windows where the song is once, but tells its remotes every second)
+    let position = watcher.position(&title, playing).inspect(|p| {
+        // (the count goes on from there should that line drop)
+        if let Some(c) = CLOCK.lock().unwrap().as_mut() { c.pos = *p; }
+    }).unwrap_or(position);
     let repeat = if ctl.IsRepeatEnabled().unwrap_or(false) {
         Some(info.AutoRepeatMode().and_then(|v| v.Value()).map_or(0, |r| r.0.clamp(0, 2) as u8))
     } else {
@@ -555,16 +582,39 @@ fn media(m: &Manager,watcher:&mut shuffle::Watch) -> windows::core::Result<Optio
     }))
 }
 
-/// (position now, length) in seconds. Players update the timeline only now and then,
+/// Where the song is, by mig's own count while the player says nothing new.
+struct Clock {
+    song: String,
+    raw: (i64, i64),
+    pos: f64,
+    at: std::time::Instant,
+    playing: bool,
+}
+static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
+
+/// The position to believe. Some players tell it once per song and stay silent through a pause: what
+/// Windows works out from that (`told`) then counts the pause too. Until the player's own words
+/// (`raw`) change, only the time it played counts.
+fn steady(clock: &mut Option<Clock>, song: &str, raw: (i64, i64), told: f64, playing: bool, now: std::time::Instant) -> f64 {
+    let pos = match clock {
+        Some(c) if c.song == song && c.raw == raw => c.pos + if c.playing { (now - c.at).as_secs_f64() } else { 0.0 },
+        _ => told,
+    };
+    *clock = Some(Clock { song: song.into(), raw, pos, at: now, playing });
+    pos
+}
+
+/// (position now, the player's own words: position and when it said so, length), in seconds. Players update the timeline only now and then,
 /// so extrapolate from its LastUpdatedTime while playing.
-fn timeline(s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession, playing: bool) -> windows::core::Result<(f64, f64)> {
+fn timeline(s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession, playing: bool) -> windows::core::Result<(f64, (i64, i64), f64)> {
     let t = s.GetTimelineProperties()?;
     let secs = |ticks: i64| ticks as f64 / 10_000_000.0;
     let start = secs(t.StartTime()?.duration);
     let end = secs(t.EndTime()?.duration);
-    let mut pos = secs(t.Position()?.duration) - start;
+    let raw = (t.Position()?.duration, t.LastUpdatedTime()?.universal_time);
+    let mut pos = secs(raw.0) - start;
     if playing {
-        let updated = t.LastUpdatedTime()?.universal_time;
+        let updated = raw.1;
         let now = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
         let now = ((now.dwHighDateTime as i64) << 32) | now.dwLowDateTime as i64;
         let since = secs(now - updated);
@@ -572,7 +622,7 @@ fn timeline(s: &windows::Media::Control::GlobalSystemMediaTransportControlsSessi
             pos += since;
         }
     }
-    Ok((pos, (end - start).max(0.0)))
+    Ok((pos, raw, (end - start).max(0.0)))
 }
 
 fn battery() -> Option<Battery> {

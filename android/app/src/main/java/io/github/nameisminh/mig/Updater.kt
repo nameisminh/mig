@@ -29,10 +29,11 @@ object Updater {
         val prefs = a.getSharedPreferences("mig", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (!manual && now - prefs.getLong("update_checked", 0) < EVERY_MS) return
-        prefs.edit().putLong("update_checked", now).apply()
         val mine = version(a)
         Thread {
             val new = latest()
+            // (offline: asked again the next time the app opens)
+            if (new != null) prefs.edit().putLong("update_checked", now).apply()
             // a release that ships the very APK installed here is no update, whatever its number
             val fresh = new != null && newer(new.tag, mine) && new.sha256 != installedHash(a)
             a.runOnUiThread {

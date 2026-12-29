@@ -311,7 +311,8 @@ fn failed(_auto: bool, version: String, reason: &str) {
         _ if reason.contains("os error 5") => ("Windows denied access", "Windows từ chối quyền chạy"),
         _ => ("Cannot launch installer", "Không khởi chạy được bộ cài"),
     });
-    crate::events::log(&format!("update v{version}: {reason}"));
+    // (kept, for "Report a problem")
+    crate::guard::crash_log(&format!("update to v{version} failed: {reason}"));
     *AUTO_FAILED.lock().unwrap() = Some((version, std::time::SystemTime::now()));
     BUSY.store(false, Ordering::SeqCst);
     emit(Event::Updating(None));

@@ -27,9 +27,12 @@ pub struct Song {
     /// where the song is now and how long it is (s; 0 unknown)
     pub position: f64,
     pub duration: f64,
+    /// when `position` was so: the card is sent later, and again with every line of the lyrics
+    pub at: Instant,
 }
 
 impl Song {
+    fn now(&self) -> f64 { self.position + self.at.elapsed().as_secs_f64() }
     fn platform(&self)->&str {self.source.split(" · ").next().unwrap_or_default()}
     fn video(&self)->bool {matches!(self.platform(),"TikTok"|"YouTube"|"Facebook"|"Instagram")}
     fn enabled(&self)->bool {
@@ -188,7 +191,7 @@ fn playing(start: i64) -> Value {
 
 /// The song now (None: nothing, or paused): sent on only when it changes.
 pub fn show(song: Option<Song>) {
-    thread_local!(static LAST: std::cell::RefCell<Option<(Option<Song>, Instant)>> = const { std::cell::RefCell::new(None) });
+    thread_local!(static LAST: std::cell::RefCell<Option<Option<Song>>> = const { std::cell::RefCell::new(None) });
     let unknown = song.as_ref().is_some_and(|s| matches!(s.platform(), "Chrome"|"Edge"|"Firefox"|"Brave"|"Opera"|"Vivaldi"|"Cốc Cốc"|"Web"|"Web app"));
     let song=song.filter(Song::enabled);
     if song.is_none() {
@@ -198,15 +201,15 @@ pub fn show(song: Option<Song>) {
         let mut l = l.borrow_mut();
         let same = match (&*l, &song) {
             // the same song: a jump in where it is (a seek) counts, its steady run does not
-            (Some((Some(a), at)), Some(b)) => {
-                let drift = (a.position + at.elapsed().as_secs_f64() - b.position).abs();
-                a.title == b.title && a.artist == b.artist && a.source == b.source && a.video_url == b.video_url && ((a.video() && a.duration <= 0.0) || drift < 3.0)
+            (Some(Some(a)), Some(b)) => {
+                let drift = (a.now() - b.now()).abs();
+                a.title == b.title && a.artist == b.artist && a.source == b.source && a.video_url == b.video_url && ((a.video() && a.duration <= 0.0) || drift < 1.5)
             }
-            (Some((None, _)), None) => true,
+            (Some(None), None) => true,
             _ => false,
         };
         if !same {
-            *l = Some((song.clone(), Instant::now()));
+            *l = Some(song.clone());
         }
         !same
     });
@@ -440,7 +443,7 @@ pub fn activity(s: &Song, f: &Found) -> Value {
             if let Some(pic)=&s.avatar { a["assets"]=json!({"large_image":pic,"large_text":cut(who)}); }
         }
         // where the video is and how long it is, as Discord draws it for a song
-        if s.duration > 0.0 { a["timestamps"] = times(s.position, s.duration); }
+        if s.duration > 0.0 { a["timestamps"] = times(s.now(), s.duration); }
         return a;
     }
     let mut a = json!({
@@ -453,7 +456,7 @@ pub fn activity(s: &Song, f: &Found) -> Value {
     });
     // the length: the player's, else the video's (some players tell only where they are),
     // so Discord draws its bar with both times
-    a["timestamps"] = times(s.position, if s.duration > 0.0 { s.duration } else { f.length.unwrap_or(0.0) });
+    a["timestamps"] = times(s.now(), if s.duration > 0.0 { s.duration } else { f.length.unwrap_or(0.0) });
     let q = crate::net::enc(&format!("{} {}", s.title, s.artist));
     let search = format!("https://www.youtube.com/results?search_query={q}");
     // the song's name is a link: a click on it in Discord opens the video (or the search)
@@ -718,9 +721,19 @@ mod tests {
     fn song() -> Song {
         match std::env::var("DISCORD_SONG") {
             // (a player that tells no length, like the one in the bug report)
-            Ok(t) => Song { video_url:None, avatar:None, title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube Music".into(), position: 63.0, duration: 0.0 },
-            Err(_) => Song { video_url:None, avatar:None, title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0 },
+            Ok(t) => Song { video_url:None, avatar:None, title: t, artist: std::env::var("DISCORD_ARTIST").unwrap_or_default(), source: "YouTube Music".into(), position: 63.0, duration: 0.0, at: Instant::now() },
+            Err(_) => Song { video_url:None, avatar:None, title: "Evening over the hills".into(), artist: "The Paper Lanterns".into(), source: "Spotify".into(), position: 30.0, duration: 200.0, at: Instant::now() },
         }
+    }
+
+    #[test]
+    fn a_card_sent_again_keeps_the_time() {
+        let start = |s: &Song| activity(s, &Found::default())["timestamps"]["start"].as_i64().unwrap();
+        let now = song();
+        // the same reading, sent 40 s later
+        let Some(at) = now.at.checked_sub(std::time::Duration::from_secs(40)) else { return };
+        let later = Song { at, ..now.clone() };
+        assert!((start(&now) - start(&later) - 40_000).abs() < 200);
     }
 
     #[test]
@@ -839,7 +852,7 @@ mod tiktok_card_tests {
     use super::*;
     #[test]
     fn a_tiktok_account_gets_its_picture_and_links() {
-        let s = Song { video_url: None, avatar: None, title: "Thế giới ngoài kia đang chờ m mà bro".into(), artist: "thichdiphuotvl".into(), source: "TikTok · Edge".into(), position: 3.0, duration: 0.0 };
+        let s = Song { video_url: None, avatar: None, title: "Thế giới ngoài kia đang chờ m mà bro".into(), artist: "thichdiphuotvl".into(), source: "TikTok · Edge".into(), position: 3.0, duration: 0.0, at: Instant::now() };
         let a = activity(&s, &Found::default());
         assert_eq!(a["state"], "TikTok");
         assert_eq!(a["details_url"], "https://www.tiktok.com/@thichdiphuotvl");

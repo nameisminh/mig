@@ -52,12 +52,15 @@ pub(super) fn is_ytm(id: &str) -> bool {
 struct State {
     title: String,
     on: bool,
+    /// whole seconds into the song, told every second
+    position: Option<u32>,
 }
 fn parse(msg: Message) -> Option<State> {
     let v: serde_json::Value = serde_json::from_str(msg.to_text().ok()?).ok()?;
     Some(State {
         title: v.get("title")?.as_str()?.to_owned(),
         on: v.get("shuffle")?.as_bool()?,
+        position: v.get("position").and_then(|p| p.as_f64()).map(|p| p as u32),
     })
 }
 fn connect(addr: SocketAddr) -> Option<Socket> {
@@ -66,8 +69,8 @@ fn connect(addr: SocketAddr) -> Option<Socket> {
     tcp.set_read_timeout(limit).ok()?;
     tcp.set_write_timeout(limit).ok()?;
     let config = tungstenite::protocol::WebSocketConfig::default()
-        .max_message_size(Some(65536))
-        .max_frame_size(Some(65536));
+        .max_message_size(Some(1 << 20)) // (the queue comes along, 50 songs)
+        .max_frame_size(Some(1 << 20));
     let (ws, _) =
         tungstenite::client::client_with_config(format!("ws://{addr}/"), tcp, Some(config)).ok()?;
     Some(ws)
@@ -101,8 +104,33 @@ fn toggle(addr: SocketAddr, title: &str) -> Notice {
     Notice::Sent
 }
 
+/// Where the song is, finer than the whole seconds ytm-rs tells: each new one says the song passed
+/// it since the last look, and mig's own count is kept inside that.
+struct Spot {
+    told: u32,
+    pos: f64,
+    at: Instant,
+    playing: bool,
+}
+impl Spot {
+    fn now(&self, now: Instant) -> f64 {
+        let run = if self.playing { (now - self.at).as_secs_f64() } else { 0.0 };
+        // (no next second in time: it is loading, and the count waits)
+        (self.pos + run).min(self.told as f64 + 1.7)
+    }
+    /// `told` was read just now; the last look was `gap` seconds ago.
+    fn hear(old: Option<&Self>, told: u32, gap: f64, playing: bool, now: Instant) -> Self {
+        let t = told as f64;
+        let gap = if old.is_some_and(|o| o.told == told) { 1.0 } else { gap.min(1.0) };
+        let pos = old.map_or(t + gap / 2.0, |o| o.now(now)).clamp(t, t + gap);
+        Self { told, pos, at: now, playing }
+    }
+}
+
 #[derive(Default)]
 pub struct Watch {
+    spot: Option<Spot>,
+    looked: Option<Instant>,
     link: Option<Socket>,
     last: Option<State>,
     attempt: Option<Instant>,
@@ -126,10 +154,15 @@ impl Watch {
             self.link = Some(ws);
         }
         let ws = self.link.as_mut()?;
+        let now = Instant::now();
+        let gap = self.looked.replace(now).map_or(1.0, |t| (now - t).as_secs_f64());
         for _ in 0..16 {
             match ws.read() {
                 Ok(msg) => {
                     if let Some(s) = parse(msg) {
+                        let same = self.last.as_ref().is_some_and(|l| l.title == s.title);
+                        let playing = self.spot.as_ref().is_none_or(|p| p.playing);
+                        self.spot = s.position.map(|p| Spot::hear(self.spot.as_ref().filter(|_| same), p, gap, playing, now));
                         self.last = Some(s);
                     }
                 }
@@ -137,6 +170,7 @@ impl Watch {
                 Err(_) => {
                     self.link = None;
                     self.last = None;
+                    self.spot = None;
                     return None;
                 }
             }
@@ -145,6 +179,16 @@ impl Watch {
             .as_ref()
             .filter(|s| s.title.trim() == title.trim())
             .map(|s| s.on)
+    }
+}
+impl Watch {
+    /// Seconds into this song, as ytm-rs itself counts them (after `read`).
+    pub fn position(&mut self, title: &str, playing: bool) -> Option<f64> {
+        self.last.as_ref().filter(|s| s.title.trim() == title.trim())?;
+        let spot = self.spot.as_mut()?;
+        let now = Instant::now();
+        (spot.pos, spot.at, spot.playing) = (spot.now(now), now, playing);
+        Some(spot.pos)
     }
 }
 pub fn request(s: &Session) -> Notice {
@@ -371,6 +415,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("watcher did not synchronize");
+    }
+    #[test]
+    fn whole_seconds_become_a_steady_clock() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // the song is at ms / 1000 + 10; a new second is seen up to half a second late
+        let mut spot = Spot::hear(None, 10, 1.0, true, at(300));
+        for (ms, told) in [(1450, 11), (2000, 12), (3400, 13), (4100, 14), (5050, 15)] {
+            spot = Spot::hear(Some(&spot), told, 0.5, true, at(ms));
+        }
+        assert!((spot.now(at(5500)) - 15.5).abs() < 0.1, "{}", spot.now(at(5500)));
+        // loading: it waits; a jump is followed at once; a pause stands still
+        assert_eq!(spot.now(at(20_000)), 16.7);
+        let spot = Spot::hear(Some(&spot), 90, 0.5, false, at(20_100));
+        assert!((90.0..=90.5).contains(&spot.pos) && spot.now(at(60_000)) == spot.pos);
+    }
+    #[test]
+    #[ignore = "requires ytm-rs playing with Stream Deck enabled"]
+    fn live_position() {
+        let mut ws = connect(ENDPOINT).expect("Stream Deck unavailable");
+        let title = parse(ws.read().unwrap()).unwrap().title;
+        let mut watch = Watch::default();
+        for i in 0..24 {
+            watch.read("ytm-rs.exe", &title);
+            let ours = watch.position(&title, true);
+            if i > 14 && i % 3 == 0 { println!("mig {ours:?}, ytm-rs told {:?}", watch.last.as_ref().and_then(|l| l.position)); }
+            std::thread::sleep(Duration::from_millis(520));
+        }
     }
     #[test]
     fn identify_controls() {

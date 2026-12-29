@@ -44,7 +44,10 @@ pub fn spawn() -> (Shared, Sender<Request>) {
                     if cache.len() > 200 {
                         cache.clear();
                     }
-                    cache.insert(req.key.clone(), l.clone());
+                    // (none found: maybe only offline just then, so the next play asks again)
+                    if !l.0.is_empty() {
+                        cache.insert(req.key.clone(), l.clone());
+                    }
                     l
                 }
             };

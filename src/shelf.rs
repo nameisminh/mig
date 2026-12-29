@@ -159,7 +159,11 @@ fn save(items: &[Item]) {
     let text: String = items.iter().filter(|i| !i.copying).map(|i| format!("{}\t{}\t{}\n", i.added, i.used, i.path)).collect();
     let p = index_path();
     let _ = std::fs::create_dir_all(p.parent().unwrap_or(std::path::Path::new(".")));
-    let _ = std::fs::write(p, text);
+    // (beside it, then swapped in: a crash never leaves half a list)
+    let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, p);
+    }
 }
 
 pub fn items() -> Vec<Item> {

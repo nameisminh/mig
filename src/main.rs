@@ -1855,8 +1855,9 @@ impl App {
             // (a video may open with a scene of half a minute)
             self.lyr_shifts.insert(key, (v.clamp(-60.0, 60.0) * 100.0).round() / 100.0);
         }
-        // keep the newest hundred songs
-        let all: Vec<String> = self.lyr_shifts.iter().take(100).map(|(k, v)| format!("{k}\t{v}")).collect();
+        // keep a hundred songs, this one among them
+        let key = &self.lyrics_key;
+        let all: Vec<String> = self.lyr_shifts.get_key_value(key).into_iter().chain(self.lyr_shifts.iter().filter(|s| s.0 != key)).take(100).map(|(k, v)| format!("{k}\t{v}")).collect();
         reg::set_string("LyricShift", &all.join("\n"));
     }
 
